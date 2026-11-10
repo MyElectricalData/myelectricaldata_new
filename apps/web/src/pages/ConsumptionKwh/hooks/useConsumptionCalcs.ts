@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
+import { isTempoOption, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
@@ -500,7 +500,9 @@ export function useConsumptionCalcs({
       return []
     }
 
-    const offpeakRangesAt = offpeakRangesResolver(selectedPDLDetails?.offpeak_hours)
+    const offpeakRangesAt = offpeakRangesResolver(selectedPDLDetails?.offpeak_hours, {
+      ignoreSeasons: isTempoOption(selectedPDLDetails?.pricing_option),
+    })
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
       queryKey: ['consumptionDetail', selectedPDL],
@@ -588,7 +590,7 @@ export function useConsumptionCalcs({
     }).filter(p => p.totalKwh > 0)
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, hcHpCalculationTrigger, queryClient, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, hcHpCalculationTrigger, queryClient, preset, customDate])
 
   // Calculate monthly HC/HP data for each analysis period
   const monthlyHcHpByYear = useMemo(() => {
@@ -596,7 +598,9 @@ export function useConsumptionCalcs({
       return []
     }
 
-    const offpeakRangesAt = offpeakRangesResolver(selectedPDLDetails.offpeak_hours)
+    const offpeakRangesAt = offpeakRangesResolver(selectedPDLDetails.offpeak_hours, {
+      ignoreSeasons: isTempoOption(selectedPDLDetails.pricing_option),
+    })
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
       queryKey: ['consumptionDetail', selectedPDL],
@@ -706,7 +710,7 @@ export function useConsumptionCalcs({
     }).filter((p, index) => p.months.length >= 12 || (index === 0 && p.months.length > 0 && isReferencePreset))
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, hcHpCalculationTrigger, queryClient, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, hcHpCalculationTrigger, queryClient, preset, customDate])
 
   return {
     chartData,

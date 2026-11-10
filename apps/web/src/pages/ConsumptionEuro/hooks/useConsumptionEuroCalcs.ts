@@ -160,13 +160,14 @@ export function useConsumptionEuroCalcs({
       return []
     }
 
-    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons
+    const isTempo = selectedOffer.offer_type === 'TEMPO'
+    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
+    // Tempo : heures creuses fixes, les plages saisonnières ne s'appliquent pas
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
-      : offpeakRangesResolver(selectedPDLDetails?.offpeak_hours)
+      : offpeakRangesResolver(selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
-    const isTempo = selectedOffer.offer_type === 'TEMPO'
 
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
