@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { parseOffpeakHours, offpeakFraction } from '@/utils/offpeakHours'
+import { offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexDaysQueryOptions } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
@@ -160,8 +160,10 @@ export function useConsumptionEuroCalcs({
       return []
     }
 
-    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis
-    const offpeakRanges = isZenFlex ? ZEN_FLEX_OFFPEAK_RANGES : parseOffpeakHours(selectedPDLDetails?.offpeak_hours)
+    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons
+    const offpeakRangesAt = isZenFlex
+      ? () => ZEN_FLEX_OFFPEAK_RANGES
+      : offpeakRangesResolver(selectedPDLDetails?.offpeak_hours)
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
     const isTempo = selectedOffer.offer_type === 'TEMPO'
@@ -210,7 +212,7 @@ export function useConsumptionEuroCalcs({
         const { hour, minute } = isZenFlex
           ? zenFlexClock(reading.date)
           : { hour: apiDateTime.getHours(), minute: apiDateTime.getMinutes() }
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRanges)
+        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(apiDateTime))
 
         allReadings.push({
           date: apiDateTime,
