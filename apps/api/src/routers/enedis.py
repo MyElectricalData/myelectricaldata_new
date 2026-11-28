@@ -1077,6 +1077,7 @@ async def get_consumption_detail(
 
     # If we need to fetch missing dates
     all_readings = []
+    api_errors: list[str] = []
     if missing_dates:
         # Only check rate limit if we need to fetch from Enedis
         is_allowed, error_response = await check_rate_limit(current_user.id, use_cache, current_user.is_admin, endpoint_path)
@@ -1088,20 +1089,31 @@ async def get_consumption_detail(
             assert error_response is not None
             return error_response
 
+        adapter, is_demo = await get_adapter_for_user(effective_user)
+        secret = encryption_key if is_demo else access_token
+
+        # Jours anciens refusés en 400 (courbe de charge non souscrite, ADAM-ERR0191 : MED-122) : mémorisés
+        # 7 jours comme pour la production, et rendus au client au lieu d'un NO_DATA qui ne dit pas pourquoi.
+        # Sans cache, l'appel reste frais : ni lecture ni écriture du cache négatif
+        if use_cache:
+            missing_dates, api_errors = await skip_rejected_days(
+                "consumption:detail:daily", usage_point_id, missing_dates, encryption_key
+            )
+
         # Group consecutive missing dates into ranges [first, last + 1[ to minimize API calls
         date_ranges = missing_ranges(missing_dates)
 
         # Fetch each range from Enedis
         for range_start, range_end in date_ranges:
+            error_key = range_error_key("consumption:detail:daily", usage_point_id, range_start, range_end)
+            if use_cache and (cached_error := ((await cache_service.get(error_key, encryption_key)) or {}).get("error")):
+                api_errors.append(f"{cached_error} for {range_start} to {range_end}")
+                for date_str in days_between(range_start, range_end):
+                    all_readings.extend(partial_days.get(date_str, []))
+                continue
             try:
                 log_with_pdl("info", usage_point_id, f"[FETCH] {range_start} to {range_end} (end excluded)")
-
-                # Use appropriate adapter based on user type
-                adapter, is_demo = await get_adapter_for_user(effective_user)
-                if is_demo:
-                    data = await adapter.get_consumption_detail(usage_point_id, range_start, range_end, encryption_key)
-                else:
-                    data = await adapter.get_consumption_detail(usage_point_id, range_start, range_end, access_token)
+                data = await adapter.get_consumption_detail(usage_point_id, range_start, range_end, secret)
 
                 # Check for Enedis error ADAM-ERR0123 (data older than meter activation)
                 if isinstance(data, dict) and "error" in data and data["error"] == "ADAM-ERR0123":
@@ -1158,6 +1170,19 @@ async def get_consumption_detail(
 
             except Exception as e:
                 log_with_pdl("error", usage_point_id, f"[ERROR] Failed to fetch {range_start}-{range_end}: {e}")
+                api_errors.append(f"Failed to fetch {range_start} to {range_end}: {e}")
+                if use_cache and enedis_rejected_range(e, range_end, today):
+                    await remember_rejected_range(
+                        "consumption:detail:daily",
+                        usage_point_id,
+                        range_start,
+                        range_end,
+                        e,
+                        lambda probe_start, probe_end: adapter.get_consumption_detail(
+                            usage_point_id, probe_start, probe_end, secret
+                        ),
+                        encryption_key,
+                    )
                 # Continue with other ranges even if one fails, serving what the cache had for them
                 for date_str in days_between(range_start, range_end):
                     all_readings.extend(partial_days.get(date_str, []))
@@ -1166,6 +1191,9 @@ async def get_consumption_detail(
     all_readings.extend(cached_readings)
 
     if not all_readings:
+        if api_errors:
+            # Le client local (services/sync.py) lit le code Enedis (ADAM-ERR0191) dans ce message
+            return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
         return APIResponse(success=False, error=ErrorDetail(code="NO_DATA", message="No consumption data available for this period"))
 
     # Return aggregated result
