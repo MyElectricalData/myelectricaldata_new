@@ -32,17 +32,23 @@ const OFFER: EnergyOffer = {
 // aucun pas ni heures creuses en jeu, seul le nombre de jours couverts compte
 const dayReading = (isoDay: string) => ({ date: `${isoDay}T12:00:00`, value: KWH_PER_DAY * 1000 })
 
+// Deux relevés par jour (6 h et 18 h, la moitié de la journée chacun) : le dernier relevé tombe en fin de journée
+const halfDayReadings = (isoDay: string) => [
+  { date: `${isoDay}T06:00:00`, value: (KWH_PER_DAY / 2) * 1000 },
+  { date: `${isoDay}T18:00:00`, value: (KWH_PER_DAY / 2) * 1000 },
+]
+
 // Jours calendaires consécutifs depuis `from` (YYYY-MM-DD), calculés en UTC pour ne pas dépendre du fuseau du test
 const days = (from: string, count: number): string[] => {
   const [year, month, day] = from.split('-').map(Number)
   return Array.from({ length: count }, (_, i) => new Date(Date.UTC(year, month - 1, day + i)).toISOString().slice(0, 10))
 }
 
-function renderCalcs(isoDays: string[][]) {
+function renderCalcs(isoDays: string[][], toReadings: (isoDay: string) => ReturnType<typeof dayReading>[] = (d) => [dayReading(d)]) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   // Une requête de cache par lot de jours, sous la clé que lit le hook : ['consumptionDetail', pdl, ...]
   isoDays.forEach((batch, index) => {
-    const measure: EnedisMeasure = buildMeasure(batch.map(dayReading), { grandeurMetier: 'CONS', unite: 'Wh' })
+    const measure: EnedisMeasure = buildMeasure(batch.flatMap(toReadings), { grandeurMetier: 'CONS', unite: 'Wh' })
     const response: APIResponse<EnedisMeasure> = { success: true, data: measure, timestamp: '2026-11-28T12:00:00Z' }
     queryClient.setQueryData(['consumptionDetail', PDL, `lot-${index}`], response)
   })
@@ -101,5 +107,18 @@ describe('useConsumptionEuroCalcs : moyennes sur les jours couverts (MED-127)', 
     expect(recent.avgMonthlyKwh).toBeCloseTo(KWH_PER_DAY * MONTH_DAYS, 6)
     expect(previous.avgMonthlyKwh).toBeCloseTo(KWH_PER_DAY * MONTH_DAYS, 6)
     expect(previous.avgMonthlyCost).toBeCloseTo((previous.totalCost / 365) * MONTH_DAYS, 6)
+  })
+
+  it('les périodes couvrent des jours entiers : le premier jour garde ses relevés du matin', () => {
+    // Dernier relevé le 13/11/2026 à 18 h : la période commence le 14/11/2025 à minuit, pas à 18 h.
+    // Avant le correctif, le relevé de 6 h du 14/11/2025 sortait des deux périodes alors que ce jour
+    // comptait comme couvert (abonnement et moyennes sur une journée entière, consommation sur une moitié)
+    const [recent, previous] = renderCalcs([days('2024-11-15', 730)], halfDayReadings)
+
+    expect(recent.days).toBe(365)
+    expect(recent.totalKwh).toBeCloseTo(365 * KWH_PER_DAY, 6)
+    expect(previous.days).toBe(365)
+    expect(previous.totalKwh).toBeCloseTo(365 * KWH_PER_DAY, 6)
+    expect(recent.avgMonthlyKwh).toBeCloseTo(KWH_PER_DAY * MONTH_DAYS, 6)
   })
 })

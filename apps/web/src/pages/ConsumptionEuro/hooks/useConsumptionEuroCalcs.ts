@@ -216,9 +216,12 @@ export function useConsumptionEuroCalcs({
     // Define 2 rolling 365-day periods
     const periods = []
 
-    // Period 1: Last 365 days
+    // Period 1: Last 365 days, en jours calendaires entiers (MED-127) : le premier jour part de minuit,
+    // sinon ses relevés d'avant l'heure du dernier relevé sortaient des deux périodes alors que le jour
+    // comptait comme couvert (abonnement et moyennes sur une journée entière)
     const period1End = new Date(mostRecentDate)
     const period1Start = new Date(mostRecentDate)
+    period1Start.setHours(0, 0, 0, 0)
     period1Start.setDate(period1Start.getDate() - 364)
 
     periods.push({
@@ -227,11 +230,10 @@ export function useConsumptionEuroCalcs({
       label: period1End.getFullYear().toString()
     })
 
-    // Period 2: Previous 365 days
-    const period2End = new Date(period1Start)
-    period2End.setDate(period2End.getDate() - 1)
-    const period2Start = new Date(period2End)
-    period2Start.setDate(period2Start.getDate() - 364)
+    // Period 2: Previous 365 days, jusqu'à la veille de period1Start incluse (fin de journée)
+    const period2End = new Date(period1Start.getTime() - 1)
+    const period2Start = new Date(period1Start)
+    period2Start.setDate(period2Start.getDate() - 365)
 
     periods.push({
       start: period2Start,
