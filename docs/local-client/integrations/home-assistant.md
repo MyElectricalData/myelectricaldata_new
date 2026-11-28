@@ -153,8 +153,9 @@ L'option tarifaire du PDL est lue dans cet ordre :
 
 1. l'option fournisseur transmise par la passerelle ;
 2. à défaut, le type de l'offre sélectionnée sur le PDL dans le client (`TEMPO`, `HC_HP`…) ;
-3. à défaut, le code d'acheminement du contrat Enedis (ex. `BTINFMUDT`), qui n'est pas une option
-   fournisseur : le PDL est alors exporté en `BASE`, avec un avertissement `[TARIFF]` dans les logs.
+3. à défaut, l'option portée par le contrat Enedis. En mode client, c'est en général le code
+   d'acheminement (ex. `BTINFMUDT`), qui n'est pas une option fournisseur : le PDL est alors exporté
+   en `BASE`, avec un avertissement `[TARIFF] Option tarifaire non reconnue` dans les logs.
 
 Une offre de type inconnu donne aussi `BASE`, avec le même avertissement. Pour un PDL Tempo sans plage
 d'heures creuses connue, la carte linky et le panneau Énergie prennent 22h-6h, les heures creuses de
