@@ -371,6 +371,17 @@ contrat en revente totale (CRAE), où Enedis ne collecte que l'index quotidien. 
   **7 jours**, la synchro ne demande que les semaines postérieures, puis elle réessaie, au cas où la collecte
   aurait été activée chez Enedis.
 - Les données quotidiennes ne sont pas concernées.
+- Le client reconnaît le refus au code `ADAM-ERR0191` dans l'erreur `ENEDIS_ERROR` renvoyée par la
+  passerelle. Pour la consommation, une passerelle antérieure à ce correctif répondait `NO_DATA` sans le
+  code Enedis : la consommation y reste redemandée à chaque synchro.
+- La passerelle mémorise elle aussi les jours refusés pendant 7 jours (avec son cache) : un nouvel essai du
+  client avant ce délai ne rappelle pas Enedis.
+
+**Limite connue : la semaine à cheval sur la souscription.** Enedis refuse en bloc une semaine qui commence
+avant la date de souscription. Le client la classe alors entière comme non souscrite, et ses derniers jours,
+pourtant souscrits, ne sont jamais récupérés : les nouveaux essais redécoupent les semaines au même rythme et
+retombent sur la même. Selon l'alignement, de 0 à 6 jours au début de la courbe sont ainsi perdus, pour une
+requête par semaine. Le reste de l'historique souscrit n'est pas touché.
 
 Sans ce mécanisme, les ~104 semaines des deux dernières années étaient redemandées à chaque synchro et
 épuisaient le quota journalier de la passerelle, ce qui bloquait aussi les autres PDL du compte.

@@ -818,3 +818,14 @@ async def test_courbe_non_souscrite_rend_adam_err0191_au_client(enedis, cache, h
     assert not response.success
     assert response.error.code == "ENEDIS_ERROR"
     assert "ADAM-ERR0191" in response.error.message
+
+
+# use_cache=false promet un appel frais : le refus n'est ni lu ni écrit dans le cache négatif
+@pytest.mark.parametrize("handler, kind", [("get_production_detail", "prod_detail"), ("get_consumption_detail", "detail")])
+async def test_courbe_non_souscrite_sans_cache_ne_memorise_rien(enedis, cache, handler, kind):
+    enedis.rejected_before = j(10)
+    await raw_call(getattr(router, handler), j(40), j(33), use_cache=False)
+    await raw_call(getattr(router, handler), j(40), j(33), use_cache=False)
+
+    assert not any(":rejected:" in k or ":error:" in k for k in cache.store)
+    assert enedis.calls == [(kind, j(40), j(33))] * 2
