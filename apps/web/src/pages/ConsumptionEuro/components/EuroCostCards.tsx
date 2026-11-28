@@ -26,6 +26,15 @@ const formatKwh = (value: number): string => {
   return `${Math.round(value)} kWh`
 }
 
+// Jours couverts par la moyenne mensuelle (MED-127) : « 1 jour » au singulier, et l'équivalent en mois
+// seulement à partir d'un mois couvert (sous un mois, « (0 mois) » ou « (0,2 mois) » n'apprend rien)
+const MONTH_DAYS = 365.25 / 12
+const formatCoverage = (days: number): string => {
+  const label = `Sur ${days} ${days > 1 ? 'jours' : 'jour'}`
+  if (days < MONTH_DAYS) return label
+  return `${label} (${(days / MONTH_DAYS).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} mois)`
+}
+
 export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCostCardsProps) {
   const handleExportAll = () => {
     const exportData = {
@@ -133,7 +142,7 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
             {formatCurrency(currentYear.avgMonthlyCost)}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            Sur {currentYear.days} jours ({(currentYear.days / (365.25 / 12)).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} mois)
+            {formatCoverage(currentYear.days)}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400 mt-2">
             ≈ {formatCurrency(currentYear.avgDailyCost)}/jour
