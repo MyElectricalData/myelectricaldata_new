@@ -33,6 +33,14 @@ async def test_offre_de_type_inconnu_retombe_en_base_avec_avertissement(caplog: 
     assert "non reconnue 'XYZ'" in caplog.text
 
 
+async def test_offre_choisie_sans_avertissement_sur_le_code_du_contrat(caplog: pytest.LogCaptureFixture) -> None:
+    """Le code d'acheminement remplacé par l'offre choisie ne doit pas annoncer un export en BASE"""
+    with caplog.at_level(logging.WARNING):
+        profile, _, _ = await contract_info(fake_db(pdl(None), contract("BTINFMUDT"), offer("TEMPO")))
+    assert profile.family == "TEMPO"
+    assert "non reconnue" not in caplog.text
+
+
 async def test_option_base_du_pdl_l_emporte_sur_une_offre_hc_hp() -> None:
     profile, _, _ = await contract_info(fake_db(pdl("BASE"), None, offer("HC_HP", "HC")))
     assert profile == TariffProfile("BASE")
