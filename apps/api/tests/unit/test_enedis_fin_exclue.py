@@ -624,7 +624,12 @@ async def test_production_adam_err0123_memorise_pour_la_meme_plage(enedis, cache
 # MED-20) et une erreur serveur ne sont jamais mémorisés.
 RANGE_CACHE = pytest.mark.parametrize(
     "handler, kind",
-    [("get_max_power", "power"), ("get_production_daily", "prod_daily"), ("get_production_detail", "prod_detail")],
+    [
+        ("get_max_power", "power"),
+        ("get_production_daily", "prod_daily"),
+        ("get_production_detail", "prod_detail"),
+        ("get_consumption_detail", "detail"),
+    ],
 )
 
 
@@ -799,3 +804,17 @@ async def test_demo_quotidien_fin_exclue(monkeypatch):
     data = await DemoAdapter().get_consumption_daily(PRM, "2026-09-01", "2026-09-08", "secret")
 
     assert served_days(data) == days("2026-09-01", "2026-09-08")
+
+
+# Le client local (services/sync.py, MED-122) reconnaît « courbe de charge non souscrite » au code ADAM-ERR0191 lu
+# dans le corps de la réponse : consommation comme production doivent le lui rendre, avec ou sans cache,
+# au lieu d'un NO_DATA qui ne dit pas pourquoi (et que le client redemande à chaque synchro).
+@pytest.mark.parametrize("handler", ["get_production_detail", "get_consumption_detail"])
+@pytest.mark.parametrize("use_cache", [True, False])
+async def test_courbe_non_souscrite_rend_adam_err0191_au_client(enedis, cache, handler, use_cache):
+    enedis.rejected_before = j(20)
+    response = await raw_call(getattr(router, handler), j(25), j(15), use_cache=use_cache)
+
+    assert not response.success
+    assert response.error.code == "ENEDIS_ERROR"
+    assert "ADAM-ERR0191" in response.error.message
