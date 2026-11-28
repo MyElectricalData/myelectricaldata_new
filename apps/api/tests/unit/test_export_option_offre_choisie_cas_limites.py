@@ -28,9 +28,9 @@ async def test_offre_base_garde_les_plages_du_contrat() -> None:
 
 async def test_offre_de_type_inconnu_retombe_en_base_avec_avertissement(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING):
-        profile, _, _ = await contract_info(fake_db(pdl(None), contract("BTINFMUDT"), offer("XYZ", "Inconnue")))
+        profile, _, _ = await contract_info(fake_db(pdl(None), None, offer("XYZ", "Inconnue")))
     assert profile == TariffProfile("BASE")
-    assert "non reconnue" in caplog.text
+    assert "non reconnue 'XYZ'" in caplog.text
 
 
 async def test_option_base_du_pdl_l_emporte_sur_une_offre_hc_hp() -> None:
