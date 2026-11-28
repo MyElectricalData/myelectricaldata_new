@@ -121,4 +121,27 @@ describe('useConsumptionEuroCalcs : moyennes sur les jours couverts (MED-127)', 
     expect(previous.totalKwh).toBeCloseTo(365 * KWH_PER_DAY, 6)
     expect(recent.avgMonthlyKwh).toBeCloseTo(KWH_PER_DAY * MONTH_DAYS, 6)
   })
+
+  it('courbe au pas de 30 min horodatée en début d\'intervalle (00:00 à 23:30) : aucun relevé perdu entre les périodes', () => {
+    // La passerelle recule chaque point de la courbe à DÉBUT d'intervalle (enedis_format.py) : le dernier relevé
+    // d'une journée est à 23:30. Instants réels pas à pas (changements d'heure compris : 46 ou 50 relevés ces jours-là)
+    const WH = 100
+    const readings: { date: string; value: number }[] = []
+    const pad = (n: number) => String(n).padStart(2, '0')
+    for (let t = new Date(2024, 10, 15, 0, 0); t < new Date(2026, 10, 15, 0, 0); t = new Date(t.getTime() + 30 * 60 * 1000)) {
+      readings.push({
+        date: `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}T${pad(t.getHours())}:${pad(t.getMinutes())}:00`,
+        value: WH,
+      })
+    }
+    const [recent, previous] = renderCalcs([readings.map((r) => r.date)], (date) => [{ date, value: WH }])
+
+    expect(recent.days).toBe(365)
+    expect(previous.days).toBe(365)
+    // Avant le correctif, les relevés de 00:00 à 23:00 du premier jour de la période récente sortaient des deux
+    // Attendu : les instants distincts. Au passage à l'heure d'hiver, « 02:00 » et « 02:30 » sans décalage existent
+    // deux fois et le hook les dédoublonne par instant (comportement antérieur, hors MED-127)
+    const instants = new Set(readings.map((r) => new Date(r.date).toISOString())).size
+    expect(recent.totalKwh + previous.totalKwh).toBeCloseTo((instants * WH) / 1000, 6)
+  })
 })
