@@ -22,14 +22,14 @@ DAY_BEFORE = YESTERDAY - timedelta(days=1)
 
 
 class Stats:
-    """StatisticsService factice : 2 jours de données, 1 kWh de 4 h à 5 h (HC) et 1 kWh de 10 h à 11 h (HP)"""
+    """StatisticsService factice : 2 jours de données, 1 kWh de 4 h à 5 h (HC) et 1 kWh de 10 h à 11 h (HP), relevés au pas de 30 min"""
 
     def __init__(self) -> None:
         self.get_daily_totals_range = AsyncMock(return_value={DAY_BEFORE: 2000, YESTERDAY: 2000})
         records = []
         for day in (DAY_BEFORE, YESTERDAY):
             # Demi-heures de 1000 W, soit 0,5 kWh chacune
-            records += [(day, "04:00", 1000), (day, "04:30", 1000), (day, "10:00", 1000), (day, "10:30", 1000)]
+            records += [(day, "04:00", 1000, 30), (day, "04:30", 1000, 30), (day, "10:00", 1000, 30), (day, "10:30", 1000, 30)]
         self.get_detailed_range = AsyncMock(return_value=records)
         self.get_hp_hc_year_total = AsyncMock(return_value=(2000, 2000))
 
