@@ -64,6 +64,9 @@ Calcul (`useConsumptionEuroCalcs`) :
   relevé), pas sur le nombre de mois du calendrier : une période du 14 novembre au 13 novembre touche 13 mois mais
   n'en représente que 12. `avgDailyCost = totalCost / days`, `avgMonthlyCost = avgDailyCost × 365,25 / 12`
   (mois moyen de 30,44 jours), `avgMonthlyKwh` de même.
+- Limite connue : un jour compte entier dès qu'il porte un relevé, même si sa courbe est incomplète (coupure de
+  collecte). Les jours livrés par Enedis sont entiers ; un trou intra-journalier sous-estime légèrement la moyenne.
+  Même convention que le prorata de l'abonnement (`daysWithData / jours du mois`).
 - La carte affiche « Sur N jours (x mois) » ; l'équivalent en mois n'apparaît qu'à partir d'un mois couvert.
 - Dès 300 jours couverts, elle ajoute l'équivalent d'une mensualisation en 11 prélèvements
   (`avgDailyCost × 365,25 / 11`).
