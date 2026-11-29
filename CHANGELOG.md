@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.5...2.15.6) (2026-11-29)
+
+### Bug Fixes
+
+* **api:** ne plus redemander la courbe de charge non souscrite chez Enedis ([cf92f53](https://github.com/MyElectricalData/myelectricaldata_new/commit/cf92f533cd4e2599ddb446328ee642fffa783d42))
+
 ## [2.15.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.4...2.15.5) (2026-11-23)
 
 ### Bug Fixes
