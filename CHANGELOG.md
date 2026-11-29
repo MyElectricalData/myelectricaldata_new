@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.15.7](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.6...2.15.7) (2026-11-29)
+
+### Bug Fixes
+
+* **api:** MED-122 / consommation detail : refus 400 ADAM-ERR0191 rendu en ENEDIS_ERROR et memorise 7 jours ([da7840b](https://github.com/MyElectricalData/myelectricaldata_new/commit/da7840b7cb96b7a437789ac0761f94b9479aa335))
+
 ## [2.15.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.5...2.15.6) (2026-11-29)
 
 ### Bug Fixes
