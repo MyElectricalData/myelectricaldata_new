@@ -242,6 +242,10 @@ CONSUMPTION DETAIL (/consumption/detail), per-day cache shared with /consumption
    rule as production detail ; a recent incomplete day is refetched whole (never merged
    with its cached part, no duplicates) and served as cached if Enedis fails
    J-1 and J-2 cached 3 hours, older days 24 hours
+   Enedis business errors and HTTP 400 refusals (ADAM-ERR0123, ADAM-ERR0191, ADAM-DC-0016) follow
+   the production rules above : returned to the client as ENEDIS_ERROR with the Enedis code in
+   the message (a local client recognises ADAM-ERR0191 there), range remembered 24 hours
+   or refused days 7 days, nothing read or written with use_cache=false
 
 CACHE TTL: 86400 seconds (24 hours)
 ENCRYPTION: user.client_secret
