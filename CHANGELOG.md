@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.16.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.7...2.16.0) (2026-11-30)
+
+### Features
+
+* **api:** rendre facultatifs les capteurs Tempo et Zen Flex de l'export Home Assistant ([a453de9](https://github.com/MyElectricalData/myelectricaldata_new/commit/a453de9f9bc3bf2cba5852a8e261f9464027bd51)), closes [#209](https://github.com/MyElectricalData/myelectricaldata_new/issues/209)
+
+### Bug Fixes
+
+* **web:** configurations d'export toujours relues depuis le serveur ([392b1da](https://github.com/MyElectricalData/myelectricaldata_new/commit/392b1da0b94f584eadb75d1148ad4dc122d5e481))
+
 ## [2.15.7](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.6...2.15.7) (2026-11-29)
 
 ### Bug Fixes
