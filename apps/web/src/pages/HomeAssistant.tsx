@@ -19,6 +19,7 @@ import {
   ExportRunCompleteEvent,
   ExportRunEDProgressEvent,
 } from '@/api/export'
+import { exportConfigsQueryKey, exportConfigsQueryOptions } from '@/api/exportQueries'
 import { pdlApi } from '@/api/pdl'
 import {
   Home,
@@ -349,12 +350,7 @@ export default function HomeAssistant() {
   const [statisticIdPrefix, setStatisticIdPrefix] = useState('myelectricaldata')
 
   // Query existing config
-  const { data: configsResponse, isLoading } = useQuery({
-    queryKey: ['export-configs'],
-    queryFn: () => exportApi.listConfigs(),
-    // Toujours relue à l'ouverture de la page : la configuration peut avoir changé côté serveur
-    staleTime: 0,
-  })
+  const { data: configsResponse, isLoading } = useQuery(exportConfigsQueryOptions())
 
   // Query PDLs for entity list
   const { data: pdlsResponse, isLoading: pdlsLoading } = useQuery({
@@ -541,7 +537,7 @@ export default function HomeAssistant() {
     },
     onSuccess: () => {
       toast.success('Configuration sauvegardée')
-      queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+      queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
     },
     onError: (error: Error) => {
@@ -570,7 +566,7 @@ export default function HomeAssistant() {
       exportApi.updateConfig(id, { is_enabled: enabled }),
     onSuccess: (_, { enabled }) => {
       toast.success(enabled ? 'Export activé' : 'Export désactivé')
-      queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+      queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
     },
     onError: (error: Error) => {
       toast.error(`Erreur: ${error.message}`)
@@ -589,7 +585,7 @@ export default function HomeAssistant() {
       (progress) => setRunProgress(progress),
       (result) => {
         setRunComplete(result)
-        queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+        queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       },
       (error) => setRunError(error),
       (edProgress) => setRunEDProgress(edProgress),
