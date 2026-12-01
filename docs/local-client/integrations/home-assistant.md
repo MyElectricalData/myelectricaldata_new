@@ -167,6 +167,19 @@ dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x 
 seule série. Les plages d'heures creuses sont celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
 
+L'option tarifaire du PDL est lue dans cet ordre :
+
+1. l'option fournisseur transmise par la passerelle ;
+2. à défaut, le type de l'offre sélectionnée sur le PDL dans le client (`TEMPO`, `HC_HP`…) ;
+3. à défaut, l'option portée par le contrat Enedis. En mode client, c'est en général le code
+   d'acheminement (ex. `BTINFMUDT`), qui n'est pas une option fournisseur : le PDL est alors exporté
+   en `BASE`, avec un avertissement `[TARIFF] Option tarifaire non reconnue` dans les logs.
+
+Une offre de type inconnu donne aussi `BASE`, avec le même avertissement. Pour un PDL Tempo sans plage
+d'heures creuses connue, la carte linky et le panneau Énergie prennent 22h-6h, les heures creuses de
+l'option Tempo. Une offre HC/HP sans plage connue n'en affiche aucune sur la carte linky, alors que le
+panneau Énergie prend 22h-6h.
+
 Quand une plage d'heures creuses commence ou finit au milieu d'un créneau de 30 min (par exemple
 23h32-5h32), ce créneau est réparti au prorata des minutes : 23h30-0h00 compte pour 28/30 en heures
 creuses et 2/30 en heures pleines. Les plages calées sur la demi-heure (22h00-6h00, 22h30-6h30) ne
@@ -277,6 +290,11 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   exportées (relevés quotidiens de J-1 ou J-2) n'est pas reprise ;
 - une série qui apparaît après coup (offre choisie plus tard pour le coût, production démarrée après
   la consommation) commence à la date de reprise des autres séries du PDL, sans l'historique antérieur ;
+  c'est aussi le cas quand l'option tarifaire du PDL change (par exemple un PDL exporté en `BASE`
+  faute d'option, qui passe en Tempo ou en HC/HP une fois l'offre sélectionnée) : les nouvelles
+  séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Seul un import
+  Complet reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques
+  du préfixe ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale
   depuis sa dernière heure à chaque import, ce qui ralentit l'import sans fausser les sommes.
 
