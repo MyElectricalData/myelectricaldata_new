@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.16.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.16.0...2.16.1) (2026-12-01)
+
+### Bug Fixes
+
+* **api:** MED-125 / plus d'avertissement BASE quand l'offre choisie remplace le code du contrat ([39b7d48](https://github.com/MyElectricalData/myelectricaldata_new/commit/39b7d48e17b90846e0bd0859598c3dab9d5336a3))
+* **api:** option tarifaire de l'offre choisie quand la passerelle n'en donne pas ([9d8a650](https://github.com/MyElectricalData/myelectricaldata_new/commit/9d8a65090f329ba77ab276ae0f2d708224d77d7e))
+
+### Refactoring
+
+* **web:** MED-124 / une seule queryOptions pour la clé export-configs ([ad0b530](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad0b5305f5a001212bf9771c1bff370723d1f224)), closes [#213](https://github.com/MyElectricalData/myelectricaldata_new/issues/213)
+
 ## [2.16.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.7...2.16.0) (2026-11-30)
 
 ### Features
