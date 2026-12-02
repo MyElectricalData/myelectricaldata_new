@@ -2081,8 +2081,11 @@ class HomeAssistantExporter(BaseExporter):
             offer = offer_result.scalar_one_or_none()
 
         prices: dict[str, float] = {}
-        # Grille Tempo du catalogue en vigueur à la fin du jour calculé (UTC)
-        tariff_at = datetime.combine(day, time.max, tzinfo=UTC)
+        # Grille Tempo du catalogue en vigueur au milieu du jour calculé (heure de Paris) : valid_to d'une
+        # ancienne grille est la dernière seconde de la veille de la suivante (end_of_day) et valid_from
+        # la minuit de Paris, la fin de journée UTC retiendrait donc déjà la nouvelle grille le dernier
+        # jour de l'ancienne
+        tariff_at = datetime.combine(day, time(12), tzinfo=ZoneInfo("Europe/Paris"))
 
         if offer:
             family = tariff_profile(offer.offer_type).family

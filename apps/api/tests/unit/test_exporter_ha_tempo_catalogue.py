@@ -189,3 +189,13 @@ async def test_prix_pdl_grille_du_jour_calcule(db: AsyncSession, exporter: HomeA
     exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("TEMPO"), [], 9))
     assert await exporter._get_pdl_prices(db, PDL_ID, date(2026, 7, 30)) == GRILLE_CUSTOM
     assert await exporter._get_pdl_prices(db, PDL_ID, date(2026, 8, 1)) == GRILLE_2026
+
+
+async def test_prix_pdl_dernier_jour_ancienne_grille(db: AsyncSession, exporter: HomeAssistantExporter) -> None:
+    """Le 31/07, dernier jour de l'ancienne grille, garde l'ancienne : valid_to est écrit par end_of_day (23:59:59 Paris)."""
+    ancienne = offre(name="Ancienne Tempo", prix=GRILLE_CUSTOM, valid_from=EXPIRE,
+                     valid_to=datetime(2026, 7, 31, 21, 59, 59, tzinfo=UTC))
+    await initialiser(db, offre(), ancienne)
+    exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("TEMPO"), [], 9))
+    assert await exporter._get_pdl_prices(db, PDL_ID, date(2026, 7, 31)) == GRILLE_CUSTOM
+    assert await exporter._get_pdl_prices(db, PDL_ID, date(2026, 8, 1)) == GRILLE_2026
