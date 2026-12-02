@@ -1,5 +1,73 @@
 # Helm Charts Changelog
 
+## [2.4.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/helm/2.3.0...helm/2.4.0) (2026-12-02)
+
+### Features
+
+* **api:** MED-131 / plafond horaire Enedis commun, arret au premier refus et heure de reprise ([784e59c](https://github.com/MyElectricalData/myelectricaldata_new/commit/784e59c0bf15f43074a61b9c9296b4b6453e23db))
+* **api:** rendre facultatifs les capteurs Tempo et Zen Flex de l'export Home Assistant ([a453de9](https://github.com/MyElectricalData/myelectricaldata_new/commit/a453de9f9bc3bf2cba5852a8e261f9464027bd51)), closes [#209](https://github.com/MyElectricalData/myelectricaldata_new/issues/209)
+* **api:** saisir les prix de son offre en mode client ([fdc8a21](https://github.com/MyElectricalData/myelectricaldata_new/commit/fdc8a218e778d12bba1de22d58edc8107fa0b19d))
+* **client, ha:** export des couts, puissance max et capteur de depassement ([9d29446](https://github.com/MyElectricalData/myelectricaldata_new/commit/9d29446dca0355457d3fb29fd7715e2c0dd75a0d))
+* **client:** MED-112 / adaptateur passerelle en impersonation pour les PDL partagés ([ab07571](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab07571a251a18a3bdec6553f628def4cf06c8fd))
+* **client:** MED-112 / choix des PDL partagés PDL par PDL ([04c6977](https://github.com/MyElectricalData/myelectricaldata_new/commit/04c6977c35bfc72e40b66d365912257f8f782d4e))
+* **client:** MED-112 / propriétaire distant des PDL partagés (modèle et migration) ([4bbc029](https://github.com/MyElectricalData/myelectricaldata_new/commit/4bbc029ee816959b1910d52bf77def17f1710edd))
+* **client:** MED-112 / synchro des PDL partagés choisis et purge au retrait du partage ([d780a31](https://github.com/MyElectricalData/myelectricaldata_new/commit/d780a31a275561c20ceadff6f7e0cc802b21b41b))
+* **helm:** MED-131 / reglages du debit vers Enedis dans le chart serveur ([6dd57c9](https://github.com/MyElectricalData/myelectricaldata_new/commit/6dd57c9c746bea5dce56e68d3de4abe06c9b1dd4))
+
+### Bug Fixes
+
+* **api:** 403 attendu sur /admin/shared-pdls journalisé en INFO ([a2eaab7](https://github.com/MyElectricalData/myelectricaldata_new/commit/a2eaab7695081bf8275cd3803df522834eefd2bc))
+* **api:** borner aussi les lectures de l'interface à la mise en service du contrat ([b965342](https://github.com/MyElectricalData/myelectricaldata_new/commit/b965342027bc2402ad613a4b27557dfef9e62bf7)), closes [#188](https://github.com/MyElectricalData/myelectricaldata_new/issues/188)
+* **api:** consentement accepté quand un PDL est déjà lié au même compte ([24e0f3a](https://github.com/MyElectricalData/myelectricaldata_new/commit/24e0f3a5b161df2c4bb107b99fb6c8f88d92b976)), closes [#206](https://github.com/MyElectricalData/myelectricaldata_new/issues/206)
+* **api:** HC et HP de l'export Home Assistant selon le pas de la courbe ([959032d](https://github.com/MyElectricalData/myelectricaldata_new/commit/959032d6b7ac611f637a9876eb278de90a47be2f)), closes [Marlboro62/content-card-linky-new#13](https://github.com/Marlboro62/content-card-linky-new/issues/13)
+* **api:** MED-100 / aligne les coûts et la Pmax de la PR [#125](https://github.com/MyElectricalData/myelectricaldata_new/issues/125) sur main 2.13 ([cd0ea71](https://github.com/MyElectricalData/myelectricaldata_new/commit/cd0ea716947d3d8842a37f6dd0b782589866a948))
+* **api:** MED-100 / coût total importé en statistique externe <prefix>:cost_<pdl> ([98b9653](https://github.com/MyElectricalData/myelectricaldata_new/commit/98b9653b5440f915532fbc56e61ef3b876311136))
+* **api:** MED-100 / revue Codex : coût total sur sa propre reprise, complétude PT15M, puissance du contrat, coûts sans state_class ([83f3a8e](https://github.com/MyElectricalData/myelectricaldata_new/commit/83f3a8eed97486ea05ead8dcfd7ba2f320dcf302))
+* **api:** MED-100 / revue Codex, prix du jour, couverture detaillee et Pmax sans repli ([46b825f](https://github.com/MyElectricalData/myelectricaldata_new/commit/46b825f4ad204b5bf8fd175d5b0fac8664cb7fab))
+* **api:** MED-103 / lecture quotidienne : une ligne par jour, la plus récente ([b11164e](https://github.com/MyElectricalData/myelectricaldata_new/commit/b11164e0b9693f06fc59a6ae5db13b2ba5353fbb))
+* **api:** MED-103 / migration : purge des doublons quotidiens et index partiel sous PostgreSQL < 15 ([255d49f](https://github.com/MyElectricalData/myelectricaldata_new/commit/255d49f53ae00bdb89ac08ac556b9c4f82bc2508))
+* **api:** MED-103 / revue : import V1 sans cible nommee, tests doublons compatibles PG 14 ([de0ef55](https://github.com/MyElectricalData/myelectricaldata_new/commit/de0ef55d7e82d28bf9378c97e9af192b620f382f))
+* **api:** MED-103 / upsert quotidien sans doublon sous PostgreSQL < 15 ([2b2848b](https://github.com/MyElectricalData/myelectricaldata_new/commit/2b2848ba7c2de131b0aaf0a5ed9b7a7d2205a3e8))
+* **api:** MED-104 / dates typees dans la detection des jours manquants sous SQLite ([addf3e2](https://github.com/MyElectricalData/myelectricaldata_new/commit/addf3e2fa5456089686c4f346e626448bb1e55ab)), closes [#192](https://github.com/MyElectricalData/myelectricaldata_new/issues/192)
+* **api:** MED-112 / corrections de revue de la synchro des PDL partagés ([59a50b9](https://github.com/MyElectricalData/myelectricaldata_new/commit/59a50b9d620ce5e02d70fc669d3377b99b92ce92))
+* **api:** MED-115 / arrêt du batch de courbe de charge sur un refus Enedis 401, 403 ou 429 ([6f0b583](https://github.com/MyElectricalData/myelectricaldata_new/commit/6f0b58349f3a6ab64fb6546aa2a5095476b011d6))
+* **api:** MED-115 / pas de repli v5 sur un refus d'accès ou de quota Enedis ([351cd5c](https://github.com/MyElectricalData/myelectricaldata_new/commit/351cd5cdecadb9c8232f9fa7d9448254f6d4845d))
+* **api:** MED-115 / pool PostgreSQL dimensionné et transaction du jeton libérée ([fd158f1](https://github.com/MyElectricalData/myelectricaldata_new/commit/fd158f139f6ff36fa0e5e75aef852af3ac4dfba9))
+* **api:** MED-120 / seul le 403 de /admin/shared-pdls reste attendu, un 401 reste en ERROR ([fe5f673](https://github.com/MyElectricalData/myelectricaldata_new/commit/fe5f673d10381c986a5b702f4438111fc05c4817)), closes [#207](https://github.com/MyElectricalData/myelectricaldata_new/issues/207)
+* **api:** MED-122 / consommation detail : refus 400 ADAM-ERR0191 rendu en ENEDIS_ERROR et memorise 7 jours ([da7840b](https://github.com/MyElectricalData/myelectricaldata_new/commit/da7840b7cb96b7a437789ac0761f94b9479aa335))
+* **api:** MED-125 / plus d'avertissement BASE quand l'offre choisie remplace le code du contrat ([39b7d48](https://github.com/MyElectricalData/myelectricaldata_new/commit/39b7d48e17b90846e0bd0859598c3dab9d5336a3))
+* **api:** MED-126 / HC et HP de la carte Linky selon le pas de chaque relevé ([94050c2](https://github.com/MyElectricalData/myelectricaldata_new/commit/94050c2d88da73e606deb16f025a45154971340d))
+* **api:** MED-126 / pas de repli déduit des seuls relevés sans pas déclaré ([39b11a5](https://github.com/MyElectricalData/myelectricaldata_new/commit/39b11a5fb75f7bb7c1853a11775e56d737424e28))
+* **api:** MED-131 / client neuf face a une passerelle d avant MED-131 : reprise a l heure pleine ([4f3e9ce](https://github.com/MyElectricalData/myelectricaldata_new/commit/4f3e9ce86f9e02c279a979143c22f885cee16e82))
+* **api:** MED-131 / compteur atomique, refus sans cache et comptage_auto ([ad926c8](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad926c80412bef055ab935994fcae54804b639c0))
+* **api:** MED-131 / revue croisee : rafale en attente, panne Valkey, plages scindees, budget courbes ([ab409c4](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab409c4581684030856009832629f3b9a7fdd676))
+* **api:** MED-81 / l'option tarifaire suit l'offre aux prix saisis ([df794f2](https://github.com/MyElectricalData/myelectricaldata_new/commit/df794f23536a5eac678350dabc03f845702e9b87)), closes [#179](https://github.com/MyElectricalData/myelectricaldata_new/issues/179)
+* **api:** MED-86 / la liste pending renvoie power_variants ([9b2ecf4](https://github.com/MyElectricalData/myelectricaldata_new/commit/9b2ecf45304d76cb10b39c58e662f41b907478e7))
+* **api:** MED-89 / logs Valkey en listes plafonnees par niveau ([ccf6c07](https://github.com/MyElectricalData/myelectricaldata_new/commit/ccf6c076f43914597cd8bcc27882d4508a197106))
+* **api:** MED-93 / prorata HC/HP des stats sur le pas de chaque releve, HP + HC = total ([e35a8d9](https://github.com/MyElectricalData/myelectricaldata_new/commit/e35a8d9323fda16bfb882fe939a9159f148cdab6))
+* **api:** ne pas synchroniser avant la mise en service du contrat ([7660691](https://github.com/MyElectricalData/myelectricaldata_new/commit/7660691fc2e91c837ee7aec653202a77c1bbf64b)), closes [#188](https://github.com/MyElectricalData/myelectricaldata_new/issues/188)
+* **api:** ne plus redemander la courbe de charge non souscrite chez Enedis ([cf92f53](https://github.com/MyElectricalData/myelectricaldata_new/commit/cf92f533cd4e2599ddb446328ee642fffa783d42))
+* **api:** option tarifaire de l'offre choisie quand la passerelle n'en donne pas ([9d8a650](https://github.com/MyElectricalData/myelectricaldata_new/commit/9d8a65090f329ba77ab276ae0f2d708224d77d7e))
+* **api:** répartir les créneaux HC/HP au prorata des minutes ([b0192f7](https://github.com/MyElectricalData/myelectricaldata_new/commit/b0192f7a7ba4d6184b8d469aa9c060783f7d2679))
+* **api:** retablir le format v1 d'ecowatt et tempo pour content-card-linky ([60720e2](https://github.com/MyElectricalData/myelectricaldata_new/commit/60720e2c9eff2cf202b67fdaa1c5101872a69072)), closes [#190](https://github.com/MyElectricalData/myelectricaldata_new/issues/190)
+* **auth:** MED-112 / l'impersonation accepte les admins d'ADMIN_EMAILS ([c42174a](https://github.com/MyElectricalData/myelectricaldata_new/commit/c42174a86801e7220fea200a01e00b74a0fc3c4d))
+* **client:** MED-112 / recopier la liaison conso/production des PDL ([292880f](https://github.com/MyElectricalData/myelectricaldata_new/commit/292880f2f061c8a771ef5cbc7ee1f4005e28c963))
+* **ha:** use valid MDI icon for max power over subscribed binary sensor ([a451268](https://github.com/MyElectricalData/myelectricaldata_new/commit/a45126800d1416f818dbe264f2ce215246adbc82))
+* **web:** ajustements responsives sur mobiles et petits écrans ([a3c7810](https://github.com/MyElectricalData/myelectricaldata_new/commit/a3c7810c7318017f83e2c27021fc053bf6e2f5a6))
+* **web:** configurations d'export toujours relues depuis le serveur ([392b1da](https://github.com/MyElectricalData/myelectricaldata_new/commit/392b1da0b94f584eadb75d1148ad4dc122d5e481))
+* **web:** make mobile menu scrollable and lock background scroll ([84b458f](https://github.com/MyElectricalData/myelectricaldata_new/commit/84b458ff024030b4e16ba0d632111bfdd5ea3c94))
+* **web:** MED-100 / entity_id du coût affiché avec le préfixe d'entité configuré ([73b7642](https://github.com/MyElectricalData/myelectricaldata_new/commit/73b7642029e080675e176bf6fdd412e982cf3c64))
+* **web:** MED-101 / plages HC de PDLCard en ligne a partir de sm, xs n'existe pas ([35060e5](https://github.com/MyElectricalData/myelectricaldata_new/commit/35060e5093469c169195ea4019ca2685c6d3f453))
+* **web:** MED-101 / titre de PageHeader a la ligne des sm, truncate imposait nowrap ([a4700e6](https://github.com/MyElectricalData/myelectricaldata_new/commit/a4700e66fb4a7992ee988ee168f357b08e457a59))
+* **web:** MED-112 / bilan et pages conso/prod sur les PDL partagés ([895f01a](https://github.com/MyElectricalData/myelectricaldata_new/commit/895f01a993fd8294459915d6194e4ef902aba145))
+* **web:** MED-112 / useAllPdls n'appelle /admin/shared-pdls qu'en mode serveur ([fe9baca](https://github.com/MyElectricalData/myelectricaldata_new/commit/fe9baca37e058919dd25a8f2225010232f3e9680))
+* **web:** montants de l'offre saisie affichés au format français ([bce3741](https://github.com/MyElectricalData/myelectricaldata_new/commit/bce37414936224502857c052ae861538ad2a87c4))
+* **web:** répartition HC/HP au prorata des minutes dans les pages Consommation ([8bc9b65](https://github.com/MyElectricalData/myelectricaldata_new/commit/8bc9b65b85774b105152f4cbc71890b202f2db6f)), closes [#193](https://github.com/MyElectricalData/myelectricaldata_new/issues/193)
+
+### Refactoring
+
+* **web:** MED-124 / une seule queryOptions pour la clé export-configs ([ad0b530](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad0b5305f5a001212bf9771c1bff370723d1f224)), closes [#213](https://github.com/MyElectricalData/myelectricaldata_new/issues/213)
+
 ## [2.3.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/helm/2.2.0...helm/2.3.0) (2026-10-31)
 
 ### Features
