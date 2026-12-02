@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.17.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.16.1...2.17.0) (2026-12-02)
+
+### Features
+
+* **api:** MED-131 / plafond horaire Enedis commun, arret au premier refus et heure de reprise ([784e59c](https://github.com/MyElectricalData/myelectricaldata_new/commit/784e59c0bf15f43074a61b9c9296b4b6453e23db))
+* **helm:** MED-131 / reglages du debit vers Enedis dans le chart serveur ([6dd57c9](https://github.com/MyElectricalData/myelectricaldata_new/commit/6dd57c9c746bea5dce56e68d3de4abe06c9b1dd4))
+
+### Bug Fixes
+
+* **api:** MED-131 / client neuf face a une passerelle d avant MED-131 : reprise a l heure pleine ([4f3e9ce](https://github.com/MyElectricalData/myelectricaldata_new/commit/4f3e9ce86f9e02c279a979143c22f885cee16e82))
+* **api:** MED-131 / compteur atomique, refus sans cache et comptage_auto ([ad926c8](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad926c80412bef055ab935994fcae54804b639c0))
+* **api:** MED-131 / revue croisee : rafale en attente, panne Valkey, plages scindees, budget courbes ([ab409c4](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab409c4581684030856009832629f3b9a7fdd676))
+
 ## [2.16.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.16.0...2.16.1) (2026-12-01)
 
 ### Bug Fixes
