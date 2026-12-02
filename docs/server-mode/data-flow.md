@@ -158,9 +158,15 @@ GLOBAL CLIENT CREDENTIALS FLOW
    403 ou 429 arrête la boucle (ni compteur d'échec ni plage blacklistée). Réponse
    PARTIAL_DATA avec les jours déjà en cache, sinon ENEDIS_RATE_LIMITED (429) ou
    ENEDIS_ACCESS_DENIED (401/403).
+   Routes quotidiennes (/consumption/daily, /production/daily, /power) et /consumption|production/detail :
+   les trous de cache sont regroupés en UNE plage par appel (365 jours au plus, sans franchir un jour
+   refusé en 400) au lieu d'un appel par trou ; un 400 sur une plage regroupée la scinde en trous
+   séparés, un 5xx non. Le premier refus 401, 403 ou 429 arrête aussi ces routes (MED-131).
 
 RATE LIMITING
 ├─ 5 requests/second (adapter level)
+├─ 1000 requests/hour per Enedis API, shared via Valkey (ENEDIS_HOURLY_LIMIT, MED-131)
+├─ 30 % of that hour reserved to load curves (ENEDIS_LOAD_CURVE_HOURLY_SHARE)
 ├─ 50 requests/day uncached per user
 ├─ 1000 requests/day with cache per user
 └─ Admin users: unlimited
