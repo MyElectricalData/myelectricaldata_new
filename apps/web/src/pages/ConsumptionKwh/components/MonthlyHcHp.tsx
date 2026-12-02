@@ -6,6 +6,8 @@ import { ModernButton } from './ModernButton'
 
 interface MonthlyData {
   month: string
+  /** Mois calendaire YYYY-MM (facultatif : à défaut, le rang dans le tableau fait foi) */
+  monthKey?: string
   hcKwh: number
   hpKwh: number
   totalKwh: number
@@ -118,36 +120,37 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
   }
 
   // Prepare chart data with all selected years
+  // Chaque fenêtre est un an glissant (ex. nov. 2025 → nov. 2026) : l'axe suit ses mois dans l'ordre
+  // chronologique, chaque mois garde son année (deux novembre ne se confondent plus, issue #216), et
+  // plusieurs fenêtres se comparent par rang de mois depuis leur début (1er mois face au 1er mois).
   const chartData = (() => {
     const selectedYearsData = Array.from(selectedYears)
       .map(index => monthlyHcHpByYear[index])
       .sort((a, b) => a.year.localeCompare(b.year)) // Sort by year ascending (2024 before 2025)
 
-    // Create a map of all months
-    const monthsMap = new Map<string, any>()
+    // Rang d'un mois dans sa fenêtre : écart en mois depuis startDate, ou position dans le tableau
+    const rankOf = (yearData: YearData, monthData: MonthlyData, position: number) => {
+      const match = monthData.monthKey?.match(/^(\d{4})-(\d{2})$/)
+      if (!match) return position
+      const start = new Date(yearData.startDate)
+      return (Number(match[1]) - start.getFullYear()) * 12 + (Number(match[2]) - 1 - start.getMonth())
+    }
 
-    selectedYearsData.forEach((yearData) => {
-      yearData.months.forEach(monthData => {
-        const monthKey = monthData.month.split(' ')[0] // Extract month name (e.g., "Jan")
-
-        if (!monthsMap.has(monthKey)) {
-          monthsMap.set(monthKey, { month: monthKey })
-        }
-
-        const entry = monthsMap.get(monthKey)!
-        // Add data for this year with index suffix
+    const rows = new Map<number, Record<string, any>>()
+    // Libellé de l'axe : celui de la fenêtre la plus récente qui a ce rang (parcours du plus récent au plus ancien)
+    ;[...selectedYearsData].reverse().forEach((yearData) => {
+      yearData.months.forEach((monthData, position) => {
+        const rank = rankOf(yearData, monthData, position)
+        if (!rows.has(rank)) rows.set(rank, { month: monthData.month })
+        const entry = rows.get(rank)!
         entry[`hc_${yearData.year}`] = monthData.hcKwh
         entry[`hp_${yearData.year}`] = monthData.hpKwh
       })
     })
 
-    // Convert to array and ensure proper month order
-    const monthOrder = ['jan', 'fév', 'mar', 'avr', 'mai', 'jun', 'jul', 'aoû', 'sep', 'oct', 'nov', 'déc']
-    return Array.from(monthsMap.values()).sort((a, b) => {
-      const aIndex = monthOrder.findIndex(m => a.month.toLowerCase().startsWith(m))
-      const bIndex = monthOrder.findIndex(m => b.month.toLowerCase().startsWith(m))
-      return aIndex - bIndex
-    })
+    return Array.from(rows.entries())
+      .sort(([a], [b]) => a - b)
+      .map(([, row]) => row)
   })()
 
   const selectedYearsData = Array.from(selectedYears)
