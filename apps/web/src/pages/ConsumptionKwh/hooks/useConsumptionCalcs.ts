@@ -531,6 +531,8 @@ export function useConsumptionCalcs({
         power: averagePowerKw,
         energyWh,
         energyKwh,
+        // Durée du relevé (pas variable, MED-126) : DetailedCurve en tire la part HC du créneau
+        durationMinutes: readingHours(reading, intervalLength) * 60,
         rawValue,
         datetime: measurementDateTime.toISOString(),
         apiDatetime: reading.date
