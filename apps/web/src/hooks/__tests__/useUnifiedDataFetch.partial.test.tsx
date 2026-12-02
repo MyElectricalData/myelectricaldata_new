@@ -210,6 +210,20 @@ describe('MED-137 : courbe refusée par Enedis (aucune mesure), conso', () => {
   })
 })
 
+describe('MED-137 : tout est refusé par Enedis', () => {
+  it("aucun toast ne parle de mise en cache quand rien n'a été écrit", async () => {
+    vi.mocked(enedisApi.getConsumptionDaily).mockResolvedValue(refused('ENEDIS_RATE_LIMITED') as never)
+    vi.mocked(enedisApi.getMaxPower).mockResolvedValue(refused('ENEDIS_RATE_LIMITED') as never)
+    vi.mocked(enedisApi.getConsumptionDetailBatch).mockResolvedValue(refused('ENEDIS_RATE_LIMITED') as never)
+
+    await run()
+
+    const all = [toast.success, toast.info, toast.warning, toast.error, toast.loading].flatMap((fn) => messages(fn))
+    expect(all.some((m) => /cache/i.test(m))).toBe(false)
+    expect(shown().some((m) => /aucune donnée/i.test(m))).toBe(true)
+  })
+})
+
 describe('MED-137 : quotidien et puissance max, plus de silence', () => {
   it('quotidien ENEDIS_RATE_LIMITED : signalé', async () => {
     vi.mocked(enedisApi.getConsumptionDaily).mockResolvedValue(refused('ENEDIS_RATE_LIMITED') as never)

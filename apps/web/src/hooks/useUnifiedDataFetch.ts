@@ -74,6 +74,8 @@ function refusalCause(error?: ErrorDetail | null): string {
       return "Enedis refuse l'accès à ce point de livraison"
     case 'RATE_LIMIT_EXCEEDED':
       return 'le quota quotidien de votre compte est atteint'
+    case 'PARTIAL_DATA':
+      return "une partie de l'historique n'a pas pu être récupérée"
     default:
       return error?.message || 'réponse vide'
   }
@@ -178,6 +180,8 @@ export function useUnifiedDataFetch({
     // Séries incomplètes de ce chargement (partielles, refusées, en erreur) : le bilan final n'annonce
     // le succès de la mise en cache que si cette liste reste vide (MED-137, issue #235)
     const incomplete: string[] = []
+    // Séries écrites dans le cache (complètes ou partielles) : sans aucune, rien n'a été « mis en cache »
+    let written = 0
 
     /** Réponse partielle : `success` avec des mesures, mais la passerelle signale qu'il en manque */
     const isPartial = (response?: SeriesResponse | null) => response?.error?.code === 'PARTIAL_DATA'
@@ -221,6 +225,7 @@ export function useUnifiedDataFetch({
       }
       if (!isPartial(response)) {
         queryClient.setQueryData(key, response)
+        written++
         setStatus('success')
         return
       }
@@ -228,9 +233,10 @@ export function useUnifiedDataFetch({
       setStatus('error')
       if (response.data) {
         queryClient.setQueryData(key, { ...response, data: measureToStore(key, response.data, true, measure) })
+        written++
       }
       notify.warning(
-        `${label} : récupération incomplète (${periodText(getReadings(response.data))} reçus), ${refusalCause(response.error)}.${retryText(response.error)}`,
+        `${label} : récupération incomplète (reçu : ${periodText(getReadings(response.data))}), ${refusalCause(response.error)}.${retryText(response.error)}`,
         { duration: 8000 },
       )
     }
@@ -257,12 +263,13 @@ export function useUnifiedDataFetch({
           measureToStore(key, response.data, partial, options) ??
           buildMeasure(readings, { ...options, pas: getIntervalLength(response.data) }),
       })
+      written++
       setStatus(partial ? 'error' : 'success')
 
       if (partial) {
         incomplete.push(label)
         notify.warning(
-          `${label} : récupération incomplète (${periodText(readings)} reçus, ${readings.length} points), ${refusalCause(response.error)}. Les jours reçus sont gardés.${retryText(response.error)}`,
+          `${label} : récupération incomplète (reçu : ${periodText(readings)}, ${readings.length} points), ${refusalCause(response.error)}. Les jours reçus sont gardés.${retryText(response.error)}`,
           { duration: 10000 },
         )
       } else {
@@ -448,16 +455,24 @@ export function useUnifiedDataFetch({
     // Wait for all fetch promises to complete in parallel
     await Promise.all(fetchPromises)
 
-    logger.log('Unified data fetch completed', { incomplete })
+    logger.log('Unified data fetch completed', { incomplete, written })
+
+    // Rien d'écrit et des séries en échec : aucune mise en cache à annoncer
+    const nothingWritten = written === 0 && incomplete.length > 0
+    if (nothingWritten) {
+      notify.warning(`Aucune donnée récupérée (${incomplete.join(', ')}). Réessayez plus tard.`, { duration: 8000 })
+    }
 
     // Show a toast to indicate cache persistence is happening
-    const persistToast = notify.loading('💾 Mise en cache des données...', { duration: 3000 })
+    const persistToast = nothingWritten ? null : notify.loading('💾 Mise en cache des données...', { duration: 3000 })
 
     // Laisse au persisteur React Query (IndexedDB, écriture différée) le temps d'écrire avant de prévenir
     // les autres onglets : sans ce délai, ils reliraient un cache périmé
     setTimeout(() => {
-      notify.dismiss(persistToast)
-      if (incomplete.length === 0) {
+      if (persistToast !== null) notify.dismiss(persistToast)
+      if (nothingWritten) {
+        // Déjà signalé ci-dessus
+      } else if (incomplete.length === 0) {
         notify.success('✅ Données mises en cache avec succès !', { duration: 3000 })
       } else {
         // Les données reçues sont bien en cache, mais l'historique n'est pas complet : jamais de « succès »
