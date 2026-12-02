@@ -11,6 +11,10 @@ export interface ErrorDetail {
   code: string
   message: string
   field?: string
+  /** Heure (UTC, ISO 8601) à partir de laquelle redemander, pour un refus de quota Enedis (MED-131) */
+  retry_at?: string | null
+  /** Origine du refus : load_curve_budget, hourly_limit, enedis_429 */
+  reason?: string | null
 }
 
 export interface Role {

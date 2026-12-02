@@ -179,6 +179,35 @@ export function buildMeasure(
   }
 }
 
+/**
+ * Ajoute les relevés de `next` à ceux de `previous` (même instant : `next` gagne), triés par date.
+ * Sert à une réponse PARTIELLE (MED-137) : elle ne doit pas réduire une série plus longue déjà en cache.
+ * La période couvre l'union de celle de `previous` et de [start, end].
+ */
+export function mergeMeasures(
+  previous: unknown,
+  next: unknown,
+  options: { grandeurMetier: 'CONS' | 'PROD'; unite: string; start: string; end: string },
+): EnedisMeasure {
+  const byDate = new Map<string, MeasureReading>()
+  for (const reading of [...getReadings(previous), ...getReadings(next)]) byDate.set(reading.date, reading)
+  const readings = Array.from(byDate.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+
+  const grandeur = firstGrandeur(next) ?? firstGrandeur(previous)
+  const previousPeriod = asRecord(previous)?.periode as { dateDebut?: string; dateFin?: string } | undefined
+  const start = previousPeriod?.dateDebut && previousPeriod.dateDebut < options.start ? previousPeriod.dateDebut : options.start
+  const end = previousPeriod?.dateFin && previousPeriod.dateFin > options.end ? previousPeriod.dateFin : options.end
+
+  return buildMeasure(readings, {
+    grandeurMetier: options.grandeurMetier,
+    grandeurPhysique: grandeur?.grandeurPhysique,
+    unite: getUnit(next) ?? getUnit(previous) ?? options.unite,
+    pas: getIntervalLength(next) ?? getIntervalLength(previous),
+    start,
+    end,
+  })
+}
+
 export interface ContractSummary {
   segment?: string
   contractType?: string

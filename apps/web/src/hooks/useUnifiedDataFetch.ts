@@ -2,9 +2,9 @@ import { useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { enedisApi } from '@/api/enedis'
 import { logger } from '@/utils/logger'
-import { buildMeasure, getIntervalLength, getReadings, getUnit } from '@/utils/enedisMeasure'
+import { buildMeasure, getIntervalLength, getReadings, getUnit, mergeMeasures } from '@/utils/enedisMeasure'
 import { toast } from '@/stores/notificationStore'
-import type { MeasureReading, PDL } from '@/types/api'
+import type { ErrorDetail, MeasureReading, PDL } from '@/types/api'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
 import { useCacheBroadcast } from './useCacheBroadcast'
 import { historyStartDate, oldestLocalDate, type LocalSyncStatus } from '@/utils/historyRange'
@@ -26,6 +26,74 @@ export interface FetchAllDataOptions {
 
 const noop = () => undefined
 const silentToast = { success: noop, error: noop, warning: noop, info: noop, loading: () => '', dismiss: noop }
+
+/** Réponse d'une route de mesure de la passerelle (APIResponse, `error` aussi présent sur un succès partiel) */
+interface SeriesResponse {
+  success?: boolean
+  data?: unknown
+  error?: ErrorDetail | null
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+
+/**
+ * Heure de reprise (`retry_at`, UTC) à l'heure LOCALE de l'utilisateur : « 08h00 », ou « le 04/12 à 08h00 »
+ * si ce n'est pas aujourd'hui. null si absente ou illisible (MED-137).
+ */
+export function formatRetryAt(retryAt?: string | null, now: Date = new Date()): string | null {
+  if (!retryAt) return null
+  // Sans désignateur de fuseau, Date lirait l'heure UTC de la passerelle comme une heure locale
+  const iso = /(Z|[+-]\d{2}:?\d{2})$/i.test(retryAt) ? retryAt : `${retryAt}Z`
+  const at = new Date(iso)
+  if (Number.isNaN(at.getTime())) return null
+  const time = `${pad2(at.getHours())}h${pad2(at.getMinutes())}`
+  const sameDay = at.getFullYear() === now.getFullYear() && at.getMonth() === now.getMonth() && at.getDate() === now.getDate()
+  return sameDay ? time : `le ${pad2(at.getDate())}/${pad2(at.getMonth() + 1)} à ${time}`
+}
+
+const retryText = (error?: ErrorDetail | null) => {
+  const at = formatRetryAt(error?.retry_at)
+  return at ? ` Nouvel essai possible à partir de ${at}.` : ''
+}
+
+/** Cause lisible d'un refus ou d'une réponse partielle (codes et raisons de MED-115, MED-131) */
+function refusalCause(error?: ErrorDetail | null): string {
+  switch (error?.reason) {
+    case 'load_curve_budget':
+      return "le premier import de l'historique est étalé sur plusieurs heures pour ménager le quota Enedis"
+    case 'hourly_limit':
+      return 'le quota horaire de la passerelle auprès d\'Enedis est atteint'
+    case 'enedis_429':
+      return 'Enedis limite le nombre de requêtes'
+  }
+  switch (error?.code) {
+    case 'ENEDIS_RATE_LIMITED':
+      return 'Enedis limite le nombre de requêtes'
+    case 'ENEDIS_ACCESS_DENIED':
+    case 'ACCESS_DENIED':
+      return "Enedis refuse l'accès à ce point de livraison"
+    case 'RATE_LIMIT_EXCEEDED':
+      return 'le quota quotidien de votre compte est atteint'
+    default:
+      return error?.message || 'réponse vide'
+  }
+}
+
+/** « 1 an et 3 jours » d'après les jours distincts des relevés */
+function periodText(readings: MeasureReading[]): string {
+  const dayCount = new Set(readings.map((p) => p.date.split(' ')[0].split('T')[0])).size
+  const years = Math.floor(dayCount / 365)
+  const remainingDays = dayCount % 365
+  const yearsText = years > 0 ? `${years} an${years > 1 ? 's' : ''}` : ''
+  const daysText = remainingDays > 0 ? `${remainingDays} jour${remainingDays > 1 ? 's' : ''}` : ''
+  return [yearsText, daysText].filter(Boolean).join(' et ') || '0 jour'
+}
+
+const dedupe = (readings: MeasureReading[]) => {
+  const byDate = new Map<string, MeasureReading>()
+  readings.forEach((point) => byDate.set(point.date, point))
+  return Array.from(byDate.values())
+}
 
 export function useUnifiedDataFetch({
   selectedPDL,
@@ -107,6 +175,108 @@ export function useUnifiedDataFetch({
     // Prepare all fetch promises to run in parallel
     const fetchPromises: Promise<void>[] = []
 
+    // Séries incomplètes de ce chargement (partielles, refusées, en erreur) : le bilan final n'annonce
+    // le succès de la mise en cache que si cette liste reste vide (MED-137, issue #235)
+    const incomplete: string[] = []
+
+    /** Réponse partielle : `success` avec des mesures, mais la passerelle signale qu'il en manque */
+    const isPartial = (response?: SeriesResponse | null) => response?.error?.code === 'PARTIAL_DATA'
+
+    /** Mesure à stocker : réponse complète = remplacement, partielle = ajout à la série déjà en cache */
+    const measureToStore = (
+      key: readonly unknown[],
+      data: unknown,
+      partial: boolean,
+      options: { grandeurMetier: 'CONS' | 'PROD'; unite: string; start: string; end: string },
+    ) => {
+      if (!partial) return null
+      const previous = queryClient.getQueryData<SeriesResponse>(key)?.data
+      return mergeMeasures(previous, data, options)
+    }
+
+    /** Refus ou réponse vide : signalé, jamais silencieux. Le cache n'est pas touché. */
+    const reportRefusal = (label: string, error?: ErrorDetail | null) => {
+      incomplete.push(label)
+      const text = `${label} : ${refusalCause(error)}.${retryText(error)}`
+      // Un refus de quota est temporaire : avertissement ; le reste est une erreur
+      if (error?.retry_at || error?.code === 'ENEDIS_RATE_LIMITED' || error?.code === 'RATE_LIMIT_EXCEEDED') {
+        notify.warning(text, { duration: 8000 })
+      } else {
+        notify.error(text, { duration: 8000 })
+      }
+    }
+
+    /** Série quotidienne (conso, production, puissance max) : la réponse est stockée telle quelle */
+    const handleDaily = (
+      response: SeriesResponse | null | undefined,
+      key: readonly unknown[],
+      label: string,
+      setStatus: (status: 'success' | 'error') => void,
+      measure: { grandeurMetier: 'CONS' | 'PROD'; unite: string; start: string; end: string },
+    ) => {
+      if (!response?.success) {
+        setStatus('error')
+        reportRefusal(label, response?.error)
+        return
+      }
+      if (!isPartial(response)) {
+        queryClient.setQueryData(key, response)
+        setStatus('success')
+        return
+      }
+      incomplete.push(label)
+      setStatus('error')
+      if (response.data) {
+        queryClient.setQueryData(key, { ...response, data: measureToStore(key, response.data, true, measure) })
+      }
+      notify.warning(
+        `${label} : récupération incomplète (${periodText(getReadings(response.data))} reçus), ${refusalCause(response.error)}.${retryText(response.error)}`,
+        { duration: 8000 },
+      )
+    }
+
+    /** Courbe détaillée (conso, production) : relevés dédoublonnés, stockés au format 2026 */
+    const handleDetail = (
+      response: SeriesResponse | null | undefined,
+      key: readonly unknown[],
+      label: string,
+      setStatus: (status: 'success' | 'error') => void,
+      measure: { grandeurMetier: 'CONS' | 'PROD'; start: string; end: string },
+    ) => {
+      if (!response?.success || !response.data) {
+        setStatus('error')
+        reportRefusal(label, response?.error)
+        return
+      }
+      const partial = isPartial(response)
+      const readings = dedupe(getReadings(response.data))
+      const options = { ...measure, unite: getUnit(response.data) || 'W' }
+      queryClient.setQueryData(key, {
+        success: true,
+        data:
+          measureToStore(key, response.data, partial, options) ??
+          buildMeasure(readings, { ...options, pas: getIntervalLength(response.data) }),
+      })
+      setStatus(partial ? 'error' : 'success')
+
+      if (partial) {
+        incomplete.push(label)
+        notify.warning(
+          `${label} : récupération incomplète (${periodText(readings)} reçus, ${readings.length} points), ${refusalCause(response.error)}. Les jours reçus sont gardés.${retryText(response.error)}`,
+          { duration: 10000 },
+        )
+      } else {
+        notify.success(`${label}: ${periodText(readings)}, ${readings.length} points`, { duration: 4000 })
+      }
+    }
+
+    /** Exception réseau ou HTTP : la série est incomplète */
+    const reportException = (label: string, error: unknown, show = true) => {
+      incomplete.push(label)
+      const err = error as { message?: string; response?: { data?: { error?: { message?: string } } } } | undefined
+      if (show) notify.error(`Erreur ${label.toLowerCase()}: ${err?.response?.data?.error?.message || err?.message}`)
+    }
+
     // Determine what data to fetch based on page context
     const shouldFetchConsumption = (pageContext === 'consumption' || pageContext === 'all') && selectedPDLDetails.has_consumption
 
@@ -138,18 +308,13 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-
-            if (dailyData?.success) {
-              queryClient.setQueryData(['consumptionDaily', selectedPDL], dailyData)
-              updateConsumptionStatus({ daily: 'success' })
-              logger.log('Consumption daily data fetched successfully')
-            } else {
-              updateConsumptionStatus({ daily: 'error' })
-            }
+            handleDaily(dailyData, ['consumptionDaily', selectedPDL], 'Données quotidiennes de consommation',
+              (daily) => updateConsumptionStatus({ daily }),
+              { grandeurMetier: 'CONS', unite: 'Wh', start: consumptionDailyStart, end: endDate })
           } catch (error: any) {
             logger.log('Error fetching consumption daily:', error)
             updateConsumptionStatus({ daily: 'error' })
-            notify.error(`Erreur données quotidiennes de consommation: ${error?.response?.data?.error?.message || error.message}`)
+            reportException('Données quotidiennes de consommation', error)
           }
         })()
       )
@@ -165,18 +330,14 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-
-            if (powerData?.success) {
-              queryClient.setQueryData(['maxPower', selectedPDL], powerData)
-              updateConsumptionStatus({ powerMax: 'success' })
-              logger.log('Max power data fetched successfully')
-            } else {
-              updateConsumptionStatus({ powerMax: 'error' })
-            }
+            handleDaily(powerData, ['maxPower', selectedPDL], 'Puissance maximale',
+              (powerMax) => updateConsumptionStatus({ powerMax }),
+              { grandeurMetier: 'CONS', unite: 'VA', start: maxPowerStart, end: endDate })
           } catch (error: any) {
             logger.log('Error fetching max power:', error)
             updateConsumptionStatus({ powerMax: 'error' })
-            // Don't show error for power max - it's optional
+            // Exception réseau sur la puissance max : pas de toast (donnée annexe), mais le bilan reste incomplet
+            reportException('Puissance maximale', error, false)
           }
         })()
       )
@@ -192,56 +353,15 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-
-            if (batchData?.success && batchData.data) {
-              const readings = getReadings(batchData.data)
-
-              // Deduplicate readings using a Map with timestamp as key
-              const uniqueReadingsMap = new Map<string, MeasureReading>()
-              readings.forEach((point) => {
-                uniqueReadingsMap.set(point.date, point)
-              })
-              const uniqueReadings = Array.from(uniqueReadingsMap.values())
-
-              // Store all detail data in a single cache key
-              queryClient.setQueryData(['consumptionDetail', selectedPDL], {
-                success: true,
-                data: buildMeasure(uniqueReadings, {
-                  grandeurMetier: 'CONS',
-                  unite: getUnit(batchData.data) || 'W',
-                  pas: getIntervalLength(batchData.data),
-                  start: consumptionDetailStart,
-                  end: endDate,
-                })
-              })
-
-              // Calculate period statistics for toast
-              const dates = new Set(uniqueReadings.map((p) => p.date.split(' ')[0].split('T')[0]))
-              const dayCount = dates.size
-              const years = Math.floor(dayCount / 365)
-              const remainingDays = dayCount % 365
-              const yearsText = years > 0 ? `${years} an${years > 1 ? 's' : ''}` : ''
-              const daysText = remainingDays > 0 ? `${remainingDays} jour${remainingDays > 1 ? 's' : ''}` : ''
-              const periodText = [yearsText, daysText].filter(Boolean).join(' et ')
-
-              updateConsumptionStatus({
-                detail: 'success',
-                detailProgress: { current: 1, total: 1 }
-              })
-
-              notify.success(`Consommation détaillée: ${periodText}, ${uniqueReadings.length} points`, { duration: 4000 })
-            } else if (batchData?.error) {
-              updateConsumptionStatus({ detail: 'error' })
-              if (batchData.error.code === 'PARTIAL_DATA') {
-                notify.warning(batchData.error.message, { duration: 4000 })
-              } else {
-                notify.error(batchData.error.message || 'Erreur données détaillées de consommation')
-              }
-            }
+            handleDetail(batchData, ['consumptionDetail', selectedPDL], 'Consommation détaillée',
+              (detail) => updateConsumptionStatus(
+                detail === 'success' ? { detail, detailProgress: { current: 1, total: 1 } } : { detail },
+              ),
+              { grandeurMetier: 'CONS', start: consumptionDetailStart, end: endDate })
           } catch (error: any) {
             logger.log('Error fetching consumption detail batch:', error)
             updateConsumptionStatus({ detail: 'error' })
-            notify.error(`Erreur données détaillées de consommation: ${error?.response?.data?.error?.message || error.message}`)
+            reportException('Données détaillées de consommation', error)
           }
         })()
       )
@@ -288,18 +408,13 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-
-            if (dailyData?.success) {
-              queryClient.setQueryData(['productionDaily', productionPdlUsagePointId], dailyData)
-              updateProductionStatus({ daily: 'success' })
-              logger.log('Production daily data fetched successfully')
-            } else {
-              updateProductionStatus({ daily: 'error' })
-            }
+            handleDaily(dailyData, ['productionDaily', productionPdlUsagePointId], 'Données quotidiennes de production',
+              (daily) => updateProductionStatus({ daily }),
+              { grandeurMetier: 'PROD', unite: 'Wh', start: productionDailyStart, end: endDate })
           } catch (error: any) {
             logger.log('Error fetching production daily:', error)
             updateProductionStatus({ daily: 'error' })
-            notify.error(`Erreur données quotidiennes de production: ${error?.response?.data?.error?.message || error.message}`)
+            reportException('Données quotidiennes de production', error)
           }
         })()
       )
@@ -315,56 +430,15 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-
-            if (batchData?.success && batchData.data) {
-              const readings = getReadings(batchData.data)
-
-              // Deduplicate readings using a Map with timestamp as key
-              const uniqueReadingsMap = new Map<string, MeasureReading>()
-              readings.forEach((point) => {
-                uniqueReadingsMap.set(point.date, point)
-              })
-              const uniqueReadings = Array.from(uniqueReadingsMap.values())
-
-              // Store all detail data in a single cache key
-              queryClient.setQueryData(['productionDetail', productionPdlUsagePointId], {
-                success: true,
-                data: buildMeasure(uniqueReadings, {
-                  grandeurMetier: 'PROD',
-                  unite: getUnit(batchData.data) || 'W',
-                  pas: getIntervalLength(batchData.data),
-                  start: productionDetailStart,
-                  end: endDate,
-                })
-              })
-
-              // Calculate period statistics for toast
-              const dates = new Set(uniqueReadings.map((p) => p.date.split(' ')[0].split('T')[0]))
-              const dayCount = dates.size
-              const years = Math.floor(dayCount / 365)
-              const remainingDays = dayCount % 365
-              const yearsText = years > 0 ? `${years} an${years > 1 ? 's' : ''}` : ''
-              const daysText = remainingDays > 0 ? `${remainingDays} jour${remainingDays > 1 ? 's' : ''}` : ''
-              const periodText = [yearsText, daysText].filter(Boolean).join(' et ')
-
-              updateProductionStatus({
-                detail: 'success',
-                detailProgress: { current: 1, total: 1 }
-              })
-
-              notify.success(`Production détaillée: ${periodText}, ${uniqueReadings.length} points`, { duration: 4000 })
-            } else if (batchData?.error) {
-              updateProductionStatus({ detail: 'error' })
-              if (batchData.error.code === 'PARTIAL_DATA') {
-                notify.warning(batchData.error.message, { duration: 4000 })
-              } else {
-                notify.error(batchData.error.message || 'Erreur données détaillées de production')
-              }
-            }
+            handleDetail(batchData, ['productionDetail', productionPdlUsagePointId], 'Production détaillée',
+              (detail) => updateProductionStatus(
+                detail === 'success' ? { detail, detailProgress: { current: 1, total: 1 } } : { detail },
+              ),
+              { grandeurMetier: 'PROD', start: productionDetailStart, end: endDate })
           } catch (error: any) {
             logger.log('Error fetching production detail batch:', error)
             updateProductionStatus({ detail: 'error' })
-            notify.error(`Erreur données détaillées de production: ${error?.response?.data?.error?.message || error.message}`)
+            reportException('Données détaillées de production', error)
           }
         })()
       )
@@ -374,18 +448,23 @@ export function useUnifiedDataFetch({
     // Wait for all fetch promises to complete in parallel
     await Promise.all(fetchPromises)
 
-    logger.log('Unified data fetch completed')
+    logger.log('Unified data fetch completed', { incomplete })
 
     // Show a toast to indicate cache persistence is happening
     const persistToast = notify.loading('💾 Mise en cache des données...', { duration: 3000 })
 
-    // Wait a bit for React Query Persist to save to localStorage
-    // This gives time for the persistence mechanism to complete
+    // Laisse au persisteur React Query (IndexedDB, écriture différée) le temps d'écrire avant de prévenir
+    // les autres onglets : sans ce délai, ils reliraient un cache périmé
     setTimeout(() => {
       notify.dismiss(persistToast)
-      notify.success('✅ Données mises en cache avec succès !', { duration: 3000 })
+      if (incomplete.length === 0) {
+        notify.success('✅ Données mises en cache avec succès !', { duration: 3000 })
+      } else {
+        // Les données reçues sont bien en cache, mais l'historique n'est pas complet : jamais de « succès »
+        notify.info(`💾 Données reçues mises en cache. Historique incomplet : ${incomplete.join(', ')}.`, { duration: 6000 })
+      }
 
-      // Broadcast cache update to other tabs
+      // Broadcast cache update to other tabs (même partiel : les jours reçus ont été écrits)
       logger.log('[UnifiedFetch] Broadcasting CACHE_UPDATED to other tabs')
       broadcast({
         type: 'CACHE_UPDATED',
