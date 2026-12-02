@@ -158,9 +158,15 @@ GLOBAL CLIENT CREDENTIALS FLOW
    403 ou 429 arrête la boucle (ni compteur d'échec ni plage blacklistée). Réponse
    PARTIAL_DATA avec les jours déjà en cache, sinon ENEDIS_RATE_LIMITED (429) ou
    ENEDIS_ACCESS_DENIED (401/403).
+   Routes quotidiennes (/consumption/daily, /production/daily, /power) et /consumption|production/detail :
+   les trous de cache sont regroupés en UNE plage par appel (365 jours au plus, sans franchir un jour
+   refusé en 400) au lieu d'un appel par trou ; un 400 sur une plage regroupée la scinde en trous
+   séparés, un 5xx non. Le premier refus 401, 403 ou 429 arrête aussi ces routes (MED-131).
 
 RATE LIMITING
 ├─ 5 requests/second (adapter level)
+├─ 1000 requests/hour per Enedis API, shared via Valkey (ENEDIS_HOURLY_LIMIT, MED-131)
+├─ 30 % of that hour reserved to load curves (ENEDIS_LOAD_CURVE_HOURLY_SHARE)
 ├─ 50 requests/day uncached per user
 ├─ 1000 requests/day with cache per user
 └─ Admin users: unlimited
@@ -242,6 +248,10 @@ CONSUMPTION DETAIL (/consumption/detail), per-day cache shared with /consumption
    rule as production detail ; a recent incomplete day is refetched whole (never merged
    with its cached part, no duplicates) and served as cached if Enedis fails
    J-1 and J-2 cached 3 hours, older days 24 hours
+   Enedis business errors and HTTP 400 refusals (ADAM-ERR0123, ADAM-ERR0191, ADAM-DC-0016) follow
+   the production rules above : returned to the client as ENEDIS_ERROR with the Enedis code in
+   the message (a local client recognises ADAM-ERR0191 there), range remembered 24 hours
+   or refused days 7 days, nothing read or written with use_cache=false
 
 CACHE TTL: 86400 seconds (24 hours)
 ENCRYPTION: user.client_secret

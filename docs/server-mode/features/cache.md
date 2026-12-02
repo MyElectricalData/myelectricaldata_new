@@ -29,7 +29,18 @@ Les API Enedis sont soumises à un quota strict de 5 appels par seconde. Sans m�
 
 - **`REDIS_URL`** : URL de connexion à Valkey (protocole Redis compatible, ex: `redis://valkey:6379/0`)
 - **`CACHE_TTL_SECONDS`** : Durée de vie du cache (défaut: 86400 = 24h)
-- **`ENEDIS_RATE_LIMIT`** : Limite de requêtes/seconde vers Enedis (défaut: 5)
+- **`ENEDIS_RATE_LIMIT`** : Limite de requêtes/seconde vers Enedis, par processus (défaut: 5)
+- **`ENEDIS_HOURLY_LIMIT`** : Plafond d'appels par heure UTC et par API Enedis, partagé par tous les processus dans Valkey (défaut: 1000, `0` = aucun plafond). Enedis refuse au-delà avec des 429 jusqu'à l'heure pleine suivante (MED-131)
+- **`ENEDIS_LOAD_CURVE_HOURLY_SHARE`** : Part de ce plafond réservée aux courbes de charge (défaut: 0.3, `0` ou `1` = pas de budget séparé) : un premier import de plusieurs semaines est étalé sur plusieurs heures et ne vide pas l'heure des autres mesures
+- **`ENEDIS_429_PAUSE_SECONDS`** : Pause après un 429 d'Enedis qui n'annonce pas d'heure de reprise (défaut: 60 ; sinon `Retry-After` ou « Call threshold allowed on HH:MM:SS », plafonnée à 2 h)
+
+Sur le chart Helm serveur, ces quatre réglages sont sous `config.enedisRateLimits` (`perSecond`, `hourly`, `loadCurveShare`, `pauseAfter429Seconds`).
+
+### Plafond horaire Enedis (MED-131)
+
+Le compteur (`enedis:quota:<AAAAMMJJHH>:<api>`, TTL 2 h) est consulté AVANT chaque appel Enedis (OAuth exclu). Au plafond, la passerelle ne rappelle pas Enedis : elle répond `ENEDIS_RATE_LIMITED` (HTTP 200, comme le quota par compte) ou `PARTIAL_DATA` avec les jours en cache, et `error.retry_at` donne l'heure de reprise, `error.reason` la cause (`hourly_limit`, `load_curve_budget`, `enedis_429`). Un vrai 429 d'Enedis arme une pause jusqu'à son heure de reprise, aucun appel ne part avant. Valkey indisponible : repli en mémoire à partir de la dernière valeur connue, jamais de coupure du service.
+
+Mesure durable (les logs de prod tournent en moins de 2 h 30) : une ligne WARNING `[ENEDIS STATS]` par heure écoulée et par processus (par API : appels par statut HTTP, `short_circuit` = appels évités, `gateway_total` = compteur de l'heure), et `[ENEDIS 429]` avec les en-têtes de réponse et le corps du premier 429 de l'heure. La liste WARNING des logs Valkey garde 5000 lignes.
 
 ### Activation par défaut (`use_cache`)
 

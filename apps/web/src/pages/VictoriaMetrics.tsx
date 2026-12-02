@@ -15,6 +15,7 @@ import {
   VictoriaMetricsConfig,
   ExportMetricsData,
 } from '@/api/export'
+import { exportConfigsQueryKey, exportConfigsQueryOptions } from '@/api/exportQueries'
 import {
   Database,
   Save,
@@ -58,10 +59,7 @@ export default function VictoriaMetrics() {
   const [vmPassword, setVmPassword] = useState('')
 
   // Query existing config
-  const { data: configsResponse, isLoading } = useQuery({
-    queryKey: ['export-configs'],
-    queryFn: () => exportApi.listConfigs(),
-  })
+  const { data: configsResponse, isLoading } = useQuery(exportConfigsQueryOptions())
 
   // Find existing VictoriaMetrics config
   const existingConfig = configsResponse?.data?.configs?.find(
@@ -134,7 +132,7 @@ export default function VictoriaMetrics() {
     },
     onSuccess: () => {
       toast.success('Configuration sauvegardée')
-      queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+      queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
     },
     onError: (error: Error) => {
@@ -163,7 +161,7 @@ export default function VictoriaMetrics() {
       exportApi.updateConfig(id, { is_enabled: enabled }),
     onSuccess: (_, { enabled }) => {
       toast.success(enabled ? 'Export activé' : 'Export désactivé')
-      queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+      queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
     },
     onError: (error: Error) => {
       toast.error(`Erreur: ${error.message}`)

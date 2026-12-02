@@ -15,6 +15,7 @@ import {
   MQTTConfig,
   ExportMetricsData,
 } from '@/api/export'
+import { exportConfigsQueryKey, exportConfigsQueryOptions } from '@/api/exportQueries'
 import {
   Radio,
   Save,
@@ -63,10 +64,7 @@ export default function MQTT() {
   const [retain, setRetain] = useState(true)
 
   // Query existing config
-  const { data: configsResponse, isLoading } = useQuery({
-    queryKey: ['export-configs'],
-    queryFn: () => exportApi.listConfigs(),
-  })
+  const { data: configsResponse, isLoading } = useQuery(exportConfigsQueryOptions())
 
   // Find existing MQTT config
   const existingConfig = configsResponse?.data?.configs?.find(
@@ -147,7 +145,7 @@ export default function MQTT() {
     },
     onSuccess: () => {
       toast.success('Configuration sauvegardee')
-      queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+      queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
     },
     onError: (error: Error) => {
@@ -176,7 +174,7 @@ export default function MQTT() {
       exportApi.updateConfig(id, { is_enabled: enabled }),
     onSuccess: (_, { enabled }) => {
       toast.success(enabled ? 'Export active' : 'Export desactive')
-      queryClient.invalidateQueries({ queryKey: ['export-configs'] })
+      queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
     },
     onError: (error: Error) => {
       toast.error(`Erreur: ${error.message}`)

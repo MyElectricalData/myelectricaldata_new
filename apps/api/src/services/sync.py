@@ -51,6 +51,13 @@ METADATA_REFRESH_HOURS = 24
 DAILY_REFRESH_WINDOW_DAYS = 2
 DAILY_REFRESH_INTERVAL = timedelta(hours=6)
 
+# Courbe de charge non souscrite chez Enedis pour une période (ADAM-ERR0191) : par exemple la
+# production d'un contrat en revente totale, où Enedis ne collecte que l'index quotidien. Les
+# semaines antérieures ne sont plus redemandées pendant NO_SERVICE_RETRY (quota de la passerelle).
+NO_SERVICE_CODE = "ADAM-ERR0191"
+NO_SERVICE_MARKER = "Courbe de charge non souscrite chez Enedis avant le "
+NO_SERVICE_RETRY = timedelta(days=7)
+
 
 def _parse_iso_date(value: Any) -> date | None:
     """Date ISO de la passerelle ("2026-01-10" ou "2026-01-10T00:00:00+01:00"), None si illisible"""
@@ -72,6 +79,22 @@ def _normalize_utc(ts: datetime | None) -> datetime | None:
     return ts.astimezone(UTC)
 
 
+def _is_no_service(response: Any) -> bool:
+    """Réponse de la passerelle « aucun service souscrit ACCES à la donnée » (ADAM-ERR0191)"""
+    return isinstance(response, dict) and NO_SERVICE_CODE in str(response.get("error") or "")
+
+
+def _no_service_before(sync_status: Any, now: datetime) -> date | None:
+    """Date avant laquelle la courbe de charge n'est pas souscrite, mémorisée depuis moins de NO_SERVICE_RETRY"""
+    message = sync_status.error_message or ""
+    if not message.startswith(NO_SERVICE_MARKER):
+        return None
+    seen = _normalize_utc(sync_status.last_error_at)
+    if seen is None or now - seen >= NO_SERVICE_RETRY:
+        return None
+    return _parse_iso_date(message[len(NO_SERVICE_MARKER):])
+
+
 def _next_midnight_utc() -> datetime:
     """Retourne la date et l'heure du prochain minuit UTC (remise à zéro des quotas journaliers Enedis)."""
     now = datetime.now(UTC)
@@ -88,9 +111,33 @@ def _quota_blocked() -> bool:
     return _quota_blocked_until is not None and datetime.now(UTC) < _quota_blocked_until
 
 
-def _block_until_midnight_utc() -> None:
+def _block_until(retry_at: datetime | None) -> None:
+    """Suspend la synchro jusqu'à `retry_at` (quota Enedis horaire de la passerelle, MED-131), sinon jusqu'à
+    minuit UTC (quota journalier par compte, sans heure de reprise)."""
     global _quota_blocked_until
-    _quota_blocked_until = _next_midnight_utc()
+    _quota_blocked_until = retry_at or _next_midnight_utc()
+
+
+def _quota_resume_label() -> str:
+    """« minuit UTC » pour le quota journalier par compte, sinon l'heure de reprise annoncée (MED-131)."""
+    if _quota_blocked_until is None or _quota_blocked_until == _next_midnight_utc():
+        return "minuit UTC"
+    return _quota_blocked_until.isoformat()
+
+
+def _block_until_midnight_utc() -> None:
+    _block_until(None)
+
+
+def _retry_at_from(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
 
 
 # Verrous globaux pour éviter les syncs concurrentes
@@ -454,7 +501,7 @@ class SyncService:
             if pdl_errors:
                 results["errors"].append({"pdl": usage_point_id, "error": "; ".join(pdl_errors)})
             if any(e.split(": ", 1)[1].startswith("rate_limited:") for e in pdl_errors):
-                _block_until_midnight_utc()
+                _block_until(_retry_at_from(result.get("retry_at")))
         except Exception as e:
             logger.error(f"[SYNC] Error syncing PDL {usage_point_id}: {e}")
             results["pdls"][usage_point_id] = {"error": str(e)}
@@ -470,7 +517,7 @@ class SyncService:
             shared = await self.sync_shared_pdls(own_usage_points)
         except RateLimitExceededError as e:
             results["errors"].append({"pdl": None, "error": f"PDL partagés : rate_limited: {e}"})
-            _block_until_midnight_utc()
+            _block_until(e.retry_at)
             return
         except Exception as e:
             # liste illisible : rien n'est purgé, les PDL choisis gardent leur propriétaire connu
@@ -494,7 +541,7 @@ class SyncService:
 
         if _quota_blocked():
             logger.info(f"[SYNC] Quota de la passerelle atteint, synchro suspendue jusqu'à {_quota_blocked_until}")
-            results["errors"].append({"pdl": None, "error": "Quota journalier atteint, reprise après minuit UTC"})
+            results["errors"].append({"pdl": None, "error": "Quota atteint, reprise après " + _quota_resume_label()})
             results["completed_at"] = datetime.now(UTC).isoformat()
             results["success"] = False
             return results
@@ -567,6 +614,7 @@ class SyncService:
         }
 
         rate_limited = False
+        rate_limit_retry_at: datetime | None = None
 
         # Sync contract and address first (they're small), at most once a day to spare the API quota
         try:
@@ -577,6 +625,7 @@ class SyncService:
                 result["contract"] = "skipped (recent)"
         except RateLimitExceededError as e:
             rate_limited = True
+            rate_limit_retry_at = e.retry_at
             logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
             result["contract"] = f"rate_limited: {e}"
         except Exception as e:
@@ -592,6 +641,7 @@ class SyncService:
                     result["address"] = "skipped (recent)"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
                 result["address"] = f"rate_limited: {e}"
             except Exception as e:
@@ -605,6 +655,7 @@ class SyncService:
                 result["consumption_daily"] = f"synced {daily_count} days"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 result["consumption_daily"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
@@ -615,8 +666,14 @@ class SyncService:
                 detail_count = await self._sync_consumption_detail(usage_point_id)
                 result["consumption_detail"] = f"synced {detail_count} intervals"
             except RateLimitExceededError as e:
-                rate_limited = True
-                result["consumption_detail"] = f"rate_limited: {e}"
+                if e.reason == "load_curve_budget":
+                    # Seul le budget horaire des courbes est épuisé (MED-131) : le reste du quota reste libre, les
+                    # autres données et les autres PDL continuent, la courbe repart à l'heure suivante
+                    result["consumption_detail"] = f"deferred: {e}"
+                else:
+                    rate_limited = True
+                    rate_limit_retry_at = e.retry_at
+                    result["consumption_detail"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
                 result["consumption_detail"] = f"error: {e}"
@@ -627,6 +684,7 @@ class SyncService:
                 result["max_power"] = f"synced {max_power_count} days"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 result["max_power"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync max power for {usage_point_id}: {e}")
@@ -645,6 +703,7 @@ class SyncService:
                     result["production_daily"] = f"synced {daily_count} days"
                 except RateLimitExceededError as e:
                     rate_limited = True
+                    rate_limit_retry_at = e.retry_at
                     result["production_daily"] = f"rate_limited: {e}"
                 except Exception as e:
                     logger.warning(f"[SYNC] Failed to sync production daily for {usage_point_id}: {e}")
@@ -655,8 +714,14 @@ class SyncService:
                     detail_count = await self._sync_production_detail(usage_point_id)
                     result["production_detail"] = f"synced {detail_count} intervals"
                 except RateLimitExceededError as e:
-                    rate_limited = True
-                    result["production_detail"] = f"rate_limited: {e}"
+                    if e.reason == "load_curve_budget":
+                        # Seul le budget horaire des courbes est épuisé (MED-131) : le reste du quota reste libre, les
+                        # autres données et les autres PDL continuent, la courbe repart à l'heure suivante
+                        result["production_detail"] = f"deferred: {e}"
+                    else:
+                        rate_limited = True
+                        rate_limit_retry_at = e.retry_at
+                        result["production_detail"] = f"rate_limited: {e}"
                 except Exception as e:
                     logger.warning(f"[SYNC] Failed to sync production detail for {usage_point_id}: {e}")
                     result["production_detail"] = f"error: {e}"
@@ -674,6 +739,9 @@ class SyncService:
             for key in ("consumption_daily", "consumption_detail", "max_power", "contract", "address"):
                 if result[key] is None:
                     result[key] = "skipped (rate limited)"
+            if rate_limit_retry_at is not None:
+                # Lu par _sync_one : suspendre jusqu'à cette heure et non jusqu'à minuit UTC (MED-131)
+                result["retry_at"] = rate_limit_retry_at.isoformat()
 
         return result
 
@@ -961,7 +1029,7 @@ class SyncService:
                     rate_limit_error = e
                     logger.warning(
                         f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} (max_power) : {e}. "
-                        "Reprise programmée après minuit UTC."
+                        f"Reprise programmée à {(e.retry_at or _next_midnight_utc()).isoformat()}."
                     )
                     errors.append(str(e))
                     break
@@ -978,7 +1046,7 @@ class SyncService:
         if rate_limit_error:
             sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
             sync_status.error_message = str(rate_limit_error)
-            sync_status.next_sync_at = _next_midnight_utc()
+            sync_status.next_sync_at = rate_limit_error.retry_at or _next_midnight_utc()
         else:
             sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
             sync_status.error_message = "; ".join(errors[:5]) if errors else None
@@ -1036,6 +1104,13 @@ class SyncService:
         end_date = date.today()
         start_date = await self._sync_start(usage_point_id, data_type, end_date - timedelta(days=max_days), end_date)
 
+        # Courbe de charge non souscrite avant une date (ADAM-ERR0191, mémorisé) : ne pas redemander avant
+        no_service_before = (
+            _no_service_before(sync_status, datetime.now(UTC)) if granularity == DataGranularity.DETAILED else None
+        )
+        if no_service_before and no_service_before > start_date:
+            start_date = min(no_service_before, end_date)
+
         # Détecter les trous dans la base locale (et redemander J-2/J-1 en quotidien, corrigés par Enedis)
         force_refresh_from = (
             self._force_refresh_from(sync_status, start_date, end_date)
@@ -1070,64 +1145,77 @@ class SyncService:
         try:
             chunk_size = 7 if granularity == DataGranularity.DETAILED else 365
 
+            # Découper chaque plage manquante en chunks compatibles API
+            chunks: list[tuple[date, date]] = []
             for range_start, range_end in missing_ranges:
-                if rate_limit_error:
-                    break
-                # Découper chaque plage manquante en chunks compatibles API
                 current_start = range_start
                 while current_start < range_end:
-                    current_end = min(
-                        current_start + timedelta(days=chunk_size),
-                        range_end,
+                    current_end = min(current_start + timedelta(days=chunk_size), range_end)
+                    chunks.append((current_start, current_end))
+                    current_start = current_end
+            if granularity == DataGranularity.DETAILED:
+                # Du plus récent au plus ancien : une courbe souscrite récemment arrive d'abord, et la
+                # première semaine sans service (ADAM-ERR0191) arrête la remontée vers le passé
+                chunks.reverse()
+
+            for current_start, current_end in chunks:
+                try:
+                    response = await fetch_func(
+                        usage_point_id,
+                        current_start.isoformat(),
+                        current_end.isoformat(),
                     )
 
-                    try:
-                        response = await fetch_func(
-                            usage_point_id,
-                            current_start.isoformat(),
-                            current_end.isoformat(),
-                        )
-
-                        if isinstance(response, dict) and (
-                            response.get("success") is False or response.get("data") is None
-                        ):
-                            logger.warning(
-                                f"[SYNC] Passerelle sans données pour {usage_point_id} "
-                                f"({current_start} - {current_end}): error={response.get('error')}"
-                            )
-
-                        # Parse and store data
-                        records = self._parse_meter_reading(
-                            response, usage_point_id, granularity
-                        )
-                        if records:
-                            await self._upsert_energy_records(records, model_class)
-                            total_synced += len(records)
-
-                    except RateLimitExceededError as e:
-                        await self.db.rollback()
-                        rate_limit_error = e
+                    if isinstance(response, dict) and (
+                        response.get("success") is False or response.get("data") is None
+                    ):
                         logger.warning(
-                            f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} "
-                            f"({data_type}/{granularity.value}) : {e}. Reprise programmée après minuit UTC."
+                            f"[SYNC] Passerelle sans données pour {usage_point_id} "
+                            f"({current_start} - {current_end}): error={response.get('error')}"
                         )
-                        errors.append(str(e))
+
+                    if granularity == DataGranularity.DETAILED and _is_no_service(response):
+                        # Aucune courbe de charge souscrite jusqu'à cette semaine : les semaines plus
+                        # anciennes ne le sont pas non plus, inutile de les demander
+                        no_service_before = current_end
+                        sync_status.last_error_at = datetime.now(UTC)
+                        logger.warning(
+                            f"[SYNC] {data_type}/{granularity.value} pour {usage_point_id} : courbe de charge "
+                            f"non souscrite chez Enedis avant le {current_end} ({NO_SERVICE_CODE}). "
+                            f"Semaines antérieures ignorées pendant {NO_SERVICE_RETRY.days} jours."
+                        )
                         break
-                    except Exception as e:
-                        await self.db.rollback()
-                        logger.warning(
-                            f"[SYNC] Erreur fetch {data_type}/{granularity.value} "
-                            f"pour {usage_point_id} ({current_start} - {current_end}): {e}"
-                        )
-                        errors.append(str(e))
 
-                    current_start = current_end
+                    # Parse and store data
+                    records = self._parse_meter_reading(
+                        response, usage_point_id, granularity
+                    )
+                    if records:
+                        await self._upsert_energy_records(records, model_class)
+                        total_synced += len(records)
+
+                except RateLimitExceededError as e:
+                    await self.db.rollback()
+                    rate_limit_error = e
+                    logger.warning(
+                        f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} "
+                        f"({data_type}/{granularity.value}) : {e}. Reprise programmée à {(e.retry_at or _next_midnight_utc()).isoformat()}."
+                    )
+                    errors.append(str(e))
+                    break
+                except Exception as e:
+                    await self.db.rollback()
+                    logger.warning(
+                        f"[SYNC] Erreur fetch {data_type}/{granularity.value} "
+                        f"pour {usage_point_id} ({current_start} - {current_end}): {e}"
+                    )
+                    errors.append(str(e))
 
             # Update sync status
             if rate_limit_error:
                 sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
                 sync_status.error_message = str(rate_limit_error)
-                sync_status.next_sync_at = _next_midnight_utc()
+                sync_status.next_sync_at = rate_limit_error.retry_at or _next_midnight_utc()
             elif errors:
                 sync_status.status = SyncStatusType.PARTIAL
                 sync_status.error_message = "; ".join(errors[:5])
@@ -1136,6 +1224,11 @@ class SyncService:
                 sync_status.status = SyncStatusType.SUCCESS
                 sync_status.error_message = None
                 sync_status.next_sync_at = datetime.now(UTC) + timedelta(minutes=30)
+            if no_service_before:
+                # Mémorisé dans le message (pas de migration) ; last_error_at date la constatation
+                sync_status.error_message = f"{NO_SERVICE_MARKER}{no_service_before.isoformat()}" + (
+                    f" ; {sync_status.error_message}" if sync_status.error_message else ""
+                )
 
             sync_status.error_count = (sync_status.error_count or 0) + len(errors)
             sync_status.records_synced_last_run = total_synced

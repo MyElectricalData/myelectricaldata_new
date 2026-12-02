@@ -91,6 +91,24 @@ shouldDehydrateQuery: (query) => {
 }
 ```
 
+### Clés exclues de la persistance
+
+L'extrait ci-dessus est simplifié : `main.tsx` exclut aussi les données qui doivent toujours venir du
+serveur (liste des PDL, fournisseurs et offres, statut de synchronisation, configurations d'export) :
+
+| Clé | Pourquoi elle n'est pas persistée |
+|-----|-----------------------------------|
+| `user`, `admin-users` | Éviter les problèmes de session |
+| `pdls` | Change souvent (consentement, ajout, suppression) |
+| `energy-providers`, `energy-offers`, `energy-providers-with-scrapers`, `sync-status` | Changent quand les scrapers tournent |
+| `export-configs` | Une configuration d'export supprimée ou modifiée ailleurs donnait un 404 depuis le cache (#213) |
+
+**Une exclusion n'agit qu'à l'écriture.** Une entrée déjà stockée dans IndexedDB est réhydratée au
+premier chargement après un déploiement, puis relue et corrigée. Pour qu'une clé soit relue à chaque
+ouverture de page, ajouter aussi `staleTime: 0` sur sa `useQuery` (le `staleTime` global du
+`QueryClient` est de 24 h). Pour `export-configs`, les deux sont réunis dans
+`apps/web/src/api/exportQueries.ts`, que les pages Home Assistant, MQTT et VictoriaMetrics utilisent.
+
 ## 📊 Fonctionnement
 
 ### Premier Chargement
