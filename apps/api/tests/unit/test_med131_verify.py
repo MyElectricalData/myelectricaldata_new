@@ -48,3 +48,38 @@ def test_quota_par_compte_garde_minuit_utc() -> None:
         assert sync_module._quota_blocked_until == sync_module._next_midnight_utc()
     finally:
         sync_module._quota_blocked_until = None
+
+
+# --- Bornes de la scission d'une plage regroupée refusée en 400, et du recomptage apres l'attente du 5/s ---
+
+from src.routers import enedis as router  # noqa: E402
+from tests.unit import test_enedis_fin_exclue as harnais  # noqa: E402
+from tests.unit.test_enedis_fin_exclue import j, raw_call  # noqa: E402
+from tests.unit.test_med131_quota_horaire import adapter, appel, horloge, http, regler, stockage  # noqa: E402,F401
+from tests.unit.test_med131_refus_quotidien import remplir_cache  # noqa: E402
+
+cache = harnais.cache
+enedis = harnais.enedis
+
+
+async def test_scission_pire_cas_au_plus_un_appel_de_plus_que_les_trous(enedis, cache):
+    """5 trous isolés, tout refusé en 400 : 1 plage regroupée + 5 trous seuls, jamais de cascade."""
+    trous = {j(23), j(20), j(17), j(14), j(11)}
+    remplir_cache(cache, "consumption:daily", [d for d in harnais.days(j(25), j(5)) if d not in trous])
+    enedis.rejected_before = j(0)  # tout appel est refusé en 400
+
+    await raw_call(router.get_consumption_daily, j(25), j(5), True)
+
+    assert 2 <= len(enedis.calls) <= 1 + len(trous), enedis.calls
+    assert len(enedis.calls) == len(set(enedis.calls)), "aucune plage demandée deux fois"
+
+
+async def test_recheck_meme_heure_ne_compte_pas_une_seconde_fois(adapter, http, horloge, monkeypatch):  # noqa: F811
+    """Un appel qui attend le 5/s puis repart dans la même heure n'est compté qu'une fois."""
+    from src.services import enedis_quota
+
+    regler(monkeypatch, 1000)
+    await appel(adapter)
+
+    cle = enedis_quota._counter_key(enedis_quota._hour_start(enedis_quota.now()), "mesure_synchrone_auto")
+    assert await enedis_quota._get_int(cle, enedis_quota._mirror) == 1
