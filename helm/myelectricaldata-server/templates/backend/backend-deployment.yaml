@@ -236,6 +236,29 @@ spec:
                   name: {{ include "myelectricaldata.fullname" . }}
                   key: ENEDIS_REDIRECT_URI
             {{- end }}
+            {{- if .Values.config.enedisRateLimits }}
+            # Débit vers Enedis (from ConfigMap, MED-131) : 5/s par processus, plafond horaire commun
+            - name: ENEDIS_RATE_LIMIT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "myelectricaldata.fullname" . }}
+                  key: ENEDIS_RATE_LIMIT
+            - name: ENEDIS_HOURLY_LIMIT
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "myelectricaldata.fullname" . }}
+                  key: ENEDIS_HOURLY_LIMIT
+            - name: ENEDIS_LOAD_CURVE_HOURLY_SHARE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "myelectricaldata.fullname" . }}
+                  key: ENEDIS_LOAD_CURVE_HOURLY_SHARE
+            - name: ENEDIS_429_PAUSE_SECONDS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "myelectricaldata.fullname" . }}
+                  key: ENEDIS_429_PAUSE_SECONDS
+            {{- end }}
             # Enedis Data Connect 2026 (from ConfigMap) : mode des API et version de la page de consentement
             - name: ENEDIS_API_MODE
               valueFrom:

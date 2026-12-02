@@ -8,6 +8,7 @@ from typing import Any, Optional, cast
 import httpx
 
 from ..config import settings
+from ..services.enedis_quota import EnedisRateLimited
 from .enedis_format import (
     address_v5_to_2026,
     contract_v5_to_2026,
@@ -114,10 +115,21 @@ class EnedisAdapter:
         params: Optional[dict[str, Any]] = None,
         json: Optional[dict[str, Any]] = None,
     ) -> Any:
-        """Make rate-limited request to Enedis API"""
-        from ..config import settings
+        """Make rate-limited request to Enedis API
 
+        Plafond horaire commun (MED-131) contrôlé AVANT l'appel : au plafond, EnedisRateLimited est levé sans
+        appeler Enedis. Chaque réponse est comptée ; un 429 arme une pause et porte son heure de reprise en
+        attribut `retry_at` de l'HTTPStatusError (retrouvée par le routeur, même chaînée sous un ValueError).
+        """
+        from ..config import settings
+        from ..services import enedis_quota
+
+        api = await enedis_quota.acquire(url)
+        reserved_at = enedis_quota.now()
         await self.rate_limiter.acquire()
+        if api is not None:
+            # Une rafale attend son tour dans le 5/s : une pause armée entre-temps vaut pour elle aussi
+            await enedis_quota.recheck(api, url, reserved_at)
 
         if settings.DEBUG:
             logger.debug("=" * 80)
@@ -148,10 +160,18 @@ class EnedisAdapter:
             logger.debug("=" * 80)
 
         client = await self.get_client()
+        retry_at: Optional[datetime] = None
         try:
-            response = await client.request(
-                method=method, url=url, headers=headers, data=data, params=params, json=json
-            )
+            try:
+                response = await client.request(
+                    method=method, url=url, headers=headers, data=data, params=params, json=json
+                )
+            except Exception:
+                if api is not None:
+                    enedis_quota.record_error(api)
+                raise
+            if api is not None:
+                retry_at = await enedis_quota.record(api, url, response)
 
             if settings.DEBUG:
                 logger.debug(f"[ENEDIS API RESPONSE] Status: {response.status_code}")
@@ -167,6 +187,8 @@ class EnedisAdapter:
 
             return response_json
         except httpx.HTTPStatusError as e:
+            if retry_at is not None:
+                setattr(e, "retry_at", retry_at)
             if settings.DEBUG:
                 logger.error(f"[ENEDIS API ERROR] HTTP {e.response.status_code}")
                 logger.debug(f"[ENEDIS API ERROR] Response headers: {dict(e.response.headers)}")
@@ -429,7 +451,7 @@ class EnedisAdapter:
             synthese = await self._get_itc("synth_contrat_auto", usage_point_id, access_token)
             try:
                 comptage = await self._get_itc("comptage_auto", usage_point_id, access_token)
-            except (httpx.HTTPStatusError, httpx.TransportError, ValueError) as e:
+            except (httpx.HTTPStatusError, httpx.TransportError, ValueError, EnedisRateLimited) as e:
                 logger.warning(f"[ENEDIS] comptage_auto indisponible, contrat sans heures creuses : {e}")
                 comptage = None
             if comptage is None and self.api_mode == "auto":
@@ -450,7 +472,7 @@ class EnedisAdapter:
             response = await self._get_v5_customer(
                 "/customers_upc/v5/usage_points/contracts", usage_point_id, access_token
             )
-        except (httpx.HTTPStatusError, httpx.TransportError, ValueError) as e:
+        except (httpx.HTTPStatusError, httpx.TransportError, ValueError, EnedisRateLimited) as e:
             logger.warning(f"[ENEDIS] Heures creuses v5 indisponibles : {e}")
             return None
         return cast(Optional[dict[str, Any]], contract_v5_to_2026(response).get("comptage"))

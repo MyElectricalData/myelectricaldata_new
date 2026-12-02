@@ -180,6 +180,12 @@ config:
   enedisApiMode: "auto"     # legacy (API v5) | new (API 2026) | auto (2026, repli v5 tant qu'elle répond)
   enedisAuthorizeVersion: "v1"  # Page de consentement : v1 (retour usage_point_id) | v2 (retour autorisation_id)
   enedisAuthorizeUrl: ""    # Surcharge complète de l'URL authorize (vide = déduite de la version)
+  # Débit vers Enedis (MED-131) : Enedis plafonne chaque API à 5 appels/s ET 1000 appels/h pour toute la passerelle
+  enedisRateLimits:
+    perSecond: 5            # ENEDIS_RATE_LIMIT : appels par seconde, par processus
+    hourly: 1000            # ENEDIS_HOURLY_LIMIT : appels par heure et par API, partagés via Valkey (0 = pas de plafond)
+    loadCurveShare: 0.3     # ENEDIS_LOAD_CURVE_HOURLY_SHARE : part de l'heure réservée aux courbes de charge (0 ou 1 = aucune)
+    pauseAfter429Seconds: 60  # ENEDIS_429_PAUSE_SECONDS : pause après un 429 Enedis sans heure de reprise
   frontendUrl: ""           # Frontend URL for redirects (e.g., https://example.com)
 
   # Cookie settings for httpOnly JWT authentication
