@@ -211,7 +211,7 @@ export function useUnifiedDataFetch({
     }
 
     /** Série quotidienne (conso, production, puissance max) : la réponse est stockée telle quelle */
-    const handleDaily = (
+    const handleDaily = async (
       response: SeriesResponse | null | undefined,
       key: readonly unknown[],
       label: string,
@@ -223,6 +223,10 @@ export function useUnifiedDataFetch({
         reportRefusal(label, response?.error)
         return
       }
+      // L'invalidation faite avant le chargement relance la requête de la page (même clé) : si elle se
+      // termine après notre écriture, sa réponse brute (éventuellement partielle) remplacerait la série
+      // fusionnée. On l'annule avant d'écrire (revue MED-137).
+      await queryClient.cancelQueries({ queryKey: key })
       if (!isPartial(response)) {
         queryClient.setQueryData(key, response)
         written++
@@ -315,7 +319,7 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-            handleDaily(dailyData, ['consumptionDaily', selectedPDL], 'Données quotidiennes de consommation',
+            await handleDaily(dailyData, ['consumptionDaily', selectedPDL], 'Données quotidiennes de consommation',
               (daily) => updateConsumptionStatus({ daily }),
               { grandeurMetier: 'CONS', unite: 'Wh', start: consumptionDailyStart, end: endDate })
           } catch (error: any) {
@@ -337,7 +341,7 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-            handleDaily(powerData, ['maxPower', selectedPDL], 'Puissance maximale',
+            await handleDaily(powerData, ['maxPower', selectedPDL], 'Puissance maximale',
               (powerMax) => updateConsumptionStatus({ powerMax }),
               { grandeurMetier: 'CONS', unite: 'VA', start: maxPowerStart, end: endDate })
           } catch (error: any) {
@@ -415,7 +419,7 @@ export function useUnifiedDataFetch({
               end: endDate,
               use_cache: true,
             })
-            handleDaily(dailyData, ['productionDaily', productionPdlUsagePointId], 'Données quotidiennes de production',
+            await handleDaily(dailyData, ['productionDaily', productionPdlUsagePointId], 'Données quotidiennes de production',
               (daily) => updateProductionStatus({ daily }),
               { grandeurMetier: 'PROD', unite: 'Wh', start: productionDailyStart, end: endDate })
           } catch (error: any) {

@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { renderHook, act } from '@testing-library/react'
 import { createElement, type ReactNode } from 'react'
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
 import { enedisApi } from '@/api/enedis'
 import { toast } from '@/stores/notificationStore'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
-import { getReadings } from '@/utils/enedisMeasure'
+import { getReadings, mergeMeasures } from '@/utils/enedisMeasure'
 import { useUnifiedDataFetch } from '../useUnifiedDataFetch'
 import type { PDL } from '@/types/api'
 
@@ -281,5 +281,61 @@ describe('MED-137 : les autres onglets sont prévenus quand la courbe partielle 
     await run()
 
     expect(broadcast).toHaveBeenCalledWith(expect.objectContaining({ type: 'CACHE_UPDATED' }))
+  })
+})
+
+describe('MED-137 (revue) : la requête de la page ne défait pas la série fusionnée', () => {
+  it('un refetch de la page, lancé par l\'invalidation et terminé après la fusion, ne remplace pas la série', async () => {
+    const { result } = render(consoPdl, 'consumption')
+    const key = ['consumptionDaily', PRM]
+    // 100 jours déjà en cache (jusqu'au 30/11) ; la passerelle ne rend que le 01/12 (partiel)
+    queryClient.setQueryData(key, { success: true, data: curve(100, '2026-11-30') })
+    vi.mocked(enedisApi.getConsumptionDaily).mockResolvedValue(partial(1) as never)
+
+    // La page : observateur actif de la même clé, dont la queryFn rappelle l'API (réponse brute partielle)
+    let finishPageRefetch: (value: unknown) => void = () => undefined
+    const pageQueryFn = vi.fn(() => new Promise((resolve) => { finishPageRefetch = resolve }))
+    const observer = new QueryObserver(queryClient, { queryKey: key, queryFn: pageQueryFn, staleTime: Infinity })
+    const unsubscribe = observer.subscribe(() => undefined)
+
+    await act(async () => {
+      await result.current.fetchAllData()
+      vi.advanceTimersByTime(2000)
+    })
+    // L'invalidation a bien relancé la requête de la page, et elle n'est pas encore terminée
+    expect(pageQueryFn).toHaveBeenCalled()
+
+    await act(async () => {
+      finishPageRefetch(partial(1))
+    })
+    unsubscribe()
+
+    const cached = queryClient.getQueryData<{ data: never }>(key)!
+    const days = new Set(getReadings(cached.data).map((r) => r.date.split(' ')[0]))
+    expect(days.size).toBe(101)
+    expect(days.has('2026-12-01')).toBe(true)
+    expect(days.has('2026-08-23')).toBe(true)
+  })
+})
+
+describe('MED-137 (revue) : mergeMeasures et changement de pas du compteur', () => {
+  const measure = (pas: string, date: string, v: string) => ({
+    pas,
+    grandeur: [{ grandeurMetier: 'CONS', grandeurPhysique: 'PA', unite: 'W', points: [{ d: date, v }] }],
+  })
+  const options = { grandeurMetier: 'CONS' as const, unite: 'W', start: '2026-11-01', end: '2026-12-01' }
+
+  it('fige le pas de chaque point quand le pas global change (PT30M puis PT10M)', () => {
+    const merged = mergeMeasures(measure('PT30M', '2026-11-30 12:00:00', '100'), measure('PT10M', '2026-12-01 12:00:00', '200'), options)
+
+    const byDate = Object.fromEntries(getReadings(merged).map((r) => [r.date, r.interval_length]))
+    expect(byDate['2026-11-30 12:00:00']).toBe('PT30M')
+    expect(byDate['2026-12-01 12:00:00']).toBe('PT10M')
+  })
+
+  it('ne touche pas au format stocké quand le pas est le même', () => {
+    const merged = mergeMeasures(measure('PT30M', '2026-11-30 12:00:00', '100'), measure('PT30M', '2026-12-01 12:00:00', '200'), options)
+
+    expect(getReadings(merged).every((r) => r.interval_length === undefined)).toBe(true)
   })
 })
