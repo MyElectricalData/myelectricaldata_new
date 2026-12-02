@@ -145,6 +145,8 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
         const entry = rows.get(rank)!
         entry[`hc_${yearData.year}`] = monthData.hcKwh
         entry[`hp_${yearData.year}`] = monthData.hpKwh
+        // Mois réel de CETTE fenêtre à ce rang (l'axe porte celui de la plus récente) : lu par l'infobulle
+        entry[`label_${yearData.year}`] = monthData.month
       })
     })
 
@@ -284,7 +286,14 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
                 borderRadius: '8px',
                 color: '#F9FAFB'
               }}
-              formatter={(value: number) => value.toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' kWh'}
+              formatter={(value: number, _name: string, item: any) => {
+                const text = value.toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' kWh'
+                // Plusieurs fenêtres : chaque série dit son vrai mois (l'axe n'affiche que celui de la plus récente)
+                if (selectedYearsData.length < 2) return text
+                const year = String(item?.dataKey ?? '').replace(/^h[cp]_/, '')
+                const monthLabel = item?.payload?.[`label_${year}`]
+                return monthLabel ? `${text} (${monthLabel})` : text
+              }}
             />
             <Legend />
             {/* Dynamically create bars for each selected year */}

@@ -152,7 +152,11 @@ export function DetailedCurve({
       if (isHc && runStart < 0) runStart = index
       if (runStart >= 0 && (!isHc || index === points.length - 1)) {
         const runEnd = isHc ? index : index - 1
-        areas.push({ x1: points[runStart].time, x2: points[runEnd].time })
+        // Les points sont horodatés au DÉBUT de l'intervalle : la zone va jusqu'au point suivant (fin du
+        // dernier créneau HC, 06:00 pour 00:00-06:00). Dernier point de la journée : pas de suivant, la zone
+        // s'arrête sur lui.
+        const endPoint = points[runEnd + 1] ?? points[runEnd]
+        areas.push({ x1: points[runStart].time, x2: endPoint.time })
         runStart = -1
       }
     })

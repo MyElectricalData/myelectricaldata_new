@@ -64,15 +64,19 @@ function renderCurve(offpeakHours?: string[]) {
   )
 }
 
-/** Créneaux couverts par les zones ombrées (bornes incluses, par position dans l'axe des temps) */
+/**
+ * Créneaux couverts par les zones ombrées. Une zone s'étend de x1 à x2 sur l'axe : x2 est la FIN du
+ * dernier créneau couvert (début du créneau suivant), sauf en fin de journée où x2 est le dernier point.
+ */
 function shadedTimes() {
   const covered = new Set<string>()
   chart.areas.forEach(({ x1, x2 }) => {
     const from = times.indexOf(x1)
     const to = times.indexOf(x2)
     expect(from).toBeGreaterThanOrEqual(0)
-    expect(to).toBeGreaterThanOrEqual(0)
-    times.slice(Math.min(from, to), Math.max(from, to) + 1).forEach(t => covered.add(t))
+    expect(to).toBeGreaterThan(from) // zone de largeur nulle = invisible
+    const last = to === times.length - 1 ? to + 1 : to
+    times.slice(from, last).forEach(t => covered.add(t))
   })
   return covered
 }
@@ -89,6 +93,15 @@ describe('DetailedCurve : heures creuses (issue #216)', () => {
     const shaded = shadedTimes()
     times.filter(isHc).forEach(t => expect(shaded.has(t), `${t} doit être ombré`).toBe(true))
     times.filter(t => !isHc(t)).forEach(t => expect(shaded.has(t), `${t} ne doit pas être ombré`).toBe(false))
+  })
+
+  it('la zone du matin va jusqu a 06:00 (fin du créneau 05:30), pas 05:30', () => {
+    renderCurve(['22:00-06:00'])
+
+    expect(chart.areas).toEqual([
+      { x1: '00:00', x2: '06:00' },
+      { x1: '22:00', x2: '23:30' },
+    ])
   })
 
   it('affiche les kWh HC et HP du jour sous l onglet de jour', () => {

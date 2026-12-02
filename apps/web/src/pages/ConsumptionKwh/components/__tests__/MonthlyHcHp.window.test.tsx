@@ -6,6 +6,7 @@ import { MonthlyHcHp } from '../MonthlyHcHp'
 const chart = vi.hoisted(() => ({
   data: [] as Array<Record<string, any>>,
   bars: [] as Array<{ dataKey: string; name: string }>,
+  tooltipFormatter: undefined as undefined | ((value: number, name: string, item: any) => string),
 }))
 
 vi.mock('recharts', () => {
@@ -24,7 +25,10 @@ vi.mock('recharts', () => {
     XAxis: Nothing,
     YAxis: Nothing,
     CartesianGrid: Nothing,
-    Tooltip: Nothing,
+    Tooltip: ({ formatter }: any) => {
+      chart.tooltipFormatter = formatter
+      return null
+    },
     Legend: Nothing,
     ReferenceArea: Nothing,
   }
@@ -73,6 +77,7 @@ describe('MonthlyHcHp : fenêtre glissante à cheval sur deux années (issue #21
   beforeEach(() => {
     chart.data = []
     chart.bars = []
+    chart.tooltipFormatter = undefined
   })
 
   it('garde les 13 mois de la fenêtre, dans l ordre chronologique (juin et juil. pas en tête)', () => {
@@ -113,6 +118,26 @@ describe('MonthlyHcHp : fenêtre glissante à cheval sur deux années (issue #21
       expect(row.hc_2026).toBe(window2026.months[rank].hcKwh)
       expect(row.hc_2025).toBe(window2025.months[rank].hcKwh)
     })
+  })
+
+  it('infobulle : en comparaison, chaque série donne son vrai mois (nov. 2024 pour la fenêtre ancienne)', () => {
+    renderChart()
+    fireEvent.click(screen.getByRole('button', { name: /2024-2025/ }))
+
+    const row = chart.data[0]
+    expect(row.label_2026).toBe(window2026.months[0].month)
+    expect(row.label_2025).toBe(window2025.months[0].month)
+    expect(row.label_2025).toContain('2024')
+    const old = chart.tooltipFormatter!(140, 'HC 2025', { dataKey: 'hc_2025', payload: row })
+    expect(old).toContain('2024')
+    const recent = chart.tooltipFormatter!(150, 'HC 2026', { dataKey: 'hc_2026', payload: row })
+    expect(recent).toContain('2025')
+  })
+
+  it('infobulle : une seule fenêtre, pas de mois répété dans la valeur', () => {
+    renderChart([window2026])
+
+    expect(chart.tooltipFormatter!(150, 'HC 2026', { dataKey: 'hc_2026', payload: chart.data[0] })).not.toContain('(')
   })
 
   it('aligne par mois calendaire (monthKey) quand une fenêtre n a pas de relevé un mois', () => {
