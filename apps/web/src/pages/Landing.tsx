@@ -616,7 +616,7 @@ export default function Landing() {
                       Utilisez notre <strong>interface en ligne</strong> pour visualiser votre consommation et production sur les 2 dernières années.
                     </p>
                     <p className="text-gray-600 dark:text-gray-400 text-lg">
-                      Ou installez notre <a href="#client-local" className="text-primary-600 dark:text-primary-400 hover:underline font-semibold">client local</a> pour exporter vos données vers vos outils préférés (Home Assistant, MQTT, InfluxDB...).
+                      Ou installez notre <a href="#client-local" className="text-primary-600 dark:text-primary-400 hover:underline font-semibold">client local</a> pour exporter vos données vers vos outils préférés (Home Assistant, MQTT, VictoriaMetrics, InfluxDB...).
                     </p>
                   </div>
                 </div>
@@ -817,15 +817,15 @@ export default function Landing() {
               </div>
             </div>
 
-            {/* InfluxDB */}
+            {/* VictoriaMetrics (line protocol, compatible InfluxDB) */}
             <div className="group p-8 bg-gradient-to-br from-orange-50 to-red-50 dark:from-gray-800 dark:to-gray-900 rounded-2xl shadow-lg border border-orange-200 dark:border-orange-800 hover:shadow-xl transition-all duration-300 transform hover:-translate-y-1">
               <div className="flex flex-col items-center text-center">
                 <div className="w-16 h-16 bg-orange-500 dark:bg-orange-600 rounded-2xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300">
                   <LineChart className="text-white" size={32} />
                 </div>
-                <h3 className="text-2xl font-bold mb-3 text-gray-900 dark:text-white">InfluxDB</h3>
+                <h3 className="text-2xl font-bold mb-3 text-gray-900 dark:text-white">VictoriaMetrics</h3>
                 <p className="text-gray-700 dark:text-gray-300 text-lg leading-relaxed">
-                  Stockez vos métriques dans votre base de données pour des analyses avancées avec Grafana
+                  Stockez vos métriques dans <strong>VictoriaMetrics</strong> ou <strong>InfluxDB</strong> (line protocol) pour des analyses avancées avec Grafana
                 </p>
               </div>
             </div>

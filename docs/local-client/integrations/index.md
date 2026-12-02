@@ -10,7 +10,7 @@ Le mode client de MyElectricalData supporte l'export vers plusieurs plateformes 
 | [MQTT](./mqtt.md) | Protocole | Broker de messages IoT |
 | [VictoriaMetrics](./victoriametrics.md) | Time-series DB | Base de données métriques |
 
-➡️ Voir aussi : [Autres intégrations planifiées](./autres.md) (Jeedom, InfluxDB, Domoticz...)
+➡️ Voir aussi : [Autres intégrations planifiées](./autres.md) (Jeedom, Domoticz...)
 
 ## Architecture commune
 

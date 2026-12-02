@@ -48,7 +48,7 @@ Une [démo en ligne de l'interface](https://marlboro62.github.io/hassio-addons/d
 | **MQTT** | Publication vers broker MQTT |
 | **VictoriaMetrics** | Push vers base time-series |
 
-➡️ [Voir les intégrations planifiées](./integrations/autres.md) (Jeedom, InfluxDB, Domoticz...)
+➡️ [Voir les intégrations planifiées](./integrations/autres.md) (Jeedom, Domoticz...)
 
 ---
 
@@ -104,8 +104,8 @@ Détail du format : [Data Connect 2026](../external-apis/enedis-api/data-connect
 
 - [Home Assistant](./integrations/home-assistant.md)
 - [MQTT](./integrations/mqtt.md)
-- [VictoriaMetrics](./integrations/victoriametrics.md)
-- [Autres intégrations planifiées](./integrations/autres.md) (Jeedom, InfluxDB...)
+- [VictoriaMetrics](./integrations/victoriametrics.md) (écrit aussi dans InfluxDB 1.8 et 2.x)
+- [Autres intégrations planifiées](./integrations/autres.md) (Jeedom...)
 
 ---
 

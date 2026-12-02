@@ -60,7 +60,7 @@ Page d'accueil publique de MyElectricalData présentant le service aux visiteurs
 | Comment ça marche         | Timeline 5 étapes avec alerte "deux comptes"        |
 | Fonctionnalités           | 5 cards avec effet brillance au hover               |
 | Données protégées         | 2 cards (cache multi-niveaux, chiffrement)          |
-| Client auto-hébergé       | 3 intégrations (HA, MQTT, InfluxDB) + avantages     |
+| Client auto-hébergé       | 3 intégrations (HA, MQTT, VictoriaMetrics) + avantages |
 | Soutenez le projet        | Explication modèle gratuit + bouton donation        |
 | CTA Final                 | Gradient animé + bouton inscription                 |
 | Footer                    | Minimaliste                                         |
@@ -139,7 +139,7 @@ Apparaît après 100px de scroll avec `backdrop-blur-md`.
 | -------------- | --------- | ------- | -------------------------------------- |
 | Home Assistant | Home      | Blue    | Tableaux de bord domotique             |
 | MQTT           | Radio     | Purple  | Protocole universel (Jeedom, Domoticz) |
-| InfluxDB       | LineChart | Orange  | Métriques + Grafana                    |
+| VictoriaMetrics | LineChart | Orange | Métriques + Grafana (VictoriaMetrics ou InfluxDB) |
 
 ---
 
