@@ -1,7 +1,7 @@
 """Priorité des tarifs Tempo du catalogue dans l'export Home Assistant."""
 
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from unittest.mock import AsyncMock
 
 import pytest
@@ -172,3 +172,20 @@ async def test_prix_pdl_offre_selectionnee_prioritaire(db: AsyncSession, exporte
                       selection="choisie")
     exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("TEMPO"), [], 9))
     assert await exporter._get_pdl_prices(db, PDL_ID) == GRILLE_CUSTOM
+
+
+async def test_prix_pdl_offre_selectionnee_incomplete_utilise_catalogue(db: AsyncSession, exporter: HomeAssistantExporter) -> None:
+    """Une offre choisie incomplète donne au PDL la même grille complète du catalogue que le capteur de prix."""
+    await initialiser(db, offre(),
+                      offre(provider="autre", id="choisie", name="Partielle", prix=GRILLE_CUSTOM, tempo_red_hp=None),
+                      selection="choisie")
+    exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("TEMPO"), [], 9))
+    assert await exporter._get_pdl_prices(db, PDL_ID) == GRILLE_2026
+
+
+async def test_prix_pdl_grille_du_jour_calcule(db: AsyncSession, exporter: HomeAssistantExporter) -> None:
+    """Le coût d'un jour d'avant le changement de grille utilise l'ancienne, pas celle en vigueur à l'export."""
+    await initialiser(db, *catalogue_historique())
+    exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("TEMPO"), [], 9))
+    assert await exporter._get_pdl_prices(db, PDL_ID, date(2026, 7, 30)) == GRILLE_CUSTOM
+    assert await exporter._get_pdl_prices(db, PDL_ID, date(2026, 8, 1)) == GRILLE_2026

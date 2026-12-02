@@ -36,7 +36,7 @@ import logging
 import re
 import ssl
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -89,20 +89,22 @@ def tarif_bleu_fallback_query(pricing_option: str, power_kva: int | None):
     return query.order_by(EnergyOffer.valid_from.desc().nulls_last()).limit(1)
 
 
-def edf_tempo_catalogue_query(power_kva: int | None = None):
+def edf_tempo_catalogue_query(power_kva: int | None = None, at: datetime | None = None):
     """Offre EDF Tempo en vigueur dans le catalogue local, pour un PDL Tempo sans offre choisie (#236)
 
     Actif, fournisseur EDF, valid_from passé (une grille publiée en avance attend sa date), valid_to
     absent ou futur, et les 6 prix renseignés : tout est filtré AVANT le limit(1), sinon une ligne
     récente mais incomplète masquerait la grille complète. Pas de filtre sur le nom (le scraper EDF
     nomme ses offres Tempo « Tarif Bleu »). Les prix Tempo ne dépendent pas de la puissance : la plus
-    récente gagne, la puissance du PDL ne sert qu'à départager deux grilles de même date.
+    récente gagne, la puissance du PDL ne sert qu'à départager deux grilles de même date. `at` = instant
+    pour lequel la grille doit être en vigueur (maintenant par défaut) : le coût d'un jour passé suit la
+    grille de ce jour, pas celle d'aujourd'hui.
     """
     from sqlalchemy import case, or_, select
 
     from ...models.energy_provider import EnergyOffer, EnergyProvider
 
-    now = datetime.now(UTC)
+    now = at or datetime.now(UTC)
     query = (
         select(EnergyOffer)
         .join(EnergyProvider, EnergyProvider.id == EnergyOffer.provider_id)
@@ -2079,6 +2081,8 @@ class HomeAssistantExporter(BaseExporter):
             offer = offer_result.scalar_one_or_none()
 
         prices: dict[str, float] = {}
+        # Grille Tempo du catalogue en vigueur à la fin du jour calculé (UTC)
+        tariff_at = datetime.combine(day, time.max, tzinfo=UTC)
 
         if offer:
             family = tariff_profile(offer.offer_type).family
@@ -2095,6 +2099,10 @@ class HomeAssistantExporter(BaseExporter):
                     prices["red_hc"] = float(offer.tempo_red_hc)
                 if getattr(offer, "tempo_red_hp", None):
                     prices["red_hp"] = float(offer.tempo_red_hp)
+                if len(prices) < len(TEMPO_PRICES):
+                    # Offre choisie incomplète : même repli que _get_tempo_prices (grille complète du catalogue),
+                    # un dictionnaire partiel empêcherait le calcul des coûts Tempo
+                    prices = {}
             else:
                 zen_flex_day = None
                 if _is_zen_flex(offer):
@@ -2109,7 +2117,7 @@ class HomeAssistantExporter(BaseExporter):
 
         # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur
         if not prices and profile.family == "TEMPO":
-            prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva)
+            prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
 
         # 3. Fallback pour HC_HP ou BASE : recherche Tarif Bleu en base
         if not prices:
@@ -2139,7 +2147,7 @@ class HomeAssistantExporter(BaseExporter):
         # 5. Valeurs par défaut réglementées si toujours rien
         if not prices:
             if profile.family == "TEMPO":
-                prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva)
+                prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
             elif profile.family == "HC_HP":
                 prices["hc"] = 0.2068
                 prices["hp"] = 0.2700
@@ -2619,10 +2627,10 @@ class HomeAssistantExporter(BaseExporter):
         return await self._get_catalogue_tempo_prices(db)
 
     async def _get_catalogue_tempo_prices(
-        self, db: AsyncSession, power_kva: int | None = None
+        self, db: AsyncSession, power_kva: int | None = None, at: datetime | None = None
     ) -> tuple[dict[str, float], dict[str, Any]]:
         """Prix de l'offre EDF Tempo en vigueur du catalogue local, sinon TEMPO_PRICES (dernier repli)"""
-        offer = (await db.execute(edf_tempo_catalogue_query(power_kva))).scalars().first()
+        offer = (await db.execute(edf_tempo_catalogue_query(power_kva, at))).scalars().first()
         if offer is None:
             return dict(TEMPO_PRICES), {"source": "default"}
         # float() : les colonnes Numeric rendent des Decimal
