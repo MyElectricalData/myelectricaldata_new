@@ -26,6 +26,15 @@ const formatKwh = (value: number): string => {
   return `${Math.round(value)} kWh`
 }
 
+// Jours couverts par la moyenne mensuelle (MED-127) : « 1 jour » au singulier, et l'équivalent en mois
+// seulement à partir d'un mois couvert (sous un mois, « (0 mois) » ou « (0,2 mois) » n'apprend rien)
+const MONTH_DAYS = 365.25 / 12
+const formatCoverage = (days: number): string => {
+  const label = `Sur ${days} ${days > 1 ? 'jours' : 'jour'}`
+  if (days < MONTH_DAYS) return label
+  return `${label} (${(days / MONTH_DAYS).toLocaleString('fr-FR', { maximumFractionDigits: 1 })} mois)`
+}
+
 export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCostCardsProps) {
   const handleExportAll = () => {
     const exportData = {
@@ -34,6 +43,8 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         year: year.year,
         periodLabel: year.periodLabel,
         totalCost: year.totalCost,
+        days: year.days,
+        avgDailyCost: year.avgDailyCost,
         avgMonthlyCost: year.avgMonthlyCost,
         consumptionCost: year.consumptionCost,
         subscriptionCost: year.subscriptionCost,
@@ -131,11 +142,16 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
             {formatCurrency(currentYear.avgMonthlyCost)}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            Sur {currentYear.months.length} mois
+            {formatCoverage(currentYear.days)}
           </div>
           <div className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-            ≈ {formatCurrency(currentYear.avgMonthlyCost / 30)}/jour
+            ≈ {formatCurrency(currentYear.avgDailyCost)}/jour
           </div>
+          {currentYear.days >= 300 && (
+            <div className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              Mensualisé en 11 prélèvements : ≈ {formatCurrency((currentYear.avgDailyCost * 365.25) / 11)}
+            </div>
+          )}
         </div>
 
         {/* Consumption Cost Breakdown */}
