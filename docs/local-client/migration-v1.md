@@ -243,7 +243,8 @@ Voir [Home Assistant](./integrations/home-assistant.md) pour le détail des mode
 Les topics MQTT de la V2 ne reprennent pas ceux de la V1. L'export InfluxDB de la V1 est remplacé
 par l'exporteur [VictoriaMetrics](./integrations/victoriametrics.md), qui écrit d'autres mesures
 (`electricity_*`). Les automatisations et tableaux Grafana qui lisaient les données V1 sont à
-adapter.
+adapter. Pour garder une base InfluxDB (1.8 ou 2.x), le même exporteur y écrit : voir
+[Écrire dans InfluxDB](./integrations/victoriametrics.md#écrire-dans-influxdb).
 
 ## Étape 5 : arrêter définitivement la V1
 
