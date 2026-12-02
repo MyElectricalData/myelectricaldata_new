@@ -173,3 +173,15 @@ async def test_retry_at_d_un_vrai_429_retrouve_sous_le_value_error():
     assert router.enedis_refusal_status(erreur) == 429
     assert router.enedis_refusal_retry_at(erreur) == reprise
     assert router.refusal_detail(erreur).retry_at == reprise
+
+
+@pytest.mark.parametrize("route", ["get_max_power", "get_production_daily", "get_production_detail"])
+async def test_sans_cache_un_refus_garde_son_code(enedis, cache, route):
+    """use_cache=false : un 429 (ou le plafond local) rend ENEDIS_RATE_LIMITED, pas ENEDIS_ERROR."""
+    enedis.rejected_before = j(0)
+    enedis.rejected_status = 429
+
+    response = await raw_call(getattr(router, route), j(7), j(0), False)
+
+    assert not response.success
+    assert response.error is not None and response.error.code == "ENEDIS_RATE_LIMITED"

@@ -8,6 +8,7 @@ from typing import Any, Optional, cast
 import httpx
 
 from ..config import settings
+from ..services.enedis_quota import EnedisRateLimited
 from .enedis_format import (
     address_v5_to_2026,
     contract_v5_to_2026,
@@ -446,7 +447,7 @@ class EnedisAdapter:
             synthese = await self._get_itc("synth_contrat_auto", usage_point_id, access_token)
             try:
                 comptage = await self._get_itc("comptage_auto", usage_point_id, access_token)
-            except (httpx.HTTPStatusError, httpx.TransportError, ValueError) as e:
+            except (httpx.HTTPStatusError, httpx.TransportError, ValueError, EnedisRateLimited) as e:
                 logger.warning(f"[ENEDIS] comptage_auto indisponible, contrat sans heures creuses : {e}")
                 comptage = None
             if comptage is None and self.api_mode == "auto":
@@ -467,7 +468,7 @@ class EnedisAdapter:
             response = await self._get_v5_customer(
                 "/customers_upc/v5/usage_points/contracts", usage_point_id, access_token
             )
-        except (httpx.HTTPStatusError, httpx.TransportError, ValueError) as e:
+        except (httpx.HTTPStatusError, httpx.TransportError, ValueError, EnedisRateLimited) as e:
             logger.warning(f"[ENEDIS] Heures creuses v5 indisponibles : {e}")
             return None
         return cast(Optional[dict[str, Any]], contract_v5_to_2026(response).get("comptage"))

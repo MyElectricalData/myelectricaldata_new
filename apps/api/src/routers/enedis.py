@@ -1849,6 +1849,8 @@ async def get_max_power(
             data = await adapter.get_max_power(usage_point_id, start, end, secret)
             return APIResponse(success=True, data=data)
         except Exception as e:
+            if enedis_refusal_status(e) is not None:
+                return APIResponse(success=False, error=refusal_detail(e))
             return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
     unit_cache_key = f"consumption:max_power_unit:{usage_point_id}"
@@ -1927,6 +1929,8 @@ async def get_production_daily(
             data = await adapter.get_production_daily(usage_point_id, start, end, secret)
             return APIResponse(success=True, data=data)
         except Exception as e:
+            if enedis_refusal_status(e) is not None:
+                return APIResponse(success=False, error=refusal_detail(e))
             return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
     # Cache jour par jour, comme la puissance max : une fenêtre glissante ne redemande que ses nouveaux jours
@@ -2006,6 +2010,8 @@ async def get_production_detail(
             data = await adapter.get_production_detail(usage_point_id, start, end, secret)
             return APIResponse(success=True, data=data)
         except Exception as e:
+            if enedis_refusal_status(e) is not None:
+                return APIResponse(success=False, error=refusal_detail(e))
             return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
     # Cache jour par jour partagé avec /production/detail/batch : production:detail:daily:{pdl}:{jour}

@@ -122,16 +122,18 @@ async def _get_int(key: str, local: dict[str, int]) -> int:
     return local.get(key, 0)
 
 
-async def _incr(key: str) -> None:
+async def _incr(key: str) -> int:
+    """Incrémente et rend la nouvelle valeur : atomique dans Valkey, entre coroutines comme entre processus."""
     client = _store()
     if client is not None:
         try:
-            await client.incr(key)
+            value = int(await client.incr(key))
             await client.expire(key, COUNTER_TTL_SECONDS)
-            return
+            return value
         except _STORE_ERRORS as e:
             _store_failed("compteur", e)
     _counts[key] = _counts.get(key, 0) + 1
+    return _counts[key]
 
 
 async def _pause_until(api: str, current: datetime) -> datetime | None:
@@ -176,7 +178,9 @@ async def _roll_hour(current: datetime) -> None:
             detail = " ".join(f"{bucket}={count}" for bucket, count in sorted(buckets.items()))
             total = await _get_int(_counter_key(_stats_hour, api), _counts)
             families.append(f"{api} {detail} gateway_total={total}")
-        logger.info(f"[ENEDIS STATS] {_stats_hour:%Y-%m-%d %H:%M} UTC pid={os.getpid()} " + " ; ".join(families))
+        # WARNING et non INFO : la liste INFO des logs dans Valkey (MED-89) garde 1000 lignes et tourne en moins
+        # de 2 h 30 en prod, celle des WARNING en garde 5000 ; une ligne par heure, c'est la preuve durable
+        logger.warning(f"[ENEDIS STATS] {_stats_hour:%Y-%m-%d %H:%M} UTC pid={os.getpid()} " + " ; ".join(families))
     _stats.clear()
     for key in [k for k in _counts if not k.startswith(_counter_key(hour, ""))]:
         del _counts[key]
@@ -193,7 +197,9 @@ def _load_curve_budget(limit: int) -> int | None:
 async def acquire(url: str) -> str | None:
     """Autorise un appel Enedis ou lève EnedisRateLimited. Renvoie l'API comptée (None : appel non plafonné).
 
-    Un refus local ne consomme rien : seuls les appels qui partent chez Enedis entrent dans le quota.
+    Compteurs incrémentés D'ABORD puis comparés (pas de course lecture/écriture entre processus). Un refus
+    local ne consomme rien d'utile : il ne gonfle qu'un compteur déjà épuisé pour l'heure (budget des
+    courbes refusé : le total n'est pas touché, les autres mesures gardent leur part).
     """
     api = api_of(url)
     if api is None:
@@ -211,19 +217,13 @@ async def acquire(url: str) -> str | None:
         hour = _hour_start(current)
         next_hour = hour + timedelta(hours=1)
         key = _counter_key(hour, api)
-        if await _get_int(key, _counts) >= limit:
+        budget = _load_curve_budget(limit) if is_load_curve(url) else None
+        if budget is not None and await _incr(f"{key}:load_curve") > budget:
+            _stat(api, "short_circuit")
+            raise EnedisRateLimited(next_hour, reason="load_curve_budget")
+        if await _incr(key) > limit:
             _stat(api, "short_circuit")
             raise EnedisRateLimited(next_hour, reason="hourly_limit")
-        curve_key = None
-        budget = _load_curve_budget(limit) if is_load_curve(url) else None
-        if budget is not None:
-            curve_key = f"{key}:load_curve"
-            if await _get_int(curve_key, _counts) >= budget:
-                _stat(api, "short_circuit")
-                raise EnedisRateLimited(next_hour, reason="load_curve_budget")
-        await _incr(key)
-        if curve_key is not None:
-            await _incr(curve_key)
     return api
 
 
