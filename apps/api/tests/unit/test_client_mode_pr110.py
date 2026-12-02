@@ -527,10 +527,10 @@ class TempoResult:
         return self._one
 
     def scalars(self):
-        return SimpleNamespace(all=lambda: list(self._rows))
+        return SimpleNamespace(all=lambda: list(self._rows), first=lambda: self._rows[0] if self._rows else None)
 
 
-async def _export_tempo_publications(offer=None):
+async def _export_tempo_publications(offer=None, catalogue=None):
     """Bleu : 10 jours passés, 2 déjà connus (aujourd'hui, demain) ; blanc : 43 passés ; rouge : rien."""
     exporter = HomeAssistantExporter({"mqtt_broker": "mqtt.local"})
     published: dict[str, dict] = {}
@@ -547,6 +547,7 @@ async def _export_tempo_publications(offer=None):
         TempoResult(scalar=43), TempoResult(scalar=0),               # blanc
         TempoResult(scalar=0), TempoResult(scalar=0),                # rouge
         TempoResult(rows=[offer] if offer else []),                  # offre sélectionnée
+        TempoResult(rows=[catalogue] if catalogue else []),          # offre EDF Tempo du catalogue
     ])
 
     await exporter._export_tempo(MagicMock(), db, [PRM])
@@ -588,6 +589,21 @@ async def test_tempo_prix_par_defaut_sans_offre_tempo():
     prix = published["myelectricaldata_edf/tempo_price_red_hp"]
     assert prix["state"] == TEMPO_PRICES["red_hp"]
     assert prix["attributes"]["source"] == "default"
+
+
+async def test_tempo_prix_du_catalogue_sans_offre_choisie():
+    """#236 : sans offre choisie, l'offre EDF Tempo en vigueur du catalogue est publiée."""
+    catalogue = SimpleNamespace(
+        name="Tarif Bleu", offer_type="TEMPO",
+        tempo_blue_hc=0.1356, tempo_blue_hp=0.1654, tempo_white_hc=0.1536,
+        tempo_white_hp=0.1921, tempo_red_hc=0.1615, tempo_red_hp=0.9999,
+    )
+    published = await _export_tempo_publications(catalogue=catalogue)
+
+    prix = published["myelectricaldata_edf/tempo_price_red_hp"]
+    assert prix["state"] == 0.9999  # valeur absente de TEMPO_PRICES : vient bien du catalogue
+    assert prix["attributes"]["source"] == "regulated_offer"
+    assert prix["attributes"]["offer_name"] == "Tarif Bleu"
 
 
 def test_ping_repond_quel_que_soit_l_hote():
