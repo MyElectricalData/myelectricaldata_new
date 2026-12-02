@@ -15,7 +15,7 @@ The API provides:
 import asyncio
 import re
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Optional, cast
 
 import httpx
@@ -78,9 +78,15 @@ def _quota_refusal(body: Any) -> tuple[str, datetime | None, str | None] | None:
     if not isinstance(error, dict) or error.get("code") not in _QUOTA_CODES:
         return None
     reason = error.get("reason")
+    retry_at = _parse_retry_at(error.get("retry_at"))
+    if retry_at is None and error["code"] == "ENEDIS_RATE_LIMITED":
+        # Passerelle d'avant MED-131 (2.15.2 à 2.16.x) : ce code arrive sans heure de reprise. Le quota
+        # horaire d'Enedis se lève à l'heure pleine : sans cette borne, la synchro serait suspendue
+        # jusqu'à minuit UTC (jusqu'à 24 h) pour un refus qui vaut au plus 1 h
+        retry_at = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
     return (
         str(error.get("message") or error["code"]),
-        _parse_retry_at(error.get("retry_at")),
+        retry_at,
         reason if isinstance(reason, str) else None,
     )
 

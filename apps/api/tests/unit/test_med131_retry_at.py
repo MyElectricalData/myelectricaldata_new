@@ -123,7 +123,12 @@ async def test_adaptateur_client_leve_sur_enedis_rate_limited_sans_heure() -> No
     with pytest.raises(RateLimitExceededError) as erreur:
         await adapter._make_request("GET", f"/enedis/consumption/detail/{PRM}")
 
-    assert erreur.value.retry_at is None
+    # Passerelle d'avant MED-131 : pas d'heure annoncee, le client reprend a l'heure pleine (quota horaire
+    # d'Enedis) et non a minuit UTC (revue verify)
+    retry_at = erreur.value.retry_at
+    assert retry_at is not None
+    assert retry_at.minute == 0 and retry_at.second == 0
+    assert 0 < (retry_at - datetime.now(UTC)).total_seconds() <= 3600
 
 
 def make_sync_service(erreur: RateLimitExceededError) -> SyncService:
