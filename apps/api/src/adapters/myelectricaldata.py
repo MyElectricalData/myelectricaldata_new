@@ -33,10 +33,14 @@ class RateLimitExceededError(Exception):
         message: str = "Rate limit exceeded (HTTP 429)",
         retry_after: int | None = None,
         retry_at: datetime | None = None,
+        reason: str | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.retry_after = retry_after
+        # "load_curve_budget" : seul le budget horaire des courbes de charge est épuisé (MED-131), le reste du
+        # quota de la passerelle reste libre ; None : quota par compte ou plafond de la passerelle
+        self.reason = reason
         # Heure de reprise annoncée par la passerelle (quota horaire Enedis, MED-131) ; None : minuit UTC
         self.retry_at = retry_at
 
@@ -56,7 +60,7 @@ def _parse_retry_at(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _quota_refusal(body: Any) -> tuple[str, datetime | None] | None:
+def _quota_refusal(body: Any) -> tuple[str, datetime | None, str | None] | None:
     """Message et heure de reprise du refus de quota porté par une réponse 200 de la passerelle, None sinon.
 
     Sur /api/enedis/*, check_rate_limit (routers/enedis.py) ne lève pas de 429 : il répond 200 avec
@@ -73,7 +77,12 @@ def _quota_refusal(body: Any) -> tuple[str, datetime | None] | None:
     error = body.get("error")
     if not isinstance(error, dict) or error.get("code") not in _QUOTA_CODES:
         return None
-    return str(error.get("message") or error["code"]), _parse_retry_at(error.get("retry_at"))
+    reason = error.get("reason")
+    return (
+        str(error.get("message") or error["code"]),
+        _parse_retry_at(error.get("retry_at")),
+        reason if isinstance(reason, str) else None,
+    )
 
 
 
@@ -230,12 +239,14 @@ class MyElectricalDataAdapter:
         # Hors du try : le refus de quota ne doit pas être journalisé comme une erreur de requête
         refusal = _quota_refusal(data)
         if refusal:
-            quota_message, retry_at = refusal
+            quota_message, retry_at, reason = refusal
             logger.warning(
                 f"[MED] Quota d'appels atteint : {quota_message}"
                 + (f" (reprise à {retry_at.isoformat()})" if retry_at else "")
             )
-            raise RateLimitExceededError(message=f"Rate limit exceeded: {quota_message}", retry_at=retry_at)
+            raise RateLimitExceededError(
+                message=f"Rate limit exceeded: {quota_message}", retry_at=retry_at, reason=reason
+            )
         return data
 
     # =========================================================================

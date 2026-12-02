@@ -60,6 +60,10 @@ class EnedisRateLimited(Exception):
 
 # État local du processus : repli des compteurs et des pauses, et statistiques de l'heure courante
 _counts: dict[str, int] = {}
+# Dernière valeur connue de chaque compteur (lue dans Valkey, ou avancée en mémoire pendant une panne) :
+# une panne en cours d'heure repart de là et non de zéro, et son décompte est réintégré au retour de Valkey
+_mirror: dict[str, int] = {}
+_outage: set[str] = set()  # compteurs avancés en mémoire pendant une panne de Valkey, à réintégrer
 _pauses: dict[str, int] = {}
 _stats: dict[str, dict[str, int]] = {}
 _stats_hour: datetime | None = None
@@ -70,6 +74,8 @@ def reset() -> None:
     """Vide l'état local (tests, redémarrage à chaud)."""
     global _stats_hour, _logged_429_hour
     _counts.clear()
+    _mirror.clear()
+    _outage.clear()
     _pauses.clear()
     _stats.clear()
     _stats_hour = None
@@ -123,16 +129,34 @@ async def _get_int(key: str, local: dict[str, int]) -> int:
 
 
 async def _incr(key: str) -> int:
-    """Incrémente et rend la nouvelle valeur : atomique dans Valkey, entre coroutines comme entre processus."""
+    """Incrémente et rend la nouvelle valeur : atomique dans Valkey, entre coroutines comme entre processus.
+
+    Valkey en panne : le compteur continue en mémoire À PARTIR de la dernière valeur connue (revue MED-131 :
+    repartir de zéro laissait passer un second plafond complet pendant la panne). Au retour de Valkey, si le
+    décompte local a dépassé la valeur distante, il la remplace : les appels faits pendant la panne comptent.
+    """
     client = _store()
     if client is not None:
         try:
             value = int(await client.incr(key))
-            await client.expire(key, COUNTER_TTL_SECONDS)
+            if key in _outage:
+                _outage.discard(key)
+                known = _mirror.get(key, 0)
+                if known >= value:
+                    value = known + 1
+                    await client.set(key, value, ex=COUNTER_TTL_SECONDS)
+                else:
+                    await client.expire(key, COUNTER_TTL_SECONDS)
+            else:
+                await client.expire(key, COUNTER_TTL_SECONDS)
+            _mirror[key] = value
             return value
         except _STORE_ERRORS as e:
             _store_failed("compteur", e)
-    _counts[key] = _counts.get(key, 0) + 1
+    _counts[key] = max(_counts.get(key, 0), _mirror.get(key, 0)) + 1
+    _mirror[key] = _counts[key]
+    if client is not None:
+        _outage.add(key)
     return _counts[key]
 
 
@@ -176,14 +200,16 @@ async def _roll_hour(current: datetime) -> None:
         families = []
         for api, buckets in sorted(_stats.items()):
             detail = " ".join(f"{bucket}={count}" for bucket, count in sorted(buckets.items()))
-            total = await _get_int(_counter_key(_stats_hour, api), _counts)
+            total = await _get_int(_counter_key(_stats_hour, api), _mirror)
             families.append(f"{api} {detail} gateway_total={total}")
         # WARNING et non INFO : la liste INFO des logs dans Valkey (MED-89) garde 1000 lignes et tourne en moins
         # de 2 h 30 en prod, celle des WARNING en garde 5000 ; une ligne par heure, c'est la preuve durable
         logger.warning(f"[ENEDIS STATS] {_stats_hour:%Y-%m-%d %H:%M} UTC pid={os.getpid()} " + " ; ".join(families))
     _stats.clear()
-    for key in [k for k in _counts if not k.startswith(_counter_key(hour, ""))]:
-        del _counts[key]
+    for local in (_counts, _mirror):
+        for key in [k for k in local if not k.startswith(_counter_key(hour, ""))]:
+            del local[key]
+    _outage.intersection_update(_mirror)
     _stats_hour = hour
 
 
@@ -207,11 +233,19 @@ async def acquire(url: str) -> str | None:
     current = now()
     await _roll_hour(current)
 
+    await _check_pause(api, current)
+    await _count(api, url, current)
+    return api
+
+
+async def _check_pause(api: str, current: datetime) -> None:
     pause = await _pause_until(api, current)
     if pause is not None:
         _stat(api, "short_circuit")
         raise EnedisRateLimited(pause, reason="enedis_429")
 
+
+async def _count(api: str, url: str, current: datetime) -> None:
     limit = settings.ENEDIS_HOURLY_LIMIT
     if limit > 0:
         hour = _hour_start(current)
@@ -224,7 +258,20 @@ async def acquire(url: str) -> str | None:
         if await _incr(key) > limit:
             _stat(api, "short_circuit")
             raise EnedisRateLimited(next_hour, reason="hourly_limit")
-    return api
+
+
+async def recheck(api: str, url: str, reserved_at: datetime) -> None:
+    """Contrôle de nouveau un appel déjà autorisé, une fois l'attente du 5/s passée (revue MED-131).
+
+    Dans une rafale, des dizaines d'appels sont autorisés d'un coup puis attendent leur tour dans RateLimiter :
+    si l'un d'eux reçoit un 429, ceux qui attendent ne doivent pas partir pendant la pause, et un appel qui part
+    après l'heure pleine compte dans la nouvelle heure et non dans celle de sa réservation.
+    """
+    current = now()
+    await _check_pause(api, current)
+    if _hour_start(current) != _hour_start(reserved_at):
+        await _roll_hour(current)
+        await _count(api, url, current)
 
 
 def retry_at_of(response: httpx.Response, current: datetime) -> datetime:

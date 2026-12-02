@@ -666,9 +666,14 @@ class SyncService:
                 detail_count = await self._sync_consumption_detail(usage_point_id)
                 result["consumption_detail"] = f"synced {detail_count} intervals"
             except RateLimitExceededError as e:
-                rate_limited = True
-                rate_limit_retry_at = e.retry_at
-                result["consumption_detail"] = f"rate_limited: {e}"
+                if e.reason == "load_curve_budget":
+                    # Seul le budget horaire des courbes est épuisé (MED-131) : le reste du quota reste libre, les
+                    # autres données et les autres PDL continuent, la courbe repart à l'heure suivante
+                    result["consumption_detail"] = f"deferred: {e}"
+                else:
+                    rate_limited = True
+                    rate_limit_retry_at = e.retry_at
+                    result["consumption_detail"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
                 result["consumption_detail"] = f"error: {e}"
@@ -709,9 +714,14 @@ class SyncService:
                     detail_count = await self._sync_production_detail(usage_point_id)
                     result["production_detail"] = f"synced {detail_count} intervals"
                 except RateLimitExceededError as e:
-                    rate_limited = True
-                    rate_limit_retry_at = e.retry_at
-                    result["production_detail"] = f"rate_limited: {e}"
+                    if e.reason == "load_curve_budget":
+                        # Seul le budget horaire des courbes est épuisé (MED-131) : le reste du quota reste libre, les
+                        # autres données et les autres PDL continuent, la courbe repart à l'heure suivante
+                        result["production_detail"] = f"deferred: {e}"
+                    else:
+                        rate_limited = True
+                        rate_limit_retry_at = e.retry_at
+                        result["production_detail"] = f"rate_limited: {e}"
                 except Exception as e:
                     logger.warning(f"[SYNC] Failed to sync production detail for {usage_point_id}: {e}")
                     result["production_detail"] = f"error: {e}"

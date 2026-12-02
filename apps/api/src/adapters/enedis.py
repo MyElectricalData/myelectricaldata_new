@@ -125,7 +125,11 @@ class EnedisAdapter:
         from ..services import enedis_quota
 
         api = await enedis_quota.acquire(url)
+        reserved_at = enedis_quota.now()
         await self.rate_limiter.acquire()
+        if api is not None:
+            # Une rafale attend son tour dans le 5/s : une pause armée entre-temps vaut pour elle aussi
+            await enedis_quota.recheck(api, url, reserved_at)
 
         if settings.DEBUG:
             logger.debug("=" * 80)
