@@ -7,6 +7,8 @@ class ErrorDetail(BaseModel):
     code: str
     message: str
     field: Optional[str] = None
+    # Heure (UTC) à partir de laquelle redemander, pour un refus de quota Enedis (MED-131)
+    retry_at: Optional[datetime] = None
 
 
 class APIResponse(BaseModel):

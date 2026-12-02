@@ -215,6 +215,24 @@ async def test_compteur_commun_a_tous_les_adaptateurs(http, horloge, monkeypatch
     assert len(http.urls) == 4
 
 
+async def test_le_compteur_et_la_pause_vivent_dans_valkey(http, horloge, monkeypatch):
+    """Garde : avec Valkey joignable, rien ne doit retomber en silence sur la mémoire locale."""
+    from src.services import enedis_quota
+
+    valkey = FauxValkey()
+    monkeypatch.setattr(cache_service, "redis_client", valkey)
+    regler(monkeypatch, 1000, pause=60)
+    adapter = fabrique(http)
+    await appel(adapter)
+    http.reponses.append(reponse_429())
+    with pytest.raises(httpx.HTTPStatusError):
+        await appel(adapter)
+
+    assert valkey.valeurs["enedis:quota:2026120210:mesure_synchrone_auto"] == 2
+    assert int(valkey.valeurs["enedis:quota:pause:mesure_synchrone_auto"]) == int((T0 + timedelta(seconds=60)).timestamp())
+    assert enedis_quota._counts == {} and enedis_quota._pauses == {}
+
+
 async def test_les_appels_oauth_ne_comptent_pas(adapter, http, horloge, monkeypatch):
     from src.services.enedis_quota import EnedisRateLimited
 

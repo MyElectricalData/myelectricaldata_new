@@ -114,9 +114,16 @@ class EnedisAdapter:
         params: Optional[dict[str, Any]] = None,
         json: Optional[dict[str, Any]] = None,
     ) -> Any:
-        """Make rate-limited request to Enedis API"""
-        from ..config import settings
+        """Make rate-limited request to Enedis API
 
+        Plafond horaire commun (MED-131) contrôlé AVANT l'appel : au plafond, EnedisRateLimited est levé sans
+        appeler Enedis. Chaque réponse est comptée ; un 429 arme une pause et porte son heure de reprise en
+        attribut `retry_at` de l'HTTPStatusError (retrouvée par le routeur, même chaînée sous un ValueError).
+        """
+        from ..config import settings
+        from ..services import enedis_quota
+
+        api = await enedis_quota.acquire(url)
         await self.rate_limiter.acquire()
 
         if settings.DEBUG:
@@ -148,10 +155,18 @@ class EnedisAdapter:
             logger.debug("=" * 80)
 
         client = await self.get_client()
+        retry_at: Optional[datetime] = None
         try:
-            response = await client.request(
-                method=method, url=url, headers=headers, data=data, params=params, json=json
-            )
+            try:
+                response = await client.request(
+                    method=method, url=url, headers=headers, data=data, params=params, json=json
+                )
+            except Exception:
+                if api is not None:
+                    enedis_quota.record_error(api)
+                raise
+            if api is not None:
+                retry_at = await enedis_quota.record(api, url, response)
 
             if settings.DEBUG:
                 logger.debug(f"[ENEDIS API RESPONSE] Status: {response.status_code}")
@@ -167,6 +182,8 @@ class EnedisAdapter:
 
             return response_json
         except httpx.HTTPStatusError as e:
+            if retry_at is not None:
+                setattr(e, "retry_at", retry_at)
             if settings.DEBUG:
                 logger.error(f"[ENEDIS API ERROR] HTTP {e.response.status_code}")
                 logger.debug(f"[ENEDIS API ERROR] Response headers: {dict(e.response.headers)}")

@@ -23,6 +23,7 @@ from ..adapters.enedis_format import (
     v5_to_2026,
 )
 from ..services import cache_service, rate_limiter
+from ..services.enedis_quota import EnedisRateLimited
 import logging
 
 
@@ -200,6 +201,36 @@ def missing_ranges(missing_dates: list[str]) -> list[tuple[str, str]]:
     return ranges
 
 
+# Plage maximale d'un appel quotidien regroupé (MED-131) : celle que le client local utilise déjà pour la
+# puissance max ; Enedis accepte au moins un an par appel sur les mesures quotidiennes
+MAX_DAILY_RANGE_DAYS = 365
+
+
+def grouped_daily_ranges(
+    missing_dates: list[str], barriers: set[str] | None = None, max_days: int = MAX_DAILY_RANGE_DAYS
+) -> list[tuple[str, str]]:
+    """Plages [début, dernier jour + 1[ couvrant tous les jours manquants en un minimum d'appels (MED-131).
+
+    Contrairement à missing_ranges, des jours déjà en cache peuvent tomber DANS une plage : un appel par trou
+    vidait le quota horaire d'Enedis. Une plage ne dépasse pas `max_days` jours et ne franchit pas un jour de
+    `barriers` (jour refusé en 400 : le redemander ferait refuser toute la plage).
+    """
+    ranges: list[tuple[str, str]] = []
+    fences = sorted(barriers or ())
+    for day in sorted(missing_dates):
+        current = datetime.strptime(day, "%Y-%m-%d")
+        next_day = (current + timedelta(days=1)).strftime("%Y-%m-%d")
+        if ranges:
+            range_start, range_end = ranges[-1]
+            span = (current - datetime.strptime(range_start, "%Y-%m-%d")).days + 1
+            fenced = any(range_end <= fence < day for fence in fences)
+            if span <= max_days and not fenced:
+                ranges[-1] = (range_start, next_day)
+                continue
+        ranges.append((day, next_day))
+    return ranges
+
+
 RECENT_DAYS = 2  # J-1 et J-2
 RECENT_TTL_SECONDS = 3 * 3600
 EMPTY_DAY = {"empty": True}  # marqueur de cache : jour ancien sans mesure chez Enedis
@@ -294,9 +325,15 @@ ENEDIS_REFUSAL_STATUSES = frozenset({401, 403, 429})
 
 
 def enedis_refusal_status(error: BaseException) -> int | None:
-    """Statut 401, 403 ou 429 du refus Enedis levé tel quel ou en cause du ValueError de l'adaptateur, None sinon."""
+    """Statut 401, 403 ou 429 du refus Enedis levé tel quel ou en cause du ValueError de l'adaptateur, None sinon.
+
+    Le refus local du plafond horaire (EnedisRateLimited, MED-131) compte comme un 429 : même effet, plus aucun
+    appel de la requête ne passerait.
+    """
     current: BaseException | None = error
     while current is not None:
+        if isinstance(current, EnedisRateLimited):
+            return 429
         if isinstance(current, httpx.HTTPStatusError):
             status = current.response.status_code
             return status if status in ENEDIS_REFUSAL_STATUSES else None
@@ -304,23 +341,47 @@ def enedis_refusal_status(error: BaseException) -> int | None:
     return None
 
 
-def enedis_refusal_error(status: int, cached_count: int = 0) -> ErrorDetail:
-    """Erreur rendue au client quand un batch s'arrête sur un refus Enedis (MED-115).
+def enedis_refusal_retry_at(error: BaseException) -> datetime | None:
+    """Heure de reprise d'un refus de quota : EnedisRateLimited, ou 429 d'Enedis annoté par l'adaptateur."""
+    current: BaseException | None = error
+    while current is not None:
+        retry_at = getattr(current, "retry_at", None)
+        if isinstance(retry_at, datetime):
+            return retry_at
+        current = current.__cause__
+    return None
+
+
+def enedis_refusal_error(status: int, cached_count: int = 0, retry_at: datetime | None = None) -> ErrorDetail:
+    """Erreur rendue au client quand une requête s'arrête sur un refus Enedis (MED-115, MED-131).
 
     Sans aucune mesure : ENEDIS_RATE_LIMITED (429) ou ENEDIS_ACCESS_DENIED (401, 403), distincts de
     NO_DATA (rien avant la mise en service) et de RATE_LIMIT_EXCEEDED (quota de la passerelle). Avec des
-    mesures en cache : PARTIAL_DATA, comme les autres réponses partielles.
+    mesures en cache : PARTIAL_DATA, comme les autres réponses partielles. `retry_at` dit quand redemander
+    (refus de quota seulement).
     """
+    if status != 429:
+        retry_at = None
     if cached_count:
         return ErrorDetail(
             code="PARTIAL_DATA",
             message=f"Enedis refused the request (HTTP {status}). Returning {cached_count} cached readings only.",
+            retry_at=retry_at,
         )
     if status == 429:
-        return ErrorDetail(code="ENEDIS_RATE_LIMITED", message="Enedis rate limit reached (HTTP 429). Try again later.")
+        return ErrorDetail(
+            code="ENEDIS_RATE_LIMITED",
+            message="Enedis rate limit reached (HTTP 429). Try again later.",
+            retry_at=retry_at,
+        )
     return ErrorDetail(
         code="ENEDIS_ACCESS_DENIED", message=f"Enedis denied access to this usage point (HTTP {status})."
     )
+
+
+def refusal_detail(refusal: BaseException, cached_count: int = 0) -> ErrorDetail:
+    """enedis_refusal_error d'après l'exception qui a arrêté la requête (statut et heure de reprise)."""
+    return enedis_refusal_error(enedis_refusal_status(refusal) or 429, cached_count, enedis_refusal_retry_at(refusal))
 
 
 def range_error_key(key_prefix: str, usage_point_id: str, start: str, end: str) -> str:
@@ -362,6 +423,7 @@ async def remember_rejected_range(
     error: BaseException,
     fetch: Callable[[str, str], Awaitable[Any]],
     encryption_key: str,
+    only_days: set[str] | None = None,
 ) -> None:
     """Mémorise le refus 400 d'une plage ancienne (`error`, reconnu par enedis_rejected_range).
 
@@ -372,7 +434,8 @@ async def remember_rejected_range(
     refus tient à une date de début trop ancienne et vaut pour tous les jours de la plage ; accepté (ou
     autre erreur), seule la plage exacte est mémorisée, sans masquer de jour valide. Un refus qui ne
     porte pas sur la période (PERIOD_REJECTION_CODES) n'est mémorisé que pour la plage exacte : il peut
-    tomber dès que l'autorisation est corrigée.
+    tomber dès que l'autorisation est corrigée. `only_days` borne les jours marqués aux jours réellement
+    manquants d'une plage regroupée (MED-131) : un jour en cache couvert par la plage n'est pas marqué.
     """
     rejected = str(error)
     days = days_between(api_start, api_end)
@@ -391,6 +454,8 @@ async def remember_rejected_range(
         await cache_service.set(error_key, {"error": rejected}, encryption_key)
         return
     for day in days:
+        if only_days is not None and day not in only_days:
+            continue
         day_key = rejected_day_key(key_prefix, usage_point_id, day)
         await cache_service.set(day_key, {"error": rejected}, encryption_key, ttl=REJECTED_DAY_TTL_SECONDS)
 
@@ -402,13 +467,15 @@ async def cached_daily_points(
     unit_cache_key: str,
     fetch: Callable[[str, str], Awaitable[dict[str, Any]]],
     encryption_key: str,
-) -> tuple[list[dict[str, Any]], str | None, list[str]]:
+) -> tuple[list[dict[str, Any]], str | None, list[str], BaseException | None]:
     """Mesures quotidiennes (un point par jour) servies depuis le cache jour par jour `{key_prefix}:{pdl}:{jour}`.
 
-    Seuls les jours absents partent chez Enedis (`fetch(début, fin exclue)`). Un jour récent sans point
-    (pas encore publié) n'est pas mis en cache ; un jour ancien sans point (compteur coupé, trou Enedis)
-    l'est, avec un marqueur vide, pour ne pas le redemander à chaque requête.
-    Renvoie (points non triés, unité reçue d'Enedis ou None, erreurs d'appel).
+    Seuls les jours absents partent chez Enedis (`fetch(début, fin exclue)`), regroupés en plages d'au plus
+    MAX_DAILY_RANGE_DAYS jours (MED-131) : une plage peut couvrir des jours déjà en cache, qui ne sont ni
+    resservis ni réécrits. Un jour récent sans point (pas encore publié) n'est pas mis en cache ; un jour
+    ancien sans point (compteur coupé, trou Enedis) l'est, avec un marqueur vide, pour ne pas le redemander.
+    Le premier refus 401, 403 ou 429 arrête les appels de la requête (MED-131, comme MED-115 pour les batchs).
+    Renvoie (points non triés, unité reçue d'Enedis ou None, erreurs d'appel, refus qui a arrêté les appels).
     """
     points: list[dict[str, Any]] = []
     missing_dates = []
@@ -422,9 +489,13 @@ async def cached_daily_points(
             missing_dates.append(date_str)
 
     unit = None
+    refusal: BaseException | None = None
+    asked = set(missing_dates)
     missing_dates, api_errors = await skip_rejected_days(key_prefix, usage_point_id, missing_dates, encryption_key)
+    rejected_days = asked - set(missing_dates)
+    missing = set(missing_dates)
     today = paris_today()
-    for api_start, api_end in missing_ranges(missing_dates):
+    for api_start, api_end in grouped_daily_ranges(missing_dates, rejected_days):
         error_key = range_error_key(key_prefix, usage_point_id, api_start, api_end)
         if cached_error := ((await cache_service.get(error_key, encryption_key)) or {}).get("error"):
             api_errors.append(f"{cached_error} for {api_start} to {api_end}")
@@ -434,8 +505,14 @@ async def cached_daily_points(
         except Exception as e:
             log_with_pdl("warning", usage_point_id, f"[API ERROR] {key_prefix} {api_start} to {api_end}: {e}")
             api_errors.append(f"Failed to fetch {api_start} to {api_end}: {e}")
+            if enedis_refusal_status(e) is not None:
+                refusal = e
+                log_with_pdl("warning", usage_point_id, f"[STOP] {key_prefix}: Enedis refused, no further call")
+                break
             if enedis_rejected_range(e, api_end, today):
-                await remember_rejected_range(key_prefix, usage_point_id, api_start, api_end, e, fetch, encryption_key)
+                await remember_rejected_range(
+                    key_prefix, usage_point_id, api_start, api_end, e, fetch, encryption_key, only_days=missing
+                )
             continue
         if error := enedis_business_error(data):
             log_with_pdl("warning", usage_point_id, f"[ENEDIS ERROR] {key_prefix} {api_start} to {api_end}: {error}")
@@ -448,17 +525,18 @@ async def cached_daily_points(
         published = set()
         for point in extract_points(data):
             date_str = point.get("d", "")[:10]
-            if date_str not in missing_dates:
+            if date_str not in missing or date_str in published:
                 continue
             points.append(point)
             published.add(date_str)
             ttl = recent_cache_ttl(date_str, today, cache_service.ttl)
             await cache_service.set(f"{key_prefix}:{usage_point_id}:{date_str}", point, encryption_key, ttl=ttl)
+        # Seuls les jours MANQUANTS de la plage : un jour déjà en cache, couvert par le regroupement, garde sa valeur
         for date_str in days_between(api_start, api_end):
-            if date_str not in published and not is_recent_day(date_str, today):
+            if date_str in missing and date_str not in published and not is_recent_day(date_str, today):
                 await cache_service.set(f"{key_prefix}:{usage_point_id}:{date_str}", EMPTY_DAY, encryption_key)
 
-    return points, unit, api_errors
+    return points, unit, api_errors, refusal
 
 
 def adjust_date_range(start: str, end: str) -> tuple[str, str]:
@@ -897,9 +975,11 @@ async def get_consumption_daily(
 
     # Fetch missing data from Enedis only if there are missing dates
     reading_type = None
+    refusal: BaseException | None = None
     if missing_dates:
-        # Group missing dates into continuous ranges [first, last + 1[ to minimize API calls
-        date_ranges = missing_ranges(missing_dates)
+        # Un appel pour tous les trous (MED-131), plage plafonnée : un appel par trou vidait le quota horaire
+        date_ranges = grouped_daily_ranges(missing_dates)
+        missing = set(missing_dates)
 
         log_if_debug(effective_user, "info", f"[API CALL] Fetching {len(missing_dates)} missing dates in {len(date_ranges)} API call(s)", pdl=usage_point_id)
 
@@ -933,7 +1013,7 @@ async def get_consumption_daily(
                             log_if_debug(effective_user, "debug", f"[CACHE SET] Daily data for on {date_str}", pdl=usage_point_id)
 
                             # Only add to all_readings if it was actually requested
-                            if date_str in missing_dates:
+                            if date_str in missing:
                                 all_readings.append(reading)
                             else:
                                 log_if_debug(effective_user, "debug", f"[CACHE ONLY] Data for {date_str} cached but not added to response (wasn't requested)", pdl=usage_point_id)
@@ -941,13 +1021,17 @@ async def get_consumption_daily(
                     # Not using cache, just add to all_readings (filter by missing_dates)
                     for reading in fetched_readings:
                         date_str = reading.get("d", "")[:10]
-                        if date_str in missing_dates:
+                        if date_str in missing:
                             all_readings.append(reading)
 
             except Exception as e:
                 error_msg = f"Failed to fetch {api_start} to {api_end}: {str(e)}"
                 log_with_pdl("warning", usage_point_id, f"[API ERROR] {error_msg}")
                 api_errors.append(error_msg)
+                # Refus d'accès ou de quota (MED-131) : il vaut pour toutes les plages restantes
+                if enedis_refusal_status(e) is not None:
+                    refusal = e
+                    break
                 # Continue with next range instead of failing completely
 
         # Cache reading_type if present
@@ -957,6 +1041,8 @@ async def get_consumption_daily(
             log_if_debug(effective_user, "debug", f"[CACHE SET] Unit: {reading_type.get('unit')}", pdl=usage_point_id)
 
         # If all API calls failed and we have no cached data, return error
+        if refusal is not None and not all_readings:
+            return APIResponse(success=False, error=refusal_detail(refusal))
         if api_errors and not all_readings:
             return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
 
@@ -980,6 +1066,7 @@ async def get_consumption_daily(
             unite=(reading_type or {}).get("unit") or "Wh",
             pas="P1D",
         ),
+        error=refusal_detail(refusal, len(all_readings)) if refusal is not None else None,
     )
 
 
@@ -1078,6 +1165,7 @@ async def get_consumption_detail(
     # If we need to fetch missing dates
     all_readings = []
     api_errors: list[str] = []
+    refusal: BaseException | None = None  # MED-131 : refus 401/403/429 qui arrête les plages restantes
     if missing_dates:
         # Only check rate limit if we need to fetch from Enedis
         is_allowed, error_response = await check_rate_limit(current_user.id, use_cache, current_user.is_admin, endpoint_path)
@@ -1186,9 +1274,22 @@ async def get_consumption_detail(
                 # Continue with other ranges even if one fails, serving what the cache had for them
                 for date_str in days_between(range_start, range_end):
                     all_readings.extend(partial_days.get(date_str, []))
+                if enedis_refusal_status(e) is not None:
+                    refusal = e
+                    break
 
     # Combine cached readings with newly fetched readings
     all_readings.extend(cached_readings)
+
+    if refusal is not None:
+        # Refus d'accès ou de quota : code distinct (et heure de reprise) pour que le client suspende
+        if not all_readings:
+            return APIResponse(success=False, error=refusal_detail(refusal))
+        return APIResponse(
+            success=True,
+            data=_load_curve(usage_point_id, start, end, all_readings, "CONS"),
+            error=refusal_detail(refusal, len(all_readings)),
+        )
 
     if not all_readings:
         if api_errors:
@@ -1456,6 +1557,7 @@ async def get_consumption_detail_batch(
     fetched_count = 0
     error_encountered = False
     enedis_refusal: int | None = None  # MED-115 : statut du refus Enedis qui arrête tout le batch
+    enedis_retry_at: datetime | None = None  # MED-131 : heure de reprise du refus de quota
 
     for chunk_idx, (chunk_start, chunk_end) in enumerate(week_chunks):
         try:
@@ -1555,6 +1657,7 @@ async def get_consumption_detail_batch(
                     refusal = enedis_refusal_status(e)
                     if refusal is not None:
                         enedis_refusal = refusal
+                        enedis_retry_at = enedis_refusal_retry_at(e)
                         break
 
                     # Check if this is a no_data_found error - blacklist entire period immediately
@@ -1664,11 +1767,11 @@ async def get_consumption_detail_batch(
 
     if enedis_refusal is not None:
         if not all_readings:
-            return APIResponse(success=False, error=enedis_refusal_error(enedis_refusal))
+            return APIResponse(success=False, error=enedis_refusal_error(enedis_refusal, retry_at=enedis_retry_at))
         return APIResponse(
             success=True,
             data=_load_curve(usage_point_id, start, end, all_readings, "CONS"),
-            error=enedis_refusal_error(enedis_refusal, len(all_readings)),
+            error=enedis_refusal_error(enedis_refusal, len(all_readings), enedis_retry_at),
         )
 
     if not all_readings:
@@ -1749,7 +1852,7 @@ async def get_max_power(
             return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
     unit_cache_key = f"consumption:max_power_unit:{usage_point_id}"
-    points, unit, api_errors = await cached_daily_points(
+    points, unit, api_errors, refusal = await cached_daily_points(
         usage_point_id,
         requested_dates,
         "consumption:max_power",
@@ -1758,6 +1861,8 @@ async def get_max_power(
         encryption_key,
     )
 
+    if refusal is not None and not points:
+        return APIResponse(success=False, error=refusal_detail(refusal))
     if api_errors and not points:
         return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
 
@@ -1768,6 +1873,7 @@ async def get_max_power(
     return APIResponse(
         success=True,
         data=build_measure(usage_point_id, start, end, points, grandeur_metier="CONS", grandeur_physique="PMA", unite=unit, pas="P1D"),
+        error=refusal_detail(refusal, len(points)) if refusal is not None else None,
     )
 
 
@@ -1825,7 +1931,7 @@ async def get_production_daily(
 
     # Cache jour par jour, comme la puissance max : une fenêtre glissante ne redemande que ses nouveaux jours
     unit_cache_key = f"production:reading_type:{usage_point_id}"
-    points, unit, api_errors = await cached_daily_points(
+    points, unit, api_errors, refusal = await cached_daily_points(
         usage_point_id,
         requested_dates,
         "production:daily",
@@ -1834,6 +1940,8 @@ async def get_production_daily(
         encryption_key,
     )
 
+    if refusal is not None and not points:
+        return APIResponse(success=False, error=refusal_detail(refusal))
     if api_errors and not points:
         return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
 
@@ -1844,6 +1952,7 @@ async def get_production_daily(
     return APIResponse(
         success=True,
         data=build_measure(usage_point_id, start, end, points, grandeur_metier="PROD", grandeur_physique="EA", unite=unit, pas="P1D"),
+        error=refusal_detail(refusal, len(points)) if refusal is not None else None,
     )
 
 
@@ -1921,7 +2030,10 @@ async def get_production_detail(
     missing_dates, api_errors = await skip_rejected_days(
         "production:detail:daily", usage_point_id, missing_dates, encryption_key
     )
+    refusal: BaseException | None = None  # MED-131 : refus 401/403/429 qui arrête les plages restantes
     for api_start, api_end in missing_ranges(missing_dates):
+        if refusal is not None:
+            break
         error_key = range_error_key("production:detail:daily", usage_point_id, api_start, api_end)
         error = ((await cache_service.get(error_key, encryption_key)) or {}).get("error")
         if not error:
@@ -1931,7 +2043,9 @@ async def get_production_detail(
                     await cache_service.set(error_key, {"error": error}, encryption_key)
             except Exception as e:
                 error = str(e)
-                if enedis_rejected_range(e, api_end, today):
+                if enedis_refusal_status(e) is not None:
+                    refusal = e
+                elif enedis_rejected_range(e, api_end, today):
                     await remember_rejected_range(
                         "production:detail:daily",
                         usage_point_id,
@@ -1971,10 +2085,16 @@ async def get_production_detail(
             else:
                 points.extend(partial_days.get(date_str, []))  # jour récent sans point : garder le partiel en cache
 
+    if refusal is not None and not points:
+        return APIResponse(success=False, error=refusal_detail(refusal))
     if api_errors and not points:
         return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
 
-    return APIResponse(success=True, data=_load_curve(usage_point_id, start, end, points, "PROD"))
+    return APIResponse(
+        success=True,
+        data=_load_curve(usage_point_id, start, end, points, "PROD"),
+        error=refusal_detail(refusal, len(points)) if refusal is not None else None,
+    )
 
 
 @router.get("/production/detail/batch/{usage_point_id}", response_model=APIResponse)
@@ -2231,6 +2351,7 @@ async def get_production_detail_batch(
     fetched_count = 0
     error_encountered = False
     enedis_refusal: int | None = None  # MED-115 : statut du refus Enedis qui arrête tout le batch
+    enedis_retry_at: datetime | None = None  # MED-131 : heure de reprise du refus de quota
 
     for chunk_idx, (chunk_start, chunk_end) in enumerate(week_chunks):
         try:
@@ -2330,6 +2451,7 @@ async def get_production_detail_batch(
                     refusal = enedis_refusal_status(e)
                     if refusal is not None:
                         enedis_refusal = refusal
+                        enedis_retry_at = enedis_refusal_retry_at(e)
                         break
 
                     # Check if this is a no_data_found error - blacklist entire period immediately
@@ -2440,11 +2562,11 @@ async def get_production_detail_batch(
 
     if enedis_refusal is not None:
         if not all_readings:
-            return APIResponse(success=False, error=enedis_refusal_error(enedis_refusal))
+            return APIResponse(success=False, error=enedis_refusal_error(enedis_refusal, retry_at=enedis_retry_at))
         return APIResponse(
             success=True,
             data=_load_curve(usage_point_id, start, end, all_readings, "PROD"),
-            error=enedis_refusal_error(enedis_refusal, len(all_readings)),
+            error=enedis_refusal_error(enedis_refusal, len(all_readings), enedis_retry_at),
         )
 
     if not all_readings:

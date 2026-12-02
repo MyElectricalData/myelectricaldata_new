@@ -111,9 +111,33 @@ def _quota_blocked() -> bool:
     return _quota_blocked_until is not None and datetime.now(UTC) < _quota_blocked_until
 
 
-def _block_until_midnight_utc() -> None:
+def _block_until(retry_at: datetime | None) -> None:
+    """Suspend la synchro jusqu'à `retry_at` (quota Enedis horaire de la passerelle, MED-131), sinon jusqu'à
+    minuit UTC (quota journalier par compte, sans heure de reprise)."""
     global _quota_blocked_until
-    _quota_blocked_until = _next_midnight_utc()
+    _quota_blocked_until = retry_at or _next_midnight_utc()
+
+
+def _quota_resume_label() -> str:
+    """« minuit UTC » pour le quota journalier par compte, sinon l'heure de reprise annoncée (MED-131)."""
+    if _quota_blocked_until is None or _quota_blocked_until == _next_midnight_utc():
+        return "minuit UTC"
+    return _quota_blocked_until.isoformat()
+
+
+def _block_until_midnight_utc() -> None:
+    _block_until(None)
+
+
+def _retry_at_from(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and value:
+        try:
+            return datetime.fromisoformat(value)
+        except ValueError:
+            return None
+    return None
 
 
 # Verrous globaux pour éviter les syncs concurrentes
@@ -477,7 +501,7 @@ class SyncService:
             if pdl_errors:
                 results["errors"].append({"pdl": usage_point_id, "error": "; ".join(pdl_errors)})
             if any(e.split(": ", 1)[1].startswith("rate_limited:") for e in pdl_errors):
-                _block_until_midnight_utc()
+                _block_until(_retry_at_from(result.get("retry_at")))
         except Exception as e:
             logger.error(f"[SYNC] Error syncing PDL {usage_point_id}: {e}")
             results["pdls"][usage_point_id] = {"error": str(e)}
@@ -493,7 +517,7 @@ class SyncService:
             shared = await self.sync_shared_pdls(own_usage_points)
         except RateLimitExceededError as e:
             results["errors"].append({"pdl": None, "error": f"PDL partagés : rate_limited: {e}"})
-            _block_until_midnight_utc()
+            _block_until(e.retry_at)
             return
         except Exception as e:
             # liste illisible : rien n'est purgé, les PDL choisis gardent leur propriétaire connu
@@ -517,7 +541,7 @@ class SyncService:
 
         if _quota_blocked():
             logger.info(f"[SYNC] Quota de la passerelle atteint, synchro suspendue jusqu'à {_quota_blocked_until}")
-            results["errors"].append({"pdl": None, "error": "Quota journalier atteint, reprise après minuit UTC"})
+            results["errors"].append({"pdl": None, "error": "Quota atteint, reprise après " + _quota_resume_label()})
             results["completed_at"] = datetime.now(UTC).isoformat()
             results["success"] = False
             return results
@@ -590,6 +614,7 @@ class SyncService:
         }
 
         rate_limited = False
+        rate_limit_retry_at: datetime | None = None
 
         # Sync contract and address first (they're small), at most once a day to spare the API quota
         try:
@@ -600,6 +625,7 @@ class SyncService:
                 result["contract"] = "skipped (recent)"
         except RateLimitExceededError as e:
             rate_limited = True
+            rate_limit_retry_at = e.retry_at
             logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
             result["contract"] = f"rate_limited: {e}"
         except Exception as e:
@@ -615,6 +641,7 @@ class SyncService:
                     result["address"] = "skipped (recent)"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
                 result["address"] = f"rate_limited: {e}"
             except Exception as e:
@@ -628,6 +655,7 @@ class SyncService:
                 result["consumption_daily"] = f"synced {daily_count} days"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 result["consumption_daily"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
@@ -639,6 +667,7 @@ class SyncService:
                 result["consumption_detail"] = f"synced {detail_count} intervals"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 result["consumption_detail"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
@@ -650,6 +679,7 @@ class SyncService:
                 result["max_power"] = f"synced {max_power_count} days"
             except RateLimitExceededError as e:
                 rate_limited = True
+                rate_limit_retry_at = e.retry_at
                 result["max_power"] = f"rate_limited: {e}"
             except Exception as e:
                 logger.warning(f"[SYNC] Failed to sync max power for {usage_point_id}: {e}")
@@ -668,6 +698,7 @@ class SyncService:
                     result["production_daily"] = f"synced {daily_count} days"
                 except RateLimitExceededError as e:
                     rate_limited = True
+                    rate_limit_retry_at = e.retry_at
                     result["production_daily"] = f"rate_limited: {e}"
                 except Exception as e:
                     logger.warning(f"[SYNC] Failed to sync production daily for {usage_point_id}: {e}")
@@ -679,6 +710,7 @@ class SyncService:
                     result["production_detail"] = f"synced {detail_count} intervals"
                 except RateLimitExceededError as e:
                     rate_limited = True
+                    rate_limit_retry_at = e.retry_at
                     result["production_detail"] = f"rate_limited: {e}"
                 except Exception as e:
                     logger.warning(f"[SYNC] Failed to sync production detail for {usage_point_id}: {e}")
@@ -697,6 +729,9 @@ class SyncService:
             for key in ("consumption_daily", "consumption_detail", "max_power", "contract", "address"):
                 if result[key] is None:
                     result[key] = "skipped (rate limited)"
+            if rate_limit_retry_at is not None:
+                # Lu par _sync_one : suspendre jusqu'à cette heure et non jusqu'à minuit UTC (MED-131)
+                result["retry_at"] = rate_limit_retry_at.isoformat()
 
         return result
 
@@ -984,7 +1019,7 @@ class SyncService:
                     rate_limit_error = e
                     logger.warning(
                         f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} (max_power) : {e}. "
-                        "Reprise programmée après minuit UTC."
+                        f"Reprise programmée à {(e.retry_at or _next_midnight_utc()).isoformat()}."
                     )
                     errors.append(str(e))
                     break
@@ -1001,7 +1036,7 @@ class SyncService:
         if rate_limit_error:
             sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
             sync_status.error_message = str(rate_limit_error)
-            sync_status.next_sync_at = _next_midnight_utc()
+            sync_status.next_sync_at = rate_limit_error.retry_at or _next_midnight_utc()
         else:
             sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
             sync_status.error_message = "; ".join(errors[:5]) if errors else None
@@ -1154,7 +1189,7 @@ class SyncService:
                     rate_limit_error = e
                     logger.warning(
                         f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} "
-                        f"({data_type}/{granularity.value}) : {e}. Reprise programmée après minuit UTC."
+                        f"({data_type}/{granularity.value}) : {e}. Reprise programmée à {(e.retry_at or _next_midnight_utc()).isoformat()}."
                     )
                     errors.append(str(e))
                     break
@@ -1170,7 +1205,7 @@ class SyncService:
             if rate_limit_error:
                 sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
                 sync_status.error_message = str(rate_limit_error)
-                sync_status.next_sync_at = _next_midnight_utc()
+                sync_status.next_sync_at = rate_limit_error.retry_at or _next_midnight_utc()
             elif errors:
                 sync_status.status = SyncStatusType.PARTIAL
                 sync_status.error_message = "; ".join(errors[:5])

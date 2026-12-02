@@ -123,3 +123,53 @@ async def test_regroupement_plafonne_a_365_jours_par_appel(enedis, cache, route,
     demandes = {d for _, appel_debut, appel_fin in enedis.calls for d in days(appel_debut, appel_fin)}
     assert {j(debut), j(2)} <= demandes, "les deux jours manquants doivent tous deux être demandés"
     assert served_days(response.data) == sorted(jours)
+
+
+@ROUTES
+async def test_regroupement_n_ecrase_pas_les_jours_deja_en_cache(enedis, cache, route, prefix, kind):
+    """Une plage regroupée couvre des jours en cache : ni marqueur vide ni réécriture, la requête suivante
+    ne rappelle pas Enedis et sert tout."""
+    remplir_cache(cache, prefix, EN_CACHE)
+    avant = {d: cache.store[f"{prefix}:{PRM}:{d}"] for d in EN_CACHE}
+
+    await raw_call(getattr(router, route), j(10), j(0), True)
+    if kind != "daily":  # /consumption/daily réécrit les jours renvoyés par Enedis (même valeur), sans perte
+        assert {d: cache.store[f"{prefix}:{PRM}:{d}"] for d in EN_CACHE} == avant
+    enedis.calls.clear()
+    response = await raw_call(getattr(router, route), j(10), j(0), True)
+
+    assert enedis.calls == []
+    assert served_days(response.data) == sorted(TOUS_LES_JOURS)
+
+
+@pytest.mark.parametrize(
+    "route, kind", [("get_consumption_detail", "detail"), ("get_production_detail", "prod_detail")], ids=["conso", "prod"]
+)
+@pytest.mark.parametrize("statut, code", [(429, "ENEDIS_RATE_LIMITED"), (403, "ENEDIS_ACCESS_DENIED")])
+async def test_routes_courbe_du_client_rendent_le_code_de_refus(enedis, cache, route, kind, statut, code):
+    """Le client local lit /consumption/detail et /production/detail : un refus doit y porter son code,
+    pas ENEDIS_ERROR, pour qu'il suspende (MED-131)."""
+    enedis.rejected_before = j(0)
+    enedis.rejected_status = statut
+
+    response = await raw_call(getattr(router, route), j(7), j(0), True)
+
+    assert not response.success
+    assert response.error is not None and response.error.code == code
+    assert len(enedis.calls) == 1
+
+
+async def test_retry_at_d_un_vrai_429_retrouve_sous_le_value_error():
+    """L'adaptateur annote le HTTPStatusError d'un 429 Enedis (`retry_at`) ; le routeur la retrouve même
+    sous le ValueError « code: description »."""
+    from datetime import UTC, datetime
+
+    from tests.unit.test_enedis_fin_exclue import enedis_http_error
+
+    reprise = datetime(2026, 12, 2, 11, 0, tzinfo=UTC)
+    erreur = enedis_http_error(429, True)
+    erreur.__cause__.retry_at = reprise  # type: ignore[union-attr]
+
+    assert router.enedis_refusal_status(erreur) == 429
+    assert router.enedis_refusal_retry_at(erreur) == reprise
+    assert router.refusal_detail(erreur).retry_at == reprise
