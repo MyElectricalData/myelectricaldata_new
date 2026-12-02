@@ -72,6 +72,34 @@ VICTORIAMETRICS_PASSWORD=secret
 VICTORIAMETRICS_LABELS={"env": "production", "host": "raspberry"}
 ```
 
+
+### Écrire dans InfluxDB
+
+L'exportateur parle le line protocol d'InfluxDB (`POST {url}/write?db=<base>`) : il écrit aussi dans
+une vraie InfluxDB, sans connecteur dédié. Testé avec InfluxDB 1.8.10 et 2.10.1 (écriture puis
+relecture des points côté base).
+
+| Champ | InfluxDB 1.8 | InfluxDB 2.x |
+| --- | --- | --- |
+| **URL VictoriaMetrics** | `http://<hôte>:8086` | `http://<hôte>:8086` |
+| **Base de données** | une base existante (voir ci-dessous) | le **nom du bucket** |
+| **Utilisateur** | si l'authentification est activée | n'importe quelle valeur |
+| **Mot de passe** | si l'authentification est activée | un **jeton API** InfluxDB |
+
+- **InfluxDB 1.8** : la base doit être créée avant le premier export, sinon l'écriture échoue en 404 :
+
+  ```bash
+  curl -XPOST http://<hôte>:8086/query --data-urlencode "q=CREATE DATABASE myelectricaldata"
+  ```
+
+- **InfluxDB 2.x** : l'identifiant et le mot de passe du compte admin sont refusés (401), seul le
+  jeton API passe en mot de passe. Une base qui n'est pas le nom d'un bucket donne une erreur 404.
+- **Le bouton « Tester » ne prouve pas l'écriture** : il n'interroge que `GET /health`. Avec
+  InfluxDB 2.x il passe au vert même sans jeton, alors que les écritures sont refusées. Vérifier
+  que les points arrivent dans la base après le premier export.
+- Les mesures (`electricity_*`) ne sont pas celles du client V1 : voir
+  [Migrer depuis la V1](../migration-v1.md).
+
 ---
 
 ## Métriques exportées
