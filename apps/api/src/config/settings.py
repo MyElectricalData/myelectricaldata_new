@@ -11,6 +11,12 @@ class Settings(BaseSettings):
     # Database
     DATABASE_URL: str = "sqlite+aiosqlite:///./data/myelectricaldata.db"
     POSTGRES_PASSWORD: str = "changeme"
+    # Pool PostgreSQL (MED-115) : les défauts SQLAlchemy (5 + 10, attente 30 s) saturaient en prod
+    # pendant les rattrapages d'historique et faisaient attendre les routes légères jusqu'au timeout.
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
+    DB_POOL_TIMEOUT: float = 10.0
+    DB_POOL_RECYCLE: int = 1800
 
     @property
     def database_type(self) -> str:
@@ -78,6 +84,12 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     ENEDIS_RATE_LIMIT: int = 5  # requests per second
+    # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
+    ENEDIS_HOURLY_LIMIT: int = 1000
+    # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)
+    ENEDIS_LOAD_CURVE_HOURLY_SHARE: float = 0.3
+    # Pause après un 429 d'Enedis sans heure de reprise annoncée
+    ENEDIS_429_PAUSE_SECONDS: int = 60
     USER_DAILY_LIMIT_NO_CACHE: int = 50
     USER_DAILY_LIMIT_WITH_CACHE: int = 1000
 

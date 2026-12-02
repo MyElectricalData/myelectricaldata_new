@@ -1,5 +1,80 @@
 # Changelog
 
+## [2.17.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.16.1...2.17.0) (2026-12-02)
+
+### Features
+
+* **api:** MED-131 / plafond horaire Enedis commun, arret au premier refus et heure de reprise ([784e59c](https://github.com/MyElectricalData/myelectricaldata_new/commit/784e59c0bf15f43074a61b9c9296b4b6453e23db))
+* **helm:** MED-131 / reglages du debit vers Enedis dans le chart serveur ([6dd57c9](https://github.com/MyElectricalData/myelectricaldata_new/commit/6dd57c9c746bea5dce56e68d3de4abe06c9b1dd4))
+
+### Bug Fixes
+
+* **api:** MED-131 / client neuf face a une passerelle d avant MED-131 : reprise a l heure pleine ([4f3e9ce](https://github.com/MyElectricalData/myelectricaldata_new/commit/4f3e9ce86f9e02c279a979143c22f885cee16e82))
+* **api:** MED-131 / compteur atomique, refus sans cache et comptage_auto ([ad926c8](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad926c80412bef055ab935994fcae54804b639c0))
+* **api:** MED-131 / revue croisee : rafale en attente, panne Valkey, plages scindees, budget courbes ([ab409c4](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab409c4581684030856009832629f3b9a7fdd676))
+
+## [2.16.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.16.0...2.16.1) (2026-12-01)
+
+### Bug Fixes
+
+* **api:** MED-125 / plus d'avertissement BASE quand l'offre choisie remplace le code du contrat ([39b7d48](https://github.com/MyElectricalData/myelectricaldata_new/commit/39b7d48e17b90846e0bd0859598c3dab9d5336a3))
+* **api:** option tarifaire de l'offre choisie quand la passerelle n'en donne pas ([9d8a650](https://github.com/MyElectricalData/myelectricaldata_new/commit/9d8a65090f329ba77ab276ae0f2d708224d77d7e))
+
+### Refactoring
+
+* **web:** MED-124 / une seule queryOptions pour la clé export-configs ([ad0b530](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad0b5305f5a001212bf9771c1bff370723d1f224)), closes [#213](https://github.com/MyElectricalData/myelectricaldata_new/issues/213)
+
+## [2.16.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.7...2.16.0) (2026-11-30)
+
+### Features
+
+* **api:** rendre facultatifs les capteurs Tempo et Zen Flex de l'export Home Assistant ([a453de9](https://github.com/MyElectricalData/myelectricaldata_new/commit/a453de9f9bc3bf2cba5852a8e261f9464027bd51)), closes [#209](https://github.com/MyElectricalData/myelectricaldata_new/issues/209)
+
+### Bug Fixes
+
+* **web:** configurations d'export toujours relues depuis le serveur ([392b1da](https://github.com/MyElectricalData/myelectricaldata_new/commit/392b1da0b94f584eadb75d1148ad4dc122d5e481))
+
+## [2.15.7](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.6...2.15.7) (2026-11-29)
+
+### Bug Fixes
+
+* **api:** MED-122 / consommation detail : refus 400 ADAM-ERR0191 rendu en ENEDIS_ERROR et memorise 7 jours ([da7840b](https://github.com/MyElectricalData/myelectricaldata_new/commit/da7840b7cb96b7a437789ac0761f94b9479aa335))
+
+## [2.15.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.5...2.15.6) (2026-11-29)
+
+### Bug Fixes
+
+* **api:** ne plus redemander la courbe de charge non souscrite chez Enedis ([cf92f53](https://github.com/MyElectricalData/myelectricaldata_new/commit/cf92f533cd4e2599ddb446328ee642fffa783d42))
+
+## [2.15.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.4...2.15.5) (2026-11-23)
+
+### Bug Fixes
+
+* **api:** HC et HP de l'export Home Assistant selon le pas de la courbe ([959032d](https://github.com/MyElectricalData/myelectricaldata_new/commit/959032d6b7ac611f637a9876eb278de90a47be2f)), closes [Marlboro62/content-card-linky-new#13](https://github.com/Marlboro62/content-card-linky-new/issues/13)
+* **api:** MED-126 / HC et HP de la carte Linky selon le pas de chaque relevé ([94050c2](https://github.com/MyElectricalData/myelectricaldata_new/commit/94050c2d88da73e606deb16f025a45154971340d))
+* **api:** MED-126 / pas de repli déduit des seuls relevés sans pas déclaré ([39b11a5](https://github.com/MyElectricalData/myelectricaldata_new/commit/39b11a5fb75f7bb7c1853a11775e56d737424e28))
+
+## [2.15.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.3...2.15.4) (2026-11-22)
+
+### Bug Fixes
+
+* **api:** 403 attendu sur /admin/shared-pdls journalisé en INFO ([a2eaab7](https://github.com/MyElectricalData/myelectricaldata_new/commit/a2eaab7695081bf8275cd3803df522834eefd2bc))
+* **api:** MED-120 / seul le 403 de /admin/shared-pdls reste attendu, un 401 reste en ERROR ([fe5f673](https://github.com/MyElectricalData/myelectricaldata_new/commit/fe5f673d10381c986a5b702f4438111fc05c4817)), closes [#207](https://github.com/MyElectricalData/myelectricaldata_new/issues/207)
+
+## [2.15.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.2...2.15.3) (2026-11-20)
+
+### Bug Fixes
+
+* **api:** consentement accepté quand un PDL est déjà lié au même compte ([24e0f3a](https://github.com/MyElectricalData/myelectricaldata_new/commit/24e0f3a5b161df2c4bb107b99fb6c8f88d92b976)), closes [#206](https://github.com/MyElectricalData/myelectricaldata_new/issues/206)
+
+## [2.15.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.1...2.15.2) (2026-11-15)
+
+### Bug Fixes
+
+* **api:** MED-115 / arrêt du batch de courbe de charge sur un refus Enedis 401, 403 ou 429 ([6f0b583](https://github.com/MyElectricalData/myelectricaldata_new/commit/6f0b58349f3a6ab64fb6546aa2a5095476b011d6))
+* **api:** MED-115 / pas de repli v5 sur un refus d'accès ou de quota Enedis ([351cd5c](https://github.com/MyElectricalData/myelectricaldata_new/commit/351cd5cdecadb9c8232f9fa7d9448254f6d4845d))
+* **api:** MED-115 / pool PostgreSQL dimensionné et transaction du jeton libérée ([fd158f1](https://github.com/MyElectricalData/myelectricaldata_new/commit/fd158f139f6ff36fa0e5e75aef852af3ac4dfba9))
+
 ## [2.15.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.15.0...2.15.1) (2026-11-03)
 
 ### Bug Fixes

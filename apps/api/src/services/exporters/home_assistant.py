@@ -55,6 +55,7 @@ from .tariff import (
     is_zen_flex_offer,
     offpeak_fraction,
     offpeak_slot_fraction,
+    slot_wh,
     tariff_profile,
 )
 
@@ -166,6 +167,26 @@ TEMPO_PRICE_NAMES = {
     "white_hp": "White HP",
     "red_hc": "Red HC",
     "red_hp": "Red HP",
+}
+
+# Groupes de capteurs facultatifs (issue #209) : option de la config → topics (sans le préfixe
+# d'entité) publiés par ce groupe. Une option à false retire ces entités de Home Assistant
+# (configuration de découverte vide). Absentes de la config : groupes exportés comme avant.
+OPTIONAL_SENSOR_GROUPS: dict[str, tuple[str, ...]] = {
+    "export_rte_tempo": ("rte/tempo_today", "rte/tempo_tomorrow"),
+    "export_edf_tempo": (
+        "edf/tempo_info",
+        "edf/tempo_days_blue",
+        "edf/tempo_days_white",
+        "edf/tempo_days_red",
+        "edf/tempo_price_blue_hp",
+        "edf/tempo_price_blue_hc",
+        "edf/tempo_price_white_hp",
+        "edf/tempo_price_white_hc",
+        "edf/tempo_price_red_hp",
+        "edf/tempo_price_red_hc",
+    ),
+    "export_zen_flex": ("edf/zen_flex_today", "edf/zen_flex_tomorrow"),
 }
 
 # Noms affichés des entités (option entity_language, « fr » par défaut). Seul le nom change :
@@ -614,14 +635,14 @@ class HomeAssistantExporter(BaseExporter):
 
                 # Global exports (not PDL-specific)
                 try:
-                    count = await self._export_tempo(client, db, usage_point_ids)
+                    count = await self._export_tempo_groups(client, db, usage_point_ids)
                     results["tempo"] = count
                 except Exception as e:
                     logger.error(f"[HA-MQTT] Tempo export failed: {e}")
                     results["errors"].append(f"tempo: {str(e)}")
 
                 try:
-                    count = await self._export_zen_flex(client, db)
+                    count = await self._export_zen_flex_group(client, db)
                     results["zen_flex"] = count
                 except Exception as e:
                     logger.error(f"[HA-MQTT] Zen Flex export failed: {e}")
@@ -797,7 +818,7 @@ class HomeAssistantExporter(BaseExporter):
 
                 # Tempo
                 try:
-                    count = await self._export_tempo(client, db, usage_point_ids)
+                    count = await self._export_tempo_groups(client, db, usage_point_ids)
                     results["tempo"] = count
                     await emit(f"Tempo exporté ({count} entités)")
                 except Exception as e:
@@ -807,7 +828,7 @@ class HomeAssistantExporter(BaseExporter):
 
                 # Zen Flex
                 try:
-                    count = await self._export_zen_flex(client, db)
+                    count = await self._export_zen_flex_group(client, db)
                     results["zen_flex"] = count
                     await emit(f"Zen Flex exporté ({count} entités)")
                 except Exception as e:
@@ -1500,9 +1521,17 @@ class HomeAssistantExporter(BaseExporter):
         # =====================================================================
 
         # Grouper les données détaillées par jour
-        detailed_by_day: dict[date, list[tuple[str | None, int]]] = defaultdict(list)
-        for d, interval_start, value in detailed_records:
-            detailed_by_day[d].append((interval_start, value))
+        detailed_by_day: dict[date, list[tuple[str | None, int, int | None]]] = defaultdict(list)
+        seen_slots: set[tuple[date, str]] = set()
+        for d, interval_start, value, step_minutes in detailed_records:
+            # Un même créneau enregistré sous deux écritures ("08:00" et "08:00:00", relevés v5 puis
+            # Data Connect 2026) n'est compté qu'une fois : sinon HC + HP valent le double du total
+            if interval_start:
+                slot = ":".join(part.zfill(2) for part in interval_start.split(":")[:2])
+                if (d, slot) in seen_slots:
+                    continue
+                seen_slots.add((d, slot))
+            detailed_by_day[d].append((interval_start, value, step_minutes))
 
         has_detailed = len(detailed_records) > 0
         # HP/HC seulement pour un contrat à heures creuses : des plages Enedis peuvent rester
@@ -1521,17 +1550,21 @@ class HomeAssistantExporter(BaseExporter):
         for day_date, intervals in detailed_by_day.items():
             hp_wh = 0
             hc_wh = 0
-            slot_minutes = infer_interval_minutes(start for start, _ in intervals)
+            # Pas déduit des horaires du jour, sur les seuls relevés qui ne déclarent pas le leur : repli
+            # pour ceux-là (le matin à 30 min sans pas déclaré ne doit pas prendre le 10 min de l'après-midi)
+            day_minutes = infer_interval_minutes(start for start, _, step in intervals if not step)
             max_power_kw = 0.0
             max_time: str | None = None
             cost_hc_eur = 0.0
             cost_hp_eur = 0.0
             tempo_known = bool(tempo_prices) and has_offpeak
 
-            for interval_start, value in intervals:
-                # Les valeurs DETAILED sont en W (puissance moyenne sur 30min)
-                # Énergie sur 30min = W / 2 pour obtenir des Wh
-                wh = value / 2
+            for interval_start, value, step_minutes in intervals:
+                # Les valeurs DETAILED sont en W (puissance moyenne sur le créneau) :
+                # énergie = W × durée du créneau (30 min : W / 2, 15 min : W / 4, 10 min : W / 6).
+                # Pas de CHAQUE relevé : un jour de bascule mélange 30 min et 10 min (MED-58)
+                slot_minutes = step_minutes or day_minutes
+                wh = slot_wh(value, slot_minutes)
 
                 # HP/HC, au prorata des minutes si une plage HC commence ou finit dans le créneau
                 fraction = (
@@ -1888,7 +1921,8 @@ class HomeAssistantExporter(BaseExporter):
 
         logger.info(
             f"[HA-MQTT] Exported linky-card {direction} for {pdl}: "
-            f"yesterday={yesterday_kwh}kWh, {nb_days} days history"
+            f"yesterday={yesterday_kwh}kWh, {nb_days} days history, tarif={tariff_info.family}, "
+            f"plages HC={len(offpeak_ranges)}, courbe 30 min={'oui' if has_detailed else 'non'}"
         )
         return 1
 
@@ -2248,8 +2282,60 @@ class HomeAssistantExporter(BaseExporter):
     # TEMPO EXPORT (Old MyElectricalData format)
     # =========================================================================
 
-    async def _export_tempo(
+    def _group_enabled(self, option: str) -> bool:
+        """Groupe de capteurs facultatif exporté ? (option absente = oui, comme avant l'issue #209)"""
+        return bool(self.config.get(option, True))
+
+    async def _remove_sensors(self, client: aiomqtt.Client, option: str) -> int:
+        """Retire de Home Assistant les entités d'un groupe désactivé (issue #209)
+
+        Un message vide retenu sur le topic de configuration fait supprimer l'entité par Home Assistant ;
+        les topics d'état et d'attributs sont vidés aussi pour ne rien laisser sur le broker.
+        Sans effet si les entités n'existent pas : peut être rejoué à chaque export.
+        """
+        count = 0
+        for path in OPTIONAL_SENSOR_GROUPS[option]:
+            device, key = path.split("/", 1)
+            topic = f"{self.prefix}_{device}/{key}"
+            for kind in ("config", "state", "attributes"):
+                await client.publish(f"{self.discovery_prefix}/sensor/{topic}/{kind}", payload=b"", retain=True)
+            if self.discovery_prefix != "homeassistant":
+                await client.publish(f"homeassistant/sensor/{topic}/config", payload=b"", retain=True)
+            count += 1
+        return count
+
+    async def _export_tempo_groups(
         self, client: aiomqtt.Client, db: AsyncSession, usage_point_ids: list[str] | None = None
+    ) -> int:
+        """Capteurs Tempo selon les options export_rte_tempo et export_edf_tempo (issue #209)
+
+        Retourne le nombre d'entités publiées ; les groupes désactivés sont retirés de Home Assistant.
+        """
+        rte = self._group_enabled("export_rte_tempo")
+        edf = self._group_enabled("export_edf_tempo")
+        for option, enabled in (("export_rte_tempo", rte), ("export_edf_tempo", edf)):
+            if not enabled:
+                removed = await self._remove_sensors(client, option)
+                logger.debug(f"[HA-MQTT] {option}=false : {removed} entités retirées")
+        if not (rte or edf):
+            return 0
+        return await self._export_tempo(client, db, usage_point_ids, rte=rte, edf=edf)
+
+    async def _export_zen_flex_group(self, client: aiomqtt.Client, db: AsyncSession) -> int:
+        """Capteurs Zen Flex selon l'option export_zen_flex (issue #209)"""
+        if not self._group_enabled("export_zen_flex"):
+            removed = await self._remove_sensors(client, "export_zen_flex")
+            logger.debug(f"[HA-MQTT] export_zen_flex=false : {removed} entités retirées")
+            return 0
+        return await self._export_zen_flex(client, db)
+
+    async def _export_tempo(
+        self,
+        client: aiomqtt.Client,
+        db: AsyncSession,
+        usage_point_ids: list[str] | None = None,
+        rte: bool = True,
+        edf: bool = True,
     ) -> int:
         """Export Tempo information via MQTT Discovery (old MyElectricalData format)
 
@@ -2294,20 +2380,21 @@ class HomeAssistantExporter(BaseExporter):
         today_tempo = result.scalar_one_or_none()
         today_color = today_tempo.color.value if today_tempo else "Inconnu"
 
-        await self._publish_sensor_old_format(
-            client,
-            topic=f"{self.prefix}_rte/tempo_today",
-            name=self._entity_name("today"),
-            unique_id=f"{self.prefix}_tempo_today",
-            device=device_rte,
-            state=today_color,
-            attributes={
-                "date": today_str,
-                "color_fr": self._get_tempo_color_fr(today_color),
-            },
-            icon=self._get_tempo_icon(today_color),
-        )
-        count += 1
+        if rte:
+            await self._publish_sensor_old_format(
+                client,
+                topic=f"{self.prefix}_rte/tempo_today",
+                name=self._entity_name("today"),
+                unique_id=f"{self.prefix}_tempo_today",
+                device=device_rte,
+                state=today_color,
+                attributes={
+                    "date": today_str,
+                    "color_fr": self._get_tempo_color_fr(today_color),
+                },
+                icon=self._get_tempo_icon(today_color),
+            )
+            count += 1
 
         # Tomorrow's color
         result = await db.execute(
@@ -2316,20 +2403,25 @@ class HomeAssistantExporter(BaseExporter):
         tomorrow_tempo = result.scalar_one_or_none()
         tomorrow_color = tomorrow_tempo.color.value if tomorrow_tempo else "Inconnu"
 
-        await self._publish_sensor_old_format(
-            client,
-            topic=f"{self.prefix}_rte/tempo_tomorrow",
-            name=self._entity_name("tomorrow"),
-            unique_id=f"{self.prefix}_tempo_tomorrow",
-            device=device_rte,
-            state=tomorrow_color,
-            attributes={
-                "date": tomorrow_str,
-                "color_fr": self._get_tempo_color_fr(tomorrow_color),
-            },
-            icon=self._get_tempo_icon(tomorrow_color),
-        )
-        count += 1
+        if rte:
+            await self._publish_sensor_old_format(
+                client,
+                topic=f"{self.prefix}_rte/tempo_tomorrow",
+                name=self._entity_name("tomorrow"),
+                unique_id=f"{self.prefix}_tempo_tomorrow",
+                device=device_rte,
+                state=tomorrow_color,
+                attributes={
+                    "date": tomorrow_str,
+                    "color_fr": self._get_tempo_color_fr(tomorrow_color),
+                },
+                icon=self._get_tempo_icon(tomorrow_color),
+            )
+            count += 1
+
+        if not edf:
+            logger.debug(f"[HA-MQTT] Exported Tempo: {count} sensors (EDF Tempo désactivé)")
+            return count
 
         # =====================================================================
         # EDF TEMPO: Days count per color

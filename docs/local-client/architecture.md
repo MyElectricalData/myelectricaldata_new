@@ -357,6 +357,35 @@ Le mode client utilise une stratégie **local-first** pour minimiser les appels 
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
+#### Courbe de charge non souscrite (ADAM-ERR0191)
+
+Certains PDL n'ont pas de courbe de charge (pas de 30 minutes) chez Enedis : par exemple la production d'un
+contrat en revente totale (CRAE), où Enedis ne collecte que l'index quotidien. Enedis répond alors
+`ADAM-ERR0191` (« aucun service souscrit ACCES à la donnée pour la période demandée »).
+
+- La courbe de charge (consommation et production) est demandée **de la semaine la plus récente à la plus
+  ancienne**.
+- À la première semaine en `ADAM-ERR0191`, la synchro s'arrête : les semaines plus anciennes ne sont pas
+  demandées.
+- La date est mémorisée dans le statut de synchro (`error_message`, constatée à `last_error_at`). Pendant
+  **7 jours**, la synchro ne demande que les semaines postérieures, puis elle réessaie, au cas où la collecte
+  aurait été activée chez Enedis.
+- Les données quotidiennes ne sont pas concernées.
+- Le client reconnaît le refus au code `ADAM-ERR0191` dans l'erreur `ENEDIS_ERROR` renvoyée par la
+  passerelle. Pour la consommation, une passerelle antérieure à ce correctif répondait `NO_DATA` sans le
+  code Enedis : la consommation y reste redemandée à chaque synchro.
+- La passerelle mémorise elle aussi les jours refusés pendant 7 jours (avec son cache) : un nouvel essai du
+  client avant ce délai ne rappelle pas Enedis.
+
+**Limite connue : la semaine à cheval sur la souscription.** Enedis refuse en bloc une semaine qui commence
+avant la date de souscription. Le client la classe alors entière comme non souscrite, et ses derniers jours,
+pourtant souscrits, ne sont jamais récupérés : les nouveaux essais redécoupent les semaines au même rythme et
+retombent sur la même. Selon l'alignement, de 0 à 6 jours au début de la courbe sont ainsi perdus, pour une
+requête par semaine. Le reste de l'historique souscrit n'est pas touché.
+
+Sans ce mécanisme, les ~104 semaines des deux dernières années étaient redemandées à chaque synchro et
+épuisaient le quota journalier de la passerelle, ce qui bloquait aussi les autres PDL du compte.
+
 ### Export des données
 
 ```
@@ -491,7 +520,7 @@ Un compte admin de la passerelle peut copier dans son client local les PDL que d
 | Liste | `GET /admin/shared-pdls` à la passerelle (chaque entrée porte `owner_id` et `owner_email`). Réservé aux admins : un compte ordinaire reçoit 403. Elle n'est lue que si un PDL a été coché ou que le panneau s'affiche |
 | Choix | La ligne locale du PDL porte `shared_owner_id` (migration Alembic `add_shared_owner_to_pdls`, SQLite et PostgreSQL). Un PDL du compte (déjà dans `GET /pdl`) ne peut pas être coché (409), un PDL absent de la liste non plus (404) |
 | Appels | Chaque appel `/enedis/…/<PDL>` d'un PDL partagé part avec `X-Impersonate-User-Id: <owner_id>`. Les PDL du compte, les contributions et toute autre route n'envoient jamais l'en-tête |
-| Quota | Les appels sont comptés sur le compte **admin** à la passerelle. Le quota atteint (HTTP 200 + `RATE_LIMIT_EXCEEDED`) bloque la synchro jusqu'à minuit UTC comme pour un PDL propre, sans appel admin ni purge |
+| Quota | Les appels sont comptés sur le compte **admin** à la passerelle. Le quota par compte atteint (HTTP 200 + `RATE_LIMIT_EXCEEDED`) bloque la synchro jusqu'à minuit UTC comme pour un PDL propre, sans appel admin ni purge. Le plafond horaire d'Enedis (`ENEDIS_RATE_LIMITED`, MED-131) la suspend jusqu'à `retry_at` (heure pleine suivante si la passerelle ne l'annonce pas), et un budget de courbes de charge épuisé (`reason: load_curve_budget`) reporte seulement la courbe (`deferred:`), pas le reste de la synchro |
 | Retrait du partage | Quand la passerelle ne liste plus un PDL coché, `sync_all` le **purge** (ligne PDL et mesures) : les données d'un tiers ne restent pas chez l'admin après le retrait de son consentement |
 | Garde-fous | Une liste illisible (`SharedPdlsUnreadableError`, réponse 200 sans `pdls`) ne purge jamais rien ; un PDL redevenu propre pendant la synchro est requalifié, pas purgé |
 

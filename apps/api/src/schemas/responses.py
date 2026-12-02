@@ -7,6 +7,11 @@ class ErrorDetail(BaseModel):
     code: str
     message: str
     field: Optional[str] = None
+    # Heure (UTC) à partir de laquelle redemander, pour un refus de quota Enedis (MED-131)
+    retry_at: Optional[datetime] = None
+    # Origine du refus : "load_curve_budget" (budget des courbes épuisé, le reste du quota reste libre),
+    # "hourly_limit" (plafond de la passerelle), "enedis_429" (refus d'Enedis, pause en cours)
+    reason: Optional[str] = None
 
 
 class APIResponse(BaseModel):

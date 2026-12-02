@@ -23,3 +23,13 @@ def _reset_sync_quota_block(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.services import sync
 
     monkeypatch.setattr(sync, "_quota_blocked_until", None)
+
+
+@pytest.fixture(autouse=True)
+def _reset_enedis_quota() -> Any:
+    """Compteurs, pauses et statistiques du plafond horaire Enedis (MED-131) : état de module, vidé à chaque test."""
+    from src.services import enedis_quota
+
+    enedis_quota.reset()
+    yield
+    enedis_quota.reset()

@@ -62,8 +62,26 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 | `discovery_prefix` | `homeassistant` | Préfixe de discovery de **votre** intégration MQTT |
 | `entity_prefix` | `myelectricaldata` | Préfixe des topics, `unique_id` et `entity_id` suggérés (minuscules, chiffres et `_`). Permet à deux instances de publier sur le même Home Assistant ; le changer crée de nouvelles entités, sans l'historique des anciennes |
 | `entity_language` | `fr` | Langue des noms affichés des entités : `fr` (« Consommation », « Prix bleu HC », « Infos Tempo »…) ou `en` (noms historiques : « consumption », « Price Blue HC », « Tempo Info »…). Seuls les noms changent : `unique_id`, `entity_id` et états restent identiques, les cartes et automatisations continuent de fonctionner. Un nom renommé dans Home Assistant reste prioritaire |
+| `export_rte_tempo` | `true` | Capteurs **RTE Tempo** : couleur du jour et du lendemain (`tempo_today`, `tempo_tomorrow`). Case « RTE Tempo » de la page |
+| `export_edf_tempo` | `true` | Capteurs **EDF Tempo** : jours restants et prix du kWh (`tempo_info`, `tempo_days_*`, `tempo_price_*`). Case « EDF Tempo » |
+| `export_zen_flex` | `true` | Capteurs **EDF Zen Flex** : jour Éco, Sobriété ou Bonus (`zen_flex_today`, `zen_flex_tomorrow`). Case « EDF Zen Flex » |
 | `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques |
 | `statistic_id_prefix` | `myelectricaldata` | Préfixe des statistiques du panneau Énergie |
+
+### Capteurs à créer (Tempo, Zen Flex)
+
+Les groupes **RTE Tempo**, **EDF Tempo** et **EDF Zen Flex** se décochent dans **Exporter** >
+**Home Assistant** > **Capteurs à créer** (options `export_rte_tempo`, `export_edf_tempo`,
+`export_zen_flex`). Avec un contrat Base ou heures creuses / heures pleines, ils ne servent à rien.
+
+Au prochain export, l'export publie une configuration de découverte vide pour chaque capteur du groupe
+décoché : Home Assistant supprime les entités, qui ne sont plus enregistrées dans son historique (inutile
+de les exclure du `recorder`). Les topics d'état et d'attributs sont vidés aussi. Recocher un groupe
+recrée ses entités au prochain export, avec les mêmes `entity_id`.
+
+Les options sont activées par défaut : une installation existante continue de tout exporter. Les
+capteurs EcoWatt et Linky ne sont pas concernés. Les cartes qui affichent la couleur ou les prix Tempo
+peuvent avoir besoin des groupes Tempo.
 
 ### Préfixe de discovery personnalisé
 
@@ -134,7 +152,7 @@ Les attributs annuels du capteur `consumption` suivent le vocabulaire de la cart
 ### Heures pleines / heures creuses
 
 Pour un contrat à heures creuses, l'export publie en plus 8 capteurs (`kWh`, classe `energy`, `total`),
-calculés à partir des données détaillées (30 min) :
+calculés à partir des données détaillées (courbe de charge, 30 min ou 15 min selon le compteur) :
 
 | Entity ID | Description |
 |-----------|-------------|
@@ -149,10 +167,27 @@ dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x 
 seule série. Les plages d'heures creuses sont celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
 
+L'option tarifaire du PDL est lue dans cet ordre :
+
+1. l'option fournisseur transmise par la passerelle ;
+2. à défaut, le type de l'offre sélectionnée sur le PDL dans le client (`TEMPO`, `HC_HP`…) ;
+3. à défaut, l'option portée par le contrat Enedis. En mode client, c'est en général le code
+   d'acheminement (ex. `BTINFMUDT`), qui n'est pas une option fournisseur : le PDL est alors exporté
+   en `BASE`, avec un avertissement `[TARIFF] Option tarifaire non reconnue` dans les logs.
+
+Une offre de type inconnu donne aussi `BASE`, avec le même avertissement. Pour un PDL Tempo sans plage
+d'heures creuses connue, la carte linky et le panneau Énergie prennent 22h-6h, les heures creuses de
+l'option Tempo. Une offre HC/HP sans plage connue n'en affiche aucune sur la carte linky, alors que le
+panneau Énergie prend 22h-6h.
+
 Quand une plage d'heures creuses commence ou finit au milieu d'un créneau de 30 min (par exemple
 23h32-5h32), ce créneau est réparti au prorata des minutes : 23h30-0h00 compte pour 28/30 en heures
 creuses et 2/30 en heures pleines. Les plages calées sur la demi-heure (22h00-6h00, 22h30-6h30) ne
 changent pas.
+
+Le pas de la courbe est lu relevé par relevé (champ `interval_length` d'Enedis) : une journée qui
+mélange des créneaux de 30 min et de 15 min, ou un relevé isolé à 15 min, est comptée au pas réel
+de chaque relevé. Un relevé sans pas déclaré prend le pas déduit des seuls relevés dans ce cas.
 
 Exception : avec l'offre EDF Zen Flex sélectionnée sur le PDL, les heures creuses suivent la grille
 du fournisseur, 17 h par jour, tous les jours (13h-18h et 20h-8h), et non les plages du contrat
@@ -255,6 +290,11 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   exportées (relevés quotidiens de J-1 ou J-2) n'est pas reprise ;
 - une série qui apparaît après coup (offre choisie plus tard pour le coût, production démarrée après
   la consommation) commence à la date de reprise des autres séries du PDL, sans l'historique antérieur ;
+  c'est aussi le cas quand l'option tarifaire du PDL change (par exemple un PDL exporté en `BASE`
+  faute d'option, qui passe en Tempo ou en HC/HP une fois l'offre sélectionnée) : les nouvelles
+  séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Seul un import
+  Complet reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques
+  du préfixe ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale
   depuis sa dernière heure à chaque import, ce qui ralentit l'import sans fausser les sommes.
 
