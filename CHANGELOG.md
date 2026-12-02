@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.17.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.17.0...2.17.1) (2026-12-02)
+
+### Bug Fixes
+
+* **api:** coûts Tempo jour par jour dans le capteur linky-card de l'export Home Assistant ([b9e54aa](https://github.com/MyElectricalData/myelectricaldata_new/commit/b9e54aae4b2fd0b2445abd89e4928a69a20001ee))
+* **web:** coût moyen mensuel calculé sur les jours couverts ([aa49b54](https://github.com/MyElectricalData/myelectricaldata_new/commit/aa49b54d7fb0c992614269af75bd1a91bbf5b474))
+* **web:** MED-127 / libellé des jours couverts du coût moyen mensuel ([c436fd4](https://github.com/MyElectricalData/myelectricaldata_new/commit/c436fd411fa781a3929609f0da27a77d9ce0a5b3))
+* **web:** MED-127 / périodes de coût en jours calendaires entiers ([682f0c6](https://github.com/MyElectricalData/myelectricaldata_new/commit/682f0c60beca1dda77fed0d31fa4e1e4346f612e))
+
 ## [2.17.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.16.1...2.17.0) (2026-12-02)
 
 ### Features
