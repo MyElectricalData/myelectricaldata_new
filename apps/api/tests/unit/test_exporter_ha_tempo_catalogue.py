@@ -128,8 +128,10 @@ async def test_offres_inactive_et_autre_fournisseur_ignorees(db: AsyncSession, e
 
 
 async def test_puissance_sans_correspondance_utilise_grille_generique(db: AsyncSession, exporter: HomeAssistantExporter) -> None:
-    """Une puissance absente du catalogue utilise la grille sans puissance."""
-    await initialiser(db, offre(power_kva=None), offre(name="Tempo 6", prix=GRILLE_CUSTOM, power_kva=6), puissance=24)
+    """Une puissance absente du catalogue utilise la grille sans puissance (la plus récente gagne)."""
+    # « Tempo 6 » est plus ancienne : aucun ex æquo sur valid_from, le départage ne dépend pas de l'ordre des lignes
+    await initialiser(db, offre(power_kva=None),
+                      offre(name="Tempo 6", prix=GRILLE_CUSTOM, power_kva=6, valid_from=EXPIRE), puissance=24)
     assert await exporter._get_tempo_prices(db, [PDL_ID]) == (
         GRILLE_2026, {"source": "regulated_offer", "offer_name": "Tempo"}
     )
