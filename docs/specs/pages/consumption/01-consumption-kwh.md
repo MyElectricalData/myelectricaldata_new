@@ -179,11 +179,13 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 - ✅ Comparer avec l'année et la semaine précédentes lorsqu'elles sont disponibles
   - Chargement automatique depuis le cache React Query (batch data)
   - Extraction intelligente des données de comparaison par filtrage de date
+- ✅ **Heures creuses du contrat** (MED-136, #216) : pour un contrat HC/HP, les plages HC sont ombrées sur la courbe (une zone par suite de créneaux HC, la zone va jusqu'à la fin du dernier créneau : 00:00 à 06:00 et non 05:30) et les kWh HC / HP du jour s'affichent sous chaque onglet de jour (répartition au prorata des minutes passées en HC). Sans plages HC (BASE, production) : ni zone ni répartition
 - ✅ Export JSON disponible
 
 #### 4.2 Consommation HC/HP par mois ✅
 
 - ✅ **Graphique en barres** présentant les HC/HP par mois et par année
+- ✅ **Fenêtre glissante** (MED-136, #216) : chaque onglet est une fenêtre de 12 mois qui peut être à cheval sur deux années civiles (ex. 4 nov. 2025 → 4 nov. 2026) ; l'axe est chronologique, libellé avec l'année (« nov. 2025 », « nov. 2026 »), et les deux mois de novembre restent deux barres distinctes. La comparaison aligne les fenêtres par rang de mois (clé `monthKey` YYYY-MM) et l'infobulle indique le vrai mois de chaque fenêtre comparée
 - ✅ **Onglets** dédiés pour chaque année
 - ✅ Comparaison avec l'année précédente si disponible
 - ✅ Détection automatique des heures creuses et heures pleines
