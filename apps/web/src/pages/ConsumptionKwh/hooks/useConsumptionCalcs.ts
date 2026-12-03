@@ -531,6 +531,8 @@ export function useConsumptionCalcs({
         power: averagePowerKw,
         energyWh,
         energyKwh,
+        // Durée du relevé (pas variable, MED-126) : DetailedCurve en tire la part HC du créneau
+        durationMinutes: readingHours(reading, intervalLength) * 60,
         rawValue,
         datetime: measurementDateTime.toISOString(),
         apiDatetime: reading.date
@@ -735,6 +737,8 @@ export function useConsumptionCalcs({
 
       const months = Object.keys(monthlyData).sort().map(key => ({
         month: monthlyData[key].month,
+        // Mois calendaire (YYYY-MM) : MonthlyHcHp aligne les fenêtres par écart de mois, même s'il manque un mois
+        monthKey: key,
         hcKwh: monthlyData[key].hcKwh,
         hpKwh: monthlyData[key].hpKwh,
         totalKwh: monthlyData[key].hcKwh + monthlyData[key].hpKwh

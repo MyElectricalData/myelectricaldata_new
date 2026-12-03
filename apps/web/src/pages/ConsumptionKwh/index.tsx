@@ -730,6 +730,7 @@ export default function ConsumptionKwh() {
                 detailDateRange={detailDateRange}
                 onWeekOffsetChange={setDetailWeekOffset}
                 detailWeekOffset={detailWeekOffset}
+                offpeakHours={selectedPDLDetails?.pricing_option === 'BASE' ? undefined : selectedPDLDetails?.offpeak_hours}
               />
 
               {/* Monthly HC/HP */}

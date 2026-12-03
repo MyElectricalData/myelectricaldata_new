@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, ReferenceArea } from 'recharts'
 import { Download, BarChart3, Loader2, CalendarDays, CalendarRange } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { useQueryClient } from '@tanstack/react-query'
@@ -7,6 +7,7 @@ import { logger } from '@/utils/logger'
 import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
 import { getIntervalLength, getReadings, getUnit, hasReadings, resamplePowerKw } from '@/utils/enedisMeasure'
 import { detailCalendarStart } from '@/utils/historyRange'
+import { offpeakFraction, parseOffpeakHours } from '@/utils/offpeakHours'
 
 /**
  * Composant de bouton moderne réutilisable
@@ -70,7 +71,7 @@ export interface DetailedCurveProps {
   /** Données journalières à afficher */
   detailByDayData: Array<{
     date: string
-    data: Array<{ time: string; power: number; energyKwh: number }>
+    data: Array<{ time: string; power: number; energyKwh: number; durationMinutes?: number }>
     totalEnergyKwh: number
   }>
   /** PDL actuellement sélectionné */
@@ -85,6 +86,23 @@ export interface DetailedCurveProps {
   onWeekOffsetChange: (offset: number) => void
   /** Offset de semaine actuel (0 = semaine courante, 1 = semaine dernière, etc.) */
   detailWeekOffset: number
+  /** Plages HC du contrat (ex. ['22:00-06:00']) : absentes (BASE, production) = ni zone ombrée ni répartition HC/HP */
+  offpeakHours?: string[] | Record<string, string> | Record<string, any>
+}
+
+type CurvePoint = { time: string; energyKwh: number; durationMinutes?: number }
+
+/** Durée d'un point en minutes : celle du relevé, sinon l'écart au point suivant (≤ 1 h), sinon 30 min */
+function pointMinutes(points: CurvePoint[], index: number): number {
+  const own = points[index].durationMinutes
+  if (own && own > 0) return own
+  const next = points[index + 1]
+  if (next) {
+    const toMinutes = (t: string) => { const [h, m] = t.split(':').map(Number); return h * 60 + m }
+    const gap = toMinutes(next.time) - toMinutes(points[index].time)
+    if (gap > 0 && gap <= 60) return gap
+  }
+  return 30
 }
 
 /**
@@ -100,9 +118,50 @@ export function DetailedCurve({
   isLoadingDetail,
   detailDateRange,
   onWeekOffsetChange,
-  detailWeekOffset
+  detailWeekOffset,
+  offpeakHours
 }: DetailedCurveProps) {
   const queryClient = useQueryClient()
+
+  // Heures creuses du contrat. Liste vide = rien : isOffpeakTime retomberait sur un 22h-6h par défaut
+  const offpeakRanges = useMemo(() => parseOffpeakHours(offpeakHours), [offpeakHours])
+  const hasOffpeak = offpeakRanges.length > 0
+
+  /** Part HC de chaque point (au prorata des minutes, comme le graphe mensuel et l'export HA) */
+  const hcShares = (points: CurvePoint[]) => points.map((point, index) => {
+    const [hour, minute] = point.time.split(':').map(Number)
+    return offpeakFraction(hour, minute, pointMinutes(points, index), offpeakRanges)
+  })
+
+  /** kWh HC et HP d'une journée */
+  const splitHcHp = (points: CurvePoint[]) => {
+    const shares = hcShares(points)
+    return points.reduce((acc, point, index) => ({
+      hc: acc.hc + point.energyKwh * shares[index],
+      hp: acc.hp + point.energyKwh * (1 - shares[index]),
+    }), { hc: 0, hp: 0 })
+  }
+
+  /** Plages HC du jour sur l'axe des temps : une zone par suite contiguë de créneaux majoritairement HC */
+  const offpeakAreas = (points: CurvePoint[]) => {
+    const shares = hcShares(points)
+    const areas: Array<{ x1: string; x2: string }> = []
+    let runStart = -1
+    points.forEach((_, index) => {
+      const isHc = shares[index] >= 0.5
+      if (isHc && runStart < 0) runStart = index
+      if (runStart >= 0 && (!isHc || index === points.length - 1)) {
+        const runEnd = isHc ? index : index - 1
+        // Les points sont horodatés au DÉBUT de l'intervalle : la zone va jusqu'au point suivant (fin du
+        // dernier créneau HC, 06:00 pour 00:00-06:00). Dernier point de la journée : pas de suivant, la zone
+        // s'arrête sur lui.
+        const endPoint = points[runEnd + 1] ?? points[runEnd]
+        areas.push({ x1: points[runStart].time, x2: endPoint.time })
+        runStart = -1
+      }
+    })
+    return areas
+  }
   const [selectedDetailDay, setSelectedDetailDay] = useState(0)
   const [showDetailWeekComparison, setShowDetailWeekComparison] = useState(false)
   const [showDetailYearComparison, setShowDetailYearComparison] = useState(false)
@@ -767,6 +826,15 @@ export function DetailedCurve({
                       <span className="text-xs font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap">
                         {dayData.totalEnergyKwh.toFixed(2)} kWh
                       </span>
+                      {hasOffpeak && (() => {
+                        const { hc, hp } = splitHcHp(dayData.data)
+                        return (
+                          <span className="flex flex-wrap justify-center gap-x-1.5 text-[10px] leading-tight whitespace-nowrap">
+                            <span className="text-indigo-600 dark:text-indigo-300">HC {hc.toFixed(2)} kWh</span>
+                            <span className="text-orange-600 dark:text-orange-300">HP {hp.toFixed(2)} kWh</span>
+                          </span>
+                        )
+                      })()}
                     </div>
                   </button>
                 )
@@ -919,6 +987,17 @@ export function DetailedCurve({
                     labelFormatter={(label) => `Heure: ${label}`}
                   />
                   <Legend />
+                  {/* Plages d'heures creuses du contrat, derrière la courbe */}
+                  {hasOffpeak && offpeakAreas(detailByDayData[selectedDetailDay]?.data ?? []).map(area => (
+                    <ReferenceArea
+                      key={`hc-${area.x1}`}
+                      x1={area.x1}
+                      x2={area.x2}
+                      fill={isDarkMode ? '#6366F1' : '#A5B4FC'}
+                      fillOpacity={isDarkMode ? 0.15 : 0.25}
+                      strokeOpacity={0}
+                    />
+                  ))}
                   <Line
                     type="monotone"
                     dataKey="power"
@@ -954,6 +1033,11 @@ export function DetailedCurve({
                   )}
                 </LineChart>
               </ResponsiveContainer>
+              {hasOffpeak && (
+                <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">
+                  Zones ombrées : heures creuses de votre contrat
+                </p>
+              )}
             </>
           ) : (
             <div className="flex items-center justify-center h-[468px]">
