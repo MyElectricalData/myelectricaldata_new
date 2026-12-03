@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.18.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.1...2.18.2) (2026-12-03)
+
+### Bug Fixes
+
+* **web:** MED-137 / historique partiel ou refusé par Enedis signalé, plus de faux « mis en cache avec succès » ([#235](https://github.com/MyElectricalData/myelectricaldata_new/issues/235)) ([680f161](https://github.com/MyElectricalData/myelectricaldata_new/commit/680f1618094341ba093d04a10cbfc4056fef728d))
+* **web:** MED-137 / la requête de la page ne défait pas la série fusionnée, pas des anciens points figé ([461121f](https://github.com/MyElectricalData/myelectricaldata_new/commit/461121fd9871bd7cb219598b32c4761251ebc080))
+* **web:** MED-137 / rien n'est annoncé en cache quand toutes les séries sont refusées ([3fa665b](https://github.com/MyElectricalData/myelectricaldata_new/commit/3fa665baab445b87d1a9a95d492567351fccb6ca))
+
 ## [2.18.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.0...2.18.1) (2026-12-03)
 
 ### Bug Fixes
