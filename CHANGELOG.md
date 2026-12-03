@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.18.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.17.1...2.18.0) (2026-12-03)
+
+### Features
+
+* **web:** MED-136 / heures creuses sur la courbe détaillée ([#216](https://github.com/MyElectricalData/myelectricaldata_new/issues/216)) ([1b073c2](https://github.com/MyElectricalData/myelectricaldata_new/commit/1b073c21d6b5b1c581e036eecf483c9e1baa3bfc))
+
+### Bug Fixes
+
+* **web:** MED-136 / graphe HC/HP par mois sur la fenêtre glissante ([#216](https://github.com/MyElectricalData/myelectricaldata_new/issues/216)) ([ad99fef](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad99fef321bdbb9321514726e8d2c75c313504fc))
+* **web:** MED-136 / revue : zone HC jusqu'à la fin du créneau, mois réel par série ([#216](https://github.com/MyElectricalData/myelectricaldata_new/issues/216)) ([4f64487](https://github.com/MyElectricalData/myelectricaldata_new/commit/4f64487407db91114b8aee41941ee580e91c5f1e))
+
 ## [2.17.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.17.0...2.17.1) (2026-12-02)
 
 ### Bug Fixes
