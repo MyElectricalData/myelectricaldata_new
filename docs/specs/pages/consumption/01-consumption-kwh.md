@@ -139,6 +139,18 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
   - Mode client : la plage demandée remonte jusqu'à la donnée locale la plus ancienne du PDL (`oldest_data_date` de
     `GET /sync/status/{pdl}`), au-delà de ces fenêtres, par morceaux de 365 jours ; la passerelle n'est sollicitée que
     dans la fenêtre Enedis (MED-64)
+- Bilan de la récupération (MED-137, issue #235) : « Données mises en cache avec succès ! » n'est annoncé que si
+  toutes les séries sont complètes. La passerelle peut rendre une courbe partielle (`success: true` avec
+  `error.code = PARTIAL_DATA`, `retry_at`, `reason`) ou un refus d'Enedis (`ENEDIS_RATE_LIMITED`, `ACCESS_DENIED`) :
+  - série partielle : avertissement « récupération incomplète (reçu : N jours, M points) » avec l'heure de reprise
+    en heure locale, les jours reçus sont gardés, la série reste en état `error` (pas de succès affiché) ;
+  - série refusée : avertissement (quota, heure de reprise) ou erreur, le cache n'est pas touché ;
+  - bilan final : tout complet = succès ; une partie écrite = information « Historique incomplet : <séries> » ;
+    rien d'écrit = avertissement final « Aucune donnée récupérée (<séries>) », sans mention de mise en cache ;
+  - une réponse partielle s'ajoute à la série déjà en cache (`mergeMeasures`), elle ne la remplace jamais : un
+    historique plus long déjà persisté n'est pas réduit. Le même hook sert la page Production.
+  Un premier import de courbe de charge est volontairement étalé sur plusieurs heures par la passerelle (budget
+  de courbes, MED-131) : l'avertissement est alors le comportement normal, pas une panne.
 
 ### 2. Statistiques de consommation
 
