@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.18.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.0...2.18.1) (2026-12-03)
+
+### Bug Fixes
+
+* **export-ha:** MED-139 / grille Tempo du jour lue à midi de Paris ([7309f2f](https://github.com/MyElectricalData/myelectricaldata_new/commit/7309f2f83407483f9e034085fd8241cf5621bf26))
+* **export-ha:** MED-139 / prix Tempo de l'offre EDF en vigueur du catalogue ([#236](https://github.com/MyElectricalData/myelectricaldata_new/issues/236)) ([9bc1875](https://github.com/MyElectricalData/myelectricaldata_new/commit/9bc1875f3d7418874732013b7b6f417a0455314c))
+* **export-ha:** MED-139 / revue : grille Tempo du jour calculé et offre choisie incomplète ([62dac68](https://github.com/MyElectricalData/myelectricaldata_new/commit/62dac68a01d8295003e53a7db54bc038c54f73df))
+
 ## [2.18.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.17.1...2.18.0) (2026-12-03)
 
 ### Features
