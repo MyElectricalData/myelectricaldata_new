@@ -95,7 +95,7 @@ def edf_tempo_catalogue_query(power_kva: int | None = None, at: datetime | None 
     Actif, fournisseur EDF, valid_from passé (une grille publiée en avance attend sa date), valid_to
     absent ou futur, et les 6 prix renseignés : tout est filtré AVANT le limit(1), sinon une ligne
     récente mais incomplète masquerait la grille complète. Pas de filtre sur le nom (le scraper EDF
-    nomme ses offres Tempo « Tarif Bleu »). Les prix Tempo ne dépendent pas de la puissance : la plus
+    nomme ses offres Tempo « Tarif Bleu », les contributions « Tempo »). Les prix Tempo ne dépendent pas de la puissance : la plus
     récente gagne, la puissance du PDL ne sert qu'à départager deux grilles de même date. `at` = instant
     pour lequel la grille doit être en vigueur (maintenant par défaut) : le coût d'un jour passé suit la
     grille de ce jour, pas celle d'aujourd'hui.
