@@ -196,6 +196,22 @@ Si `queries.length === 0`, le problème est un décalage de clés.
 - Vider le cache navigateur
 - Se déconnecter/reconnecter
 
+### Cas 4 : « Historique incomplet » ou « Aucune donnée récupérée » après « Récupérer »
+
+**Cause probable** : Enedis limite le nombre de requêtes (5 par seconde et 1000 par heure pour l'ensemble de la
+passerelle). La passerelle rend alors les jours qu'elle a déjà en cache (`PARTIAL_DATA`) ou un refus
+(`ENEDIS_RATE_LIMITED`), avec l'heure de reprise (`retry_at`). Ce n'est pas une panne, et depuis MED-137 le front ne
+l'annonce plus comme un succès.
+
+**Vérification** :
+1. Lire l'avertissement : il donne la série concernée, les jours reçus et « Nouvel essai possible à partir de HHhMM »
+2. Onglet Network : la réponse de `detail/batch` porte `error.code`, `error.retry_at` et `error.reason`
+   (`enedis_429`, `hourly_limit`, `load_curve_budget`)
+
+**Solution** :
+- Attendre l'heure indiquée puis cliquer de nouveau sur « Récupérer » : chaque passage ajoute des jours, rien n'est perdu
+- Un premier import de plusieurs années de courbe de charge demande plusieurs passages, c'est voulu
+
 ## Solutions communes
 
 ### Solution 1 : Vider complètement le cache et réessayer

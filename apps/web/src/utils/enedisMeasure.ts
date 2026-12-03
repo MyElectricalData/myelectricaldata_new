@@ -179,6 +179,47 @@ export function buildMeasure(
   }
 }
 
+/**
+ * Ajoute les relevés de `next` à ceux de `previous` (même instant : `next` gagne), triés par date.
+ * Sert à une réponse PARTIELLE (MED-137) : elle ne doit pas réduire une série plus longue déjà en cache.
+ * La période couvre l'union de celle de `previous` et de [start, end].
+ */
+export function mergeMeasures(
+  previous: unknown,
+  next: unknown,
+  options: { grandeurMetier: 'CONS' | 'PROD'; unite: string; start: string; end: string },
+): EnedisMeasure {
+  // Un point sans pas propre prend celui de sa mesure d'origine. La mesure fusionnée n'a qu'un pas global
+  // (celui de `next`) : si les deux diffèrent (compteur passé de PT30M à PT10M), le pas de chaque point est
+  // figé avant la fusion, sinon les anciens points seraient relus au pas de la nouvelle réponse.
+  const previousPas = getIntervalLength(previous)
+  const nextPas = getIntervalLength(next)
+  const stamp = (readings: MeasureReading[], pas?: string): MeasureReading[] =>
+    previousPas && nextPas && previousPas !== nextPas && pas
+      ? readings.map((reading) => (reading.interval_length ? reading : { ...reading, interval_length: pas }))
+      : readings
+
+  const byDate = new Map<string, MeasureReading>()
+  for (const reading of [...stamp(getReadings(previous), previousPas), ...stamp(getReadings(next), nextPas)]) {
+    byDate.set(reading.date, reading)
+  }
+  const readings = Array.from(byDate.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+
+  const grandeur = firstGrandeur(next) ?? firstGrandeur(previous)
+  const previousPeriod = asRecord(previous)?.periode as { dateDebut?: string; dateFin?: string } | undefined
+  const start = previousPeriod?.dateDebut && previousPeriod.dateDebut < options.start ? previousPeriod.dateDebut : options.start
+  const end = previousPeriod?.dateFin && previousPeriod.dateFin > options.end ? previousPeriod.dateFin : options.end
+
+  return buildMeasure(readings, {
+    grandeurMetier: options.grandeurMetier,
+    grandeurPhysique: grandeur?.grandeurPhysique,
+    unite: getUnit(next) ?? getUnit(previous) ?? options.unite,
+    pas: getIntervalLength(next) ?? getIntervalLength(previous),
+    start,
+    end,
+  })
+}
+
 export interface ContractSummary {
   segment?: string
   contractType?: string
