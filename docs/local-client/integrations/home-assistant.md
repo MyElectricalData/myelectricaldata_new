@@ -208,6 +208,12 @@ Enedis. Si l'offre définit ses propres plages (`hc_schedules`), ce sont elles q
 | `sensor.myelectricaldata_tempo_info` | | Synthèse de la saison en attributs |
 | `sensor.myelectricaldata_tempo_price_{couleur}_{hc,hp}` | EUR/kWh | Prix Tempo (ex. `price_red_hp`) |
 
+Les prix `tempo_price_*` suivent, dans cet ordre : l'offre Tempo sélectionnée sur un PDL exporté, puis
+l'offre EDF Tempo en vigueur du catalogue (offre active, `valid_from` passé, `valid_to` absent ou futur,
+les six prix renseignés), puis, en dernier repli, la grille réglementée codée dans l'application. L'attribut
+`source` des capteurs le dit : `selected_offer`, `regulated_offer` (avec `offer_name`) ou `default`. Un
+PDL Tempo sans offre sélectionnée publie donc la grille EDF du catalogue, plus une grille figée.
+
 Les attributs `days_blue`, `days_white` et `days_red` de `tempo_info` suivent le format de la carte
 content-card-linky : jours restants sur le quota de la saison, en texte (`288 / 300`). Les
 attributs `days_{couleur}_detail` donnent les valeurs numériques (`used`, `remaining`,
@@ -255,7 +261,8 @@ Le coût utilise l'offre sélectionnée sur le PDL :
 - `SEASONAL` : prix d'hiver de novembre à mars, prix d'été d'avril à octobre ;
 - `HC_WEEKEND`, `WEEKEND`, `BASE_WEEKEND` : prix week-end le samedi et le dimanche (prix de semaine
   s'il n'est pas renseigné) ;
-- `TEMPO` : prix de la couleur et de la période ;
+- `TEMPO` : prix de la couleur et de la période, ceux de l'offre sélectionnée ou, sans offre complète,
+  ceux de l'offre EDF Tempo du catalogue en vigueur le jour du coût (midi, heure de Paris) ;
 - EDF Zen Flex (`ZEN_FLEX`, ou offre nommée « Option Flex ») : prix Sobriété les jours Sobriété, prix
   Éco les jours Éco et Bonus, d'après le calendrier synchronisé (la remise éventuelle des jours Bonus
   n'est pas modélisée). Les prix Éco et Sobriété sont rangés dans les champs d'hiver et d'été de

@@ -36,7 +36,7 @@ import logging
 import re
 import ssl
 from collections import defaultdict
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -87,6 +87,38 @@ def tarif_bleu_fallback_query(pricing_option: str, power_kva: int | None):
     if power_kva:
         query = query.where(EnergyOffer.power_kva == power_kva)
     return query.order_by(EnergyOffer.valid_from.desc().nulls_last()).limit(1)
+
+
+def edf_tempo_catalogue_query(power_kva: int | None = None, at: datetime | None = None):
+    """Offre EDF Tempo en vigueur dans le catalogue local, pour un PDL Tempo sans offre choisie (#236)
+
+    Actif, fournisseur EDF, valid_from passé (une grille publiée en avance attend sa date), valid_to
+    absent ou futur, et les 6 prix renseignés : tout est filtré AVANT le limit(1), sinon une ligne
+    récente mais incomplète masquerait la grille complète. Pas de filtre sur le nom (le scraper EDF
+    nomme ses offres Tempo « Tarif Bleu », les contributions « Tempo »). Les prix Tempo ne dépendent pas de la puissance : la plus
+    récente gagne, la puissance du PDL ne sert qu'à départager deux grilles de même date. `at` = instant
+    pour lequel la grille doit être en vigueur (maintenant par défaut) : le coût d'un jour passé suit la
+    grille de ce jour, pas celle d'aujourd'hui.
+    """
+    from sqlalchemy import case, or_, select
+
+    from ...models.energy_provider import EnergyOffer, EnergyProvider
+
+    now = at or datetime.now(UTC)
+    query = (
+        select(EnergyOffer)
+        .join(EnergyProvider, EnergyProvider.id == EnergyOffer.provider_id)
+        .where(EnergyProvider.name == "EDF")
+        .where(func.upper(EnergyOffer.offer_type).contains("TEMPO"))
+        .where(EnergyOffer.is_active.is_(True))
+        .where(or_(EnergyOffer.valid_from.is_(None), EnergyOffer.valid_from <= now))
+        .where(or_(EnergyOffer.valid_to.is_(None), EnergyOffer.valid_to > now))
+        .where(*(getattr(EnergyOffer, f"tempo_{key}") > 0 for key in TEMPO_PRICES))
+    )
+    order = [EnergyOffer.valid_from.desc().nulls_last()]
+    if power_kva:
+        order.append(case((EnergyOffer.power_kva == power_kva, 0), else_=1))
+    return query.order_by(*order).limit(1)
 
 
 def _is_zen_flex(offer: Any) -> bool:
@@ -148,15 +180,17 @@ TEMPO_QUOTAS = {
     "RED": 22,     # 22 jours/an
 }
 
-# EDF Tempo prices (EUR/kWh) - Tarifs réglementés 2024
+# EDF Tempo (EUR/kWh TTC), grille réglementée en vigueur au 2026-08-01
+# Dernier repli seulement : l'offre choisie sur le PDL, puis l'offre EDF Tempo en vigueur du catalogue
+# (edf_tempo_catalogue_query) passent avant. À mettre à jour à chaque mouvement du tarif réglementé.
 # Format: {color}_{period} where period is HP (heures pleines) or HC (heures creuses)
 TEMPO_PRICES = {
-    "blue_hc": 0.1296,   # Jour Bleu HC
-    "blue_hp": 0.1609,   # Jour Bleu HP
-    "white_hc": 0.1486,  # Jour Blanc HC
-    "white_hp": 0.1894,  # Jour Blanc HP
-    "red_hc": 0.1568,    # Jour Rouge HC
-    "red_hp": 0.7562,    # Jour Rouge HP
+    "blue_hc": 0.1356,   # Jour Bleu HC
+    "blue_hp": 0.1654,   # Jour Bleu HP
+    "white_hc": 0.1536,  # Jour Blanc HC
+    "white_hp": 0.1921,  # Jour Blanc HP
+    "red_hc": 0.1615,    # Jour Rouge HC
+    "red_hp": 0.7295,    # Jour Rouge HP
 }
 
 # Tempo price display names
@@ -2047,6 +2081,11 @@ class HomeAssistantExporter(BaseExporter):
             offer = offer_result.scalar_one_or_none()
 
         prices: dict[str, float] = {}
+        # Grille Tempo du catalogue en vigueur au milieu du jour calculé (heure de Paris) : valid_to d'une
+        # ancienne grille est la dernière seconde de la veille de la suivante (end_of_day) et valid_from
+        # la minuit de Paris, la fin de journée UTC retiendrait donc déjà la nouvelle grille le dernier
+        # jour de l'ancienne
+        tariff_at = datetime.combine(day, time(12), tzinfo=ZoneInfo("Europe/Paris"))
 
         if offer:
             family = tariff_profile(offer.offer_type).family
@@ -2063,6 +2102,10 @@ class HomeAssistantExporter(BaseExporter):
                     prices["red_hc"] = float(offer.tempo_red_hc)
                 if getattr(offer, "tempo_red_hp", None):
                     prices["red_hp"] = float(offer.tempo_red_hp)
+                if len(prices) < len(TEMPO_PRICES):
+                    # Offre choisie incomplète : même repli que _get_tempo_prices (grille complète du catalogue),
+                    # un dictionnaire partiel empêcherait le calcul des coûts Tempo
+                    prices = {}
             else:
                 zen_flex_day = None
                 if _is_zen_flex(offer):
@@ -2075,9 +2118,9 @@ class HomeAssistantExporter(BaseExporter):
                     # Jour Zen Flex inconnu : aucun repli, un autre prix serait faux
                     return {}
 
-        # 2. Fallback pour TEMPO
+        # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur
         if not prices and profile.family == "TEMPO":
-            prices = dict(TEMPO_PRICES)
+            prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
 
         # 3. Fallback pour HC_HP ou BASE : recherche Tarif Bleu en base
         if not prices:
@@ -2107,7 +2150,7 @@ class HomeAssistantExporter(BaseExporter):
         # 5. Valeurs par défaut réglementées si toujours rien
         if not prices:
             if profile.family == "TEMPO":
-                prices = dict(TEMPO_PRICES)
+                prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
             elif profile.family == "HC_HP":
                 prices["hc"] = 0.2068
                 prices["hp"] = 0.2700
@@ -2561,7 +2604,8 @@ class HomeAssistantExporter(BaseExporter):
     async def _get_tempo_prices(
         self, db: AsyncSession, usage_point_ids: list[str]
     ) -> tuple[dict[str, float], dict[str, Any]]:
-        """Prix Tempo publiés : offre TEMPO sélectionnée sur un des PDL exportés, sinon TEMPO_PRICES."""
+        """Prix Tempo publiés : offre TEMPO sélectionnée sur un des PDL exportés, sinon offre EDF Tempo
+        en vigueur du catalogue, sinon TEMPO_PRICES."""
         from ...models.energy_provider import EnergyOffer
         from ...models.pdl import PDL
 
@@ -2581,9 +2625,22 @@ class HomeAssistantExporter(BaseExporter):
                         "source": "selected_offer",
                         "offer_name": offer.name,
                     }
-                logger.warning(f"[HA-MQTT] Offre Tempo '{offer.name}' incomplète, prix par défaut publiés")
+                logger.warning(f"[HA-MQTT] Offre Tempo '{offer.name}' incomplète, offre EDF du catalogue publiée")
 
-        return dict(TEMPO_PRICES), {"source": "default"}
+        return await self._get_catalogue_tempo_prices(db)
+
+    async def _get_catalogue_tempo_prices(
+        self, db: AsyncSession, power_kva: int | None = None, at: datetime | None = None
+    ) -> tuple[dict[str, float], dict[str, Any]]:
+        """Prix de l'offre EDF Tempo en vigueur du catalogue local, sinon TEMPO_PRICES (dernier repli)"""
+        offer = (await db.execute(edf_tempo_catalogue_query(power_kva, at))).scalars().first()
+        if offer is None:
+            return dict(TEMPO_PRICES), {"source": "default"}
+        # float() : les colonnes Numeric rendent des Decimal
+        return {key: float(getattr(offer, f"tempo_{key}")) for key in TEMPO_PRICES}, {
+            "source": "regulated_offer",
+            "offer_name": offer.name,
+        }
 
     def _get_tempo_color_fr(self, color: str) -> str:
         """Get French name for Tempo color"""

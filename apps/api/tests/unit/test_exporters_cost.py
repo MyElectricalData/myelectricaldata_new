@@ -30,6 +30,8 @@ def fake_db(pdl_row: SimpleNamespace | None = None, offer_row: SimpleNamespace |
         if "energy_offers" in query_str.lower():
             res.scalar_one_or_none.return_value = offer_row
             res.first.return_value = offer_row
+            # Catalogue EDF Tempo (edf_tempo_catalogue_query) : scalars().first()
+            res.scalars.return_value.first.return_value = offer_row
         else:
             res.scalar_one_or_none.return_value = pdl_row
             res.first.return_value = pdl_row
@@ -69,6 +71,8 @@ async def test_get_pdl_prices_fallback_tempo() -> None:
     with patch.object(exporter, "_get_pdl_contract_info", AsyncMock(return_value=(TariffProfile("TEMPO"), [], 9))):
         prices = await exporter._get_pdl_prices(fake_db(pdl, None), "123")
 
+    # Catalogue vide : dernier repli sur la grille codée en dur (catalogue en vigueur :
+    # test_exporter_ha_tempo_catalogue.py)
     assert prices == TEMPO_PRICES
 
 
