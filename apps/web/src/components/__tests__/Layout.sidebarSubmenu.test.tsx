@@ -11,7 +11,7 @@ vi.stubGlobal('__APP_VERSION__', 'test')
 // jsdom n'implémente pas scrollTo (appelé au changement de page)
 window.scrollTo = vi.fn() as unknown as typeof window.scrollTo
 
-const permissions = vi.hoisted(() => ({ canAccessAdmin: false }))
+const permissions = vi.hoisted(() => ({ canAccessAdmin: false, granted: [] as string[] }))
 
 vi.mock('@/hooks/useAppMode', () => ({ useAppMode: vi.fn() }))
 vi.mock('@/hooks/useAuth', () => ({
@@ -19,7 +19,7 @@ vi.mock('@/hooks/useAuth', () => ({
 }))
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({
-    hasPermission: () => false,
+    hasPermission: (resource: string) => permissions.granted.includes(resource),
     hasAction: () => false,
     canAccessAdmin: () => permissions.canAccessAdmin,
     isAdmin: () => permissions.canAccessAdmin,
@@ -58,11 +58,14 @@ interface RenderOptions {
   collapsed?: boolean
   server?: boolean
   admin?: boolean
+  /** Permissions du rôle (ressources de PermissionRoute) ; défaut : tableau de bord seul si `admin`. */
+  grants?: string[]
 }
 
-const renderLayout = ({ path = '/dashboard', collapsed = false, server = false, admin = false }: RenderOptions = {}) => {
+const renderLayout = ({ path = '/dashboard', collapsed = false, server = false, admin = false, grants }: RenderOptions = {}) => {
   localStorage.setItem('sidebarCollapsed', JSON.stringify(collapsed))
   permissions.canAccessAdmin = admin
+  permissions.granted = grants ?? (admin ? ['admin_dashboard'] : [])
   vi.mocked(useAppMode).mockReturnValue(
     server
       ? { mode: 'server', isClientMode: false, isServerMode: true }
@@ -221,6 +224,18 @@ describe('Layout : barre réduite', () => {
     expect(nav.querySelector('a[href="/admin/users"]')).toBeNull()
     expect(nav.querySelector('a[href="/admin/logs"]')).toBeNull()
     expect(nav.querySelector('.absolute')).toBeNull()
+  })
+
+  it('modérateur sans admin_dashboard : l\'icône mène à une page permise, pas à /admin (/forbidden)', () => {
+    renderLayout({ path: '/dashboard', collapsed: true, server: true, admin: true, grants: ['contributions'] })
+
+    expect(within(desktopNav()).getByRole('link', { name: /Administration/ })).toHaveAttribute('href', '/admin/contributions')
+  })
+
+  it('modérateur sans aucune permission nommée : repli sur Tempo, page ouverte à tout accès admin', () => {
+    renderLayout({ path: '/dashboard', collapsed: true, server: true, admin: true, grants: [] })
+
+    expect(within(desktopNav()).getByRole('link', { name: /Administration/ })).toHaveAttribute('href', '/admin/tempo')
   })
 })
 

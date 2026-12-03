@@ -22,7 +22,7 @@ import { infoApi } from '@/api/info'
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth()
-  const { canAccessAdmin } = usePermissions()
+  const { canAccessAdmin, hasPermission } = usePermissions()
   const { isClientMode, isServerMode } = useAppMode()
   const { isDark, toggleTheme } = useThemeStore()
   const location = useLocation()
@@ -134,6 +134,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     { to: '/admin/roles', label: 'Rôles' },
     { to: '/admin/logs', label: 'Logs' },
   ]
+
+  // Barre réduite : une seule icône Administration, sans flyout (MED-157). Elle vise le tableau de bord
+  // si le rôle y a droit (route /admin = admin_dashboard), sinon la première page admin permise
+  // (mêmes permissions que les routes de App.tsx), pour qu'un modérateur sans admin_dashboard ne tombe pas sur /forbidden.
+  const adminCollapsedTarget = (() => {
+    const guarded: Array<[string, string]> = [
+      ['/admin', 'admin_dashboard'],
+      ['/admin/users', 'users'],
+      ['/admin/contributions', 'contributions'],
+      ['/admin/offers', 'offers'],
+      ['/admin/roles', 'roles'],
+    ]
+    return guarded.find(([, resource]) => hasPermission(resource))?.[0] ?? '/admin/tempo'
+  })()
 
   // Application versions
   const frontendVersion = __APP_VERSION__
@@ -389,7 +403,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                     }`}
                   >
                     <Link
-                      to="/admin"
+                      to={sidebarCollapsed ? adminCollapsedTarget : '/admin'}
                       className="flex items-center gap-3 flex-1"
                       title={sidebarCollapsed ? 'Administration' : ''}
                       aria-label={sidebarCollapsed ? 'Administration' : undefined}
