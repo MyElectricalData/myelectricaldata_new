@@ -34,7 +34,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     return saved ? JSON.parse(saved) : false
   })
   const [isClearingCache, setIsClearingCache] = useState(false)
-  const [consumptionMenuOpen, setConsumptionMenuOpen] = useState(false)
+  // Ouvert d'office sur les pages Consommation, replié ailleurs ; le clic sur « Consommation » bascule (MED-157)
+  const [consumptionMenuOpen, setConsumptionMenuOpen] = useState(() => location.pathname.startsWith('/consumption'))
   const [adminMenuOpen, setAdminMenuOpen] = useState(false)
   const [showDonationModal, setShowDonationModal] = useState(false)
   const queryClient = useQueryClient()
@@ -94,11 +95,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     setMobileMenuOpen(false)
   }, [location.pathname])
 
-  // Auto-open submenus when on relevant pages
+  // Auto-open submenus when on relevant pages. Consumption also closes when leaving its pages (MED-157).
   useEffect(() => {
-    if (location.pathname.startsWith('/consumption')) {
-      setConsumptionMenuOpen(true)
-    }
+    setConsumptionMenuOpen(location.pathname.startsWith('/consumption'))
     if (location.pathname.startsWith('/admin')) {
       setAdminMenuOpen(true)
     }
@@ -272,57 +271,67 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               {!sidebarCollapsed && <span className="font-medium">Tableau de bord</span>}
             </Link>
 
-            {/* Consumption Menu with Dropdown */}
-            <div className="relative">
-              <div
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
-                  isConsumptionPage
-                    ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
-                    : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-                }`}
-                data-tour="nav-consumption"
-              >
-                <Link
-                  to="/consumption_kwh"
-                  className="flex items-center gap-3 flex-1"
-                  title={sidebarCollapsed ? 'Consommation' : ''}
+            {/* Consumption: expanded = toggle button + inline submenu; collapsed = the two
+                sub-pages as direct icons. No absolute flyout: the nav is overflow-y-auto, which
+                forces overflow-x too, so a flyout gets clipped and adds a horizontal scrollbar (MED-157). */}
+            {sidebarCollapsed ? (
+              <div className="space-y-1" data-tour="nav-consumption">
+                {consumptionSubItems.map((subItem) => (
+                  <Link
+                    key={subItem.to}
+                    to={subItem.to}
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
+                      location.pathname === subItem.to
+                        ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
+                        : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                    }`}
+                    title={subItem.label}
+                    aria-label={subItem.label}
+                  >
+                    <subItem.icon size={20} className="flex-shrink-0" />
+                  </Link>
+                ))}
+              </div>
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setConsumptionMenuOpen(!consumptionMenuOpen)}
+                  aria-expanded={consumptionMenuOpen}
+                  data-tour="nav-consumption"
+                  className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors text-left ${
+                    isConsumptionPage
+                      ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
+                      : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                  }`}
                 >
                   <TrendingUp size={20} className="flex-shrink-0" />
-                  {!sidebarCollapsed && <span className="font-medium">Consommation</span>}
-                </Link>
-                {!sidebarCollapsed && (
-                  <button
-                    onClick={() => setConsumptionMenuOpen(!consumptionMenuOpen)}
-                    className="p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded transition-colors"
-                    aria-label="Ouvrir le sous-menu"
-                  >
-                    <ChevronDown
-                      size={16}
-                      className={`transition-transform duration-200 ${consumptionMenuOpen ? 'rotate-180' : ''}`}
-                    />
-                  </button>
+                  <span className="font-medium flex-1">Consommation</span>
+                  <ChevronDown
+                    size={16}
+                    className={`flex-shrink-0 transition-transform duration-200 ${consumptionMenuOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                {consumptionMenuOpen && (
+                  <div className="ml-4 mt-1 space-y-1">
+                    {consumptionSubItems.map((subItem) => (
+                      <Link
+                        key={subItem.to}
+                        to={subItem.to}
+                        className={`flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
+                          location.pathname === subItem.to
+                            ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
+                            : 'hover:bg-gray-100 dark:hover:bg-gray-700'
+                        }`}
+                      >
+                        <subItem.icon size={16} className="flex-shrink-0" />
+                        <span className="font-medium text-sm">{subItem.label}</span>
+                      </Link>
+                    ))}
+                  </div>
                 )}
               </div>
-              {/* Submenu */}
-              {(consumptionMenuOpen || sidebarCollapsed) && (
-                <div className={`${sidebarCollapsed ? 'absolute left-full top-0 ml-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-md shadow-lg py-1 min-w-[140px]' : 'ml-4 mt-1 space-y-1'}`}>
-                  {consumptionSubItems.map((subItem) => (
-                    <Link
-                      key={subItem.to}
-                      to={subItem.to}
-                      className={`flex items-center gap-3 px-3 py-2 rounded-md transition-colors ${
-                        location.pathname === subItem.to
-                          ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
-                          : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-                      }`}
-                    >
-                      <subItem.icon size={16} className="flex-shrink-0" />
-                      <span className="font-medium text-sm">{subItem.label}</span>
-                    </Link>
-                  ))}
-                </div>
-              )}
-            </div>
+            )}
 
             {/* Other menu items */}
             {menuItems
@@ -383,6 +392,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                       to="/admin"
                       className="flex items-center gap-3 flex-1"
                       title={sidebarCollapsed ? 'Administration' : ''}
+                      aria-label={sidebarCollapsed ? 'Administration' : undefined}
                     >
                       <Shield size={20} className="flex-shrink-0" />
                       {!sidebarCollapsed && <span className="font-medium">Administration</span>}
@@ -400,9 +410,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                       </button>
                     )}
                   </div>
-                  {/* Submenu */}
-                  {(adminMenuOpen || sidebarCollapsed) && (
-                    <div className={`${sidebarCollapsed ? 'absolute left-full top-0 ml-2 bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-md shadow-lg py-1 min-w-[160px]' : 'ml-4 mt-1 space-y-1'}`}>
+                  {/* Submenu, expanded sidebar only: collapsed, the icon leads to /admin whose AdminTabs
+                      list every admin page (an absolute flyout would be clipped by the nav, MED-157) */}
+                  {adminMenuOpen && !sidebarCollapsed && (
+                    <div className="ml-4 mt-1 space-y-1">
                       {adminSubItems.map((subItem) => (
                         <Link
                           key={subItem.to}
@@ -681,32 +692,24 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
             {/* Consumption Menu with Dropdown - Mobile */}
             <div>
-              <div
-                className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
+              {/* Toggles the submenu only: no navigation, the mobile menu stays open (MED-157) */}
+              <button
+                type="button"
+                onClick={() => setConsumptionMenuOpen(!consumptionMenuOpen)}
+                aria-expanded={consumptionMenuOpen}
+                className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors text-left ${
                   isConsumptionPage
                     ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
                     : 'hover:bg-gray-100 dark:hover:bg-gray-700'
                 }`}
               >
-                <Link
-                  to="/consumption_kwh"
-                  onClick={() => setMobileMenuOpen(false)}
-                  className="flex items-center gap-3 flex-1"
-                >
-                  <TrendingUp size={20} />
-                  <span className="font-medium">Consommation</span>
-                </Link>
-                <button
-                  onClick={() => setConsumptionMenuOpen(!consumptionMenuOpen)}
-                  className="p-1 hover:bg-gray-200 dark:hover:bg-gray-600 rounded transition-colors"
-                  aria-label="Ouvrir le sous-menu"
-                >
-                  <ChevronDown
-                    size={16}
-                    className={`transition-transform duration-200 ${consumptionMenuOpen ? 'rotate-180' : ''}`}
-                  />
-                </button>
-              </div>
+                <TrendingUp size={20} />
+                <span className="font-medium flex-1">Consommation</span>
+                <ChevronDown
+                  size={16}
+                  className={`transition-transform duration-200 ${consumptionMenuOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
               {/* Submenu */}
               {consumptionMenuOpen && (
                 <div className="ml-4 mt-1 space-y-1">
