@@ -102,6 +102,25 @@ class SharedPdlsUnreadableError(RuntimeError):
     """
 
 
+class GatewayResponseError(RuntimeError):
+    """Réponse 2xx de la passerelle dont le corps n'est pas du JSON (page de proxy, corps vide, MED-153).
+
+    Volontairement pas une ValueError (cf. SharedPdlsUnreadableError) : le message porte le statut HTTP,
+    jamais le « Expecting value » du décodeur JSON qui masquait la vraie cause (issue #235).
+    """
+
+
+def _with_request_context(error: httpx.TransportError, method: str, endpoint: str) -> httpx.TransportError:
+    """Même erreur réseau, avec la méthode et le chemin dans le message (str(ReadTimeout) est souvent vide)."""
+    detail = str(error)
+    message = f"{type(error).__name__} sur {method} {endpoint}" + (f" : {detail}" if detail else "")
+    try:
+        request: httpx.Request | None = error.request
+    except RuntimeError:  # httpx lève quand l'erreur n'a pas de requête attachée
+        request = None
+    return type(error)(message, request=request)
+
+
 class MyElectricalDataAdapter:
     """Adapter for MyElectricalData API (v2.myelectricaldata.fr)
 
@@ -207,7 +226,14 @@ class MyElectricalDataAdapter:
                 logger.debug(f"[MED] Response: {response.status_code}")
 
             response.raise_for_status()
-            data = cast(dict[str, Any], response.json())
+            try:
+                data = cast(dict[str, Any], response.json())
+            except ValueError as decode_error:
+                content_type = response.headers.get("Content-Type") or "sans Content-Type"
+                raise GatewayResponseError(
+                    f"Réponse illisible de la passerelle : HTTP {response.status_code} sur {method} {endpoint} "
+                    f"({content_type}, {len(response.content)} octets, corps non JSON)"
+                ) from decode_error
 
         except httpx.HTTPStatusError as e:
             if e.response.status_code == 429:
@@ -227,17 +253,23 @@ class MyElectricalDataAdapter:
             logger.error(f"[MED] API error: {e.response.status_code}")
             logger.error(f"[MED] Response: {e.response.text}")
 
-            # Try to parse error response
+            # Corps d'erreur JSON {error, error_description} : message métier. Un corps vide ou HTML (502/504
+            # du proxy quand la passerelle dépasse son délai) n'est pas décodable : l'erreur HTTP part telle
+            # quelle, avec son statut, au lieu du « Expecting value » du décodeur (MED-153)
             try:
                 error_data = e.response.json()
-                if "error" in error_data:
-                    raise ValueError(
-                        f"{error_data.get('error')}: {error_data.get('error_description', '')}"
-                    ) from e
-            except (KeyError, TypeError):
-                pass
+            except ValueError:
+                error_data = None
+            if isinstance(error_data, dict) and "error" in error_data:
+                raise ValueError(
+                    f"{error_data.get('error')}: {error_data.get('error_description', '')}"
+                ) from e
 
             raise
+        except httpx.TransportError as e:
+            contextual = _with_request_context(e, method, endpoint)
+            logger.error(f"[MED] Request error: {contextual}")
+            raise contextual from e
         except Exception as e:
             logger.error(f"[MED] Request error: {e}")
             raise
