@@ -4140,16 +4140,16 @@ class HomeAssistantExporter(BaseExporter):
         listing = await self.list_statistics(prefix)
         if not listing.get("success"):
             return listing
-        # Séries par tarif (consommation_<pdl>_<tarif>, cost_<pdl>_<tarif>) et coût total (cost_<pdl>)
-        kept_prefixes = tuple(
-            f"{prefix}:{kind}_{pdl}_" for pdl in no_consumption for kind in ("consumption", "cost")
-        )
-        kept_ids = {f"{prefix}:cost_{pdl}" for pdl in no_consumption}
+        # Motif des séries d'un PDL : celui de _statistic_belongs_to (consommation et coût par tarif, coût total,
+        # production). Seule la production de ces PDL est effacée, l'import la réécrit ; le reste est épargné.
+        # Une liste vide est sans effet (clear_statistics n'efface le préfixe entier que pour None)
+        pdls = list(no_consumption)
+        rewritten = {f"{prefix}:production_{pdl}" for pdl in pdls}
         return await self.clear_statistics(
             [
                 stat_id
                 for stat_id in listing.get("statistic_ids", [])
-                if not stat_id.startswith(kept_prefixes) and stat_id not in kept_ids
+                if stat_id in rewritten or not self._statistic_belongs_to(prefix, stat_id, pdls)
             ]
         )
 

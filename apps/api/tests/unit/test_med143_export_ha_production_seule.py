@@ -532,3 +532,51 @@ async def test_ed_pdl_absent_de_la_base_reste_importe_en_consommation(
 
     assert f"{PREFIX}:consumption_{UNKNOWN}_base" in imported
     assert f"{PREFIX}:cost_{UNKNOWN}_base" in imported
+
+
+@pytest.mark.parametrize("with_progress", [False, True], ids=["import_statistics", "with_progress"])
+async def test_ed_import_complet_epargne_ce_que_l_import_ecrit_pour_la_consommation(
+    db: AsyncSession, with_progress: bool
+) -> None:
+    """La liste « déjà dans Home Assistant » vient de ce que l'import écrit LUI-MÊME pour un PDL avec
+    consommation, pas d'une liste écrite à la main : un écart de format entre l'écriture et le filtre
+    ferait effacer l'historique que la garde doit épargner (preuve au point de consommation, MED-143)"""
+    writer, written = import_exporter(EMPTY_STATE)
+    await writer.import_statistics(db, [WITNESS], clear_first=False, incremental=False)
+    protected = {sid for sid in written if sid.startswith((f"{PREFIX}:consumption_", f"{PREFIX}:cost_"))}
+    produced = {sid for sid in written if sid.startswith(f"{PREFIX}:production_")}
+    # garde-fou : le témoin écrit bien les trois formes d'identifiant et la production
+    assert protected >= {
+        f"{PREFIX}:consumption_{WITNESS}_base",
+        f"{PREFIX}:cost_{WITNESS}_base",
+        f"{PREFIX}:cost_{WITNESS}",
+    }
+    assert produced
+
+    in_ha = [sid.replace(WITNESS, PROD_ONLY) for sid in written]
+    exporter, _ = import_exporter(EMPTY_STATE)
+    exporter.list_statistics.return_value = {"success": True, "statistic_ids": in_ha}  # type: ignore[attr-defined]
+    if with_progress:
+        await exporter.import_statistics_with_progress(
+            db, [PROD_ONLY], clear_first=True, progress_callback=AsyncMock(), incremental=False
+        )
+    else:
+        await exporter.import_statistics(db, [PROD_ONLY], clear_first=True, incremental=False)
+
+    cleared = set(exporter.clear_statistics.await_args.args[0])  # type: ignore[attr-defined]
+    assert cleared == {sid.replace(WITNESS, PROD_ONLY) for sid in produced}  # seule la production, réécrite à l'import
+    assert cleared.isdisjoint(sid.replace(WITNESS, PROD_ONLY) for sid in protected)
+
+
+async def test_clear_statistics_liste_vide_n_efface_rien_et_ne_se_connecte_pas() -> None:
+    """Contrat dont dépend la garde : seule la valeur None efface tout le préfixe, une liste vide (cas où il ne
+    reste que des séries épargnées) est sans effet. Un test sur le vrai clear_statistics, pas sur la doublure"""
+    exporter, _ = import_exporter(EMPTY_STATE)
+    exporter.clear_statistics = HomeAssistantExporter.clear_statistics.__get__(exporter)  # type: ignore[method-assign]
+    exporter._ws_connect = MagicMock(side_effect=AssertionError("aucune connexion attendue"))  # type: ignore[method-assign]
+
+    result = await exporter.clear_statistics([])
+
+    assert result["success"] is True
+    assert result["cleared_count"] == 0
+    exporter.list_statistics.assert_not_awaited()  # type: ignore[attr-defined]
