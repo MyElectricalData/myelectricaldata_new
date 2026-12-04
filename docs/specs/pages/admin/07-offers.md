@@ -126,6 +126,7 @@ Modal avec formulaire :
 ## Notes
 
 - Offres desactivees non proposees dans simulateur
+- `PUT /energy/offers/{id}` (MED-160) : `price_updated_at` n'avance que si un prix change réellement (0.25 = 0.25000), jamais pour un nom, une description, `is_active`, `hc_schedules`, `offer_url` ou une date ; tous les champs de prix (week-end, hiver/ete, pointe compris) et `offer_url` (http ou https seulement) sont enregistres ; une date seule vaut minuit Paris (`valid_from`) ou 23:59:59 Paris (`valid_to`), un instant ISO est garde ; une date ou un prix illisible renvoie `INVALID_DATA`
 - Tarifs > 6 mois signales avec alerte
 - Puissances : 3, 6, 9, 12, 15, 18, 24, 30, 36 kVA
 - Offres TEMPO : 6 tarifs (3 couleurs x 2 periodes)
