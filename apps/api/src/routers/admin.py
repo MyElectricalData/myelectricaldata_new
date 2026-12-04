@@ -9,7 +9,7 @@ import asyncio
 from typing import Optional, List, Any
 from ..models import User, PDL, EnergyProvider, EnergyOffer
 from ..models.database import get_db
-from ..middleware import require_admin, require_permission, get_current_user
+from ..middleware import require_admin, require_admin_flag, require_permission
 from ..schemas import APIResponse, ErrorDetail
 from ..services import rate_limiter, cache_service
 from ..services.price_update_service import PriceUpdateService
@@ -760,15 +760,12 @@ async def get_global_stats(
 @router.post("/cache/ecowatt/refresh", response_model=APIResponse)
 async def refresh_ecowatt_cache(
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """
     Refresh EcoWatt cache with latest data from RTE
     """
-    if not current_user.is_admin:
-        raise HTTPException(status_code=403, detail="Admin access required")
-
     # Check rate limit
     route = request.scope.get("route")
     endpoint_path = route.path if route else request.url.path

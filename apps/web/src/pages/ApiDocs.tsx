@@ -886,6 +886,8 @@ export default function ApiDocs() {
             requestInterceptor={(req) => {
               // Swagger UI v5+ uses Fetch API, so req.credentials = 'include' is correct
               // This enables httpOnly cookie to be sent with requests
+              // It also applies to the spec download: /openapi.json is filtered by the caller's
+              // rights (MED-163), so without the cookie a logged-in user would get the anonymous spec
               req.credentials = 'include'
               return req
             }}

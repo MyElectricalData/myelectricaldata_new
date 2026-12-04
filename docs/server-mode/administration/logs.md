@@ -132,6 +132,17 @@ Admin → Logs → Vider les logs
 
 ---
 
+## Latence par route (logs d'accès de l'ingress)
+
+Pour chercher une lenteur ou une rafale, `apps/api/scripts/ingress_stats.py` calcule le nombre d'appels et les latences (p50, p95, max) par route et par minute, depuis les logs d'accès d'ingress-nginx (format par défaut) :
+
+```bash
+kubectl -n ingress-controller logs <pod> --since=30m | python3 apps/api/scripts/ingress_stats.py - --by minute
+python3 apps/api/scripts/ingress_stats.py access.log --by route --route /api/generation-forecast --json
+```
+
+Les routes sont normalisées (PDL, dates, e-mails et identifiants remplacés) et la sortie n'affiche jamais l'IP, le User-Agent ni la query string. Les minutes sont en UTC (21:00 à Paris = 20:00Z en hiver). L'ingress ne garde que quelques dizaines de minutes de logs : relever la mesure juste après la rafale.
+
 ## Alertes
 
 ### Alertes configurables

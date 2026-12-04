@@ -4,20 +4,59 @@ Generation Forecast endpoints - Prévisions de production par filière
 Supports both server mode (direct RTE API) and client mode (via gateway).
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
+from collections.abc import Callable
+from typing import Any
 
 from fastapi import APIRouter, Depends, Query
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..middleware import require_action
 from ..models import User
-from ..models.database import get_db
+from ..models.database import async_session_maker, get_db
 from ..schemas import APIResponse, ErrorDetail
+from ..services.cache import cache_service
 from ..services.rte import rte_service
 
 logger = logging.getLogger(__name__)
+
+# MED-164 : à 21:00 Paris, des centaines de clients auto-hébergés appellent cette route en même
+# temps avec les mêmes paramètres. La réponse est mise en cache (Valkey, TTL court) et, dans le
+# process, un seul calcul tourne par clé : les requêtes simultanées attendent le même résultat.
+CACHE_PREFIX = "generation_forecast:response"
+CACHE_TTL_SECONDS = 300
+_inflight: dict[str, "asyncio.Task[str]"] = {}
+# Époque du cache : /refresh l'incrémente, un calcul démarré avant n'écrit plus son résultat périmé
+_cache_epoch = 0
+# Filtre absent : valeur qui ne peut pas être un vrai filtre (« ALL » littéral est un filtre SQL valide)
+_NO_FILTER = "*"
+
+
+def _cache_key(production_type: str | None, forecast_type: str | None, start_dt: datetime, end_dt: datetime) -> str:
+    return ":".join(
+        [
+            CACHE_PREFIX,
+            _NO_FILTER if production_type is None else production_type,
+            _NO_FILTER if forecast_type is None else forecast_type,
+            start_dt.isoformat(),
+            end_dt.isoformat(),
+        ]
+    )
+
+
+def _forget_inflight(key: str) -> "Callable[[asyncio.Task[str]], None]":
+    def forget(_task: "asyncio.Task[str]") -> None:
+        _inflight.pop(key, None)
+
+    return forget
+
+
+def _json_response(body: str) -> Response:
+    return Response(content=body, media_type="application/json")
 
 router = APIRouter(prefix="/generation-forecast", tags=["Generation Forecast"])
 
@@ -56,8 +95,7 @@ async def get_generation_forecast(
             "in_3_days": {"summary": "Dans 3 jours", "value": "2024-01-18"},
         },
     ),
-    db: AsyncSession = Depends(get_db),
-) -> APIResponse:
+) -> APIResponse | Response:
     """
     Récupérer les prévisions de production électrique par filière.
 
@@ -95,7 +133,41 @@ async def get_generation_forecast(
         if not end_dt:
             end_dt = start_dt + timedelta(days=3)
 
-        # Récupérer les données depuis le cache
+        key = _cache_key(production_type, forecast_type, start_dt, end_dt)
+        cached = await cache_service.get_raw(key)
+        if cached is not None:
+            return _json_response(cached)
+
+        task = _inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(
+                _compute_and_cache(key, production_type, forecast_type, start_dt, end_dt)
+            )
+            _inflight[key] = task
+            task.add_done_callback(_forget_inflight(key))
+        # shield : une requête annulée (client parti) n'annule pas le calcul partagé
+        body = await asyncio.shield(task)
+        return _json_response(body)
+
+    except ValueError as e:
+        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Format de date invalide: {e}"))
+    except Exception as e:
+        logger.error(f"[GENERATION FORECAST ERROR] {str(e)}")
+        return APIResponse(success=False, error=ErrorDetail(code="SERVER_ERROR", message=str(e)))
+
+
+async def _compute_and_cache(
+    key: str,
+    production_type: str | None,
+    forecast_type: str | None,
+    start_dt: datetime,
+    end_dt: datetime,
+) -> str:
+    """Calcule la réponse (corps JSON), la met en cache si elle réussit. Une erreur se propage sans cache."""
+    epoch = _cache_epoch
+    # Session propre au calcul : la tâche est protégée par shield, elle peut survivre à la requête
+    # qui l'a lancée, dont la session (Depends(get_db)) est alors déjà fermée.
+    async with async_session_maker() as db:
         forecast_data = await rte_service.get_generation_forecast(
             db,
             production_type=production_type,
@@ -104,51 +176,38 @@ async def get_generation_forecast(
             end_date=end_dt,
         )
 
-        # Grouper par production_type et forecast_type
-        data_grouped: dict[str, dict[str, list]] = {}
-        for record in forecast_data:
-            if record.production_type not in data_grouped:
-                data_grouped[record.production_type] = {}
-            if record.forecast_type not in data_grouped[record.production_type]:
-                data_grouped[record.production_type][record.forecast_type] = []
-
-            data_grouped[record.production_type][record.forecast_type].append(
-                {
-                    "start_date": record.start_date.isoformat() if record.start_date else None,
-                    "end_date": record.end_date.isoformat() if record.end_date else None,
-                    "value": record.value,
-                    "updated_date": record.updated_date.isoformat() if record.updated_date else None,
-                }
-            )
-
-        # Formatter la réponse
-        forecasts = []
-        for prod_type, forecast_types in data_grouped.items():
-            for fc_type, values in forecast_types.items():
-                forecasts.append(
-                    {
-                        "production_type": prod_type,
-                        "forecast_type": fc_type,
-                        "values": values,
-                    }
-                )
-
-        return APIResponse(
-            success=True,
-            data={
-                "forecasts": forecasts,
-                "period": {
-                    "start": start_dt.isoformat(),
-                    "end": end_dt.isoformat(),
-                },
-            },
+    # Grouper par production_type et forecast_type
+    data_grouped: dict[str, dict[str, list[dict[str, Any]]]] = {}
+    for record in forecast_data:
+        by_type = data_grouped.setdefault(str(record.production_type), {})
+        by_type.setdefault(str(record.forecast_type), []).append(
+            {
+                "start_date": record.start_date.isoformat() if record.start_date else None,
+                "end_date": record.end_date.isoformat() if record.end_date else None,
+                "value": record.value,
+                "updated_date": record.updated_date.isoformat() if record.updated_date else None,
+            }
         )
 
-    except ValueError as e:
-        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Format de date invalide: {e}"))
-    except Exception as e:
-        logger.error(f"[GENERATION FORECAST ERROR] {str(e)}")
-        return APIResponse(success=False, error=ErrorDetail(code="SERVER_ERROR", message=str(e)))
+    forecasts = [
+        {"production_type": prod_type, "forecast_type": fc_type, "values": values}
+        for prod_type, forecast_types in data_grouped.items()
+        for fc_type, values in forecast_types.items()
+    ]
+
+    body = APIResponse(
+        success=True,
+        data={
+            "forecasts": forecasts,
+            "period": {"start": start_dt.isoformat(), "end": end_dt.isoformat()},
+        },
+    ).model_dump_json()
+    if epoch != _cache_epoch:
+        logger.info(f"[GENERATION FORECAST] calcul {key} périmé par un refresh, non mis en cache")
+        return body
+    stored = await cache_service.set_raw(key, body, ttl=CACHE_TTL_SECONDS)
+    logger.info(f"[GENERATION FORECAST] calcul (cache miss) {key}, {len(body)} o, mis en cache: {stored}")
+    return body
 
 
 @router.get("/solar", response_model=APIResponse)
@@ -382,6 +441,12 @@ async def refresh_generation_forecast_cache(
         else:
             # Server mode: fetch from RTE API
             updated_count = await rte_service.update_generation_forecast_cache(db, production_type=production_type)
+
+        # MED-164 : les réponses en cache ne doivent pas survivre à une actualisation manuelle
+        global _cache_epoch
+        _cache_epoch += 1
+        _inflight.clear()
+        await cache_service.delete_pattern(f"{CACHE_PREFIX}:*")
 
         return APIResponse(
             success=True,

@@ -1408,6 +1408,27 @@ class HomeAssistantExporter(BaseExporter):
             return date(day.year - 1, 2, 28)
         return day.replace(year=day.year - 1)
 
+    @classmethod
+    def _current_month_last_year_range(cls, today: date, yesterday: date) -> tuple[date, date]:
+        """Même période du mois courant l'an dernier : du 1er au même jour que `yesterday`.
+
+        `yesterday` est le dernier jour qui a des données, pas forcément `today - 1` :
+        le miroir garde donc le même nombre de jours que la période courante. Le 1er du
+        mois (aucun jour écoulé), les deux plages sont inversées et valent 0 (#244).
+        """
+        return date(today.year - 1, today.month, 1), cls._same_day_last_year(yesterday)
+
+    @staticmethod
+    def _previous_week_range(today: date, yesterday: date) -> tuple[date, date]:
+        """Mêmes jours de la semaine précédente : lundi-7 à `yesterday`-7.
+
+        Compare la semaine en cours (lundi à `yesterday`) aux mêmes jours de la semaine
+        d'avant, au lieu de la semaine précédente complète. Le lundi, les deux plages
+        sont inversées et valent 0.
+        """
+        monday = today - timedelta(days=today.weekday())
+        return monday - timedelta(days=7), yesterday - timedelta(days=7)
+
     @staticmethod
     def _previous_year_range(today: date) -> tuple[date, date]:
         """Année civile précédente complète : 1er janvier au 31 décembre de l'an dernier"""
@@ -1685,7 +1706,15 @@ class HomeAssistantExporter(BaseExporter):
         )
         last_week_kwh = round(last_week_wh / 1000, 2)
 
-        current_week_evolution = self._safe_evolution(current_week_kwh, last_week_kwh)
+        # Évolution : mêmes jours de la semaine précédente (lundi-7 → hier-7), pas la
+        # semaine complète, sinon un mardi (données jusqu'au lundi) compare 1 jour à 7 (#244)
+        same_days_start, same_days_end = self._previous_week_range(today, yesterday)
+        last_week_same_days_wh = await stats.get_date_range_total(
+            pdl, same_days_start, same_days_end, direction
+        )
+        last_week_same_days_kwh = round(last_week_same_days_wh / 1000, 2)
+
+        current_week_evolution = self._safe_evolution(current_week_kwh, last_week_same_days_kwh)
 
         # =====================================================================
         # ATTRIBUTS "MOIS COURANT"
@@ -1697,9 +1726,10 @@ class HomeAssistantExporter(BaseExporter):
         )
         current_month_kwh = round(current_month_wh / 1000, 2)
 
-        # Même mois A-1
-        current_month_ly_wh = await stats.get_month_total(
-            pdl, today.year - 1, today.month, direction
+        # Même période A-1 : du 1er au même jour que hier, pas le mois entier (#244)
+        month_ly_start, month_ly_end = self._current_month_last_year_range(today, yesterday)
+        current_month_ly_wh = await stats.get_date_range_total(
+            pdl, month_ly_start, month_ly_end, direction
         )
         current_month_ly_kwh = round(current_month_ly_wh / 1000, 2)
 

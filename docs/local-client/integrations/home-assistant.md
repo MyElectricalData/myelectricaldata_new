@@ -149,6 +149,19 @@ Les attributs annuels du capteur `consumption` suivent le vocabulaire de la cart
 `yearly_evolution` (écart en %) et `last_year` (année civile précédente complète, du 1er janvier au
 31 décembre, en kWh).
 
+Les attributs mensuels et hebdomadaires comparent toujours des périodes de même longueur, arrêtées
+au dernier jour qui a des données :
+
+- `current_month` : du 1er du mois en cours au dernier jour connu ; `current_month_last_year` : la
+  même période l'an dernier (le 2 décembre, le seul 1er décembre de l'an dernier, et non tout le
+  mois) ; `current_month_evolution` : écart en %. Le 1er du mois, aucun jour n'est encore écoulé :
+  les deux valeurs et l'évolution valent 0.
+- `last_month` et `last_month_last_year` : le mois précédent complet et le même mois l'an dernier ;
+  `monthly_evolution` : écart en %.
+- `current_week` : du lundi au dernier jour connu ; `last_week` : la semaine précédente complète ;
+  `current_week_evolution` : écart en % avec les mêmes jours de la semaine précédente (un mardi, les
+  données vont jusqu'au lundi : le lundi contre le lundi de la semaine d'avant), pas avec `last_week`.
+
 ### Heures pleines / heures creuses
 
 Pour un contrat à heures creuses, l'export publie en plus 8 capteurs (`kWh`, classe `energy`, `total`),

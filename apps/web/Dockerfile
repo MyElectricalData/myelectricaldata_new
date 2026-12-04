@@ -29,6 +29,12 @@ COPY . .
 # Note: VITE_* variables will be injected at runtime via env.js
 RUN npm run build
 
+# MED-164 : précompresser les assets hachés (servis par gzip_static, cf. nginx.conf), pour
+# ne plus compresser ~780 Ko de JS à chaque requête sous la limite CPU du pod.
+# Seuls les assets : env.js est réécrit au démarrage et n'a donc pas de .gz.
+RUN find dist/assets -type f \( -name '*.js' -o -name '*.css' -o -name '*.svg' -o -name '*.json' \) \
+      -exec sh -c 'gzip -9 -c "$1" > "$1.gz"' _ {} \;
+
 # =============================================================================
 # Stage 3: Production image
 # =============================================================================

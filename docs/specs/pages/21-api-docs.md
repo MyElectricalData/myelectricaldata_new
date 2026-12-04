@@ -24,6 +24,7 @@ Elle se rejoint par l'entrée « Aide » de la barre latérale puis l'onglet « 
 | Test des endpoints         | FAIT   |
 | Schemas de donnees         | FAIT   |
 | Theme sombre               | FAIT   |
+| Spec filtree par appelant  | FAIT   |
 
 ## Fichiers
 
@@ -31,13 +32,13 @@ Elle se rejoint par l'entrée « Aide » de la barre latérale puis l'onglet « 
 | ------- | --------------------------------- |
 | Page    | `apps/web/src/pages/ApiDocs.tsx`  |
 | Onglets | `apps/web/src/components/HelpTabs.tsx` |
-| Backend | `apps/api/main.py`                |
+| Backend | `apps/api/src/main.py` (route `/openapi.json`), `apps/api/src/services/openapi_filter.py`, `apps/api/src/middleware/access.py` |
 
 ## Details implementation
 
 ### Interface Swagger UI (FAIT)
 
-   - Documentation complète de tous les endpoints API
+   - Documentation des endpoints API **accessibles à l'appelant** (voir « Spec filtrée par appelant »)
    - Interface interactive pour tester les requêtes
    - Schémas de données détaillés
    - Exemples de requêtes/réponses
@@ -51,7 +52,16 @@ Elle se rejoint par l'entrée « Aide » de la barre latérale puis l'onglet « 
    - **Tempo** : Données TEMPO
    - **EcoWatt** : Données EcoWatt
    - **OAuth** : Authentification Enedis
-   - **Admin** : Administration (réservé aux admins)
+   - **Admin**, **Roles**, **Admin - RTE APIs** : administration, visibles seulement des comptes qui y ont accès
+
+### Spec filtrée par appelant (FAIT)
+
+   - `GET /api/openapi.json` (que chargent aussi `/api/docs` et `/api/redoc`) ne renvoie que les opérations dont toutes les gardes laissent passer l'appelant : la doc ne montre que ce qui ne répondra pas 403
+   - Appelant lu comme les gardes le font (cookie `access_token`, sinon Bearer JWT ou clé API) ; jeton absent, invalide, expiré ou compte supprimé = vue anonyme, jamais d'erreur
+   - Anonyme et utilisateur ordinaire : mêmes routes (publiques et « utilisateur connecté »), jamais l'administration. Modérateur et rôle admin : routes de leur rôle. `ADMIN_EMAILS` : tout, sauf les 9 routes qui exigent la colonne `is_admin` (`/admin/roles*`, rafraîchissement EcoWatt) tant que la colonne n'est pas posée (elle l'est à chaque démarrage pour les comptes déjà inscrits). Compte démo : routes `require_not_demo` cachées
+   - Réponse `Cache-Control: private, no-store` et `Vary: Cookie, Authorization` : la spec varie selon l'appelant
+   - Limites : Swagger UI charge la spec avant toute autorisation, donc « Authorize » par clé API sans cookie ne change pas la liste ; en mode client, une route dont le refus vient de la passerelle distante (`/sync/shared-pdls`) reste visible
+   - La sécurité reste aux gardes : cacher une route n'est pas la protéger
 
 ### Authentification (FAIT)
 
@@ -83,4 +93,4 @@ Elle se rejoint par l'entrée « Aide » de la barre latérale puis l'onglet « 
 - La documentation est générée automatiquement depuis les annotations FastAPI
 - Les exemples sont basés sur les schémas Pydantic du backend
 - L'authentification est requise pour tester certains endpoints
-- La documentation est toujours à jour avec le code backend
+- La documentation est toujours à jour avec le code backend, et propre à l'appelant (voir ci-dessus)
