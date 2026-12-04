@@ -102,6 +102,21 @@ restée retenue sur le broker.
 
 ## Entités créées
 
+### PDL en production seule
+
+Un PDL sans consommation (`has_consumption` à faux, par exemple un point de production seule) n'est ni
+synchronisé en consommation, ni exporté en consommation :
+
+- aucun capteur de consommation, d'heures pleines / creuses, de puissance max ni de coût n'est publié ;
+  seuls ses capteurs de production le sont ;
+- les capteurs de consommation créés avant cette version sont retirés à chaque export (message de
+  découverte vide retenu, sans effet s'ils n'existent plus) ;
+- l'import vers le panneau Énergie n'écrit ni série de consommation ni série de coût pour ce PDL. Les
+  statistiques déjà présentes dans Home Assistant restent : rien n'est supprimé, et l'import **Complet**
+  les épargne aussi quand il efface le préfixe (leur historique s'arrête à la dernière heure importée).
+
+Un PDL absent de la base locale garde le comportement par défaut : consommation active.
+
 ### Identifiant des entités (`entity_id`)
 
 Chaque entité est créée avec l'`entity_id` `sensor.<unique_id>`, par exemple
@@ -295,7 +310,9 @@ Le coût utilise l'offre sélectionnée sur le PDL :
 
 - **Complet (réinitialise)** : supprime les statistiques du préfixe, puis réimporte tout l'historique
   présent dans la base locale, chaque série partant de 0. Un échec de la suppression n'interrompt pas
-  l'import (avertissement dans les logs).
+  l'import (avertissement dans les logs). Les séries de consommation et de coût d'un PDL en production
+  seule ne sont pas supprimées : l'import ne les réécrit plus
+  (voir [PDL en production seule](#pdl-en-production-seule)).
 - **Différentiel (rapide)** : lit dans Home Assistant la dernière heure et la dernière somme de chaque
   série (consommation, coût et production, séparément), puis n'importe que les heures plus récentes,
   en prolongeant cette somme. Une série sans point sur les 30 derniers jours (Tempo rouge d'avril à
