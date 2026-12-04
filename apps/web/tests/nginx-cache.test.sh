@@ -43,7 +43,7 @@ $DOCKER run -d --name $NAME \
   -v "$WEB_DIR/nginx.conf:/etc/nginx/conf.d/default.conf:ro" \
   -v "$HTML:/usr/share/nginx/html:ro" \
   --entrypoint /bin/sh nginx:alpine \
-  -c 'mkdir -p /etc/nginx/api-proxy && exec nginx -g "daemon off;"' >/dev/null
+  -c 'mkdir -p /etc/nginx/api-proxy && echo "location /api/ { default_type application/json; return 200 \"{}\"; }" > /etc/nginx/api-proxy/api.conf && exec nginx -g "daemon off;"' >/dev/null
 
 # Réponse complète (en-têtes + corps) vue du conteneur ; busybox wget -S écrit les en-têtes sur stderr
 req() { path=$1; shift; $DOCKER exec $NAME wget -S -O- "$@" "http://127.0.0.1$path" 2>&1; }
@@ -121,6 +121,13 @@ case "$(header "$r" Vary)" in
   *Accept-Encoding*) ok "Vary: Accept-Encoding" ;;
   *) ko "Vary: Accept-Encoding attendu sur un asset servi en gzip" ;;
 esac
+
+# 7. /api/ (proxy du client et de docker-compose) : nginx n'y ajoute AUCUN Cache-Control,
+#    la politique de cache des réponses de l'API reste celle de l'API
+r=$(req /api/accounts/me)
+if printf '%s\n' "$r" | grep -q 'HTTP/1.1 200'; then ok "/api/ : proxy simulé répond 200"; else ko "/api/ : le proxy simulé ne répond pas 200"; fi
+cc=$(header "$r" Cache-Control)
+if [ -z "$cc" ]; then ok "/api/ : aucun Cache-Control ajouté par nginx"; else ko "/api/ : nginx ne doit pas ajouter de Cache-Control aux réponses de l'API (reçu '$cc')"; fi
 
 [ $FAIL -eq 0 ] && echo "TOUT PASSE" || echo "ECHECS"
 exit $FAIL
