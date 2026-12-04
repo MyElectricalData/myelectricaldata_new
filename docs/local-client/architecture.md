@@ -155,7 +155,11 @@ Avec Docker Compose, le client tourne au choix :
   `backend`) : le nginx du frontend transmet `/api` au service `backend` (`API_PROXY_URL`).
 
 Les deux images nginx partagent `apps/web/runtime-config.sh`, qui écrit `env.js` et le proxy `/api`
-au démarrage. Le chart Helm garde deux pods (`frontend`, `backend`), l'ingress routant `/api`.
+au démarrage, ainsi que `apps/web/nginx.conf` : les fichiers hachés de `/assets/` sont servis avec
+`Cache-Control: public, max-age=31536000, immutable` (et leur version `.gz` précompilée quand
+l'image la contient, ce qui est le cas de l'image `frontend` seulement), tandis que `index.html`, `env.js` et
+les routes du front restent en `no-cache` pour qu'une mise à jour soit vue au chargement suivant.
+nginx n'ajoute aucun `Cache-Control` aux réponses de `/api`. Le chart Helm garde deux pods (`frontend`, `backend`), l'ingress routant `/api`.
 
 ### Base de données locale
 

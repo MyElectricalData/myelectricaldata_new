@@ -321,6 +321,19 @@ await cache_service.get_raw(key)
 await cache_service.set_raw(key, value)
 ```
 
+### Cache de réponse des routes publiques coûteuses (MED-164)
+
+`GET /generation-forecast` (prévisions de production RTE) met le **corps JSON** de sa réponse dans Valkey, sans chiffrement (donnée publique) :
+
+- clé `generation_forecast:response:<production_type>:<forecast_type>:<début>:<fin>` (`*` pour un filtre absent), TTL de 300 s ;
+- sans paramètre (le cas des clients auto-hébergés, dont la synchronisation tombe toutes à l'heure pile), les dates par défaut valent « minuit UTC du jour, plus 3 jours » : **une seule clé par jour** pour tout le parc ;
+- **un seul calcul par clé** : les requêtes simultanées partagent la même tâche asyncio (dans le process, pas entre workers, voir plus bas), y compris quand le client qui l'a lancée se déconnecte. Le calcul ouvre sa propre session de base ;
+- une erreur n'est jamais mise en cache ; sans Valkey, chaque requête calcule comme avant ;
+- `POST /generation-forecast/refresh` vide le cache, et un calcul démarré avant ce vidage n'écrit plus sa réponse périmée ;
+- chaque vrai calcul laisse une ligne `[GENERATION FORECAST] calcul (cache miss) …` dans les logs : c'est la preuve qu'une rafale n'en a déclenché qu'un.
+
+Limite connue : plusieurs workers uvicorn ou plusieurs réplicas partageraient le cache Valkey mais pas la tâche en cours, chacun calculerait une fois ; il faudrait alors un verrou Valkey.
+
 ### Logs applicatifs
 
 Valkey garde aussi les logs INFO et plus pour la page d'administration `/admin/logs`, en clair (aucune donnée Enedis chiffrée dedans) : une liste par niveau (`logs:<niveau>`), plafonnée (1000 lignes en info, 5000 en warning et error) et expirant 24 heures après la dernière ligne. Un seul thread écrit, sur une connexion réutilisée ; la page lit les listes sans balayer le keyspace. Détail : [Logs](./administration/logs.md).
