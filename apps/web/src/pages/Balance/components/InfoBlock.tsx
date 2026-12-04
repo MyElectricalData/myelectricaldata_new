@@ -74,6 +74,7 @@ export function InfoBlock({ isExpanded, onToggle }: InfoBlockProps) {
                 <li>Les donnees detaillees (30 min) permettent un calcul precis de l'autoconsommation</li>
                 <li>Les donnees Enedis ne sont disponibles qu'en <strong>J-1</strong> (hier)</li>
                 <li>Le bilan net = Production - Consommation (negatif = deficit)</li>
+                <li>Les totaux annuels et la comparaison mensuelle suivent la <strong>période d'analyse</strong> choisie dans les réglages (année Tempo, glissante, calendaire ou date personnalisée)</li>
               </ul>
             </div>
           </div>

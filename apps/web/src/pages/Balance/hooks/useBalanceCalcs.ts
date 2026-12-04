@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
 import type { EnedisMeasure, MeasureReading } from '@/types/api'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
+import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
+import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import type { BalanceChartData, YearlyBalance, MonthlyBalance, DailyBalance } from '../types/balance.types'
 
 const MONTH_LABELS = ['Jan', 'Fév', 'Mar', 'Avr', 'Mai', 'Juin', 'Juil', 'Août', 'Sep', 'Oct', 'Nov', 'Déc']
@@ -11,6 +13,7 @@ export function useBalanceCalcs(
   consumptionDetailData?: EnedisMeasure | null,
   productionDetailData?: EnedisMeasure | null
 ): BalanceChartData | null {
+  const { preset, customDate } = useDatePreferencesStore()
   return useMemo(() => {
     if (!hasReadings(consumptionData) || !hasReadings(productionData)) {
       return null
@@ -56,10 +59,24 @@ export function useBalanceCalcs(
       }
     })
 
-    // Group by year
+    // Regroupement par période d'analyse (MED-38) : un jour appartient à un seul bloc (blocs disjoints et
+    // contigus), libellé « 2026 » (calendaire, glissante) ou « 2025-2026 » (Tempo, date personnalisée).
+    // Les colonnes mensuelles conso_<libellé> du graphique suivent les mêmes blocs.
+    const blocks = byDay.length > 0
+      ? analysisPeriodBlocks(
+          preset,
+          customDate,
+          new Date(`${byDay[byDay.length - 1].date}T00:00:00.000Z`),
+          new Date(`${byDay[0].date}T00:00:00.000Z`)
+        )
+      : []
+    const periodOf = (date: string) => blocks.find(block => isDayInRange(date, block.start, block.end))?.label
+    const periodByDate = new Map(byDay.map(day => [day.date, periodOf(day.date)]))
+
     const yearGroups = new Map<string, { consumption: number; production: number; dates: string[] }>()
     byDay.forEach(day => {
-      const year = day.date.substring(0, 4)
+      const year = periodByDate.get(day.date)
+      if (!year) return
       if (!yearGroups.has(year)) {
         yearGroups.set(year, { consumption: 0, production: 0, dates: [] })
       }
@@ -82,7 +99,7 @@ export function useBalanceCalcs(
       if (group.production > 0) {
         // Simple estimation: min of daily prod vs conso, summed
         let selfConsumed = 0
-        byDay.filter(d => d.date.startsWith(year)).forEach(day => {
+        byDay.filter(d => periodByDate.get(d.date) === year).forEach(day => {
           selfConsumed += Math.min(day.production, day.consumption)
         })
         selfConsumptionRate = (selfConsumed / group.production) * 100
@@ -110,9 +127,9 @@ export function useBalanceCalcs(
     })
 
     byDay.forEach(day => {
-      const year = day.date.substring(0, 4)
+      const year = periodByDate.get(day.date)
       const month = parseInt(day.date.substring(5, 7), 10)
-      const monthData = monthGroups.get(year)?.get(month)
+      const monthData = year ? monthGroups.get(year)?.get(month) : undefined
       if (monthData) {
         monthData.consumption += day.consumption
         monthData.production += day.production
@@ -209,5 +226,5 @@ export function useBalanceCalcs(
         selfConsumptionRate: overallSelfConsumption
       }
     }
-  }, [consumptionData, productionData, consumptionDetailData, productionDetailData])
+  }, [consumptionData, productionData, consumptionDetailData, productionDetailData, preset, customDate])
 }
