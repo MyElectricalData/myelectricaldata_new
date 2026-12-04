@@ -2,6 +2,8 @@ import { useId } from 'react'
 import { Calendar } from 'lucide-react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
+import { authApi } from '@/api/auth'
+import { toast } from '@/stores/notificationStore'
 import { usePdlStore } from '@/stores/pdlStore'
 import { getReadings } from '@/utils/enedisMeasure'
 import { analysisPeriodBlocks, analysisReferenceDate } from '@/utils/historyRange'
@@ -11,6 +13,8 @@ import {
   DATE_PRESET_DESCRIPTIONS,
   MONTH_LABELS,
   maxDayOfMonth,
+  normalizeCustomDate,
+  type CustomDate,
   type DatePreset
 } from '@/stores/datePreferencesStore'
 
@@ -46,7 +50,31 @@ export default function AnalysisPeriodSettings() {
   const [current] = analysisPeriodBlocks(preset, customDate, reference, reference)
   const start = current.start.toISOString().slice(0, 10)
   const end = current.end.toISOString().slice(0, 10)
-  const { isServerMode } = useAppMode()
+  const { isServerMode, isClientMode } = useAppMode()
+
+  // Mode client : chaque choix EXPLICITE est aussi enregistré côté serveur, pour les exports Home Assistant et
+  // MQTT (MED-38). Rien n'est envoyé au chargement : sans choix, les exports restent en année civile.
+  const persistForExports = (nextPreset: DatePreset, nextCustomDate: CustomDate) => {
+    if (!isClientMode) return
+    const period = {
+      preset: nextPreset,
+      custom_date: nextPreset === 'custom' ? normalizeCustomDate(nextCustomDate) : null,
+    }
+    authApi.saveAnalysisPeriod(period).then(
+      (response) => {
+        if (!response.success) toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
+      },
+      () => toast.error("Période non enregistrée pour les exports Home Assistant et MQTT"),
+    )
+  }
+  const choosePreset = (nextPreset: DatePreset) => {
+    setPreset(nextPreset)
+    persistForExports(nextPreset, customDate)
+  }
+  const chooseCustomDate = (nextCustomDate: CustomDate) => {
+    setCustomDate(nextCustomDate)
+    persistForExports(preset, nextCustomDate)
+  }
   const dayId = useId()
   const monthId = useId()
 
@@ -62,6 +90,12 @@ export default function AnalysisPeriodSettings() {
           et courbes annuelles, répartition HC/HP, comparaisons avec la période précédente. Le tableau de bord
           n'est pas concerné.
         </p>
+        {isClientMode && (
+          <p className="text-sm text-gray-600 dark:text-gray-400">
+            Votre choix sert aussi aux exports Home Assistant et MQTT (année en cours, même période l'an dernier, période
+            précédente). Tant que vous n'avez rien choisi ici, ils restent en année civile.
+          </p>
+        )}
 
         {/* Preset Selection */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -70,7 +104,7 @@ export default function AnalysisPeriodSettings() {
               key={presetKey}
               type="button"
               aria-pressed={preset === presetKey}
-              onClick={() => setPreset(presetKey)}
+              onClick={() => choosePreset(presetKey)}
               className={`p-4 rounded-lg border-2 transition-colors text-left ${
                 preset === presetKey
                   ? 'border-teal-500 bg-teal-50 dark:bg-teal-900/20'
@@ -97,7 +131,7 @@ export default function AnalysisPeriodSettings() {
                 <select
                   id={dayId}
                   value={customDate.day}
-                  onChange={(e) => setCustomDate({ ...customDate, day: parseInt(e.target.value) })}
+                  onChange={(e) => chooseCustomDate({ ...customDate, day: parseInt(e.target.value) })}
                   className="input w-20"
                 >
                   {Array.from({ length: maxDayOfMonth(customDate.month) }, (_, i) => i + 1).map(day => (
@@ -111,7 +145,7 @@ export default function AnalysisPeriodSettings() {
                 <select
                   id={monthId}
                   value={customDate.month}
-                  onChange={(e) => setCustomDate({ ...customDate, month: parseInt(e.target.value) })}
+                  onChange={(e) => chooseCustomDate({ ...customDate, month: parseInt(e.target.value) })}
                   className="input w-40"
                 >
                   {MONTH_LABELS.map((label, index) => (
