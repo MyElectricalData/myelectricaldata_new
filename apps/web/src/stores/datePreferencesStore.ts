@@ -76,6 +76,25 @@ export function normalizeCustomDate(date: CustomDate): CustomDate {
   return { ...date, day: Math.min(Math.max(date.day, 1), maxDayOfMonth(date.month)) }
 }
 
+/** Date locale au format YYYY-MM-DD */
+function formatLocalDate(date: Date): string {
+  return date.getFullYear() + '-' +
+         String(date.getMonth() + 1).padStart(2, '0') + '-' +
+         String(date.getDate()).padStart(2, '0')
+}
+
+/**
+ * Fin théorique d'une période d'un an commençant à `start` (début + 1 an - 1 jour),
+ * ex. 2026-01-01 → 2026-12-31, 2026-09-01 → 2027-08-31.
+ * La plage de getDateRangeFromPreset s'arrête à hier (dernière donnée disponible) :
+ * cette fin dit jusqu'où la période ira une fois complète (issue #240).
+ * Calcul en date locale à midi : jamais new Date('YYYY-MM-DD'), lu en minuit UTC.
+ */
+export function getTheoreticalEndDate(start: string): string {
+  const [year, month, day] = start.split('-').map(Number)
+  return formatLocalDate(new Date(year + 1, month - 1, day - 1, 12, 0, 0, 0))
+}
+
 /**
  * Calcule la plage de dates selon le preset sélectionné
  * @returns { start: string, end: string } au format YYYY-MM-DD
@@ -93,11 +112,7 @@ export function getDateRangeFromPreset(
     12, 0, 0, 0
   )
 
-  const formatDate = (date: Date): string => {
-    return date.getFullYear() + '-' +
-           String(date.getMonth() + 1).padStart(2, '0') + '-' +
-           String(date.getDate()).padStart(2, '0')
-  }
+  const formatDate = formatLocalDate
 
   const endDate = formatDate(yesterday)
 

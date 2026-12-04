@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.22.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.0...2.22.1) (2026-12-04)
+
+### Bug Fixes
+
+* **web:** MED-142 / l'aperçu de la période d'analyse dit « (hier) » et annonce la fin complète ([#240](https://github.com/MyElectricalData/myelectricaldata_new/issues/240)) ([176746a](https://github.com/MyElectricalData/myelectricaldata_new/commit/176746a2fff6a16e336d332e9de471d936b0f6f4))
+
 ## [2.22.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.21.0...2.22.0) (2026-12-04)
 
 ### Features

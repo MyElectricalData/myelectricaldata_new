@@ -149,3 +149,78 @@ describe('AnalysisPeriodSettings', () => {
     })
   })
 })
+
+/**
+ * Issue #240 (« 1 décembre au lieu de 31 décembre ») : l'aperçu s'arrête toujours à HIER
+ * (dernier jour dont on peut avoir la donnée), ce que le libellé ne disait pas.
+ * Contrat de l'aperçu :
+ *  - la fin affichée est suivie de « (hier) » ;
+ *  - une ligne « Période complète : jusqu'au <fin théorique> » donne la vraie fin de la période
+ *    (début + 1 an - 1 jour), seulement quand cette fin est APRÈS hier. Elle est masquée pour
+ *    l'année glissante (fin théorique = avant-hier) et quand la période se termine hier.
+ * Le calcul de la plage (getDateRangeFromPreset) ne change pas.
+ */
+describe("AnalysisPeriodSettings : aperçu et fin théorique de la période (#240)", () => {
+  const preview = () => screen.getByText("Aperçu de la plage actuelle :").closest('div') as HTMLElement
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // Le store est partagé entre les tests du fichier : repartir de l'année Tempo (défaut)
+    useDatePreferencesStore.setState({ preset: 'tempo', customDate: { day: 1, month: 1 } })
+    setMode('client')
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('régression #240 : le 2 décembre, l\'année calendaire s\'arrête hier (1 décembre) et annonce le 31 décembre', () => {
+    vi.setSystemTime(new Date(2026, 11, 2, 10, 0, 0))
+    useDatePreferencesStore.setState({ preset: 'calendar', customDate: { day: 1, month: 1 } })
+    renderSettings()
+
+    expect(preview()).toHaveTextContent('Du 1 janvier 2026 au 1 décembre 2026 (hier)')
+    expect(preview()).toHaveTextContent(/Période complète : jusqu.au 31 décembre 2026/)
+  })
+
+  it('année Tempo : la période complète va jusqu\'au 31 août suivant, et suit le changement de période', () => {
+    vi.setSystemTime(new Date(2026, 11, 2, 10, 0, 0))
+    renderSettings()
+
+    expect(preview()).toHaveTextContent('Du 1 septembre 2026 au 1 décembre 2026 (hier)')
+    expect(preview()).toHaveTextContent(/Période complète : jusqu.au 31 août 2027/)
+
+    fireEvent.click(screen.getByRole('button', { name: /Année calendaire/ }))
+
+    expect(preview()).toHaveTextContent(/Période complète : jusqu.au 31 décembre 2026/)
+    expect(preview()).not.toHaveTextContent('31 août 2027')
+  })
+
+  it('date personnalisée 13/10 : le 6 octobre, la période démarre en 2025 et se termine le 12 octobre 2026', () => {
+    vi.setSystemTime(new Date(2026, 9, 6, 10, 0, 0))
+    useDatePreferencesStore.setState({ preset: 'custom', customDate: { day: 13, month: 10 } })
+    renderSettings()
+
+    expect(preview()).toHaveTextContent('Du 13 octobre 2025 au 5 octobre 2026 (hier)')
+    expect(preview()).toHaveTextContent(/Période complète : jusqu.au 12 octobre 2026/)
+  })
+
+  it('année glissante : « (hier) » mais pas de ligne « Période complète » (la période est déjà complète)', () => {
+    vi.setSystemTime(new Date(2026, 11, 2, 10, 0, 0))
+    useDatePreferencesStore.setState({ preset: 'rolling', customDate: { day: 1, month: 1 } })
+    renderSettings()
+
+    // Même début que les pages (MED-38) : lendemain de la même date un an avant, 365 jours
+    expect(preview()).toHaveTextContent('Du 2 décembre 2025 au 1 décembre 2026 (hier)')
+    expect(screen.queryByText(/Période complète/)).not.toBeInTheDocument()
+  })
+
+  it('année calendaire le 1er janvier : la période se termine hier (31 décembre), pas de ligne « Période complète »', () => {
+    vi.setSystemTime(new Date(2027, 0, 1, 10, 0, 0))
+    useDatePreferencesStore.setState({ preset: 'calendar', customDate: { day: 1, month: 1 } })
+    renderSettings()
+
+    expect(preview()).toHaveTextContent('Du 1 janvier 2026 au 31 décembre 2026 (hier)')
+    expect(screen.queryByText(/Période complète/)).not.toBeInTheDocument()
+  })
+})
