@@ -1789,62 +1789,38 @@ async def update_offer(
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offer not found"))
 
     try:
-        # Update fields
-        if "name" in offer_data:
-            offer.name = offer_data["name"]
-        if "offer_type" in offer_data:
-            offer.offer_type = offer_data["offer_type"]
-        if "description" in offer_data:
-            offer.description = offer_data["description"]
-        if "subscription_price" in offer_data:
-            offer.subscription_price = offer_data["subscription_price"]
-        if "base_price" in offer_data:
-            offer.base_price = offer_data["base_price"]
-        if "hc_price" in offer_data:
-            offer.hc_price = offer_data["hc_price"]
-        if "hp_price" in offer_data:
-            offer.hp_price = offer_data["hp_price"]
-        if "tempo_blue_hc" in offer_data:
-            offer.tempo_blue_hc = offer_data["tempo_blue_hc"]
-        if "tempo_blue_hp" in offer_data:
-            offer.tempo_blue_hp = offer_data["tempo_blue_hp"]
-        if "tempo_white_hc" in offer_data:
-            offer.tempo_white_hc = offer_data["tempo_white_hc"]
-        if "tempo_white_hp" in offer_data:
-            offer.tempo_white_hp = offer_data["tempo_white_hp"]
-        if "tempo_red_hc" in offer_data:
-            offer.tempo_red_hc = offer_data["tempo_red_hc"]
-        if "tempo_red_hp" in offer_data:
-            offer.tempo_red_hp = offer_data["tempo_red_hp"]
-        if "ejp_normal" in offer_data:
-            offer.ejp_normal = offer_data["ejp_normal"]
-        if "ejp_peak" in offer_data:
-            offer.ejp_peak = offer_data["ejp_peak"]
-        if "is_active" in offer_data:
-            offer.is_active = offer_data["is_active"]
-        if "valid_to" in offer_data:
-            if offer_data["valid_to"] is None or offer_data["valid_to"] == "":
-                offer.valid_to = None
-            else:
-                vt = offer_data["valid_to"]
-                if isinstance(vt, str):
-                    valid_to_date = datetime.fromisoformat(vt.replace("Z", "+00:00"))
-                    if valid_to_date.tzinfo is None:
-                        valid_to_date = valid_to_date.replace(tzinfo=UTC)
-                    offer.valid_to = valid_to_date
+        # Métadonnées : jamais une modification tarifaire
+        for field in ("name", "offer_type", "description", "is_active", "offer_url", "hc_schedules"):
+            if field in offer_data:
+                setattr(offer, field, offer_data[field])
+
+        # Prix : seul un prix réellement changé date la grille (0.25 == 0.25000)
+        prices_changed = False
+        for field in PRICE_FIELDS:
+            if field in offer_data and not same_price(getattr(offer, field), offer_data[field]):
+                setattr(offer, field, offer_data[field])
+                prices_changed = True
+
+        # Bornes : date seule = minuit Paris (début) ou 23:59:59 Paris (fin), instant ISO gardé
         if "valid_from" in offer_data:
-            if offer_data["valid_from"] is None or offer_data["valid_from"] == "":
+            raw_from = offer_data["valid_from"]
+            if raw_from is None or raw_from == "":
                 offer.valid_from = None
-            else:
-                vf = offer_data["valid_from"]
-                if isinstance(vf, str):
-                    valid_from_date = datetime.fromisoformat(vf.replace("Z", "+00:00"))
-                    if valid_from_date.tzinfo is None:
-                        valid_from_date = valid_from_date.replace(tzinfo=UTC)
-                    offer.valid_from = valid_from_date
+            elif isinstance(raw_from, str):
+                parsed_from = parse_iso_datetime(raw_from)
+                if parsed_from is None:
+                    raise ValueError(f"valid_from illisible: {raw_from}")
+                offer.valid_from = parsed_from
+        if "valid_to" in offer_data:
+            raw_to = offer_data["valid_to"]
+            if raw_to is None or raw_to == "":
+                offer.valid_to = None
+            elif isinstance(raw_to, str):
+                offer.valid_to = parse_valid_to(raw_to.replace("Z", "+00:00"))
 
         offer.updated_at = datetime.now(UTC)
-        offer.price_updated_at = datetime.now(UTC)
+        if prices_changed:
+            offer.price_updated_at = datetime.now(UTC)
 
         await db.commit()
         await db.refresh(offer)
