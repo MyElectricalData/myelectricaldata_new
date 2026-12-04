@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
@@ -18,6 +18,7 @@ from ..services.offer_names import clean_offer_name
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
 from ..config import settings
 import logging
+from urllib.parse import urlparse
 
 
 logger = logging.getLogger(__name__)
@@ -49,11 +50,45 @@ def paris_day(instant: datetime) -> date:
     return aware.astimezone(PARIS).date()
 
 
+def to_price(value: object) -> Decimal | None:
+    """Prix lu en Decimal ; None ou chaîne vide = pas de prix, valeur illisible = ValueError."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"Prix illisible: {value!r}")
+    try:
+        price = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(f"Prix illisible: {value!r}") from exc
+    if not price.is_finite():
+        raise ValueError(f"Prix illisible: {value!r}")
+    return price
+
+
 def same_price(left: object, right: object) -> bool:
     """Deux prix égaux en valeur décimale (0.25 == Decimal('0.25000')), None compris."""
-    if left is None or right is None:
-        return left is None and right is None
-    return Decimal(str(left)) == Decimal(str(right))
+    return to_price(left) == to_price(right)
+
+
+def safe_offer_url(value: object) -> str | None:
+    """URL de grille affichable en lien : http(s) avec un hôte, sinon ValueError ; vide = None."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError("URL de grille illisible")
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("URL de grille refusée : http ou https attendu")
+    return value.strip()
+
+
+def contribution_offer_url(contribution: OfferContribution, log_prefix: str) -> str | None:
+    """URL de la contribution reportée sur l'offre, écartée (journalisée) si ce n'est pas du http(s)."""
+    try:
+        return safe_offer_url(contribution.price_sheet_url)
+    except ValueError:
+        logger.warning(f"{log_prefix} URL de grille écartée pour la contribution {contribution.id}")
+        return None
 
 
 def parse_iso_datetime(value: str | None) -> datetime | None:
@@ -138,21 +173,22 @@ async def deactivate_previous_offers(
     return len(previous_offers)
 
 
-def contribution_grids(contribution: OfferContribution) -> list[tuple[int | None, dict[str, object]]]:
+def contribution_grids(contribution: OfferContribution) -> list[tuple[int | None, dict[str, Decimal | None]]]:
     """Grilles d'une contribution NEW_OFFER : (puissance, prix) par variante, ou une seule en legacy.
 
-    Les prix d'une variante priment sur ceux de pricing_data, absent ou vide toléré.
+    Les prix d'une variante priment sur ceux de pricing_data, absent ou vide toléré. Tous sont lus
+    en Decimal ici : un prix illisible lève ValueError avant la première écriture.
     """
     common = contribution.pricing_data or {}
     if contribution.power_variants:
-        grids: list[tuple[int | None, dict[str, object]]] = []
+        grids: list[tuple[int | None, dict[str, Decimal | None]]] = []
         for variant in contribution.power_variants:
-            prices = {field: variant.get(field, common.get(field)) for field in PRICE_FIELDS}
-            prices["subscription_price"] = variant.get("subscription_price")
+            prices = {field: to_price(variant.get(field, common.get(field))) for field in PRICE_FIELDS}
+            prices["subscription_price"] = to_price(variant.get("subscription_price"))
             grids.append((variant.get("power_kva"), prices))
         return grids
-    prices = {field: common.get(field) for field in PRICE_FIELDS}
-    prices["subscription_price"] = common.get("subscription_price", 0)
+    prices = {field: to_price(common.get(field)) for field in PRICE_FIELDS}
+    prices["subscription_price"] = to_price(common.get("subscription_price", 0))
     return [(contribution.power_kva, prices)]
 
 
@@ -208,6 +244,7 @@ async def apply_new_offer_contribution(
     valid_from = contribution.valid_from or datetime.now(UTC)
     name = clean_offer_name(contribution.offer_name)
     grids = contribution_grids(contribution)
+    offer_url = contribution_offer_url(contribution, log_prefix)
 
     for power_kva, prices in grids:
         same_day = await find_same_day_offer(
@@ -215,14 +252,14 @@ async def apply_new_offer_contribution(
         )
         if same_day is not None:
             if all(same_price(getattr(same_day, field), prices[field]) for field in PRICE_FIELDS):
-                if not same_day.offer_url and contribution.price_sheet_url:
-                    same_day.offer_url = contribution.price_sheet_url
+                if not same_day.offer_url and offer_url:
+                    same_day.offer_url = offer_url
                 logger.info(f"{log_prefix} Doublon identique ignoré: {name} {power_kva} kVA (id={same_day.id})")
             else:
                 for field in PRICE_FIELDS:
                     setattr(same_day, field, prices[field])
-                if contribution.price_sheet_url:
-                    same_day.offer_url = contribution.price_sheet_url
+                if offer_url:
+                    same_day.offer_url = offer_url
                 same_day.price_updated_at = datetime.now(UTC)
                 same_day.updated_at = datetime.now(UTC)
                 logger.info(f"{log_prefix} Grille du jour corrigée en place: {name} {power_kva} kVA (id={same_day.id})")
@@ -241,7 +278,7 @@ async def apply_new_offer_contribution(
             power_kva=power_kva,
             valid_from=valid_from,
             valid_to=valid_to_date,
-            offer_url=contribution.price_sheet_url,
+            offer_url=offer_url,
             price_updated_at=datetime.now(UTC),
             **prices,
         ))
@@ -356,6 +393,25 @@ async def apply_contribution_changes(
                         f"[CONTRIBUTION] Deleted provider: {provider_to_delete.name} (id={contribution.existing_provider_id}), "
                         f"with {len(offers_to_delete)} offers"
                     )
+
+        elif contribution.offer_name and contribution.offer_name.startswith("[RENOMMAGE]"):
+            # Renommage seul : ni prix ni dates touchés (avant MED-160, l'approbation unitaire
+            # tombait dans la mise à jour générique et réécrivait les prix depuis pricing_data)
+            if contribution.existing_offer_id:
+                offer_result = await db.execute(
+                    select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id)
+                )
+                offer_maybe = offer_result.scalar_one_or_none()
+                if offer_maybe is None:
+                    logger.warning(f"[CONTRIBUTION] Offer not found for rename: {contribution.existing_offer_id}")
+                elif contribution.existing_provider_id and offer_maybe.provider_id != contribution.existing_provider_id:
+                    raise ValueError("L'offre à renommer n'appartient pas au fournisseur de la contribution")
+                else:
+                    new_name = clean_offer_name(contribution.offer_name.replace("[RENOMMAGE]", "", 1).strip())
+                    old_name = offer_maybe.name
+                    offer_maybe.name = new_name
+                    offer_maybe.updated_at = datetime.now(UTC)
+                    logger.info(f"[CONTRIBUTION] Renamed offer: '{old_name}' → '{new_name}'")
 
         elif contribution.offer_name and contribution.offer_name.startswith("[REACTIVATION]"):
             # Réactivation d'une offre expirée
@@ -1790,16 +1846,20 @@ async def update_offer(
 
     try:
         # Métadonnées : jamais une modification tarifaire
-        for field in ("name", "offer_type", "description", "is_active", "offer_url", "hc_schedules"):
+        for field in ("name", "offer_type", "description", "is_active", "hc_schedules"):
             if field in offer_data:
                 setattr(offer, field, offer_data[field])
+        if "offer_url" in offer_data:
+            offer.offer_url = safe_offer_url(offer_data["offer_url"])
 
         # Prix : seul un prix réellement changé date la grille (0.25 == 0.25000)
         prices_changed = False
         for field in PRICE_FIELDS:
-            if field in offer_data and not same_price(getattr(offer, field), offer_data[field]):
-                setattr(offer, field, offer_data[field])
-                prices_changed = True
+            if field in offer_data:
+                new_price = to_price(offer_data[field])
+                if new_price != to_price(getattr(offer, field)):
+                    setattr(offer, field, new_price)
+                    prices_changed = True
 
         # Bornes : date seule = minuit Paris (début) ou 23:59:59 Paris (fin), instant ISO gardé
         if "valid_from" in offer_data:
@@ -1827,6 +1887,9 @@ async def update_offer(
 
         return APIResponse(success=True, data={"message": "Offer updated successfully", "offer_id": offer.id})
 
+    except ValueError as e:
+        await db.rollback()
+        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATA", message=str(e)))
     except Exception as e:
         await db.rollback()
         logger.error(f"[OFFER UPDATE ERROR] {str(e)}")

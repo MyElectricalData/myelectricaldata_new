@@ -109,11 +109,11 @@ async def lignes_basicwatt(db: AsyncSession) -> list[EnergyOffer]:
 
 def contribution_grille(base: SimpleNamespace, debut: datetime, **champs: object) -> OfferContribution:
     """Construit une contribution avec un nom de puissance à nettoyer."""
-    valeurs = dict(power_kva=6, pricing_data={"subscription_price": 26.0, "base_price": 0.28})
+    valeurs = dict(power_kva=6, pricing_data={"subscription_price": 26.0, "base_price": 0.28}, price_sheet_url=URL)
     valeurs.update(champs)
     return OfferContribution(contributor_user_id=base.contributeur.id, contribution_type="NEW_OFFER",
         existing_provider_id=base.fournisseur.id, offer_name="BasicWatt - 6 kVA", offer_type="BASE",
-        price_sheet_url=URL, valid_from=debut, **valeurs)
+        valid_from=debut, **valeurs)
 
 
 @pytest.mark.asyncio
@@ -284,3 +284,49 @@ async def test_points_entree_contribution_enregistrent_minuit_paris(db, enercoop
     db.expire_all()
     [contribution] = (await db.execute(select(OfferContribution))).scalars().all()
     assert contribution.valid_from == datetime(2026, 7, 31, 22, tzinfo=UTC)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approuver", CHEMINS)
+async def test_renommage_ne_touche_que_le_nom(db, enercoop, approuver):
+    """Un renommage approuvé, seul ou en lot, garde prix et dates de l'offre."""
+    offre = enercoop.basicwatt[6]
+    identifiant = offre.id
+    contribution = OfferContribution(contributor_user_id=enercoop.contributeur.id, contribution_type="UPDATE_OFFER",
+        existing_provider_id=enercoop.fournisseur.id, existing_offer_id=identifiant,
+        offer_name="[RENOMMAGE] BasicWatt Verte - 6 kVA", offer_type="BASE", power_kva=6, pricing_data={},
+        price_sheet_url=URL)
+    [cid] = await soumettre(db, [contribution])
+    await approuver(db, [cid])
+    db.expire_all()
+    offre = await db.get(EnergyOffer, identifiant)
+    assert offre.name == "BasicWatt Verte"
+    assert offre.subscription_price == Decimal("16") and offre.base_price == Decimal("0.25")
+    assert offre.valid_from == ANCIENNE and offre.valid_to is None
+    assert (await db.get(OfferContribution, cid)).status == "approved"
+
+
+@pytest.mark.asyncio
+async def test_lot_prix_illisible_n_ecrit_rien(db, enercoop):
+    """Un prix illisible sur la 2e variante est refusé avant toute clôture ou création."""
+    variantes = [{"power_kva": 6, "subscription_price": 26.0, "base_price": 0.28},
+        {"power_kva": 9, "subscription_price": 29.0, "base_price": "abc"}]
+    [cid] = await soumettre(db, [contribution_grille(enercoop, datetime(2026, 8, 1, tzinfo=UTC),
+        power_kva=None, pricing_data=None, power_variants=variantes)])
+    admin = SimpleNamespace(id=None, email="admin@example.org")
+    reponse = await energy_offers.bulk_approve_contributions({"contribution_ids": [cid]}, current_user=admin, db=db)
+    assert reponse.success and reponse.data["processed"] == 0 and reponse.data["errors"]
+    lignes = await lignes_basicwatt(db)
+    assert len(lignes) == 3 and all(o.valid_to is None for o in lignes)
+    assert (await db.get(OfferContribution, cid)).status == "pending"
+
+
+@pytest.mark.asyncio
+async def test_url_non_http_n_est_pas_reportee_sur_l_offre(db, enercoop):
+    """Une URL de contribution javascript: n'atteint jamais offer_url."""
+    [cid] = await soumettre(db, [contribution_grille(enercoop, datetime(2026, 8, 1, tzinfo=UTC),
+        price_sheet_url="javascript:alert(1)")])
+    await une_par_une(db, [cid])
+    lignes = await lignes_basicwatt(db)
+    [nouvelle] = [o for o in lignes if o.valid_from == datetime(2026, 8, 1, tzinfo=UTC)]
+    assert nouvelle.offer_url is None

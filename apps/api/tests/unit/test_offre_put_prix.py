@@ -116,3 +116,24 @@ async def test_dates_vides_deviennent_null(db, offre, vide):
     ligne = await modifier(db, offre, {"valid_from": vide, "valid_to": vide})
     assert ligne.valid_from is None and ligne.valid_to is None
     assert ligne.price_updated_at == ANCIEN_PRIX
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "data:text/html,x", "example.org/sans-schema"])
+async def test_offer_url_non_http_refusee(db, offre, url):
+    """Le PUT refuse une URL qui ne serait pas un lien http(s) sûr."""
+    reponse = await energy_offers.update_offer(offre, {"offer_url": url}, current_user=SimpleNamespace(id=None), db=db)
+    assert not reponse.success and reponse.error.code == "INVALID_DATA"
+    db.expire_all()
+    assert (await db.get(EnergyOffer, offre)).offer_url is None
+
+
+@pytest.mark.asyncio
+async def test_prix_vide_efface_le_prix_et_prix_illisible_refuse(db, offre):
+    """Chaîne vide = pas de prix ; texte non numérique = INVALID_DATA, rien d'écrit."""
+    ligne = await modifier(db, offre, {"hc_price": ""})
+    assert ligne.hc_price is None and ligne.price_updated_at == ANCIEN_PRIX
+    reponse = await energy_offers.update_offer(offre, {"base_price": "0,30"}, current_user=SimpleNamespace(id=None), db=db)
+    assert not reponse.success and reponse.error.code == "INVALID_DATA"
+    db.expire_all()
+    assert (await db.get(EnergyOffer, offre)).base_price == Decimal("0.25")
