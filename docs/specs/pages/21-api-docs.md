@@ -5,12 +5,14 @@ path: /api-docs
 description: Documentation interactive de l'API avec Swagger UI
 mode_client: false
 mode_server: true
-menu: Documentation API
+menu: Aide (onglet Documentation API)
 ---
 
 # Documentation de l'API
 
 Page affichant la **documentation interactive de l'API** avec l'interface Swagger UI.
+
+Elle se rejoint par l'entrée « Aide » de la barre latérale puis l'onglet « Documentation API » de `HelpTabs` (onglets communs à `/faq`, `/api-docs` et `/api-docs/auth`).
 
 ## Features
 
@@ -28,6 +30,7 @@ Page affichant la **documentation interactive de l'API** avec l'interface Swagge
 | Type    | Fichier                           |
 | ------- | --------------------------------- |
 | Page    | `apps/web/src/pages/ApiDocs.tsx`  |
+| Onglets | `apps/web/src/components/HelpTabs.tsx` |
 | Backend | `apps/api/main.py`                |
 
 ## Details implementation
