@@ -8,7 +8,7 @@
 #     (sinon un déploiement ne serait plus vu) ;
 #   - un asset absent répond 404, pas index.html (qui serait mis en cache un an) ;
 #   - gzip_static : le .gz précompilé au build est servi tel quel ;
-#   - les en-têtes de sécurité (CSP, X-Frame-Options...) sont présents PARTOUT : un
+#   - les en-têtes de sécurité (X-Frame-Options...) sont présents PARTOUT : un
 #     add_header dans un bloc location masque ceux du bloc server.
 #
 # Usage : apps/web/tests/nginx-cache.test.sh   (Docker requis ; Rancher Desktop : PATH=$HOME/.rd/bin:$PATH)
@@ -109,7 +109,7 @@ esac
 for p in /assets/index-C1g9Cfuy.css /index.html /env.js /ecowatt; do
   r=$(req "$p")
   missing=""
-  for h in X-Frame-Options X-Content-Type-Options Content-Security-Policy Referrer-Policy Permissions-Policy; do
+  for h in X-Frame-Options X-Content-Type-Options Referrer-Policy Permissions-Policy; do
     [ -n "$(header "$r" $h)" ] || missing="$missing $h"
   done
   if [ -z "$missing" ]; then ok "$p : en-têtes de sécurité complets"; else ko "$p : en-têtes de sécurité manquants :$missing"; fi

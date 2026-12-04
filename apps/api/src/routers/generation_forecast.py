@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import settings
 from ..middleware import require_action
 from ..models import User
-from ..models.database import get_db
+from ..models.database import async_session_maker, get_db
 from ..schemas import APIResponse, ErrorDetail
 from ..services.cache import cache_service
 from ..services.rte import rte_service
@@ -30,11 +30,21 @@ logger = logging.getLogger(__name__)
 CACHE_PREFIX = "generation_forecast:response"
 CACHE_TTL_SECONDS = 300
 _inflight: dict[str, "asyncio.Task[str]"] = {}
+# Époque du cache : /refresh l'incrémente, un calcul démarré avant n'écrit plus son résultat périmé
+_cache_epoch = 0
+# Filtre absent : valeur qui ne peut pas être un vrai filtre (« ALL » littéral est un filtre SQL valide)
+_NO_FILTER = "*"
 
 
 def _cache_key(production_type: str | None, forecast_type: str | None, start_dt: datetime, end_dt: datetime) -> str:
     return ":".join(
-        [CACHE_PREFIX, production_type or "ALL", forecast_type or "ALL", start_dt.isoformat(), end_dt.isoformat()]
+        [
+            CACHE_PREFIX,
+            _NO_FILTER if production_type is None else production_type,
+            _NO_FILTER if forecast_type is None else forecast_type,
+            start_dt.isoformat(),
+            end_dt.isoformat(),
+        ]
     )
 
 
@@ -85,7 +95,6 @@ async def get_generation_forecast(
             "in_3_days": {"summary": "Dans 3 jours", "value": "2024-01-18"},
         },
     ),
-    db: AsyncSession = Depends(get_db),
 ) -> APIResponse | Response:
     """
     Récupérer les prévisions de production électrique par filière.
@@ -132,7 +141,7 @@ async def get_generation_forecast(
         task = _inflight.get(key)
         if task is None:
             task = asyncio.create_task(
-                _compute_and_cache(db, key, production_type, forecast_type, start_dt, end_dt)
+                _compute_and_cache(key, production_type, forecast_type, start_dt, end_dt)
             )
             _inflight[key] = task
             task.add_done_callback(_forget_inflight(key))
@@ -148,7 +157,6 @@ async def get_generation_forecast(
 
 
 async def _compute_and_cache(
-    db: AsyncSession,
     key: str,
     production_type: str | None,
     forecast_type: str | None,
@@ -156,13 +164,17 @@ async def _compute_and_cache(
     end_dt: datetime,
 ) -> str:
     """Calcule la réponse (corps JSON), la met en cache si elle réussit. Une erreur se propage sans cache."""
-    forecast_data = await rte_service.get_generation_forecast(
-        db,
-        production_type=production_type,
-        forecast_type=forecast_type,
-        start_date=start_dt,
-        end_date=end_dt,
-    )
+    epoch = _cache_epoch
+    # Session propre au calcul : la tâche est protégée par shield, elle peut survivre à la requête
+    # qui l'a lancée, dont la session (Depends(get_db)) est alors déjà fermée.
+    async with async_session_maker() as db:
+        forecast_data = await rte_service.get_generation_forecast(
+            db,
+            production_type=production_type,
+            forecast_type=forecast_type,
+            start_date=start_dt,
+            end_date=end_dt,
+        )
 
     # Grouper par production_type et forecast_type
     data_grouped: dict[str, dict[str, list[dict[str, Any]]]] = {}
@@ -190,6 +202,9 @@ async def _compute_and_cache(
             "period": {"start": start_dt.isoformat(), "end": end_dt.isoformat()},
         },
     ).model_dump_json()
+    if epoch != _cache_epoch:
+        logger.info(f"[GENERATION FORECAST] calcul {key} périmé par un refresh, non mis en cache")
+        return body
     stored = await cache_service.set_raw(key, body, ttl=CACHE_TTL_SECONDS)
     logger.info(f"[GENERATION FORECAST] calcul (cache miss) {key}, {len(body)} o, mis en cache: {stored}")
     return body
@@ -428,6 +443,9 @@ async def refresh_generation_forecast_cache(
             updated_count = await rte_service.update_generation_forecast_cache(db, production_type=production_type)
 
         # MED-164 : les réponses en cache ne doivent pas survivre à une actualisation manuelle
+        global _cache_epoch
+        _cache_epoch += 1
+        _inflight.clear()
         await cache_service.delete_pattern(f"{CACHE_PREFIX}:*")
 
         return APIResponse(

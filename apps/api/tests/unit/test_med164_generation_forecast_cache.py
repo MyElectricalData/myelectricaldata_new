@@ -213,3 +213,36 @@ async def test_verrou_libere_apres_succes_et_apres_echec(client, environnement):
     verifier_succes(reprise)
     assert len(environnement.appels) == 3
     assert all([await environnement.valkey.ttl(cle) >= 0 for cle in environnement.valkey.valeurs])
+
+
+async def test_all_litteral_et_filtre_absent_ont_des_entrees_distinctes(client, environnement):
+    sans_filtre = await client.get(URL, params=DATES)
+    filtre_all = await client.get(URL, params={**DATES, "production_type": "ALL"})
+    verifier_succes(sans_filtre)
+    verifier_succes(filtre_all)
+    assert len(environnement.appels) == 2
+
+
+async def test_calcul_partage_survit_a_l_annulation_de_la_premiere_requete(environnement):
+    """Le calcul ouvre sa propre session : l'annulation de la requête qui l'a lancé ne le casse pas."""
+    transport = httpx.ASGITransport(app=environnement.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        premiere = asyncio.create_task(client.get(URL, params=DATES))
+        await asyncio.sleep(0.01)
+        premiere.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await premiere
+        suivante = await client.get(URL, params=DATES)
+    verifier_succes(suivante)
+    assert len(environnement.appels) == 1
+
+
+async def test_un_calcul_demarre_avant_un_refresh_ne_remet_pas_ses_donnees_en_cache(client, environnement):
+    lent = asyncio.create_task(client.get(URL, params=DATES))
+    await asyncio.sleep(0.01)
+    # simule l'effet de POST /refresh : époque incrémentée puis cache vidé
+    generation_forecast._cache_epoch += 1
+    generation_forecast._inflight.clear()
+    await cache_service.delete_pattern(f"{generation_forecast.CACHE_PREFIX}:*")
+    verifier_succes(await lent)
+    assert not environnement.valkey.valeurs, "Le calcul périmé a réécrit le cache après le refresh"
