@@ -11,6 +11,7 @@ import { useConsumptionEuroCalcs } from '../useConsumptionEuroCalcs'
 vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn() } }))
 
 const PDL = '12345678901234'
+const TS = '2026-12-04T20:00:00Z'
 const offer: EnergyOffer = {
   id: 'zen-flex', provider_id: 'edf', name: 'Zen Week-End - Option Flex', offer_type: 'SEASONAL',
   subscription_price: 0, power_kva: 6, is_active: true,
@@ -37,8 +38,8 @@ function renderCalcs(selectedOffer: EnergyOffer, points = readings) {
 
 beforeEach(() => {
   vi.mocked(apiClient.get).mockReset().mockImplementation(async (path) => {
-    if (path === 'zen-flex/days') return { success: true, data: calendar }
-    if (path === 'tempo/days') return { success: true, data: [] }
+    if (path === 'zen-flex/days') return { success: true, data: calendar, timestamp: TS }
+    if (path === 'tempo/days') return { success: true, data: [], timestamp: TS }
     throw new Error(`Chemin inattendu : ${path}`)
   })
 })
@@ -72,7 +73,7 @@ describe('useConsumptionEuroCalcs : Zen Flex', () => {
   })
 
   it('rattache minuit trente au jour civil du relevé', async () => {
-    vi.mocked(apiClient.get).mockResolvedValue({ success: true, data: [{ date: '2026-12-04', day_type: 'ECO' }, { date: '2026-12-05', day_type: 'SOBRIETE' }] })
+    vi.mocked(apiClient.get).mockResolvedValue({ success: true, data: [{ date: '2026-12-04', day_type: 'ECO' }, { date: '2026-12-05', day_type: 'SOBRIETE' }], timestamp: TS })
     const { result } = renderCalcs(offer, [{ date: '2026-12-05T00:30:00', value: 5000 }])
     await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('zen-flex/days', expect.anything()))
     await waitFor(() => expect(result.current.yearlyCosts[0].consumptionCost).toBeCloseTo(5 * 0.2142, 6))

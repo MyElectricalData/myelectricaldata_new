@@ -8,7 +8,7 @@ beforeEach(() => vi.clearAllMocks())
 
 describe('client Zen Flex', () => {
   it('transmet les bornes présentes et retourne la réponse', async () => {
-    const response = { success: true, data: [{ date: '2026-12-01', day_type: 'ECO', updated_at: '2026-12-01T00:00:00Z' }] }
+    const response = { success: true, data: [{ date: '2026-12-01', day_type: 'ECO', updated_at: '2026-12-01T00:00:00Z' }], timestamp: '2026-12-04T20:00:00Z' }
     vi.mocked(apiClient.get).mockResolvedValue(response)
     await expect(zenFlexApi.getDays('2026-12-01', '2026-12-04')).resolves.toEqual(response)
     expect(apiClient.get).toHaveBeenCalledWith('zen-flex/days', { start: '2026-12-01', end: '2026-12-04' })
