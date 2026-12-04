@@ -13,6 +13,7 @@ from ..models.database import get_db
 from ..middleware import get_current_user
 from ..schemas import APIResponse
 from ..services.client_auth import get_or_create_local_user
+from ..services.exporters.analysis_period import AnalysisPeriod
 import logging
 
 logger = logging.getLogger(__name__)
@@ -98,3 +99,40 @@ async def logout(response: Response) -> APIResponse:
     """
     response.delete_cookie(key="access_token")
     return APIResponse(success=True, data={"message": "Logged out"})
+
+
+# --- Période d'analyse (MED-38) ---------------------------------------------------------------------------
+# Choix fait dans l'interface (« Période d'analyse »), persisté pour les exports Home Assistant et MQTT.
+# NULL = rien d'enregistré : les exports restent en année civile.
+
+
+@router.get("/analysis-period", response_model=APIResponse)
+async def get_analysis_period(current_user: User = Depends(get_current_user)) -> APIResponse:
+    """Période d'analyse enregistrée, ou null (exports en année civile)."""
+    return APIResponse(success=True, data={"analysis_period": current_user.analysis_period})
+
+
+@router.put("/analysis-period", response_model=APIResponse)
+async def put_analysis_period(
+    period: AnalysisPeriod,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> APIResponse:
+    """Enregistre la période d'analyse (normalisée : jour ramené au mois, date ignorée hors `custom`)."""
+    current_user.analysis_period = period.model_dump(mode="json")
+    db.add(current_user)
+    await db.commit()
+    logger.info("[ANALYSIS_PERIOD] Période d'analyse enregistrée : %s", current_user.analysis_period)
+    return APIResponse(success=True, data={"analysis_period": current_user.analysis_period})
+
+
+@router.delete("/analysis-period", response_model=APIResponse)
+async def delete_analysis_period(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> APIResponse:
+    """Oublie la préférence : les exports reviennent à l'année civile."""
+    current_user.analysis_period = None
+    db.add(current_user)
+    await db.commit()
+    return APIResponse(success=True, data={"analysis_period": None})

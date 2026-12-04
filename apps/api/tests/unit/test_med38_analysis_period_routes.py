@@ -51,7 +51,8 @@ def test_user_analysis_period_column():
 async def test_get_default_and_put_delete_persist(client):
     response = await client.get("/accounts/analysis-period")
     assert response.status_code == 200
-    assert response.json() == {"success": True, "data": {"analysis_period": None}}
+    body = response.json()  # enveloppe APIResponse : error et timestamp toujours présents
+    assert (body["success"], body["data"]) == (True, {"analysis_period": None})
     period = {"preset": "custom", "custom_date": {"day": 13, "month": 10}}
     assert (await client.put("/accounts/analysis-period", json=period)).status_code == 200
     assert (await client.get("/accounts/analysis-period")).json()["data"]["analysis_period"] == period
