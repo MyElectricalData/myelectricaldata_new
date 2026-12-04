@@ -158,3 +158,20 @@ async def test_mode_client_sans_jeton_utilise_le_profil_local(contexte, monkeypa
     else:
         assert ('GET', '/admin/roles') in operations(r.json())
         assert ('GET', '/admin/users') not in operations(r.json())
+
+
+def test_toute_route_admin_porte_une_exigence_reconnue():
+    """Filet : une route d'administration sans garde introspectable serait montrée à tous (MED-163)."""
+    from src.middleware.access import requirements_of
+    sans_exigence = [(sorted(r.methods), r.path) for r in routes_documentees()
+                     if r.path.startswith('/admin') and not requirements_of(r.dependant)]
+    assert not sans_exigence
+
+
+async def test_metadonnees_de_la_spec_intactes(contexte):
+    complet = app.openapi()
+    for profil in ('anonymous', 'admin_email'):
+        spec = await spec_pour(contexte, profil)
+        for cle in ('openapi', 'info', 'servers'):
+            assert spec.get(cle) == complet.get(cle), (profil, cle)
+        assert spec['components']['securitySchemes'] == complet['components']['securitySchemes']
