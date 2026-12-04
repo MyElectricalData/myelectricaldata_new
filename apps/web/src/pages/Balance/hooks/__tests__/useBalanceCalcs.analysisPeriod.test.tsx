@@ -15,7 +15,7 @@ describe('Bilan : période d’analyse', () => {
     const period = result.current!.byYear.find(p => p.year === '2025-2026')
     expect(period).toBeDefined()
     expect(period).toMatchObject({ consumption: 365000, production: 730000, selfConsumptionRate: 50 })
-    expect(result.current!.byMonth.find(m => m.month === 10)?.['conso_2025-2026']).toBe(32000)
+    expect(result.current!.byMonth.find(m => m.month === 10)?.['conso_2025-2026']).toBe(31000)
     expect(result.current!.byMonth.reduce((sum, m) => sum + Number(m['conso_2025-2026'] || 0), 0)).toBe(period!.consumption)
   })
 })
