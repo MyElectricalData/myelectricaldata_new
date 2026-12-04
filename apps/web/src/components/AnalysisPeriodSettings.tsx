@@ -4,6 +4,7 @@ import { useAppMode } from '@/hooks/useAppMode'
 import {
   useDatePreferencesStore,
   getDateRangeFromPreset,
+  getTheoreticalEndDate,
   DATE_PRESET_LABELS,
   DATE_PRESET_DESCRIPTIONS,
   MONTH_LABELS,
@@ -29,6 +30,9 @@ const formatDisplayDate = (dateStr: string) => {
 export default function AnalysisPeriodSettings() {
   const { preset, customDate, setPreset, setCustomDate } = useDatePreferencesStore()
   const { start, end } = getDateRangeFromPreset(preset, customDate)
+  // La plage s'arrête à hier : annoncer la vraie fin de la période quand elle est encore à venir (#240)
+  const theoreticalEnd = getTheoreticalEndDate(start)
+  const showTheoreticalEnd = theoreticalEnd > end
   const { isServerMode } = useAppMode()
   const dayId = useId()
   const monthId = useId()
@@ -109,10 +113,15 @@ export default function AnalysisPeriodSettings() {
           <p className="text-sm text-teal-800 dark:text-teal-200 mb-2">
             <strong>Aperçu de la plage actuelle :</strong>
           </p>
-          <p className="text-sm text-teal-700 dark:text-teal-300 mb-3">
+          <p className={`text-sm text-teal-700 dark:text-teal-300 ${showTheoreticalEnd ? 'mb-1' : 'mb-3'}`}>
             Du <span className="font-semibold">{formatDisplayDate(start)}</span> au{' '}
-            <span className="font-semibold">{formatDisplayDate(end)}</span>
+            <span className="font-semibold">{formatDisplayDate(end)}</span>{' '}(hier)
           </p>
+          {showTheoreticalEnd && (
+            <p className="text-xs text-teal-600 dark:text-teal-400 mb-3">
+              Période complète : jusqu'au {formatDisplayDate(theoreticalEnd)}
+            </p>
+          )}
           {/* Le simulateur n'existe qu'en mode serveur */}
           {isServerMode && preset === 'tempo' && (
             <p className="text-xs text-teal-600 dark:text-teal-400 border-t border-teal-200 dark:border-teal-700 pt-3">
