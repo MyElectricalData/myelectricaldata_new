@@ -1375,7 +1375,8 @@ export default function Simulator() {
 
   const refOfferTypes = useMemo(() => {
     if (!offersForPdlPower.length) return []
-    const types = new Set(offersForPdlPower.map((o) => o.offer_type))
+    // Type effectif (MED-33) : une SEASONAL « Option Flex » se range sous Zen Flex, comme dans les résultats
+    const types = new Set(offersForPdlPower.map((o) => (isZenFlexOffer(o) ? 'ZEN_FLEX' : o.offer_type)))
     return Array.from(types).sort()
   }, [offersForPdlPower])
 
@@ -1387,7 +1388,7 @@ export default function Simulator() {
       filtered = filtered.filter((o) => o.provider_id === refOfferFilterProvider)
     }
     if (refOfferFilterType !== 'all') {
-      filtered = filtered.filter((o) => o.offer_type === refOfferFilterType)
+      filtered = filtered.filter((o) => (isZenFlexOffer(o) ? 'ZEN_FLEX' : o.offer_type) === refOfferFilterType)
     }
 
     // If there's a selected reference offer that's not in the filtered list, add it at the top
@@ -1929,6 +1930,28 @@ export default function Simulator() {
           pdf.text(`  ${formatPrice(result.offer.peak_day_price, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         }
+      } else if (result.offerType === 'ZEN_FLEX') {
+        // MED-33 : prix Éco et Sobriété tranchés par « HP le plus cher = Sobriété » (offre SEASONAL ou ZEN_FLEX)
+        const ecoPrices = getZenFlexDayPrices(result.offer, 'ECO')
+        const sobrietyPrices = getZenFlexDayPrices(result.offer, 'SOBRIETE')
+        pdf.setFont('helvetica', 'bold')
+        pdf.text('Jours Éco et Bonus:', margin + 3, detailY)
+        pdf.setFont('helvetica', 'normal')
+        detailY += 5
+        pdf.text(`  HC: ${formatPrice(ecoPrices.hcPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.text(`  HP: ${formatPrice(ecoPrices.hpPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.setFont('helvetica', 'bold')
+        pdf.text('Jours Sobriété:', margin + 3, detailY)
+        pdf.setFont('helvetica', 'normal')
+        detailY += 5
+        pdf.text(`  HC: ${formatPrice(sobrietyPrices.hcPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.text(`  HP: ${formatPrice(sobrietyPrices.hpPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.text('Heures creuses EDF : 13h-18h et 20h-8h', margin + 3, detailY)
+        detailY += 5
       } else if (result.offerType === 'EJP') {
         pdf.setFont('helvetica', 'bold')
         pdf.text('Jours Normaux (343j/an):', margin + 3, detailY)
@@ -2034,6 +2057,29 @@ export default function Simulator() {
             pdf.setFont('helvetica', 'normal')
             detailY += 5
             pdf.text(`  ${result.breakdown.peakDayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.peak_day_price, 5)} € = ${calcPrice(result.breakdown.peakDayKwh, result.offer.peak_day_price)} €`, margin + 3, detailY)
+            detailY += 5
+          }
+        } else if (result.offerType === 'ZEN_FLEX') {
+          const { zenFlexEcoHcKwh, zenFlexEcoHpKwh, zenFlexSobrietyHcKwh, zenFlexSobrietyHpKwh } = result.breakdown
+          const { zenFlexEcoHcPrice, zenFlexEcoHpPrice, zenFlexSobrietyHcPrice, zenFlexSobrietyHpPrice } = result.breakdown
+          pdf.setFont('helvetica', 'bold')
+          pdf.text(`Jours Éco et Bonus (${result.breakdown.zenFlexBonusDays ?? 0} jours Bonus, tarif Éco):`, margin + 3, detailY)
+          pdf.setFont('helvetica', 'normal')
+          detailY += 5
+          pdf.text(`  HC: ${zenFlexEcoHcKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexEcoHcPrice, 5)} € = ${calcPrice(zenFlexEcoHcKwh, zenFlexEcoHcPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          pdf.text(`  HP: ${zenFlexEcoHpKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexEcoHpPrice, 5)} € = ${calcPrice(zenFlexEcoHpKwh, zenFlexEcoHpPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          pdf.setFont('helvetica', 'bold')
+          pdf.text(`Jours Sobriété (${result.breakdown.zenFlexSobrietyDays ?? 0} jours):`, margin + 3, detailY)
+          pdf.setFont('helvetica', 'normal')
+          detailY += 5
+          pdf.text(`  HC: ${zenFlexSobrietyHcKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexSobrietyHcPrice, 5)} € = ${calcPrice(zenFlexSobrietyHcKwh, zenFlexSobrietyHcPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          pdf.text(`  HP: ${zenFlexSobrietyHpKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexSobrietyHpPrice, 5)} € = ${calcPrice(zenFlexSobrietyHpKwh, zenFlexSobrietyHpPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          if (result.breakdown.zenFlexUnknownDays > 0) {
+            pdf.text(`${result.breakdown.zenFlexUnknownDays} jour(s) sans calendrier EDF, comptés en Éco`, margin + 3, detailY)
             detailY += 5
           }
         } else if (result.offerType === 'EJP') {
