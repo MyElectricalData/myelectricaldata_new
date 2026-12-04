@@ -1707,7 +1707,7 @@ class HomeAssistantExporter(BaseExporter):
         last_week_kwh = round(last_week_wh / 1000, 2)
 
         # Évolution : mêmes jours de la semaine précédente (lundi-7 → hier-7), pas la
-        # semaine complète, sinon un mardi compare 2 jours à 7 (#244)
+        # semaine complète, sinon un mardi (données jusqu'au lundi) compare 1 jour à 7 (#244)
         same_days_start, same_days_end = self._previous_week_range(today, yesterday)
         last_week_same_days_wh = await stats.get_date_range_total(
             pdl, same_days_start, same_days_end, direction

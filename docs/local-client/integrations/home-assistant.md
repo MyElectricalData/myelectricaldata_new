@@ -159,8 +159,8 @@ au dernier jour qui a des données :
 - `last_month` et `last_month_last_year` : le mois précédent complet et le même mois l'an dernier ;
   `monthly_evolution` : écart en %.
 - `current_week` : du lundi au dernier jour connu ; `last_week` : la semaine précédente complète ;
-  `current_week_evolution` : écart en % avec les mêmes jours de la semaine précédente (un mardi, lundi
-  et mardi contre lundi et mardi de la semaine d'avant), pas avec `last_week`.
+  `current_week_evolution` : écart en % avec les mêmes jours de la semaine précédente (un mardi, les
+  données vont jusqu'au lundi : le lundi contre le lundi de la semaine d'avant), pas avec `last_week`.
 
 ### Heures pleines / heures creuses
 
