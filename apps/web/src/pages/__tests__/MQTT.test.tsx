@@ -28,6 +28,9 @@ const config: ExportConfig = {
   export_detailed: true, export_interval_minutes: 30, export_count: 7,
 }
 
+const TIMESTAMP = '2026-12-04T00:00:00Z'
+const ok = <T,>(data: T) => ({ success: true as const, data, timestamp: TIMESTAMP })
+
 function afficherPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   render(<QueryClientProvider client={client}><MQTT /></QueryClientProvider>)
@@ -52,14 +55,14 @@ function verifierOptionsAbsentes(corps: object) {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(exportApi.listConfigs).mockResolvedValue({ success: true, data: { configs: [], count: 0 } })
-  vi.mocked(exportApi.getConfig).mockResolvedValue({ success: true, data: config })
-  vi.mocked(exportApi.updateConfig).mockResolvedValue({ success: true, data: { id: config.id, name: 'MQTT', export_type: 'mqtt', is_enabled: true, message: 'OK' } })
-  vi.mocked(exportApi.createConfig).mockResolvedValue({ success: true, data: { id: config.id, name: 'MQTT', export_type: 'mqtt', is_enabled: true, message: 'OK' } })
+  vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [], count: 0 }))
+  vi.mocked(exportApi.getConfig).mockResolvedValue(ok(config))
+  vi.mocked(exportApi.updateConfig).mockResolvedValue(ok({ id: config.id, name: 'MQTT', export_type: 'mqtt', is_enabled: true, message: 'OK' }))
+  vi.mocked(exportApi.createConfig).mockResolvedValue(ok({ id: config.id, name: 'MQTT', export_type: 'mqtt', is_enabled: true, message: 'OK' }))
 })
 
 function avecConfigurationExistante() {
-  vi.mocked(exportApi.listConfigs).mockResolvedValue({ success: true, data: { configs: [config], count: 1 } })
+  vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [config], count: 1 }))
 }
 
 describe('Configuration MQTT', () => {
