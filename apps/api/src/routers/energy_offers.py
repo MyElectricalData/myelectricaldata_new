@@ -199,11 +199,13 @@ async def find_same_day_offer(
     offer_name: str,
     power_kva: int | None,
     valid_from: datetime,
-    historical: bool,
+    valid_to: datetime | None,
 ) -> EnergyOffer | None:
     """Grille de la même offre et puissance qui commence le même jour de Paris.
 
-    Une grille courante ne se compare qu'aux grilles ouvertes, une historique qu'aux closes.
+    Une grille courante (valid_to absent) ne se compare qu'aux grilles ouvertes. Une historique
+    ne se compare qu'aux closes qui finissent le même jour de Paris : une autre fin est une autre
+    période, jamais un doublon.
     """
     day = paris_day(valid_from)
     query = select(EnergyOffer).where(
@@ -211,10 +213,17 @@ async def find_same_day_offer(
         EnergyOffer.offer_type == offer_type,
         EnergyOffer.name == offer_name,
         EnergyOffer.power_kva.is_(None) if power_kva is None else EnergyOffer.power_kva == power_kva,
-        EnergyOffer.valid_to.is_not(None) if historical else EnergyOffer.valid_to.is_(None),
         EnergyOffer.valid_from >= start_of_day(day),
         EnergyOffer.valid_from < start_of_day(day + timedelta(days=1)),
     )
+    if valid_to is None:
+        query = query.where(EnergyOffer.valid_to.is_(None))
+    else:
+        end_day = paris_day(valid_to)
+        query = query.where(
+            EnergyOffer.valid_to >= start_of_day(end_day),
+            EnergyOffer.valid_to < start_of_day(end_day + timedelta(days=1)),
+        )
     result = await db.execute(query)
     return result.scalars().first()
 
@@ -248,7 +257,7 @@ async def apply_new_offer_contribution(
 
     for power_kva, prices in grids:
         same_day = await find_same_day_offer(
-            db, provider_id, contribution.offer_type, name, power_kva, valid_from, historical
+            db, provider_id, contribution.offer_type, name, power_kva, valid_from, valid_to_date
         )
         if same_day is not None:
             if all(same_price(getattr(same_day, field), prices[field]) for field in PRICE_FIELDS):

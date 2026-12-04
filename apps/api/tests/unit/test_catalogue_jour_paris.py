@@ -167,6 +167,38 @@ async def test_cloture_a_la_derniere_seconde_de_la_veille_paris(db, enercoop, ap
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("approuver", CHEMINS)
+@pytest.mark.parametrize("fin,prix,creee", [
+    ("2026-03-31", "0.28", False),
+    ("2026-06-30", "0.25", True),
+    ("2026-06-30", "0.28", True),
+], ids=["meme-fin-corrigee-en-place", "autre-fin-prix-identiques", "autre-fin-prix-differents"])
+async def test_grille_historique_comparee_aussi_par_sa_fin(db, enercoop, approuver, fin, prix, creee):
+    """Même début mais autre fin : une autre période, jamais un doublon ni une correction en place."""
+    historique = EnergyOffer(
+        provider_id=enercoop.fournisseur.id, name="BasicWatt", offer_type="BASE", power_kva=6,
+        subscription_price=16.0, base_price=0.25,
+        valid_from=datetime(2025, 12, 31, 23, tzinfo=UTC), valid_to=energy_offers.end_of_day(datetime(2026, 3, 31).date()),
+    )
+    db.add(historique)
+    await db.commit()
+    identifiant, fin_initiale = historique.id, historique.valid_to
+    contribution = contribution_grille(
+        enercoop, datetime(2026, 1, 1, tzinfo=UTC),
+        pricing_data={"subscription_price": 16.0, "base_price": float(prix), "valid_to": fin},
+    )
+    cid = (await soumettre(db, [contribution]))[0]
+    await approuver(db, [cid])
+    lignes = await lignes_basicwatt(db)
+    fermees = [o for o in lignes if o.power_kva == 6 and o.valid_to is not None]
+    assert len(fermees) == (2 if creee else 1)
+    conservee = next(o for o in fermees if o.id == identifiant)
+    assert conservee.valid_to == fin_initiale
+    assert conservee.base_price == (Decimal("0.28") if prix == "0.28" and not creee else Decimal("0.25"))
+    assert (await db.get(OfferContribution, cid)).status == "approved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("approuver", CHEMINS)
 @pytest.mark.parametrize("url_existante,url_attendue", [(None, URL), ("https://example.org/original.pdf", "https://example.org/original.pdf")])
 async def test_doublon_identique_conserve_la_grille_et_complete_eventuellement_url(db, enercoop, approuver, url_existante, url_attendue):
     """Un doublon identique ne modifie ni les dates ni l'horodatage des prix."""
