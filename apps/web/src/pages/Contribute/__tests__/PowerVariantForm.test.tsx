@@ -228,6 +228,15 @@ describe('PowerVariantForm', () => {
   })
 
   describe('type ZEN_FLEX', () => {
+    it('affiche les champs Éco et Sobriété', () => {
+      renderWithProviders(<PowerVariantForm {...defaultProps} offerType="ZEN_FLEX" />)
+
+      expect(screen.getByText(/HC Éco/)).toBeInTheDocument()
+      expect(screen.getByText(/HP Éco/)).toBeInTheDocument()
+      expect(screen.getByText(/HC Sobriété/)).toBeInTheDocument()
+      expect(screen.getByText(/HP Sobriété/)).toBeInTheDocument()
+    })
+
     it('enregistre les prix Éco en été et les prix Sobriété en hiver', async () => {
       const user = userEvent.setup()
       const onAddVariant = vi.fn()
