@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.20.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.20.0...2.20.1) (2026-12-04)
+
+### Bug Fixes
+
+* **api:** MED-140 / export HA, current_month_last_year et current_week_evolution sur des périodes de même longueur ([#244](https://github.com/MyElectricalData/myelectricaldata_new/issues/244)) ([77cb6dc](https://github.com/MyElectricalData/myelectricaldata_new/commit/77cb6dcb25d282ac0b8691cb3f129e4ce391e61d))
+
 ## [2.20.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.19.0...2.20.0) (2026-12-04)
 
 ### Features
