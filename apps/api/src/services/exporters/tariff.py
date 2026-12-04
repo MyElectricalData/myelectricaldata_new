@@ -297,12 +297,14 @@ def split_hp_hc_wh(
     return totals
 
 
-def hp_hc_window_start(today: date) -> date:
+def hp_hc_window_start(today: date, year_start: date | None = None) -> date:
     """Premier jour de données nécessaire à summarize_hp_hc_kwh
 
-    Le 1er janvier ne suffit pas : début janvier, la semaine (depuis lundi) et hier sont en décembre.
+    Le début d'année ne suffit pas : début janvier, la semaine (depuis lundi) et hier sont en décembre.
+    `year_start` : début de la période d'analyse (MED-38), 1er janvier par défaut.
     """
-    return min(today.replace(month=1, day=1), today - timedelta(days=today.weekday()), today - timedelta(days=1))
+    year_start = year_start or today.replace(month=1, day=1)
+    return min(year_start, today - timedelta(days=today.weekday()), today - timedelta(days=1))
 
 
 def summarize_hp_hc_kwh(
@@ -310,16 +312,18 @@ def summarize_hp_hc_kwh(
     today: date,
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
+    year_start: date | None = None,
 ) -> dict[str, float]:
     """Totaux HP/HC en kWh (arrondis à 2 décimales) pour hier, la semaine, le mois et l'année en cours
 
     Clés : {yesterday,this_week,this_month,this_year}_{hp,hc}_kwh
+    `year_start` : début de l'« année » (période d'analyse, MED-38), 1er janvier par défaut.
     """
     yesterday = today - timedelta(days=1)
     starts = {
         "this_week": today - timedelta(days=today.weekday()),
         "this_month": today.replace(day=1),
-        "this_year": today.replace(month=1, day=1),
+        "this_year": year_start or today.replace(month=1, day=1),
     }
     wh = {f"{p}_{t}": 0.0 for p in ("yesterday", *starts) for t in ("hp", "hc")}
 

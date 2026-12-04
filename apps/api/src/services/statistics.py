@@ -310,8 +310,10 @@ class StatisticsService:
         offpeak_ranges: list[tuple[int, int]],
         direction: str = "consumption",
         weekend_offpeak: bool = False,
+        start_date: date | None = None,
+        end_date: date | None = None,
     ) -> tuple[int, int]:
-        """Get HP/HC totals for a calendar year
+        """Get HP/HC totals for a calendar year (or start_date..end_date : période d'analyse, MED-38)
 
         Args:
             usage_point_id: PDL number
@@ -324,8 +326,8 @@ class StatisticsService:
             Tuple of (HP Wh, HC Wh)
         """
         model = self._get_model(direction)
-        start_date = date(year, 1, 1)
-        end_date = date(year, 12, 31)
+        start_date = start_date or date(year, 1, 1)
+        end_date = end_date or date(year, 12, 31)
 
         result = await self.db.execute(
             select(model.date, model.interval_start, model.value, model.raw_data)

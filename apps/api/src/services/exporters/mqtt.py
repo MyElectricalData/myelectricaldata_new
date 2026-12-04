@@ -29,6 +29,7 @@ import aiomqtt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .analysis_period import analysis_year_window, load_analysis_period
 from .base import BaseExporter
 
 logger = logging.getLogger(__name__)
@@ -359,7 +360,8 @@ class MQTTExporter(BaseExporter):
         from ...models.client_mode import ConsumptionData, DataGranularity
 
         today = date.today()
-        year_start = date(today.year, 1, 1)
+        # « Année » = période d'analyse enregistrée (MED-38), année civile sans préférence
+        year_start, _ = analysis_year_window(await load_analysis_period(db, pdl), today)
         month_start = date(today.year, today.month, 1)
         week_start = today - timedelta(days=today.weekday())
         yesterday = today - timedelta(days=1)
@@ -418,7 +420,8 @@ class MQTTExporter(BaseExporter):
         from ...models.client_mode import DataGranularity, ProductionData
 
         today = date.today()
-        year_start = date(today.year, 1, 1)
+        # « Année » = période d'analyse enregistrée (MED-38), année civile sans préférence
+        year_start, _ = analysis_year_window(await load_analysis_period(db, pdl), today)
         month_start = date(today.year, today.month, 1)
         yesterday = today - timedelta(days=1)
 
