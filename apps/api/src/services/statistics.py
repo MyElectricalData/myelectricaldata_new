@@ -43,6 +43,35 @@ class StatisticsService:
             return ProductionData
         return ConsumptionData
 
+    async def _curve_totals_wh(
+        self,
+        usage_point_id: str,
+        start_date: date,
+        end_date: date,
+        direction: str = "consumption",
+        skip: set[date] | frozenset[date] = frozenset(),
+    ) -> dict[date, int]:
+        """Wh par jour tirés de la courbe de charge (points DETAILED), jours de `skip` exclus
+
+        Chaque point est une puissance moyenne (W) sur son pas : Wh = W × minutes / 60, arrondi par jour.
+        Repli commun de get_day_total et get_daily_totals_range pour un jour sans relevé DAILY (#238).
+        """
+        model = self._get_model(direction)
+        result = await self.db.execute(
+            select(model.date, model.value, model.raw_data)
+            .where(model.usage_point_id == usage_point_id)
+            .where(model.granularity == DataGranularity.DETAILED)
+            .where(model.date >= start_date)
+            .where(model.date <= end_date)
+        )
+        wh: dict[date, float] = {}
+        for row in result.all():
+            if row.date in skip:
+                continue
+            minutes = iso_duration_to_minutes(_interval_of(row.raw_data))
+            wh[row.date] = wh.get(row.date, 0.0) + row.value * minutes / 60
+        return {d: round(v) for d, v in wh.items()}
+
     # =========================================================================
     # ANNUAL STATISTICS (Calendar-based)
     # =========================================================================
@@ -161,16 +190,9 @@ class StatisticsService:
         if daily is not None:
             return int(daily)
 
-        # Pas de valeur quotidienne : somme des points détaillés (W moyens sur leur pas) convertis en Wh
-        detail = await self.db.execute(
-            select(model.value, model.raw_data)
-            .where(model.usage_point_id == usage_point_id)
-            .where(model.granularity == DataGranularity.DETAILED)
-            .where(model.date == target_date)
-        )
-        return round(
-            sum(row.value * iso_duration_to_minutes(_interval_of(row.raw_data)) / 60 for row in detail.all())
-        )
+        # Pas de valeur quotidienne : repli sur la courbe de charge
+        curve = await self._curve_totals_wh(usage_point_id, target_date, target_date, direction)
+        return curve.get(target_date, 0)
 
     async def get_current_year_by_month(
         self, usage_point_id: str, direction: str = "consumption"
@@ -681,6 +703,9 @@ class StatisticsService:
 
         Remplace N appels individuels à get_day_total.
 
+        Un jour sans relevé DAILY mais avec une courbe de charge prend le total de la courbe,
+        comme get_day_total (#238 : la veille n'arrive parfois qu'en courbe, la carte restait à J-2).
+
         Returns:
             Dict {date: Wh}. Les jours sans données ne sont pas inclus.
         """
@@ -694,7 +719,11 @@ class StatisticsService:
             .where(model.date <= end_date)
             .group_by(model.date)
         )
-        return {row[0]: int(row[1]) for row in result.all()}
+        totals = {row[0]: int(row[1]) for row in result.all()}
+        totals.update(
+            await self._curve_totals_wh(usage_point_id, start_date, end_date, direction, skip=set(totals))
+        )
+        return totals
 
     async def get_detailed_range(
         self,
