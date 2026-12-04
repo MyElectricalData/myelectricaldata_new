@@ -4128,6 +4128,31 @@ class HomeAssistantExporter(BaseExporter):
                 "message": f"Erreur: {str(e)}",
             }
 
+    async def _clear_for_full_import(self, no_consumption: set[str]) -> dict[str, Any]:
+        """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
+        production seule (#234) : l'import ne les réécrit plus, les effacer en détruirait l'historique
+
+        Sans PDL production seule, c'est l'effacement du préfixe d'avant, tel quel.
+        """
+        if not no_consumption:
+            return await self.clear_statistics()
+        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        listing = await self.list_statistics(prefix)
+        if not listing.get("success"):
+            return listing
+        # Séries par tarif (consommation_<pdl>_<tarif>, cost_<pdl>_<tarif>) et coût total (cost_<pdl>)
+        kept_prefixes = tuple(
+            f"{prefix}:{kind}_{pdl}_" for pdl in no_consumption for kind in ("consumption", "cost")
+        )
+        kept_ids = {f"{prefix}:cost_{pdl}" for pdl in no_consumption}
+        return await self.clear_statistics(
+            [
+                stat_id
+                for stat_id in listing.get("statistic_ids", [])
+                if not stat_id.startswith(kept_prefixes) and stat_id not in kept_ids
+            ]
+        )
+
     async def _read_incremental_state(
         self, usage_point_ids: list[str]
     ) -> tuple[str | None, dict[str, float], dict[str, str], datetime | None]:
@@ -4199,9 +4224,13 @@ class HomeAssistantExporter(BaseExporter):
                 incremental = False
                 clear_first = False
 
+        # PDL production seule : ni séries de consommation ni coût importés (#234), et l'effacement d'un import
+        # complet les épargne (l'historique que l'import ne réécrit plus)
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
-            clear_result = await self.clear_statistics()
+            clear_result = await self._clear_for_full_import(no_consumption)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
 
@@ -4215,9 +4244,6 @@ class HomeAssistantExporter(BaseExporter):
             "errors": [],
             "warnings": self._export_warnings,
         }
-
-        # PDL production seule : ni séries de consommation ni coût importés (#234), jamais rien d'effacé
-        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
         try:
             async with self._ws_connect() as ws:
@@ -4473,10 +4499,14 @@ class HomeAssistantExporter(BaseExporter):
         total_steps = 2 + (num_pdls * 7)
         current_step = 0
 
+        # PDL production seule : ni séries de consommation ni coût importés (#234), et l'effacement d'un import
+        # complet les épargne (l'historique que l'import ne réécrit plus)
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
         # Step 1: Clear si demandé (disabled for incremental mode)
         if clear_first and not incremental:
             await emit_progress(current_step, total_steps, "Suppression des anciennes statistiques...")
-            clear_result = await self.clear_statistics()
+            clear_result = await self._clear_for_full_import(no_consumption)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
         elif incremental:
@@ -4493,9 +4523,6 @@ class HomeAssistantExporter(BaseExporter):
             "errors": [],
             "warnings": self._export_warnings,
         }
-
-        # PDL production seule : ni séries de consommation ni coût importés (#234), jamais rien d'effacé
-        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
         try:
             async with self._ws_connect() as ws:

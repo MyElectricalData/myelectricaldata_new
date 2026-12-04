@@ -285,6 +285,9 @@ def import_exporter(state: dict[str, Any]) -> tuple[HomeAssistantExporter, dict[
     exporter._has_websocket_config = MagicMock(return_value=True)  # type: ignore[method-assign]
     exporter.get_last_statistic_dates = AsyncMock(return_value=state)  # type: ignore[method-assign]
     exporter.clear_statistics = AsyncMock(return_value={"success": True})  # type: ignore[method-assign]
+    exporter.list_statistics = AsyncMock(  # type: ignore[method-assign]
+        return_value={"success": True, "statistic_ids": list(HA_SERIES)}
+    )
     exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("BASE"), None, None))  # type: ignore[method-assign]
     exporter._get_consumption_statistics_by_tariff = AsyncMock(  # type: ignore[method-assign]
         side_effect=lambda db, pdl, since=None, **kwargs: {"base": hours(OCT_5, 9, 10)}
@@ -313,6 +316,18 @@ def import_exporter(state: dict[str, Any]) -> tuple[HomeAssistantExporter, dict[
     exporter._import_stats_in_chunks = import_chunks  # type: ignore[method-assign,assignment]
     return exporter, imported
 
+
+# Séries déjà dans Home Assistant : le PDL production seule avait de la consommation et du coût avant de la perdre
+HA_SERIES = [
+    f"{PREFIX}:consumption_{PROD_ONLY}_base",
+    f"{PREFIX}:cost_{PROD_ONLY}_base",
+    f"{PREFIX}:cost_{PROD_ONLY}",
+    f"{PREFIX}:production_{PROD_ONLY}",
+    f"{PREFIX}:consumption_{WITNESS}_base",
+    f"{PREFIX}:cost_{WITNESS}_base",
+    f"{PREFIX}:cost_{WITNESS}",
+    f"{PREFIX}:production_{WITNESS}",
+]
 
 EMPTY_STATE: dict[str, Any] = {"success": True, "message": "", "oldest_date": None, "last_dates": {}, "last_sums": {}}
 
@@ -430,6 +445,48 @@ async def test_ed_n_efface_jamais_les_statistiques_existantes(
     await run_import(exporter, db, [PROD_ONLY, WITNESS], with_progress, incremental)
 
     exporter.clear_statistics.assert_not_awaited()  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("with_progress", [False, True], ids=["import_statistics", "with_progress"])
+async def test_ed_import_complet_garde_les_series_du_pdl_production_seule(
+    db: AsyncSession, with_progress: bool
+) -> None:
+    """Import « Complet » (clear_first, non différentiel) : l'effacement du préfixe épargne les séries de
+    consommation et de coût du PDL production seule, que l'import ne réécrit plus (revue de MED-143)"""
+    exporter, _ = import_exporter(EMPTY_STATE)
+
+    if with_progress:
+        await exporter.import_statistics_with_progress(
+            db, [PROD_ONLY, WITNESS], clear_first=True, progress_callback=AsyncMock(), incremental=False
+        )
+    else:
+        await exporter.import_statistics(db, [PROD_ONLY, WITNESS], clear_first=True, incremental=False)
+
+    exporter.clear_statistics.assert_awaited_once()  # type: ignore[attr-defined]
+    cleared = set(exporter.clear_statistics.await_args.args[0])  # type: ignore[attr-defined]
+    assert cleared == set(HA_SERIES) - {
+        f"{PREFIX}:consumption_{PROD_ONLY}_base",
+        f"{PREFIX}:cost_{PROD_ONLY}_base",
+        f"{PREFIX}:cost_{PROD_ONLY}",
+    }
+
+
+@pytest.mark.parametrize("with_progress", [False, True], ids=["import_statistics", "with_progress"])
+async def test_ed_import_complet_sans_pdl_production_seule_efface_comme_avant(
+    db: AsyncSession, with_progress: bool
+) -> None:
+    """Témoin : sans PDL production seule, l'effacement du préfixe est celui d'avant (aucun filtrage)"""
+    exporter, _ = import_exporter(EMPTY_STATE)
+
+    if with_progress:
+        await exporter.import_statistics_with_progress(
+            db, [WITNESS], clear_first=True, progress_callback=AsyncMock(), incremental=False
+        )
+    else:
+        await exporter.import_statistics(db, [WITNESS], clear_first=True, incremental=False)
+
+    exporter.clear_statistics.assert_awaited_once_with()  # type: ignore[attr-defined]
+    exporter.list_statistics.assert_not_awaited()  # type: ignore[attr-defined]
 
 
 @IMPORT_MODES
