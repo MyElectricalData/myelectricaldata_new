@@ -127,7 +127,7 @@ src/
 - **OAuth Callback** (`/oauth/callback`) : Page de retour après consentement Enedis
 
 ### Fonctionnalités Transverses
-- **Mode sombre** : Toggle persistant avec détection système
+- **Mode sombre** : Choix Clair / Sombre / Système persistant, réglé dans la carte Thème de Mon compte (mode serveur) ou de Préférences (mode client), plus dans la barre latérale
 - **Authentification** : JWT token avec refresh automatique
 - **Navigation protégée** : Redirection automatique selon état d'authentification
 - **Responsive design** : Mobile, tablette, desktop
