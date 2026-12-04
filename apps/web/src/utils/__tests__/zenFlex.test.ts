@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isOffpeakTime, offpeakFraction } from '@/utils/offpeakHours'
-import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar } from '@/utils/zenFlex'
+import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar, zenFlexSeasonKey, countZenFlexDaysBySeason } from '@/utils/zenFlex'
 import type { ZenFlexDayType } from '@/utils/zenFlex'
 
 const offer = { offer_type: 'SEASONAL', name: 'Zen Week-End - Option Flex', hc_price_winter: 0.2142, hp_price_winter: 0.7467, hc_price_summer: 0.1595, hp_price_summer: 0.2142 }
@@ -51,5 +51,26 @@ describe('Zen Flex', () => {
 
   it('construit le calendrier en ignorant les types inconnus', () => {
     expect(buildZenFlexCalendar([{ date: '2026-12-01', day_type: 'ECO' }, { date: '2026-12-02', day_type: 'SOBRIETE' }, { date: '2026-12-03', day_type: 'BONUS' }, { date: '2026-12-04', day_type: 'AUTRE' as ZenFlexDayType }])).toEqual(new Map([['2026-12-01', 'ECO'], ['2026-12-02', 'SOBRIETE'], ['2026-12-03', 'BONUS']]))
+  })
+})
+
+describe('Zen Flex : saisons du calendrier', () => {
+  it('fait commencer la saison le 1er novembre', () => {
+    expect(zenFlexSeasonKey('2023-11-01')).toBe('2023/2024')
+    expect(zenFlexSeasonKey('2024-10-31')).toBe('2023/2024')
+    expect(zenFlexSeasonKey('2024-11-01')).toBe('2024/2025')
+    expect(zenFlexSeasonKey('2026-12-05')).toBe('2026/2027')
+  })
+
+  it('compte les jours par type et par saison, sans les types inconnus', () => {
+    const counts = countZenFlexDaysBySeason([
+      { date: '2025-10-31', day_type: 'ECO' },
+      { date: '2025-11-01', day_type: 'ECO' },
+      { date: '2025-12-02', day_type: 'SOBRIETE' },
+      { date: '2026-01-03', day_type: 'BONUS' },
+      { date: '2026-01-04', day_type: 'AUTRE' },
+    ])
+    expect(counts.get('2024/2025')).toEqual({ ECO: 1, SOBRIETE: 0, BONUS: 0 })
+    expect(counts.get('2025/2026')).toEqual({ ECO: 1, SOBRIETE: 1, BONUS: 1 })
   })
 })

@@ -91,3 +91,26 @@ export function buildZenFlexCalendar(days: ReadonlyArray<{ date: string; day_typ
   }
   return map
 }
+
+/**
+ * Saison Zen Flex d'un jour YYYY-MM-DD : du 1er novembre au 31 octobre (l'offre démarre le 01/11/2023,
+ * les jours Sobriété tombent en hiver). Clé « 2025/2026 » pour un jour entre le 01/11/2025 et le 31/10/2026.
+ */
+export function zenFlexSeasonKey(day: string): string {
+  const [year, month] = day.split('-').map(Number)
+  const start = month >= 11 ? year : year - 1
+  return `${start}/${start + 1}`
+}
+
+/** Nombre de jours Éco, Sobriété et Bonus par saison */
+export function countZenFlexDaysBySeason(days: ReadonlyArray<{ date: string; day_type: string }>): Map<string, Record<ZenFlexDayType, number>> {
+  const seasons = new Map<string, Record<ZenFlexDayType, number>>()
+  for (const day of days) {
+    if (!DAY_TYPES.has(day.day_type)) continue
+    const key = zenFlexSeasonKey(day.date)
+    const counts = seasons.get(key) ?? { ECO: 0, SOBRIETE: 0, BONUS: 0 }
+    counts[day.day_type as ZenFlexDayType]++
+    seasons.set(key, counts)
+  }
+  return seasons
+}
