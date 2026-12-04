@@ -119,9 +119,12 @@ class VictoriaMetricsExporter(BaseExporter):
             )
         if status == 404:
             return (
-                f"écriture refusée (HTTP 404) : base « {self.database} » introuvable. "
-                f"InfluxDB 1.8 : la créer (CREATE DATABASE \"{self.database}\"). "
-                "InfluxDB 2.x : le champ base doit porter le nom exact d'un bucket existant."
+                f"écriture refusée (HTTP 404) : base « {self.database} » introuvable, "
+                f"ou {self.url}/write n'existe pas. "
+                f"InfluxDB 1.8 : créer la base (CREATE DATABASE \"{self.database}\"). "
+                "InfluxDB 2.x : le champ base doit porter le nom exact d'un bucket existant. "
+                "Vérifier aussi l'URL : adresse du service seule, sans chemin (ex. http://hote:8428), "
+                "le chemin /write est ajouté automatiquement."
             )
         return f"écriture refusée (HTTP {status}) par {self.url}/write."
 

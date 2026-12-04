@@ -99,6 +99,8 @@ async def test_base_absente_explique_la_creation(mock_http):
     assert "CREATE DATABASE" in message
     assert "bucket" in message.lower()
     assert "energie" in message
+    # un 404 peut aussi venir d'une URL au mauvais chemin : le message le dit
+    assert "URL" in message
     assert_write_request(requests, "energie")
 
 
