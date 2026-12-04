@@ -507,7 +507,7 @@ export function useConsumptionCalcs({
       exact: false,
     })
 
-    const allReadings: Array<{ date: Date; energyKwh: number; hcShare: number }> = []
+    const allReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
 
     allDetailQueries.forEach((query) => {
       const response = query.state.data as any
@@ -537,6 +537,7 @@ export function useConsumptionCalcs({
 
         allReadings.push({
           date: apiDateTime,
+          day: dateTimeStr.slice(0, 10),
           energyKwh,
           hcShare
         })
@@ -546,7 +547,7 @@ export function useConsumptionCalcs({
     if (allReadings.length === 0) return []
 
     // Remove duplicates by keeping only unique date/time combinations
-    const uniqueReadingsMap = new Map<string, { date: Date; energyKwh: number; hcShare: number }>()
+    const uniqueReadingsMap = new Map<string, { date: Date; day: string; energyKwh: number; hcShare: number }>()
     allReadings.forEach(reading => {
       const key = reading.date.toISOString()
       if (!uniqueReadingsMap.has(key)) {
@@ -556,18 +557,21 @@ export function useConsumptionCalcs({
 
     const uniqueReadings = Array.from(uniqueReadingsMap.values())
 
-    const mostRecentDate = uniqueReadings.reduce((max, r) => r.date > max ? r.date : max, uniqueReadings[0].date)
-    const oldestDate = uniqueReadings.reduce((min, r) => r.date < min ? r.date : min, uniqueReadings[0].date)
+    // Bornes au JOUR des relevés (minuit UTC), comme les relevés journaliers (MED-38)
+    const days = uniqueReadings.map(r => r.day).sort()
+    const mostRecentDate = new Date(`${days[days.length - 1]}T00:00:00.000Z`)
+    const oldestDate = new Date(`${days[0]}T00:00:00.000Z`)
 
-    // Rolling one-year periods over the whole cached curve (aligned with byYear calculation, MED-64)
-    const periods = rollingYearPeriods(mostRecentDate, oldestDate).map(({ start, end }) => ({
+    // Périodes d'analyse sur toute la courbe en cache (preset des réglages, MED-38 ; année glissante par défaut, MED-64)
+    const dayLabel = (date: Date) => date.toLocaleDateString('fr-FR', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
+    const periods = analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(({ start, end }) => ({
       start,
       end,
-      label: `${start.toLocaleDateString('fr-FR', { year: 'numeric', month: 'short', day: 'numeric' })} - ${end.toLocaleDateString('fr-FR', { year: 'numeric', month: 'short', day: 'numeric' })}`
+      label: `${dayLabel(start)} - ${dayLabel(end)}`
     }))
 
     const result = periods.map(period => {
-      const periodReadings = uniqueReadings.filter(r => r.date >= period.start && r.date <= period.end)
+      const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
 
       const hcKwh = periodReadings.reduce((sum, r) => sum + r.energyKwh * r.hcShare, 0)
       const hpKwh = periodReadings.reduce((sum, r) => sum + r.energyKwh * (1 - r.hcShare), 0)
@@ -584,9 +588,9 @@ export function useConsumptionCalcs({
     }).filter(p => p.totalKwh > 0)
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, hcHpCalculationTrigger, queryClient])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, hcHpCalculationTrigger, queryClient, preset, customDate])
 
-  // Calculate monthly HC/HP data for each rolling year period
+  // Calculate monthly HC/HP data for each analysis period
   const monthlyHcHpByYear = useMemo(() => {
     if (!selectedPDL || !selectedPDLDetails?.offpeak_hours) {
       return []
@@ -600,9 +604,10 @@ export function useConsumptionCalcs({
     })
 
     if (allDetailQueries.length === 0) return []
+    const isReferencePreset = preset === 'calendar' || preset === 'tempo' || (preset === 'custom' && !!customDate)
 
 
-    const allReadings: Array<{ date: Date; energyKwh: number; hcShare: number }> = []
+    const allReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
 
     allDetailQueries.forEach((query) => {
       const response = query.state.data as any
@@ -626,14 +631,14 @@ export function useConsumptionCalcs({
         // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRanges)
 
-        allReadings.push({ date: apiDateTime, energyKwh, hcShare })
+        allReadings.push({ date: apiDateTime, day: dateTimeStr.slice(0, 10), energyKwh, hcShare })
       })
     })
 
     if (allReadings.length === 0) return []
 
     // Remove duplicates by keeping only unique date/time combinations
-    const uniqueReadingsMap = new Map<string, { date: Date; energyKwh: number; hcShare: number }>()
+    const uniqueReadingsMap = new Map<string, { date: Date; day: string; energyKwh: number; hcShare: number }>()
     allReadings.forEach(reading => {
       const key = reading.date.toISOString()
       if (!uniqueReadingsMap.has(key)) {
@@ -643,18 +648,20 @@ export function useConsumptionCalcs({
 
     const uniqueReadings = Array.from(uniqueReadingsMap.values())
 
-    const mostRecentDate = uniqueReadings.reduce((max, r) => r.date > max ? r.date : max, uniqueReadings[0].date)
-    const oldestDate = uniqueReadings.reduce((min, r) => r.date < min ? r.date : min, uniqueReadings[0].date)
+    // Bornes au JOUR des relevés (minuit UTC), comme les relevés journaliers (MED-38)
+    const days = uniqueReadings.map(r => r.day).sort()
+    const mostRecentDate = new Date(`${days[days.length - 1]}T00:00:00.000Z`)
+    const oldestDate = new Date(`${days[0]}T00:00:00.000Z`)
 
-    // Rolling one-year periods over the whole cached curve, labelled by end year (MED-64)
-    const periods = rollingYearPeriods(mostRecentDate, oldestDate).map(({ start, end }) => ({
+    // Périodes d'analyse sur toute la courbe en cache, libellées comme les cartes annuelles (MED-38, MED-64)
+    const periods = analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(({ start, end, label }) => ({
       start,
       end,
-      label: end.getFullYear().toString()
+      label
     }))
 
     const result = periods.map(period => {
-      const periodReadings = uniqueReadings.filter(r => r.date >= period.start && r.date <= period.end)
+      const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
 
       // Count available data days for this period
       const uniqueDays = new Set(periodReadings.map(r => r.date.toDateString())).size
@@ -692,12 +699,14 @@ export function useConsumptionCalcs({
         endDate: period.end,
         months,
         dataAvailable: uniqueDays, // Number of days with data
-        totalDays: 365
+        totalDays: Math.round((period.end.getTime() - period.start.getTime()) / 86400000) + 1
       }
-    }).filter(p => p.months.length >= 12)
+    // Fenêtres d'au moins 12 mois ; la période en cours d'un preset à date de début (Tempo, calendaire,
+    // personnalisée) est gardée même entamée, sinon le mensuel n'aurait jamais l'année en cours
+    }).filter((p, index) => p.months.length >= 12 || (index === 0 && p.months.length > 0 && isReferencePreset))
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, hcHpCalculationTrigger, queryClient])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, hcHpCalculationTrigger, queryClient, preset, customDate])
 
   return {
     chartData,

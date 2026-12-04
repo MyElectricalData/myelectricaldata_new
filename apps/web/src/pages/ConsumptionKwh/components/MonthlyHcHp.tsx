@@ -196,7 +196,8 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
                 {showDetail ? (
                   <>
                     <span className="text-base font-semibold">
-                      12 mois ({yearData.startDate.getFullYear()}-{yearData.endDate.getFullYear()})
+                      {/* Période en cours d'un preset à date de début (MED-38) : moins de 12 mois */}
+                      {yearData.totalDays !== undefined && yearData.totalDays < 365 ? 'En cours' : '12 mois'} ({yearData.startDate.getFullYear()}-{yearData.endDate.getFullYear()})
                     </span>
                     <span className={`flex items-center justify-center gap-1 text-xs mt-0.5 ${
                       isSelected ? 'opacity-70' : 'text-gray-500'
