@@ -85,17 +85,18 @@ describe('Layout : lien Passerelle', () => {
     }
   })
 
-  it('mode client : le lien Docs Client voisin reste présent', () => {
+  it('mode client : Aide remplace Docs Client dans les menus', () => {
     renderLayout('client')
 
-    expect(screen.getAllByRole('link', { name: /Docs Client/ })).toHaveLength(2)
+    expect(screen.queryByRole('link', { name: /Docs Client/ })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: /^Aide$/ })).toHaveLength(2)
   })
 
   it('mode serveur : aucun lien vers la passerelle', () => {
     renderLayout('server')
 
-    // Contrôle positif : le menu est bien rendu, avec « Docs Serveur » à la place
-    expect(screen.getAllByRole('link', { name: /Docs Serveur/ })).toHaveLength(2)
+    // Contrôle positif : le menu est bien rendu avec « Aide »
+    expect(screen.getAllByRole('link', { name: /^Aide$/ })).toHaveLength(2)
     expect(screen.queryByRole('link', { name: /Passerelle/ })).not.toBeInTheDocument()
     expect(document.querySelector(`a[href="${PASSERELLE_URL}"]`)).toBeNull()
   })
