@@ -25,18 +25,51 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/energy", tags=["Energy Offers"])
 
 
+PARIS = ZoneInfo("Europe/Paris")
+
+# Champs tarifaires d'une offre : une modification de l'un d'eux, et d'eux seuls, date les prix
+PRICE_FIELDS: tuple[str, ...] = (
+    "subscription_price", "base_price", "hc_price", "hp_price",
+    "base_price_weekend", "hc_price_weekend", "hp_price_weekend",
+    "tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp", "tempo_red_hc", "tempo_red_hp",
+    "ejp_normal", "ejp_peak",
+    "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
+    "peak_day_price",
+)
+
+
+def start_of_day(day: date) -> datetime:
+    """Minuit d'un jour à l'heure de Paris, en UTC (convention du valid_from d'une grille)."""
+    return datetime.combine(day, time(0), tzinfo=PARIS).astimezone(UTC)
+
+
+def paris_day(instant: datetime) -> date:
+    """Jour de Paris d'un instant ; un instant sans fuseau est lu en UTC."""
+    aware = instant if instant.tzinfo else instant.replace(tzinfo=UTC)
+    return aware.astimezone(PARIS).date()
+
+
+def same_price(left: object, right: object) -> bool:
+    """Deux prix égaux en valeur décimale (0.25 == Decimal('0.25000')), None compris."""
+    if left is None or right is None:
+        return left is None and right is None
+    return Decimal(str(left)) == Decimal(str(right))
+
+
 def parse_iso_datetime(value: str | None) -> datetime | None:
-    """Parse an ISO datetime string to a datetime object."""
+    """Date d'une contribution : une date seule vaut minuit à Paris, un instant ISO est gardé.
+
+    Un instant sans fuseau est lu en UTC ; une valeur illisible rend None.
+    """
     if not value:
         return None
     try:
-        # Handle ISO format with timezone (e.g., '2025-12-01T00:00:00+00:00')
-        return datetime.fromisoformat(value.replace('Z', '+00:00'))
-    except (ValueError, AttributeError):
+        if len(value) == 10:
+            return start_of_day(date.fromisoformat(value))
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except (ValueError, AttributeError, TypeError):
         return None
-
-
-PARIS = ZoneInfo("Europe/Paris")
 
 
 def end_of_day(day: date) -> datetime:
@@ -66,11 +99,12 @@ async def deactivate_previous_offers(
 ) -> int:
     """Clôt l'offre ouverte que remplace une nouvelle offre, à la veille de son début.
 
-    Seule la même offre (même fournisseur, type, nom et puissance), ouverte et antérieure,
-    est close : les autres offres du fournisseur, les puissances sœurs d'une même grille et
-    une clôture déjà posée restent intactes. Les offres ne sont jamais supprimées pour
-    conserver l'historique. Fin à la veille, à minuit heure de Paris (end_of_day) : le front
-    compare les périodes bornes incluses, le simulateur et l'export HA à l'instant présent.
+    Seule la même offre (même fournisseur, type, nom et puissance), ouverte et d'un jour de
+    Paris strictement antérieur, est close : une grille du même jour de Paris n'est jamais un
+    prédécesseur (minuit Paris et minuit UTC désignent le même jour), les autres offres du
+    fournisseur, les puissances sœurs et une clôture déjà posée restent intactes. Les offres ne
+    sont jamais supprimées pour conserver l'historique. Fin à la dernière seconde de la veille,
+    jour de Paris (end_of_day) : la grille précédente couvre toute la veille sans trou.
 
     Args:
         db: Session de base de données
@@ -83,19 +117,20 @@ async def deactivate_previous_offers(
     Returns:
         Nombre d'offres désactivées
     """
+    day = paris_day(valid_from)
     query = select(EnergyOffer).where(
         EnergyOffer.provider_id == provider_id,
         EnergyOffer.offer_type == offer_type,
         EnergyOffer.name == offer_name,
         EnergyOffer.power_kva.is_(None) if power_kva is None else EnergyOffer.power_kva == power_kva,
         EnergyOffer.valid_to.is_(None),  # Seulement les offres actives (sans date de fin)
-        EnergyOffer.valid_from.is_(None) | (EnergyOffer.valid_from < valid_from),
+        # Borne en UTC du jour de Paris : portable SQLite/Postgres, sans fonction date SQL
+        EnergyOffer.valid_from.is_(None) | (EnergyOffer.valid_from < start_of_day(day)),
     )
     result = await db.execute(query)
     previous_offers = result.scalars().all()
 
-    start = valid_from if valid_from.tzinfo else valid_from.replace(tzinfo=UTC)
-    valid_to = end_of_day(start.astimezone(UTC).date() - timedelta(days=1))
+    valid_to = end_of_day(day - timedelta(days=1))
     for offer in previous_offers:
         offer.valid_to = valid_to
         logger.info(f"[CONTRIBUTION] Désactivation offre: {offer.name} (id={offer.id}) - valid_to={valid_to}")
