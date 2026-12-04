@@ -184,7 +184,7 @@ Dans le recapitulatif, les nouveaux groupes sont affiches dans une section bleue
   - HC_HP : Abonnement, HC, HP
   - TEMPO : Abonnement, Bleu HC/HP, Blanc HC/HP, Rouge HC/HP
   - EJP : Abonnement, Normal, Pointe
-  - ZEN_FLEX : Abonnement, Eco HC/HP, Sobriete HC/HP
+  - ZEN_FLEX : Abonnement, Eco HC/HP, Sobriete HC/HP (Eco dans `*_summer`, Sobriete dans `*_winter`)
   - ZEN_WEEK_END : Abonnement, HC, HP, Week-end HC/HP
   - SEASONAL : Abonnement, Hiver HC/HP, Ete HC/HP
 
@@ -547,7 +547,7 @@ Permet de copier tous les champs tarifaires (abonnement + prix kWh) d'une ligne 
 - HC_HP / HC_NUIT_WEEKEND / HC_WEEKEND : `hc_price`, `hp_price`
 - TEMPO : `tempo_blue_hc`, `tempo_blue_hp`, `tempo_white_hc`, `tempo_white_hp`, `tempo_red_hc`, `tempo_red_hp`
 - EJP : `ejp_normal`, `ejp_peak`
-- ZEN_FLEX / SEASONAL : `hc_price_summer`, `hp_price_summer`, `hc_price_winter`, `hp_price_winter`
+- ZEN_FLEX / SEASONAL : `hc_price_summer`, `hp_price_summer`, `hc_price_winter`, `hp_price_winter` (pour une offre Zen Flex : `*_summer` = Eco, `*_winter` = Sobriete ; heures creuses EDF 13h-18h et 20h-8h)
 - ZEN_WEEK_END : `base_price`, `base_price_weekend`
 - ZEN_WEEK_END_HP_HC : `hc_price`, `hp_price`, `hc_price_weekend`, `hp_price_weekend`
 
