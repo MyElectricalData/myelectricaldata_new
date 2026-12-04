@@ -191,6 +191,14 @@ Datasource de type Prometheus pointant sur VictoriaMetrics (`http://victoriametr
 sum by (usage_point_id) (electricity_consumption_value_kwh{granularity="daily"})
 ```
 
+Les séries de consommation et de production portent la date de la mesure (hier au plus tard) : elles
+s'affichent dans un panneau « Time series », mais une requête instantanée (panneau « Stat ») ne les
+voit pas au-delà de 5 minutes. Pour la dernière valeur connue :
+
+```promql
+sum by (usage_point_id) (last_over_time(electricity_consumption_value_kwh{granularity="daily"}[2d]))
+```
+
 #### Consommation au pas de 30 minutes (kWh)
 
 ```promql
@@ -259,14 +267,6 @@ docker run -d -p 8428:8428 \
   victoriametrics/victoria-metrics \
   -retentionPeriod=24M
 ```
-
-### Estimation de l'espace disque
-
-| Données | Métriques/jour | Espace/an |
-|---------|----------------|-----------|
-| 1 PDL | ~10 | ~50 MB |
-| 5 PDLs | ~50 | ~250 MB |
-| 10 PDLs | ~100 | ~500 MB |
 
 ---
 
