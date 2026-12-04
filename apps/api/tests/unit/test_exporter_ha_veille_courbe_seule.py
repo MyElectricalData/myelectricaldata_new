@@ -1,0 +1,126 @@
+"""Export Home Assistant : la veille disponible uniquement en courbe de charge (#238).
+
+La carte Linky choisit le dernier jour présent dans les totaux journaliers. Si la veille
+n'a pas de relevé DAILY mais possède une courbe DETAILED, elle doit être incluse grâce
+au même repli que get_day_total, sans remplacer un relevé DAILY déjà présent.
+"""
+
+from collections.abc import AsyncIterator
+from datetime import date, datetime
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from src.models.client_mode import ConsumptionData, DataGranularity, MaxPowerData
+from src.services.exporters import home_assistant
+from src.services.exporters.home_assistant import HomeAssistantExporter
+from src.services.exporters.tariff import TariffProfile
+from src.services.statistics import StatisticsService
+
+PDL = "12345678901234"
+NOW = datetime(2026, 12, 4, 8, 0)
+YESTERDAY = date(2026, 12, 3)
+DAY_BEFORE = date(2026, 12, 2)
+EMPTY_DAY = date(2026, 12, 1)
+NIGHT = [(22 * 60, 6 * 60)]
+
+
+class FrozenDate(date):
+    @classmethod
+    def today(cls) -> date:
+        return NOW.date()
+
+
+class FrozenDatetime(datetime):
+    @classmethod
+    def now(cls, tz: Any = None) -> datetime:  # type: ignore[override]
+        return NOW
+
+
+@pytest.fixture(autouse=True)
+def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(home_assistant, "date", FrozenDate)
+    monkeypatch.setattr(home_assistant, "datetime", FrozenDatetime)
+
+
+@pytest.fixture
+async def session(tmp_path: Path) -> AsyncIterator[AsyncSession]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'courbe.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(ConsumptionData.__table__.create)
+        await conn.run_sync(MaxPowerData.__table__.create)
+    async with async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)() as db:
+        yield db
+    await engine.dispose()
+
+
+def curve(day: date) -> list[ConsumptionData]:
+    """48 créneaux de 30 minutes à 500 W, soit 12 000 Wh."""
+    return [
+        ConsumptionData(
+            usage_point_id=PDL,
+            date=day,
+            granularity=DataGranularity.DETAILED,
+            interval_start=f"{minute // 60:02d}:{minute % 60:02d}",
+            value=500,
+            raw_data={"p": "PT30M"},
+        )
+        for minute in range(0, 1440, 30)
+    ]
+
+
+def daily(day: date, value: int) -> ConsumptionData:
+    return ConsumptionData(
+        usage_point_id=PDL,
+        date=day,
+        granularity=DataGranularity.DAILY,
+        interval_start=None,
+        value=value,
+        raw_data=None,
+    )
+
+
+async def seed_days(session: AsyncSession) -> None:
+    session.add_all([daily(DAY_BEFORE, 10000), *curve(DAY_BEFORE), *curve(YESTERDAY)])
+    await session.commit()
+
+
+async def test_veille_sans_valeur_quotidienne_mais_avec_courbe(session: AsyncSession) -> None:
+    await seed_days(session)
+    exporter = HomeAssistantExporter({"mqtt_broker": "mqtt.local"})
+    exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("HC_HP"), NIGHT, None))  # type: ignore[method-assign]
+    published: dict[str, Any] = {}
+
+    async def capture(client: Any, *, attributes: dict[str, Any] | None = None, **kwargs: Any) -> None:
+        published.update(attributes or {})
+
+    exporter._publish_sensor_old_format = capture  # type: ignore[method-assign]
+    empty = MagicMock()
+    empty.first.return_value = None
+    empty.all.return_value = []
+    empty.scalar_one_or_none.return_value = None
+    db = MagicMock()
+    db.execute = AsyncMock(return_value=empty)
+
+    assert await exporter._export_linky_card_stats(MagicMock(), StatisticsService(session), db, PDL) == 1
+    assert published["dailyweek"].split(",")[0] == "2026-12-03T00:00:00"
+    assert published["daily"][0] == pytest.approx(12.0)
+    assert published["yesterday"] == pytest.approx(12.0)
+
+
+async def test_get_daily_totals_range_repli_sur_la_courbe(session: AsyncSession) -> None:
+    await seed_days(session)
+    totals = await StatisticsService(session).get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY)
+    assert totals == {DAY_BEFORE: 10000, YESTERDAY: 12000}
+
+
+async def test_valeur_quotidienne_prioritaire_sur_la_courbe(session: AsyncSession) -> None:
+    session.add_all([daily(YESTERDAY, 8000), *curve(YESTERDAY)])
+    await session.commit()
+    stats = StatisticsService(session)
+
+    assert await stats.get_day_total(PDL, YESTERDAY) == 8000
+    assert await stats.get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {YESTERDAY: 8000}
