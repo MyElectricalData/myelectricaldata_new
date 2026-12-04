@@ -1,4 +1,5 @@
 import AnalysisPeriodSettings from '@/components/AnalysisPeriodSettings'
+import ThemeSettings from '@/components/ThemeSettings'
 
 /**
  * Préférences d'affichage du mode client.
@@ -8,6 +9,7 @@ import AnalysisPeriodSettings from '@/components/AnalysisPeriodSettings'
 export default function Preferences() {
   return (
     <div className="space-y-6">
+      <ThemeSettings />
       <AnalysisPeriodSettings />
     </div>
   )

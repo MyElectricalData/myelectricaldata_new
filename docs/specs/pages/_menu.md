@@ -49,14 +49,17 @@ Ce document définit l'ordre d'affichage des éléments dans le menu de navigati
 | #   | Route       | Label             | Icône            | Mode    |
 | --- | ----------- | ----------------- | ---------------- | ------- |
 | -   | -           | Faire un don      | `Heart` (rose)   | Serveur |
-| -   | `/faq`      | FAQ Enedis        | `HelpCircle`     | Tous    |
-| -   | `/api-docs` | Documentation API | `BookOpen`       | Tous    |
-| -   | -           | Docs Client / Docs Serveur (lien externe) | `ExternalLink` | Tous |
+| -   | `/faq`      | Aide              | `HelpCircle`     | Tous    |
 | -   | -           | Passerelle (lien externe vers `www.v2.myelectricaldata.fr/dashboard`) | `ExternalLink` | Client |
-| -   | -           | Mode clair/sombre | `Sun`/`Moon`     | Tous    |
 | -   | `/settings` | Mon compte        | `UserCircle`     | Serveur |
 | -   | `/preferences` | Préférences    | `SlidersHorizontal` | Client |
 | -   | -           | Déconnexion       | `LogOut` (rouge) | Serveur |
+
+### Entrée Aide
+
+Une seule entrée « Aide » regroupe l'aide : elle ouvre `/faq` et reste active sur `/faq` et `/api-docs*` (porte `data-tour="nav-api-docs"` sur le menu desktop). Ces pages affichent la barre d'onglets `HelpTabs` sous l'en-tête : FAQ Enedis (`/faq`), Documentation API (`/api-docs`), Authentification (`/api-docs/auth`), puis Docs Serveur ou Docs Client (lien externe vers la documentation du mode courant, nouvel onglet). Les URL des pages ne changent pas.
+
+Le thème (clair, sombre, système) ne se règle plus dans la barre : carte « Thème » (`ThemeSettings`) dans Mon compte (`/settings`, mode serveur) et dans Préférences (`/preferences`, mode client).
 
 ## Fichier source
 
@@ -78,5 +81,5 @@ Le menu est implémenté dans [Layout.tsx](../../apps/web/src/components/Layout.
 | ---------------- | ----------------------------------------------------------- |
 | Avant Admin      | Sépare les pages utilisateur de l'administration            |
 | Avant Exports    | Mode client : sépare les pages de visualisation des exports |
-| Avant FAQ/Docs   | Sépare la navigation de l'aide                              |
+| Avant Aide       | Mode serveur : sépare le bouton de don de l'aide            |
 | Avant Mon compte | Sépare l'aide des actions utilisateur                       |

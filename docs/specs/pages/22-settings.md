@@ -34,6 +34,7 @@ Page permettant aux utilisateurs de **gérer leurs paramètres de compte** et le
 | API     | `apps/web/src/api/accounts.ts`                |
 | Hooks   | `apps/web/src/hooks/useAuth.ts`               |
 | Store   | `apps/web/src/stores/datePreferencesStore.ts` |
+| Thème   | `apps/web/src/components/ThemeSettings.tsx`   |
 | Hook    | `apps/web/src/hooks/useDefaultDateRange.ts`   |
 | Backend | `apps/api/src/routers/accounts.py`            |
 
@@ -74,6 +75,7 @@ Page permettant aux utilisateurs de **gérer leurs paramètres de compte** et le
 
 - Sélection du thème (clair/sombre/système)
 - Application immédiate du thème choisi
+- Carte partagée `ThemeSettings`, aussi affichée dans Préférences (`/preferences`) en mode client ; la barre latérale n'a plus de bouton Mode clair / Mode sombre
 
 ### Token d'API (FAIT)
 

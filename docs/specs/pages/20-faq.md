@@ -5,12 +5,14 @@ path: /faq
 description: Foire Aux Questions pour aider les utilisateurs
 mode_client: true
 mode_server: true
-menu: FAQ
+menu: Aide (onglet FAQ Enedis)
 ---
 
 # Page FAQ
 
 Page affichant la **Foire Aux Questions** (FAQ) pour aider les utilisateurs à comprendre et utiliser l'application.
+
+Elle s'ouvre par l'entrée « Aide » de la barre latérale et porte la barre d'onglets d'aide (`HelpTabs`) : FAQ Enedis, Documentation API, Authentification, Docs Serveur ou Docs Client (lien externe).
 
 ## Features
 
@@ -27,6 +29,7 @@ Page affichant la **Foire Aux Questions** (FAQ) pour aider les utilisateurs à c
 | Type    | Fichier                        |
 | ------- | ------------------------------ |
 | Page    | `apps/web/src/pages/FAQ.tsx`   |
+| Onglets | `apps/web/src/components/HelpTabs.tsx` |
 
 ## Details implementation
 
