@@ -4,7 +4,7 @@ import { parseOffpeakHours, offpeakFraction } from '@/utils/offpeakHours'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
-import { rollingYearPeriods } from '@/utils/historyRange'
+import { analysisPeriodBlocks, isDayInRange, rollingYearPeriods } from '@/utils/historyRange'
 import type { ConsumptionAPIResponse, MaxPowerAPIResponse, DetailAPIResponse } from '../types/consumption.types'
 
 interface UseConsumptionCalcsProps {
@@ -218,84 +218,26 @@ export function useConsumptionCalcs({
       }
     }
 
-    // --- Calcul basé sur les préférences utilisateur (preset) ---
+    // --- Calcul basé sur les préférences utilisateur (preset, helper partagé MED-38) ---
     // Chaque bloc = une période + la même plage sur l'année précédente (comparaison)
-    // Ex. calendaire 1er jan : Bloc 1 = [1 jan 2026 → ajd] vs [1 jan 2025 → même jour 2025]
-    const getPresetReference = (): { day: number; month: number } | null => {
-      switch (preset) {
-        case 'rolling':
-          return null
-        case 'calendar':
-          return { day: 1, month: 1 }
-        case 'tempo':
-          return { day: 1, month: 9 }
-        case 'custom':
-          return customDate ? { day: customDate.day, month: customDate.month } : null
-        default:
-          return null
-      }
-    }
+    // Ex. calendaire 1er jan : Bloc 1 = [1 jan 2026 → dernière date] vs [1 jan 2025 → même jour 2025]
+    // En année glissante, les cartes et la courbe restent sur byYear / yearsByPeriod : pas de bloc preset.
+    const presetComparisons = preset === 'rolling' || (preset === 'custom' && !customDate)
+      ? []
+      : analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(block => ({
+          label: block.label,
+          current: { startDate: block.start, endDate: block.end },
+          previous: { startDate: block.previousStart, endDate: block.previousEnd }
+        }))
 
-    const presetRef = getPresetReference()
-
-    // Chaque comparaison contient : période courante + même plage N-1
-    interface PresetComparison {
-      label: string
-      current: { startDate: Date; endDate: Date }
-      previous: { startDate: Date; endDate: Date }
-    }
-
-    const buildPresetComparisons = (): PresetComparison[] => {
-      if (!presetRef) return []
-
-      const refDay = presetRef.day
-      const refMonth = presetRef.month // 1-indexed
-
-      // Trouver le début de la période courante
-      const refThisYear = new Date(mostRecentDate.getFullYear(), refMonth - 1, refDay, 12, 0, 0, 0)
-      let currentPeriodStart: Date
-      if (refThisYear <= mostRecentDate) {
-        currentPeriodStart = refThisYear
-      } else {
-        currentPeriodStart = new Date(mostRecentDate.getFullYear() - 1, refMonth - 1, refDay, 12, 0, 0, 0)
-      }
-
-      const result: PresetComparison[] = []
-      // Un bloc par période jusqu'à la donnée la plus ancienne, sans plafond (MED-64)
-      for (let i = 0; i === 0 || new Date(currentPeriodStart.getFullYear() - i + 1, refMonth - 1, refDay - 1, 12, 0, 0, 0) >= oldestDate; i++) {
-        const pStart = new Date(currentPeriodStart.getFullYear() - i, refMonth - 1, refDay, 12, 0, 0, 0)
-        const pEnd = new Date(pStart.getFullYear() + 1, refMonth - 1, refDay - 1, 12, 0, 0, 0)
-        const effectiveEnd = pEnd > mostRecentDate ? mostRecentDate : pEnd
-
-        // Période précédente = même plage, 1 an avant
-        const prevStart = new Date(pStart.getFullYear() - 1, pStart.getMonth(), pStart.getDate(), 12, 0, 0, 0)
-        const prevEnd = new Date(effectiveEnd.getFullYear() - 1, effectiveEnd.getMonth(), effectiveEnd.getDate(), 12, 0, 0, 0)
-
-        const label = preset === 'calendar'
-          ? String(pStart.getFullYear())
-          : `${pStart.getFullYear()}-${pStart.getFullYear() + 1}`
-
-        result.push({
-          label,
-          current: { startDate: pStart, endDate: effectiveEnd },
-          previous: { startDate: prevStart, endDate: prevEnd }
-        })
-      }
-
-      return result
-    }
-
-    const presetComparisons = buildPresetComparisons()
-
-    // Fonction utilitaire : agréger les readings sur une plage de dates
+    // Fonction utilitaire : agréger les readings sur une plage de dates (comparaison par jour, fins incluses)
     const aggregateReadings = (start: Date, end: Date): number => {
       let total = 0
       readings.forEach((reading: any) => {
         const rawValue = parseFloat(reading.value || 0)
         const dateStr = reading.date?.split('T')[0] || reading.date
         if (!dateStr || isNaN(rawValue)) return
-        const readingDate = new Date(dateStr + 'T12:00:00')
-        if (readingDate >= start && readingDate <= end) {
+        if (isDayInRange(dateStr, start, end)) {
           total += toWh(reading)
         }
       })
@@ -309,8 +251,7 @@ export function useConsumptionCalcs({
         const rawValue = parseFloat(reading.value || 0)
         const dateStr = reading.date?.split('T')[0] || reading.date
         if (!dateStr || isNaN(rawValue)) return
-        const readingDate = new Date(dateStr + 'T12:00:00')
-        if (readingDate >= start && readingDate <= end) {
+        if (isDayInRange(dateStr, start, end)) {
           const value = toWh(reading)
           const month = dateStr.substring(0, 7)
           monthlyMap[month] = (monthlyMap[month] || 0) + value
@@ -358,9 +299,10 @@ export function useConsumptionCalcs({
     // pour que AnnualCurve les superpose sur le même graphique
     const yearsByPreset = presetComparisons.flatMap(comp => {
       const currentMonths = aggregateMonthly(comp.current.startDate, comp.current.endDate)
+      const startYear = comp.current.startDate.getUTCFullYear()
       const prevLabel = preset === 'calendar'
-        ? String(comp.current.startDate.getFullYear() - 1)
-        : `${comp.current.startDate.getFullYear() - 1}-${comp.current.startDate.getFullYear()}`
+        ? String(startYear - 1)
+        : `${startYear - 1}-${startYear}`
       const previousMonths = aggregateMonthly(comp.previous.startDate, comp.previous.endDate)
 
 
