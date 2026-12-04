@@ -77,9 +77,10 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
   const currentYear = yearlyCosts[0]
   const previousYear = yearlyCosts[1]
 
-  // Calculate year-over-year change
-  const yoyChange = previousYear
-    ? ((currentYear.totalCost - previousYear.totalCost) / previousYear.totalCost) * 100
+  // Évolution face à la période précédente, au coût moyen par jour couvert (MED-38) : une période entamée
+  // (Tempo, calendaire, date personnalisée) se compare à durée égale ; à jours égaux, même résultat qu'au total
+  const yoyChange = previousYear && previousYear.avgDailyCost > 0
+    ? ((currentYear.avgDailyCost - previousYear.avgDailyCost) / previousYear.avgDailyCost) * 100
     : null
 
   // Calculate HC percentage
@@ -108,7 +109,7 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         {/* Total Cost Card */}
         <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-4 border-2 border-emerald-500 shadow-sm hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">Coût Total Annuel</span>
+            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">Coût total de la période</span>
             <Euro className="text-emerald-500" size={18} />
           </div>
           <div className="text-2xl font-bold text-gray-900 dark:text-white">
@@ -127,7 +128,7 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
               <span className={`font-medium ${yoyChange > 0 ? 'text-red-600 dark:text-red-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                 {yoyChange > 0 ? '+' : ''}{yoyChange.toFixed(1)}%
               </span>
-              <span className="text-gray-500 dark:text-gray-400">vs année précédente</span>
+              <span className="text-gray-500 dark:text-gray-400">par jour vs période précédente</span>
             </div>
           )}
         </div>

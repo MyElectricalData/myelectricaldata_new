@@ -102,8 +102,9 @@ GET /api/enedis/production/load-curve/{pdl}?start={date}&end={date}
 - Données disponibles : J-1 uniquement
 
 **Mode client :** ces limites ne bornent que ce que la passerelle est interrogée pour combler. La page affiche tout
-l'historique déjà stocké en base locale (import V1 compris), avec une période glissante d'un an par année disponible
-(MED-64). Le mode serveur garde les fenêtres Enedis.
+l'historique déjà stocké en base locale (import V1 compris), avec une période d'analyse par année disponible
+(MED-64), découpée selon le réglage « Période d'analyse » (MED-38, voir `22-settings.md`) ; l'évolution de chaque
+carte compare la même plage un an avant. Le mode serveur garde les fenêtres Enedis.
 
 ---
 
