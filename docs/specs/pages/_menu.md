@@ -67,7 +67,9 @@ Le menu est implémenté dans [Layout.tsx](../../apps/web/src/components/Layout.
 1. **Ordre figé** : L'ordre défini ici doit être respecté dans `Layout.tsx`
 2. **Icônes** : Toutes les icônes viennent de `lucide-react`
 3. **Mode** : Vérifier `isServerMode` ou `isClientMode` pour les éléments conditionnels
-4. **Sous-menus** : Les sous-menus (Consommation, Admin) s'ouvrent automatiquement quand on est sur une page enfant
+4. **Sous-menus** (Consommation, Admin) :
+   - **Menu déplié et menu mobile** : le libellé est un bouton (`aria-expanded`) qui bascule le sous-menu sans naviguer. Le sous-menu est ouvert d'office sur une page enfant (`/consumption_*`, `/admin*`). Consommation se referme en quittant ses pages, Administration reste comme avant (ouverture automatique seulement).
+   - **Menu réduit (desktop)** : aucun sous-menu ni flyout (un flyout absolu dans la `nav` en `overflow-y: auto` provoque un défilement horizontal et se fait rogner). Consommation est remplacée par ses deux entrées « En kWh » et « En € » (`title` et `aria-label`, état actif sur le lien) ; Administration devient une seule icône vers la première page que l'utilisateur a le droit de voir (`/admin`, `/admin/users`, `/admin/contributions`, `/admin/offers`, `/admin/roles`, repli `/admin/tempo`), la navigation interne passant par les onglets de la section Admin.
 5. **Badges** : Les compteurs (contributions) sont mis à jour toutes les 30 secondes
 
 ## Séparateurs visuels
