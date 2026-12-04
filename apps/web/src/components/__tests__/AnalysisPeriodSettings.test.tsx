@@ -1,10 +1,15 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import AnalysisPeriodSettings from '../AnalysisPeriodSettings'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useAppMode } from '@/hooks/useAppMode'
 
 vi.mock('@/hooks/useAppMode', () => ({ useAppMode: vi.fn() }))
+
+// L'aperçu lit la dernière date du cache de consommation (MED-38) : cache vide = repli sur hier
+const renderSettings = () =>
+  render(<QueryClientProvider client={new QueryClient()}><AnalysisPeriodSettings /></QueryClientProvider>)
 
 const setMode = (mode: 'client' | 'server') => {
   vi.mocked(useAppMode).mockReturnValue({
@@ -32,7 +37,7 @@ describe('AnalysisPeriodSettings', () => {
   })
 
   it('propose les quatre périodes, la période active étant signalée', () => {
-    render(<AnalysisPeriodSettings />)
+    renderSettings()
 
     expect(screen.getByRole('heading', { name: "Période d'analyse" })).toBeInTheDocument()
     for (const label of ['Année Tempo', 'Année glissante', 'Année calendaire', 'Date personnalisée']) {
@@ -43,7 +48,7 @@ describe('AnalysisPeriodSettings', () => {
   })
 
   it("affiche par défaut l'année Tempo, sans conseil simulateur en mode client", () => {
-    render(<AnalysisPeriodSettings />)
+    renderSettings()
 
     expect(screen.getByText('1 septembre 2026')).toBeInTheDocument()
     expect(screen.getByText('5 octobre 2026')).toBeInTheDocument()
@@ -53,14 +58,14 @@ describe('AnalysisPeriodSettings', () => {
 
   it("mode serveur : conseil simulateur affiché pour l'année Tempo", () => {
     setMode('server')
-    render(<AnalysisPeriodSettings />)
+    renderSettings()
 
     expect(screen.getByText(/Période recommandée pour le simulateur/)).toBeInTheDocument()
   })
 
   it("enregistre la période choisie et met à jour l'aperçu", () => {
     setMode('server')
-    render(<AnalysisPeriodSettings />)
+    renderSettings()
 
     fireEvent.click(screen.getByRole('button', { name: /Année calendaire/ }))
 
@@ -71,7 +76,7 @@ describe('AnalysisPeriodSettings', () => {
   })
 
   it('date personnalisée : facture à date anniversaire du 13 octobre', () => {
-    render(<AnalysisPeriodSettings />)
+    renderSettings()
 
     fireEvent.click(screen.getByRole('button', { name: /Date personnalisée/ }))
     expect(screen.getByText('Date de début personnalisée :')).toBeInTheDocument()
@@ -90,7 +95,7 @@ describe('AnalysisPeriodSettings', () => {
 
   it('date personnalisée : jours limités au mois, jour ramené au changement de mois', () => {
     useDatePreferencesStore.setState({ preset: 'custom', customDate: { day: 31, month: 1 } })
-    render(<AnalysisPeriodSettings />)
+    renderSettings()
 
     const daySelect = screen.getByLabelText(/Jour/) as HTMLSelectElement
     expect(daySelect.options).toHaveLength(31)

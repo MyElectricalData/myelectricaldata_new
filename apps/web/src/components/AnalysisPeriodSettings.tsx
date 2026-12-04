@@ -1,6 +1,10 @@
 import { useId } from 'react'
 import { Calendar } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
+import { usePdlStore } from '@/stores/pdlStore'
+import { getReadings } from '@/utils/enedisMeasure'
+import { analysisReferenceDate } from '@/utils/historyRange'
 import {
   useDatePreferencesStore,
   getDateRangeFromPreset,
@@ -28,7 +32,17 @@ const formatDisplayDate = (dateStr: string) => {
  */
 export default function AnalysisPeriodSettings() {
   const { preset, customDate, setPreset, setCustomDate } = useDatePreferencesStore()
-  const { start, end } = getDateRangeFromPreset(preset, customDate)
+  // Fin de l'aperçu = dernière date de consommation disponible du PDL, comme les pages (MED-38) ; hier sinon
+  const queryClient = useQueryClient()
+  const selectedPdl = usePdlStore((state) => state.selectedPdl)
+  const cached = selectedPdl
+    ? (queryClient.getQueryData(['consumptionDaily', selectedPdl]) as { data?: unknown } | undefined)
+    : undefined
+  const lastAvailable = getReadings(cached?.data).reduce<string | null>((latest, reading) => {
+    const day = reading.date?.slice(0, 10)
+    return day && (latest === null || day > latest) ? day : latest
+  }, null)
+  const { start, end } = getDateRangeFromPreset(preset, customDate, analysisReferenceDate(lastAvailable))
   const { isServerMode } = useAppMode()
   const dayId = useId()
   const monthId = useId()
@@ -41,7 +55,9 @@ export default function AnalysisPeriodSettings() {
       </div>
       <div className="space-y-4">
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          Choisissez la période de référence des cartes et de la courbe annuelles de la page Consommation (kWh).
+          Choisissez la période de référence des pages Consommation (kWh et euros), Production et Bilan : cartes
+          et courbes annuelles, répartition HC/HP, comparaisons avec la période précédente. Le tableau de bord
+          n'est pas concerné.
         </p>
 
         {/* Preset Selection */}
