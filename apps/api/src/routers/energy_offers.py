@@ -1,4 +1,4 @@
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
@@ -18,6 +18,7 @@ from ..services.offer_names import clean_offer_name
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
 from ..config import settings
 import logging
+from urllib.parse import urlparse
 
 
 logger = logging.getLogger(__name__)
@@ -25,18 +26,85 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/energy", tags=["Energy Offers"])
 
 
+PARIS = ZoneInfo("Europe/Paris")
+
+# Champs tarifaires d'une offre : une modification de l'un d'eux, et d'eux seuls, date les prix
+PRICE_FIELDS: tuple[str, ...] = (
+    "subscription_price", "base_price", "hc_price", "hp_price",
+    "base_price_weekend", "hc_price_weekend", "hp_price_weekend",
+    "tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp", "tempo_red_hc", "tempo_red_hp",
+    "ejp_normal", "ejp_peak",
+    "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
+    "peak_day_price",
+)
+
+
+def start_of_day(day: date) -> datetime:
+    """Minuit d'un jour à l'heure de Paris, en UTC (convention du valid_from d'une grille)."""
+    return datetime.combine(day, time(0), tzinfo=PARIS).astimezone(UTC)
+
+
+def paris_day(instant: datetime) -> date:
+    """Jour de Paris d'un instant ; un instant sans fuseau est lu en UTC."""
+    aware = instant if instant.tzinfo else instant.replace(tzinfo=UTC)
+    return aware.astimezone(PARIS).date()
+
+
+def to_price(value: object) -> Decimal | None:
+    """Prix lu en Decimal ; None ou chaîne vide = pas de prix, valeur illisible = ValueError."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"Prix illisible: {value!r}")
+    try:
+        price = Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(f"Prix illisible: {value!r}") from exc
+    if not price.is_finite():
+        raise ValueError(f"Prix illisible: {value!r}")
+    return price
+
+
+def same_price(left: object, right: object) -> bool:
+    """Deux prix égaux en valeur décimale (0.25 == Decimal('0.25000')), None compris."""
+    return to_price(left) == to_price(right)
+
+
+def safe_offer_url(value: object) -> str | None:
+    """URL de grille affichable en lien : http(s) avec un hôte, sinon ValueError ; vide = None."""
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError("URL de grille illisible")
+    parsed = urlparse(value.strip())
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("URL de grille refusée : http ou https attendu")
+    return value.strip()
+
+
+def contribution_offer_url(contribution: OfferContribution, log_prefix: str) -> str | None:
+    """URL de la contribution reportée sur l'offre, écartée (journalisée) si ce n'est pas du http(s)."""
+    try:
+        return safe_offer_url(contribution.price_sheet_url)
+    except ValueError:
+        logger.warning(f"{log_prefix} URL de grille écartée pour la contribution {contribution.id}")
+        return None
+
+
 def parse_iso_datetime(value: str | None) -> datetime | None:
-    """Parse an ISO datetime string to a datetime object."""
+    """Date d'une contribution : une date seule vaut minuit à Paris, un instant ISO est gardé.
+
+    Un instant sans fuseau est lu en UTC ; une valeur illisible rend None.
+    """
     if not value:
         return None
     try:
-        # Handle ISO format with timezone (e.g., '2025-12-01T00:00:00+00:00')
-        return datetime.fromisoformat(value.replace('Z', '+00:00'))
-    except (ValueError, AttributeError):
+        if len(value) == 10:
+            return start_of_day(date.fromisoformat(value))
+        parsed = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+    except (ValueError, AttributeError, TypeError):
         return None
-
-
-PARIS = ZoneInfo("Europe/Paris")
 
 
 def end_of_day(day: date) -> datetime:
@@ -66,11 +134,12 @@ async def deactivate_previous_offers(
 ) -> int:
     """Clôt l'offre ouverte que remplace une nouvelle offre, à la veille de son début.
 
-    Seule la même offre (même fournisseur, type, nom et puissance), ouverte et antérieure,
-    est close : les autres offres du fournisseur, les puissances sœurs d'une même grille et
-    une clôture déjà posée restent intactes. Les offres ne sont jamais supprimées pour
-    conserver l'historique. Fin à la veille, à minuit heure de Paris (end_of_day) : le front
-    compare les périodes bornes incluses, le simulateur et l'export HA à l'instant présent.
+    Seule la même offre (même fournisseur, type, nom et puissance), ouverte et d'un jour de
+    Paris strictement antérieur, est close : une grille du même jour de Paris n'est jamais un
+    prédécesseur (minuit Paris et minuit UTC désignent le même jour), les autres offres du
+    fournisseur, les puissances sœurs et une clôture déjà posée restent intactes. Les offres ne
+    sont jamais supprimées pour conserver l'historique. Fin à la dernière seconde de la veille,
+    jour de Paris (end_of_day) : la grille précédente couvre toute la veille sans trou.
 
     Args:
         db: Session de base de données
@@ -83,19 +152,20 @@ async def deactivate_previous_offers(
     Returns:
         Nombre d'offres désactivées
     """
+    day = paris_day(valid_from)
     query = select(EnergyOffer).where(
         EnergyOffer.provider_id == provider_id,
         EnergyOffer.offer_type == offer_type,
         EnergyOffer.name == offer_name,
         EnergyOffer.power_kva.is_(None) if power_kva is None else EnergyOffer.power_kva == power_kva,
         EnergyOffer.valid_to.is_(None),  # Seulement les offres actives (sans date de fin)
-        EnergyOffer.valid_from.is_(None) | (EnergyOffer.valid_from < valid_from),
+        # Borne en UTC du jour de Paris : portable SQLite/Postgres, sans fonction date SQL
+        EnergyOffer.valid_from.is_(None) | (EnergyOffer.valid_from < start_of_day(day)),
     )
     result = await db.execute(query)
     previous_offers = result.scalars().all()
 
-    start = valid_from if valid_from.tzinfo else valid_from.replace(tzinfo=UTC)
-    valid_to = end_of_day(start.astimezone(UTC).date() - timedelta(days=1))
+    valid_to = end_of_day(day - timedelta(days=1))
     for offer in previous_offers:
         offer.valid_to = valid_to
         logger.info(f"[CONTRIBUTION] Désactivation offre: {offer.name} (id={offer.id}) - valid_to={valid_to}")
@@ -103,23 +173,126 @@ async def deactivate_previous_offers(
     return len(previous_offers)
 
 
-async def close_replaced_offers(contribution: OfferContribution, db: AsyncSession, provider_id: str) -> None:
-    """Clôt, pour chaque puissance d'une contribution NEW_OFFER, l'offre ouverte qu'elle remplace.
+def contribution_grids(contribution: OfferContribution) -> list[tuple[int | None, dict[str, Decimal | None]]]:
+    """Grilles d'une contribution NEW_OFFER : (puissance, prix) par variante, ou une seule en legacy.
 
-    Une offre historique (valid_to dans pricing_data) s'ajoute au passé et ne clôt rien.
+    Les prix d'une variante priment sur ceux de pricing_data, absent ou vide toléré. Tous sont lus
+    en Decimal ici : un prix illisible lève ValueError avant la première écriture.
     """
-    if (contribution.pricing_data or {}).get("valid_to"):
-        return
-    valid_from = contribution.valid_from or datetime.now(UTC)
+    common = contribution.pricing_data or {}
     if contribution.power_variants:
-        powers = [variant.get("power_kva") for variant in contribution.power_variants]
+        grids: list[tuple[int | None, dict[str, Decimal | None]]] = []
+        for variant in contribution.power_variants:
+            prices = {field: to_price(variant.get(field, common.get(field))) for field in PRICE_FIELDS}
+            prices["subscription_price"] = to_price(variant.get("subscription_price"))
+            grids.append((variant.get("power_kva"), prices))
+        return grids
+    prices = {field: to_price(common.get(field)) for field in PRICE_FIELDS}
+    prices["subscription_price"] = to_price(common.get("subscription_price", 0))
+    return [(contribution.power_kva, prices)]
+
+
+async def find_same_day_offer(
+    db: AsyncSession,
+    provider_id: str,
+    offer_type: str,
+    offer_name: str,
+    power_kva: int | None,
+    valid_from: datetime,
+    valid_to: datetime | None,
+) -> EnergyOffer | None:
+    """Grille de la même offre et puissance qui commence le même jour de Paris.
+
+    Une grille courante (valid_to absent) ne se compare qu'aux grilles ouvertes. Une historique
+    ne se compare qu'aux closes qui finissent le même jour de Paris : une autre fin est une autre
+    période, jamais un doublon.
+    """
+    day = paris_day(valid_from)
+    query = select(EnergyOffer).where(
+        EnergyOffer.provider_id == provider_id,
+        EnergyOffer.offer_type == offer_type,
+        EnergyOffer.name == offer_name,
+        EnergyOffer.power_kva.is_(None) if power_kva is None else EnergyOffer.power_kva == power_kva,
+        EnergyOffer.valid_from >= start_of_day(day),
+        EnergyOffer.valid_from < start_of_day(day + timedelta(days=1)),
+    )
+    if valid_to is None:
+        query = query.where(EnergyOffer.valid_to.is_(None))
     else:
-        powers = [contribution.power_kva]
+        end_day = paris_day(valid_to)
+        query = query.where(
+            EnergyOffer.valid_to >= start_of_day(end_day),
+            EnergyOffer.valid_to < start_of_day(end_day + timedelta(days=1)),
+        )
+    result = await db.execute(query)
+    return result.scalars().first()
+
+
+async def apply_new_offer_contribution(
+    contribution: OfferContribution, db: AsyncSession, provider_id: str, log_prefix: str
+) -> None:
+    """Applique une contribution NEW_OFFER / NEW_PROVIDER, puissance par puissance.
+
+    - grille du même jour de Paris aux prix identiques : rien n'est créé, URL complétée si absente ;
+    - grille du même jour aux prix différents : prix, URL et price_updated_at mis à jour en place
+      (id et PDL rattachés gardés, aucune clôture) ;
+    - sinon : clôture de la grille précédente (sauf grille historique) puis création.
+
+    Tout est lu et validé avant la première écriture : le lot attrape une erreur sans rollback.
+    """
+    pricing = contribution.pricing_data or {}
+    valid_to_date = None
+    valid_to_raw = pricing.get("valid_to")
+    if valid_to_raw:
+        try:
+            if isinstance(valid_to_raw, str):
+                valid_to_date = parse_valid_to(valid_to_raw)
+        except (ValueError, TypeError):
+            logger.warning(f"{log_prefix} Invalid valid_to format: {valid_to_raw}")
+    historical = valid_to_date is not None
+    valid_from = contribution.valid_from or datetime.now(UTC)
     name = clean_offer_name(contribution.offer_name)
-    for power_kva in powers:
-        count = await deactivate_previous_offers(db, provider_id, contribution.offer_type, name, power_kva, valid_from)
-        if count > 0:
-            logger.info(f"[CONTRIBUTION] Désactivé {count} offre(s) remplacée(s) par {name} {power_kva} kVA")
+    grids = contribution_grids(contribution)
+    offer_url = contribution_offer_url(contribution, log_prefix)
+
+    for power_kva, prices in grids:
+        same_day = await find_same_day_offer(
+            db, provider_id, contribution.offer_type, name, power_kva, valid_from, valid_to_date
+        )
+        if same_day is not None:
+            if all(same_price(getattr(same_day, field), prices[field]) for field in PRICE_FIELDS):
+                if not same_day.offer_url and offer_url:
+                    same_day.offer_url = offer_url
+                logger.info(f"{log_prefix} Doublon identique ignoré: {name} {power_kva} kVA (id={same_day.id})")
+            else:
+                for field in PRICE_FIELDS:
+                    setattr(same_day, field, prices[field])
+                if offer_url:
+                    same_day.offer_url = offer_url
+                same_day.price_updated_at = datetime.now(UTC)
+                same_day.updated_at = datetime.now(UTC)
+                logger.info(f"{log_prefix} Grille du jour corrigée en place: {name} {power_kva} kVA (id={same_day.id})")
+            continue
+
+        if not historical:
+            count = await deactivate_previous_offers(db, provider_id, contribution.offer_type, name, power_kva, valid_from)
+            if count > 0:
+                logger.info(f"{log_prefix} Désactivé {count} offre(s) remplacée(s) par {name} {power_kva} kVA")
+        db.add(EnergyOffer(
+            provider_id=provider_id,
+            name=name,
+            offer_type=contribution.offer_type,
+            description=contribution.description,
+            hc_schedules=contribution.hc_schedules,
+            power_kva=power_kva,
+            valid_from=valid_from,
+            valid_to=valid_to_date,
+            offer_url=offer_url,
+            price_updated_at=datetime.now(UTC),
+            **prices,
+        ))
+    if historical:
+        logger.info(f"{log_prefix} Created historical offers: {contribution.offer_name} valid_to={valid_to_date}")
 
 
 def apply_valid_to(offer: EnergyOffer, pricing: dict, log_prefix: str) -> None:
@@ -204,119 +377,11 @@ async def apply_contribution_changes(
     if not provider_id:
         raise ValueError("Provider ID required")
 
-    valid_from_date = contribution.valid_from or datetime.now(UTC)
-    provider_only = is_provider_only(contribution.contribution_type, contribution.offer_name)
-
-    # Clore l'offre que remplace la nouvelle, en gardant l'historique
-    if contribution.contribution_type in ["NEW_OFFER", "NEW_PROVIDER"] and not provider_only:
-        await close_replaced_offers(contribution, db, provider_id)
-
-    # Création ou mise à jour des offres (aucune pour un fournisseur seul)
-    if provider_only:
+    # Création, mise à jour en place ou doublon des grilles (aucune pour un fournisseur seul)
+    if is_provider_only(contribution.contribution_type, contribution.offer_name):
         logger.info(f"[CONTRIBUTION] Provider-only contribution, no offer created: {contribution.provider_name}")
     elif contribution.contribution_type in ["NEW_OFFER", "NEW_PROVIDER"]:
-        if contribution.power_variants:
-            # Format nouveau : une offre par variante de puissance
-            # Les prix peuvent être dans chaque variant (prioritaire) ou dans pricing_data (fallback)
-            pricing_common = contribution.pricing_data or {}
-            # Extraire valid_to depuis pricing_data si présent (offres historiques)
-            valid_to_date = None
-            valid_to_raw = pricing_common.pop("valid_to", None)
-            if valid_to_raw:
-                try:
-                    if isinstance(valid_to_raw, str):
-                        valid_to_date = parse_valid_to(valid_to_raw)
-                except (ValueError, TypeError):
-                    logger.warning(f"[CONTRIBUTION] Invalid valid_to format: {valid_to_raw}")
-            for variant in contribution.power_variants:
-                power_kva = variant.get("power_kva")
-                subscription_price = variant.get("subscription_price")
-                offer_name = clean_offer_name(contribution.offer_name)
-                offer = EnergyOffer(
-                    provider_id=provider_id,
-                    name=offer_name,
-                    offer_type=contribution.offer_type,
-                    description=contribution.description,
-                    subscription_price=subscription_price,
-                    base_price=variant.get("base_price", pricing_common.get("base_price")),
-                    hc_price=variant.get("hc_price", pricing_common.get("hc_price")),
-                    hp_price=variant.get("hp_price", pricing_common.get("hp_price")),
-                    base_price_weekend=variant.get("base_price_weekend", pricing_common.get("base_price_weekend")),
-                    hc_price_weekend=variant.get("hc_price_weekend", pricing_common.get("hc_price_weekend")),
-                    hp_price_weekend=variant.get("hp_price_weekend", pricing_common.get("hp_price_weekend")),
-                    tempo_blue_hc=variant.get("tempo_blue_hc", pricing_common.get("tempo_blue_hc")),
-                    tempo_blue_hp=variant.get("tempo_blue_hp", pricing_common.get("tempo_blue_hp")),
-                    tempo_white_hc=variant.get("tempo_white_hc", pricing_common.get("tempo_white_hc")),
-                    tempo_white_hp=variant.get("tempo_white_hp", pricing_common.get("tempo_white_hp")),
-                    tempo_red_hc=variant.get("tempo_red_hc", pricing_common.get("tempo_red_hc")),
-                    tempo_red_hp=variant.get("tempo_red_hp", pricing_common.get("tempo_red_hp")),
-                    ejp_normal=variant.get("ejp_normal", pricing_common.get("ejp_normal")),
-                    ejp_peak=variant.get("ejp_peak", pricing_common.get("ejp_peak")),
-                    hc_price_winter=variant.get("hc_price_winter", pricing_common.get("hc_price_winter")),
-                    hp_price_winter=variant.get("hp_price_winter", pricing_common.get("hp_price_winter")),
-                    hc_price_summer=variant.get("hc_price_summer", pricing_common.get("hc_price_summer")),
-                    hp_price_summer=variant.get("hp_price_summer", pricing_common.get("hp_price_summer")),
-                    peak_day_price=variant.get("peak_day_price", pricing_common.get("peak_day_price")),
-                    hc_schedules=contribution.hc_schedules,
-                    power_kva=power_kva,
-                    valid_from=valid_from_date,
-                    valid_to=valid_to_date,
-                    offer_url=contribution.price_sheet_url,
-                    price_updated_at=datetime.now(UTC),
-                )
-                db.add(offer)
-            if valid_to_date:
-                logger.info(f"[CONTRIBUTION] Created historical offers: {contribution.offer_name} valid_to={valid_to_date}")
-        else:
-            # Format legacy : une seule offre
-            pricing = contribution.pricing_data or {}
-
-            # Extraire valid_to de pricing_data si présent (offres historiques)
-            valid_to_date = None
-            valid_to_raw = pricing.pop("valid_to", None)
-            if valid_to_raw:
-                try:
-                    if isinstance(valid_to_raw, str):
-                        valid_to_date = parse_valid_to(valid_to_raw)
-                except (ValueError, TypeError):
-                    logger.warning(f"[CONTRIBUTION] Invalid valid_to format: {valid_to_raw}")
-
-            offer = EnergyOffer(
-                provider_id=provider_id,
-                name=clean_offer_name(contribution.offer_name),
-                offer_type=contribution.offer_type,
-                description=contribution.description,
-                subscription_price=pricing.get("subscription_price", 0),
-                base_price=pricing.get("base_price"),
-                hc_price=pricing.get("hc_price"),
-                hp_price=pricing.get("hp_price"),
-                tempo_blue_hc=pricing.get("tempo_blue_hc"),
-                tempo_blue_hp=pricing.get("tempo_blue_hp"),
-                tempo_white_hc=pricing.get("tempo_white_hc"),
-                tempo_white_hp=pricing.get("tempo_white_hp"),
-                tempo_red_hc=pricing.get("tempo_red_hc"),
-                tempo_red_hp=pricing.get("tempo_red_hp"),
-                ejp_normal=pricing.get("ejp_normal"),
-                ejp_peak=pricing.get("ejp_peak"),
-                base_price_weekend=pricing.get("base_price_weekend"),
-                hc_price_weekend=pricing.get("hc_price_weekend"),
-                hp_price_weekend=pricing.get("hp_price_weekend"),
-                hc_price_winter=pricing.get("hc_price_winter"),
-                hp_price_winter=pricing.get("hp_price_winter"),
-                hc_price_summer=pricing.get("hc_price_summer"),
-                hp_price_summer=pricing.get("hp_price_summer"),
-                peak_day_price=pricing.get("peak_day_price"),
-                hc_schedules=contribution.hc_schedules,
-                power_kva=contribution.power_kva,
-                valid_from=valid_from_date,
-                valid_to=valid_to_date,
-                offer_url=contribution.price_sheet_url,
-                price_updated_at=datetime.now(UTC),
-            )
-            db.add(offer)
-            if valid_to_date:
-                logger.info(f"[CONTRIBUTION] Created historical offer: {contribution.offer_name} valid_to={valid_to_date}")
-
+        await apply_new_offer_contribution(contribution, db, provider_id, "[CONTRIBUTION]")
     elif contribution.contribution_type == "UPDATE_OFFER":
         if contribution.offer_name and "[SUPPRESSION FOURNISSEUR]" in contribution.offer_name:
             # Suppression du fournisseur et de toutes ses offres
@@ -337,6 +402,25 @@ async def apply_contribution_changes(
                         f"[CONTRIBUTION] Deleted provider: {provider_to_delete.name} (id={contribution.existing_provider_id}), "
                         f"with {len(offers_to_delete)} offers"
                     )
+
+        elif contribution.offer_name and contribution.offer_name.startswith("[RENOMMAGE]"):
+            # Renommage seul : ni prix ni dates touchés (avant MED-160, l'approbation unitaire
+            # tombait dans la mise à jour générique et réécrivait les prix depuis pricing_data)
+            if contribution.existing_offer_id:
+                offer_result = await db.execute(
+                    select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id)
+                )
+                offer_maybe = offer_result.scalar_one_or_none()
+                if offer_maybe is None:
+                    logger.warning(f"[CONTRIBUTION] Offer not found for rename: {contribution.existing_offer_id}")
+                elif contribution.existing_provider_id and offer_maybe.provider_id != contribution.existing_provider_id:
+                    raise ValueError("L'offre à renommer n'appartient pas au fournisseur de la contribution")
+                else:
+                    new_name = clean_offer_name(contribution.offer_name.replace("[RENOMMAGE]", "", 1).strip())
+                    old_name = offer_maybe.name
+                    offer_maybe.name = new_name
+                    offer_maybe.updated_at = datetime.now(UTC)
+                    logger.info(f"[CONTRIBUTION] Renamed offer: '{old_name}' → '{new_name}'")
 
         elif contribution.offer_name and contribution.offer_name.startswith("[REACTIVATION]"):
             # Réactivation d'une offre expirée
@@ -1504,227 +1588,17 @@ async def bulk_approve_contributions(
                 logger.info(f"[BULK APPROVE] Contribution {contribution_id} already reviewed (status: {contribution.status})")
                 continue
 
-            # Handle provider creation if needed
-            provider_id = contribution.existing_provider_id
-
-            if contribution.contribution_type == "NEW_PROVIDER" and contribution.provider_name:
-                # Même règle que l'approbation unitaire : réutilisé s'il existe (lot, modérateur), créé sinon
-                provider_id = await resolve_new_provider(contribution, db, "[BULK APPROVE]")
-
-            if not provider_id:
+            has_provider = contribution.existing_provider_id or (
+                contribution.contribution_type == "NEW_PROVIDER" and contribution.provider_name
+            )
+            if not has_provider:
                 skipped += 1
                 logger.warning(f"[BULK APPROVE] Contribution {contribution_id} has no provider_id")
                 continue
 
-            # Create or update offer
-            pricing = contribution.pricing_data
-
-            if is_provider_only(contribution.contribution_type, contribution.offer_name):
-                logger.info(f"[BULK APPROVE] Provider-only contribution, no offer created: {contribution.provider_name}")
-
-            elif contribution.contribution_type in ["NEW_OFFER", "NEW_PROVIDER"]:
-                # Create new offer
-                valid_from_date = contribution.valid_from or datetime.now(UTC)
-                # Extraire valid_to de pricing_data si présent (offres historiques)
-                valid_to_date = None
-                valid_to_raw = pricing.pop("valid_to", None) if pricing else None
-                if valid_to_raw:
-                    try:
-                        if isinstance(valid_to_raw, str):
-                            valid_to_date = parse_valid_to(valid_to_raw)
-                    except (ValueError, TypeError):
-                        logger.warning(f"[BULK APPROVE] Invalid valid_to format: {valid_to_raw}")
-
-                offer = EnergyOffer(
-                    provider_id=provider_id,
-                    name=clean_offer_name(contribution.offer_name),
-                    offer_type=contribution.offer_type,
-                    description=contribution.description,
-                    subscription_price=pricing.get("subscription_price", 0),
-                    base_price=pricing.get("base_price"),
-                    hc_price=pricing.get("hc_price"),
-                    hp_price=pricing.get("hp_price"),
-                    base_price_weekend=pricing.get("base_price_weekend"),
-                    hc_price_weekend=pricing.get("hc_price_weekend"),
-                    hp_price_weekend=pricing.get("hp_price_weekend"),
-                    tempo_blue_hc=pricing.get("tempo_blue_hc"),
-                    tempo_blue_hp=pricing.get("tempo_blue_hp"),
-                    tempo_white_hc=pricing.get("tempo_white_hc"),
-                    tempo_white_hp=pricing.get("tempo_white_hp"),
-                    tempo_red_hc=pricing.get("tempo_red_hc"),
-                    tempo_red_hp=pricing.get("tempo_red_hp"),
-                    ejp_normal=pricing.get("ejp_normal"),
-                    ejp_peak=pricing.get("ejp_peak"),
-                    hc_price_winter=pricing.get("hc_price_winter"),
-                    hp_price_winter=pricing.get("hp_price_winter"),
-                    hc_price_summer=pricing.get("hc_price_summer"),
-                    hp_price_summer=pricing.get("hp_price_summer"),
-                    peak_day_price=pricing.get("peak_day_price"),
-                    hc_schedules=contribution.hc_schedules,
-                    power_kva=contribution.power_kva,
-                    valid_from=valid_from_date,
-                    valid_to=valid_to_date,
-                    offer_url=contribution.price_sheet_url,
-                    price_updated_at=datetime.now(UTC),
-                )
-                # Clore l'offre remplacée, comme l'approbation unitaire. Après la construction de la
-                # nouvelle offre : une erreur ci-dessus (contribution illisible) est attrapée sans
-                # rollback, et une clôture déjà posée serait validée sans remplaçante.
-                await close_replaced_offers(contribution, db, provider_id)
-                db.add(offer)
-                if valid_to_date:
-                    logger.info(f"[BULK APPROVE] Created historical offer: {contribution.offer_name} valid_to={valid_to_date}")
-
-            elif contribution.contribution_type == "UPDATE_OFFER":
-                # Check if this is a provider deletion request (offer_name contains [SUPPRESSION FOURNISSEUR])
-                if contribution.offer_name and "[SUPPRESSION FOURNISSEUR]" in contribution.offer_name:
-                    # Delete provider and all its offers
-                    if contribution.existing_provider_id:
-                        # First delete all offers for this provider
-                        offers_result = await db.execute(
-                            select(EnergyOffer).where(EnergyOffer.provider_id == contribution.existing_provider_id)
-                        )
-                        offers_to_delete = offers_result.scalars().all()
-
-                        for offer in offers_to_delete:
-                            await db.delete(offer)
-
-                        # Then delete the provider
-                        provider_result = await db.execute(
-                            select(EnergyProvider).where(EnergyProvider.id == contribution.existing_provider_id)
-                        )
-                        provider_to_delete = provider_result.scalar_one_or_none()
-
-                        if provider_to_delete:
-                            await db.delete(provider_to_delete)
-                            logger.info(
-                                f"[BULK APPROVE] Deleted provider: {provider_to_delete.name} (id={contribution.existing_provider_id}), "
-                                f"with {len(offers_to_delete)} offers"
-                            )
-                        else:
-                            logger.warning(
-                                f"[BULK APPROVE] Provider to delete not found: id={contribution.existing_provider_id}"
-                            )
-                # Check if this is a rename request (offer_name starts with [RENOMMAGE])
-                elif contribution.offer_name and contribution.offer_name.startswith("[RENOMMAGE]"):
-                    if contribution.existing_offer_id:
-                        offer_result = await db.execute(select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id))
-                        offer_maybe = offer_result.scalar_one_or_none()
-
-                        if offer_maybe:
-                            # Extract new name from "[RENOMMAGE] NewName"
-                            new_name = clean_offer_name(contribution.offer_name.replace("[RENOMMAGE] ", ""))
-                            old_name = offer_maybe.name
-                            offer_maybe.name = new_name
-                            offer_maybe.updated_at = datetime.now(UTC)
-                            logger.info(f"[BULK APPROVE] Renamed offer: '{old_name}' → '{new_name}'")
-                        else:
-                            logger.warning(f"[BULK APPROVE] Offer not found for rename: {contribution.existing_offer_id}")
-
-                # Check if this is a reactivation request (offer_name starts with [REACTIVATION])
-                elif contribution.offer_name and contribution.offer_name.startswith("[REACTIVATION]"):
-                    if contribution.existing_offer_id:
-                        offer_result = await db.execute(select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id))
-                        offer_maybe = offer_result.scalar_one_or_none()
-
-                        if offer_maybe:
-                            offer_maybe.valid_to = None
-                            offer_maybe.is_active = True
-                            offer_maybe.updated_at = datetime.now(UTC)
-                            logger.info(
-                                f"[BULK APPROVE] Reactivated offer: {offer_maybe.name} (id={offer_maybe.id})"
-                            )
-                        else:
-                            logger.warning(f"[BULK APPROVE] Offer not found for reactivation: {contribution.existing_offer_id}")
-
-                # Check if this is a deletion request (offer_name starts with [SUPPRESSION])
-                elif contribution.offer_name and contribution.offer_name.startswith("[SUPPRESSION]"):
-                    offer_to_delete = None
-
-                    # Méthode 1 : chercher par existing_offer_id (le plus fiable)
-                    if contribution.existing_offer_id:
-                        offer_result = await db.execute(
-                            select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id)
-                        )
-                        offer_to_delete = offer_result.scalar_one_or_none()
-
-                    # Méthode 2 : chercher par provider_id + offer_type + power_kva
-                    if not offer_to_delete and contribution.existing_provider_id and contribution.offer_type and contribution.power_kva is not None:
-                        delete_query = select(EnergyOffer).where(
-                            EnergyOffer.provider_id == contribution.existing_provider_id,
-                            EnergyOffer.offer_type == contribution.offer_type,
-                            EnergyOffer.power_kva == contribution.power_kva
-                        )
-                        delete_result = await db.execute(delete_query)
-                        offer_to_delete = delete_result.scalar_one_or_none()
-
-                    # Méthode 3 : chercher par pattern de nom
-                    if not offer_to_delete and contribution.existing_provider_id and contribution.offer_type and contribution.power_kva is not None:
-                        power_pattern = f"- {contribution.power_kva} kVA"
-                        all_offers_query = select(EnergyOffer).where(
-                            EnergyOffer.provider_id == contribution.existing_provider_id,
-                            EnergyOffer.offer_type == contribution.offer_type,
-                            EnergyOffer.name.ilike(f"%{power_pattern}")
-                        )
-                        all_offers_result = await db.execute(all_offers_query)
-                        offers_found = all_offers_result.scalars().all()
-                        offer_to_delete = offers_found[0] if offers_found else None
-
-                    if offer_to_delete:
-                        # Marquer comme expirée au lieu de supprimer (conservation de l'historique)
-                        offer_to_delete.valid_to = datetime.now(UTC)
-                        offer_to_delete.updated_at = datetime.now(UTC)
-                        logger.info(
-                            f"[BULK APPROVE] Désactivation offre (suppression): {offer_to_delete.name} (id={offer_to_delete.id}) "
-                            f"- valid_to={offer_to_delete.valid_to}"
-                        )
-                    else:
-                        logger.warning(
-                            f"[BULK APPROVE] Offer not found for deletion: provider={contribution.existing_provider_id}, "
-                            f"type={contribution.offer_type}, power={contribution.power_kva} kVA, "
-                            f"existing_offer_id={contribution.existing_offer_id}"
-                        )
-                elif contribution.existing_offer_id:
-                    # Update existing offer
-                    offer_result = await db.execute(select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id))
-                    offer_maybe = offer_result.scalar_one_or_none()
-
-                    if offer_maybe:
-                        offer = offer_maybe
-                        offer.name = clean_offer_name(contribution.offer_name)
-                        offer.offer_type = contribution.offer_type
-                        offer.description = contribution.description
-                        offer.subscription_price = pricing.get("subscription_price", 0)
-                        offer.base_price = pricing.get("base_price")
-                        offer.hc_price = pricing.get("hc_price")
-                        offer.hp_price = pricing.get("hp_price")
-                        offer.tempo_blue_hc = pricing.get("tempo_blue_hc")
-                        offer.tempo_blue_hp = pricing.get("tempo_blue_hp")
-                        offer.tempo_white_hc = pricing.get("tempo_white_hc")
-                        offer.tempo_white_hp = pricing.get("tempo_white_hp")
-                        offer.tempo_red_hc = pricing.get("tempo_red_hc")
-                        offer.tempo_red_hp = pricing.get("tempo_red_hp")
-                        offer.ejp_normal = pricing.get("ejp_normal")
-                        offer.ejp_peak = pricing.get("ejp_peak")
-                        offer.base_price_weekend = pricing.get("base_price_weekend")
-                        offer.hc_price_weekend = pricing.get("hc_price_weekend")
-                        offer.hp_price_weekend = pricing.get("hp_price_weekend")
-                        offer.hc_price_winter = pricing.get("hc_price_winter")
-                        offer.hp_price_winter = pricing.get("hp_price_winter")
-                        offer.hc_price_summer = pricing.get("hc_price_summer")
-                        offer.hp_price_summer = pricing.get("hp_price_summer")
-                        offer.peak_day_price = pricing.get("peak_day_price")
-                        offer.hc_schedules = contribution.hc_schedules
-                        if contribution.valid_from:
-                            offer.valid_from = contribution.valid_from
-                        apply_valid_to(offer, pricing, "[BULK APPROVE]")
-                        offer.updated_at = datetime.now(UTC)
-
-            # Mark contribution as approved
-            contribution.status = "approved"
-            contribution.reviewed_by = current_user.id
-            contribution.reviewed_at = datetime.now(UTC)
-
+            # Même règle que l'approbation unitaire : fournisseur, grilles (variantes, doublon,
+            # grille du jour, clôture), mises à jour, suppressions et statut approuvé
+            await apply_contribution_changes(contribution, db, current_user.id)
             processed += 1
 
             # Collecter pour envoi groupé
@@ -1980,68 +1854,51 @@ async def update_offer(
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offer not found"))
 
     try:
-        # Update fields
-        if "name" in offer_data:
-            offer.name = offer_data["name"]
-        if "offer_type" in offer_data:
-            offer.offer_type = offer_data["offer_type"]
-        if "description" in offer_data:
-            offer.description = offer_data["description"]
-        if "subscription_price" in offer_data:
-            offer.subscription_price = offer_data["subscription_price"]
-        if "base_price" in offer_data:
-            offer.base_price = offer_data["base_price"]
-        if "hc_price" in offer_data:
-            offer.hc_price = offer_data["hc_price"]
-        if "hp_price" in offer_data:
-            offer.hp_price = offer_data["hp_price"]
-        if "tempo_blue_hc" in offer_data:
-            offer.tempo_blue_hc = offer_data["tempo_blue_hc"]
-        if "tempo_blue_hp" in offer_data:
-            offer.tempo_blue_hp = offer_data["tempo_blue_hp"]
-        if "tempo_white_hc" in offer_data:
-            offer.tempo_white_hc = offer_data["tempo_white_hc"]
-        if "tempo_white_hp" in offer_data:
-            offer.tempo_white_hp = offer_data["tempo_white_hp"]
-        if "tempo_red_hc" in offer_data:
-            offer.tempo_red_hc = offer_data["tempo_red_hc"]
-        if "tempo_red_hp" in offer_data:
-            offer.tempo_red_hp = offer_data["tempo_red_hp"]
-        if "ejp_normal" in offer_data:
-            offer.ejp_normal = offer_data["ejp_normal"]
-        if "ejp_peak" in offer_data:
-            offer.ejp_peak = offer_data["ejp_peak"]
-        if "is_active" in offer_data:
-            offer.is_active = offer_data["is_active"]
-        if "valid_to" in offer_data:
-            if offer_data["valid_to"] is None or offer_data["valid_to"] == "":
-                offer.valid_to = None
-            else:
-                vt = offer_data["valid_to"]
-                if isinstance(vt, str):
-                    valid_to_date = datetime.fromisoformat(vt.replace("Z", "+00:00"))
-                    if valid_to_date.tzinfo is None:
-                        valid_to_date = valid_to_date.replace(tzinfo=UTC)
-                    offer.valid_to = valid_to_date
+        # Métadonnées : jamais une modification tarifaire
+        for field in ("name", "offer_type", "description", "is_active", "hc_schedules"):
+            if field in offer_data:
+                setattr(offer, field, offer_data[field])
+        if "offer_url" in offer_data:
+            offer.offer_url = safe_offer_url(offer_data["offer_url"])
+
+        # Prix : seul un prix réellement changé date la grille (0.25 == 0.25000)
+        prices_changed = False
+        for field in PRICE_FIELDS:
+            if field in offer_data:
+                new_price = to_price(offer_data[field])
+                if new_price != to_price(getattr(offer, field)):
+                    setattr(offer, field, new_price)
+                    prices_changed = True
+
+        # Bornes : date seule = minuit Paris (début) ou 23:59:59 Paris (fin), instant ISO gardé
         if "valid_from" in offer_data:
-            if offer_data["valid_from"] is None or offer_data["valid_from"] == "":
+            raw_from = offer_data["valid_from"]
+            if raw_from is None or raw_from == "":
                 offer.valid_from = None
-            else:
-                vf = offer_data["valid_from"]
-                if isinstance(vf, str):
-                    valid_from_date = datetime.fromisoformat(vf.replace("Z", "+00:00"))
-                    if valid_from_date.tzinfo is None:
-                        valid_from_date = valid_from_date.replace(tzinfo=UTC)
-                    offer.valid_from = valid_from_date
+            elif isinstance(raw_from, str):
+                parsed_from = parse_iso_datetime(raw_from)
+                if parsed_from is None:
+                    raise ValueError(f"valid_from illisible: {raw_from}")
+                offer.valid_from = parsed_from
+        if "valid_to" in offer_data:
+            raw_to = offer_data["valid_to"]
+            if raw_to is None or raw_to == "":
+                offer.valid_to = None
+            elif isinstance(raw_to, str):
+                offer.valid_to = parse_valid_to(raw_to.replace("Z", "+00:00"))
 
         offer.updated_at = datetime.now(UTC)
-        offer.price_updated_at = datetime.now(UTC)
+        if prices_changed:
+            offer.price_updated_at = datetime.now(UTC)
 
         await db.commit()
         await db.refresh(offer)
 
         return APIResponse(success=True, data={"message": "Offer updated successfully", "offer_id": offer.id})
 
+    except ValueError as e:
+        await db.rollback()
+        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATA", message=str(e)))
     except Exception as e:
         await db.rollback()
         logger.error(f"[OFFER UPDATE ERROR] {str(e)}")

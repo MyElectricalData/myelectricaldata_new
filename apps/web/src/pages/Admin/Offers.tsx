@@ -6,6 +6,13 @@ import { energyApi, type EnergyProvider, type EnergyOffer, type RefreshPreview, 
 import { usePermissions } from '@/hooks/usePermissions'
 import { toast } from '@/stores/notificationStore'
 
+/** Jour de Paris (YYYY-MM-DD) d'une borne de grille : minuit Paris s'affiche bien le jour même. */
+function parisDay(value?: string | null): string {
+  if (!value) return ''
+  if (value.length === 10) return value
+  return new Date(value).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
+}
+
 type SortField = 'name' | 'offer_type' | 'subscription_price' | 'base_price'
 type SortDirection = 'asc' | 'desc'
 
@@ -1452,9 +1459,10 @@ export default function Offers() {
                       <label className="block text-sm font-medium mb-2">Date d'application</label>
                       <input
                         type="date"
-                        value={editFormData.valid_from ? new Date(editFormData.valid_from).toISOString().split('T')[0] : ''}
+                        value={parisDay(editFormData.valid_from)}
                         onChange={(e) =>
-                          setEditFormData({ ...editFormData, valid_from: e.target.value ? new Date(e.target.value).toISOString() : undefined })
+                          // Date seule : l'API la lit en jour de Paris (début à minuit, fin à 23:59:59) ; vide = effacée
+                          setEditFormData({ ...editFormData, valid_from: e.target.value })
                         }
                         className="input"
                       />
@@ -1463,9 +1471,10 @@ export default function Offers() {
                       <label className="block text-sm font-medium mb-2">Fin de validité <span className="text-xs text-gray-500">(optionnel)</span></label>
                       <input
                         type="date"
-                        value={editFormData.valid_to ? new Date(editFormData.valid_to).toISOString().split('T')[0] : ''}
+                        value={parisDay(editFormData.valid_to)}
                         onChange={(e) =>
-                          setEditFormData({ ...editFormData, valid_to: e.target.value ? new Date(e.target.value).toISOString() : undefined })
+                          // Date seule : l'API la lit en jour de Paris (début à minuit, fin à 23:59:59) ; vide = effacée
+                          setEditFormData({ ...editFormData, valid_to: e.target.value })
                         }
                         className="input"
                         placeholder="Laissez vide pour tarif en cours"
