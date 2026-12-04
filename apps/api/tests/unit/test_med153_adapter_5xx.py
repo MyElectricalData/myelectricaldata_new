@@ -67,3 +67,22 @@ async def test_erreur_authentification_json_conserve_son_message(adaptateur):
 async def test_reponse_json_valide_est_retournee(adaptateur):
     installer(adaptateur, lambda request: httpx.Response(200, json={"success": True, "data": []}))
     assert await adaptateur._make_request("GET", "/pdl") == {"success": True, "data": []}
+
+
+async def test_5xx_a_corps_json_conserve_son_statut_et_compte_comme_passerelle_indisponible(adaptateur):
+    from src.services.sync import _is_gateway_unavailable
+
+    installer(adaptateur, lambda request: httpx.Response(502, json={"error": "Bad Gateway"}))
+    with pytest.raises(ValueError, match="502") as exc:
+        await adaptateur.get_usage_points()
+    assert "Bad Gateway" in str(exc.value)
+    assert _is_gateway_unavailable(exc.value)
+
+
+async def test_4xx_a_corps_json_n_est_pas_une_passerelle_indisponible(adaptateur):
+    from src.services.sync import _is_gateway_unavailable
+
+    installer(adaptateur, lambda request: httpx.Response(400, json={"error": "ADAM-ERR0191", "error_description": "x"}))
+    with pytest.raises(ValueError) as exc:
+        await adaptateur.get_usage_points()
+    assert not _is_gateway_unavailable(exc.value)

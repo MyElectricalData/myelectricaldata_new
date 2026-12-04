@@ -89,7 +89,8 @@ async def test_liste_nominale_ne_consulte_pas_le_repli_local(service):
 async def test_erreur_reseau_arrete_les_chunks_energie(service, erreur):
     statut = preparer(service)
     fetch = AsyncMock(side_effect=erreur)
-    await energie(service, fetch)
+    with pytest.raises(type(erreur)):
+        await energie(service, fetch)
     fetch.assert_awaited_once()
     assert statut.status == SyncStatusType.FAILED
     assert statut.error_message
@@ -107,7 +108,8 @@ async def test_erreur_metier_continue_les_chunks_energie(service):
 async def test_erreur_502_arrete_les_chunks_puissance(service):
     statut = preparer(service, 800)
     service.adapter.get_consumption_max_power = AsyncMock(side_effect=erreur_502())
-    await service._sync_consumption_max_power(PRM)
+    with pytest.raises(httpx.HTTPStatusError):
+        await service._sync_consumption_max_power(PRM)
     service.adapter.get_consumption_max_power.assert_awaited_once()
     assert statut.status == SyncStatusType.FAILED
     assert "502" in statut.error_message
@@ -124,7 +126,11 @@ async def test_prochaine_echeance_energie(service, monkeypatch, cas):
         fetch.side_effect = erreur_502()
     elif cas == "metier":
         fetch.side_effect = ValueError("parse")
-    await energie(service, fetch)
+    if cas == "http":
+        with pytest.raises(httpx.HTTPStatusError):
+            await energie(service, fetch)
+    else:
+        await energie(service, fetch)
     assert statut.next_sync_at == PLANNED
     if cas == "metier":
         assert statut.status == SyncStatusType.PARTIAL
@@ -184,3 +190,28 @@ async def test_complet_garde_la_memoire_courbe_non_souscrite(service, monkeypatc
     assert statut.error_message == marqueur
     assert statut.status == SyncStatusType.SUCCESS
     assert statut.next_sync_at == PLANNED
+
+
+async def test_rollback_releit_le_statut_avant_de_compter_les_erreurs(service):
+    """Le rollback expire sync_status : sans refresh, lire error_count lèverait MissingGreenlet (revue MED-153)."""
+    preparer(service)
+    ordre = []
+    service.db.rollback = AsyncMock(side_effect=lambda: ordre.append("rollback"))
+    service.db.refresh = AsyncMock(side_effect=lambda *_: ordre.append("refresh"))
+    with pytest.raises(httpx.ReadTimeout):
+        await energie(service, AsyncMock(side_effect=httpx.ReadTimeout("")))
+    assert ordre[:2] == ["rollback", "refresh"]
+
+
+async def test_erreur_de_passerelle_donne_une_erreur_au_bilan_du_pdl(service):
+    """Un 502 enregistré en FAILED ne doit pas finir en « synced 0 days » dans le bilan de sync_all."""
+    service._should_refresh_metadata = AsyncMock(return_value=False)
+    service._sync_consumption_daily = AsyncMock(side_effect=erreur_502())
+    for nom in ("_sync_consumption_detail", "_sync_consumption_max_power"):
+        setattr(service, nom, AsyncMock(return_value=0))
+    resultat = await service.sync_pdl(PRM)
+    assert resultat["consumption_daily"].startswith("error:")
+    service.sync_pdl = AsyncMock(return_value=resultat)
+    bilan = {"pdls": {}, "errors": []}
+    await service._sync_one(PRM, bilan)
+    assert bilan["errors"] and "consumption_daily" in bilan["errors"][0]["error"]

@@ -112,6 +112,10 @@ def _is_gateway_unavailable(error: BaseException) -> bool:
 
     Une erreur métier (ValueError de parsing, ADAM-ERR0191 en 200, PARTIAL_DATA) n'en est pas une.
     """
+    cause = error.__cause__
+    if isinstance(cause, httpx.HTTPStatusError):
+        # L'adaptateur transforme un corps d'erreur JSON en ValueError chaînée à l'erreur HTTP d'origine
+        error = cause
     if isinstance(error, httpx.HTTPStatusError):
         return error.response.status_code >= 500
     return isinstance(error, (httpx.TransportError, GatewayResponseError))
@@ -1130,6 +1134,9 @@ class SyncService:
         if rate_limit_error:
             # sync_pdl arrête alors les types suivants du PDL
             raise rate_limit_error
+        if gateway_error:
+            # Statut déjà enregistré : sync_pdl le range en « error: » plutôt qu'en « synced 0 days » (MED-153)
+            raise gateway_error
         return total_synced
 
     async def _sync_energy_data(
@@ -1265,6 +1272,8 @@ class SyncService:
 
                 except RateLimitExceededError as e:
                     await self.db.rollback()
+                    # Le rollback expire sync_status : le relire avant d'en lire error_count (MissingGreenlet sinon)
+                    await self.db.refresh(sync_status)
                     rate_limit_error = e
                     logger.warning(
                         f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} "
@@ -1274,6 +1283,7 @@ class SyncService:
                     break
                 except Exception as e:
                     await self.db.rollback()
+                    await self.db.refresh(sync_status)
                     logger.warning(
                         f"[SYNC] Erreur fetch {data_type}/{granularity.value} "
                         f"pour {usage_point_id} ({current_start} - {current_end}): {_error_text(e)}"
@@ -1333,8 +1343,9 @@ class SyncService:
 
         except Exception as e:
             await self.db.rollback()
+            await self.db.refresh(sync_status)
             sync_status.status = SyncStatusType.FAILED
-            sync_status.error_message = str(e)
+            sync_status.error_message = _error_text(e)
             sync_status.error_count = (sync_status.error_count or 0) + 1
             sync_status.last_error_at = datetime.now(UTC)
             await self.db.commit()
@@ -1343,6 +1354,9 @@ class SyncService:
         if rate_limit_error:
             # Relancée hors du try : le statut est déjà enregistré, sync_pdl arrête les types suivants
             raise rate_limit_error
+        if gateway_error:
+            # Statut déjà enregistré : sync_pdl le range en « error: », le bilan de sync_all n'est plus un succès (MED-153)
+            raise gateway_error
         return total_synced
 
     def _parse_meter_reading(

@@ -261,9 +261,11 @@ class MyElectricalDataAdapter:
             except ValueError:
                 error_data = None
             if isinstance(error_data, dict) and "error" in error_data:
-                raise ValueError(
-                    f"{error_data.get('error')}: {error_data.get('error_description', '')}"
-                ) from e
+                message = f"{error_data.get('error')}: {error_data.get('error_description', '')}"
+                if e.response.status_code >= 500:
+                    # Le statut reste lisible (et reconnu comme passerelle indisponible), comme pour un corps vide
+                    message = f"HTTP {e.response.status_code} sur {method} {endpoint} : {message}"
+                raise ValueError(message) from e
 
             raise
         except httpx.TransportError as e:
