@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.20.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.19.0...2.20.0) (2026-12-04)
+
+### Features
+
+* **web:** MED-161 / entrée Aide unique et thème dans Mon compte et Préférences ([e6c744f](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6c744f5b827dbf1414bbcfda387e68fae5fc201))
+
+### Bug Fixes
+
+* **api:** MED-160 / épingle opentelemetry-api<1.46 (fastapi 0.165.1 renvoie 500 avec 1.46.0) ([80eb34e](https://github.com/MyElectricalData/myelectricaldata_new/commit/80eb34e30de86b5cfbc4d45119b09d6a74be56fc))
+
 ## [2.19.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.3...2.19.0) (2026-12-04)
 
 ### Features
