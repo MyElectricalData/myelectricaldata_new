@@ -702,8 +702,15 @@ class SyncService:
                 logger.warning(f"[SYNC] Failed to sync address for {usage_point_id}: {e}")
                 result["address"] = f"error: {e}"
 
-        # Sync consumption data
-        if not rate_limited:
+        # Sync consumption data only if PDL has consumption (#234) : un PDL absent de la base garde le défaut du
+        # modèle (consommation active), comme pdl.has_consumption à la création
+        has_consumption = pdl_check_result is None or pdl_check_result.has_consumption
+        if not has_consumption:
+            logger.debug(f"[SYNC] Skipping consumption sync for {usage_point_id} (has_consumption=False)")
+            for key in ("consumption_daily", "consumption_detail", "max_power"):
+                result[key] = "skipped (no consumption)"
+
+        if has_consumption and not rate_limited:
             try:
                 daily_count = await self._sync_consumption_daily(usage_point_id)
                 result["consumption_daily"] = f"synced {daily_count} days"
@@ -715,7 +722,7 @@ class SyncService:
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
                 result["consumption_daily"] = f"error: {e}"
 
-        if not rate_limited:
+        if has_consumption and not rate_limited:
             try:
                 detail_count = await self._sync_consumption_detail(usage_point_id)
                 result["consumption_detail"] = f"synced {detail_count} intervals"
@@ -732,7 +739,7 @@ class SyncService:
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
                 result["consumption_detail"] = f"error: {e}"
 
-        if not rate_limited:
+        if has_consumption and not rate_limited:
             try:
                 max_power_count = await self._sync_consumption_max_power(usage_point_id)
                 result["max_power"] = f"synced {max_power_count} days"

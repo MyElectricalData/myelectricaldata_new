@@ -39,6 +39,8 @@ def make_exporter() -> HomeAssistantExporter:
     exporter = HomeAssistantExporter.__new__(HomeAssistantExporter)
     exporter.config = {"statistic_id_prefix": PREFIX, "ha_token": "token"}
     exporter.prefix = PREFIX
+    # PDL avec consommation (#234) : la base de ces tests est un MagicMock, la lecture du drapeau est doublée
+    exporter._pdls_without_consumption = AsyncMock(return_value=set())  # type: ignore[method-assign]
     return exporter
 
 
