@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.21.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.20.1...2.21.0) (2026-12-04)
+
+### Features
+
+* **api:** MED-163 / /openapi.json filtre la spec selon l appelant ([91caa81](https://github.com/MyElectricalData/myelectricaldata_new/commit/91caa8115a2cd1da97cd06bc273db9027f307e72))
+* **api:** MED-163 / gardes introspectables et decision can_access partagee ([40a85de](https://github.com/MyElectricalData/myelectricaldata_new/commit/40a85dec8f07627646c11c64da6ef5970dbaec27))
+* **codex:** MED-163 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : CONTEXTE ([690bfbe](https://github.com/MyElectricalData/myelectricaldata_new/commit/690bfbe151f201bb410eecf7875562d935fa6079))
+
 ## [2.20.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.20.0...2.20.1) (2026-12-04)
 
 ### Bug Fixes
