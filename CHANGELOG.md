@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.19.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.3...2.19.0) (2026-12-04)
+
+### Features
+
+* **codex:** MED-160 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : CONTEXTE. Dépôt FastAPI/SQLAlchemy (apps/api, Python 3.11, pytest-asynci ([d47321e](https://github.com/MyElectricalData/myelectricaldata_new/commit/d47321ed5aac69555720f2984402d8ad8c8fb987))
+
+### Bug Fixes
+
+* **api:** MED-160 / grille du même jour reconnue, lot aligné sur l'unitaire ([523f7b3](https://github.com/MyElectricalData/myelectricaldata_new/commit/523f7b32778efc472e82283beb291e1c4a784eb9))
+* **api:** MED-160 / grille historique comparee aussi par sa fin ([f8cd322](https://github.com/MyElectricalData/myelectricaldata_new/commit/f8cd32219d1cdd84b6f2230f187ab8c84d21c840))
+* **api:** MED-160 / grilles en jour de Paris : prédécesseur et date seule ([efac3a0](https://github.com/MyElectricalData/myelectricaldata_new/commit/efac3a0c5abd77f1c7133193d17a42621f3f40fd))
+* **api:** MED-160 / PUT d'une offre : price_updated_at seulement si un prix change ([8a013b8](https://github.com/MyElectricalData/myelectricaldata_new/commit/8a013b805c34f2038328daf8018ed33c75414be5))
+* **api:** MED-160 / renommage, prix lus avant écriture, URL de grille http(s) ([e624c2c](https://github.com/MyElectricalData/myelectricaldata_new/commit/e624c2c598909ecda5d8c67f98222b8738f124ee))
+
 ## [2.18.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.2...2.18.3) (2026-12-04)
 
 ### Bug Fixes
