@@ -2,7 +2,8 @@
 
 La ventilation HC/HP est publiée dans `myelectricaldata/<pdl>/consumption/stats` depuis la 2.1.0 (MED-10),
 mais aucun test ne gardait ce chemin côté MQTT (seul l'exporteur Home Assistant l'était). En 2.16.0, un PDL
-sans option tarifaire était exporté en BASE : les 8 clés HC/HP étaient ABSENTES du topic (corrigé en 2.16.1).
+sans option tarifaire (ni sur le PDL, ni dans le contrat) dont l'offre choisie était Tempo ou HC/HP était exporté
+en BASE : les 8 clés HC/HP étaient ABSENTES du topic (corrigé en 2.16.1).
 
 Base SQLite en mémoire : les vraies requêtes de `_get_consumption_stats` et `_get_pdl_contract_info` s'exécutent.
 """
@@ -29,15 +30,13 @@ YESTERDAY = date(2026, 10, 4)
 USAGE_POINT = "12345678901234"
 
 HP_HC_KEYS = {
-    f"{period}_{kind}_kwh"
-    for period in ("yesterday", "this_week", "this_month", "this_year")
-    for kind in ("hp", "hc")
+    f"{period}_{kind}_kwh" for period in ("yesterday", "this_week", "this_month", "this_year") for kind in ("hp", "hc")
 }
 
 
 class FrozenDate(date):
     @classmethod
-    def today(cls) -> date:
+    def today(cls) -> date:  # type: ignore[override]
         return TODAY
 
 
@@ -58,7 +57,7 @@ async def db() -> AsyncIterator[AsyncSession]:
     tables = [PDL, ContractData, ConsumptionData, EnergyOffer, EnergyProvider]
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
-        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[t.__table__ for t in tables]))
+        await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[t.__table__ for t in tables]))  # type: ignore[misc]
     async with async_sessionmaker(engine, expire_on_commit=False)() as session:
         yield session
     await engine.dispose()
@@ -75,8 +74,24 @@ def add_pdl(db: AsyncSession, pricing_option: str | None, offer_type: str | None
     offer_id = None
     if offer_type:
         offer_id = "offre-1"
-        db.add(EnergyOffer(id=offer_id, provider_id="fournisseur-1", name=f"Offre {offer_type}", offer_type=offer_type, subscription_price=Decimal("10")))
-    db.add(PDL(usage_point_id=USAGE_POINT, user_id="utilisateur-1", pricing_option=pricing_option, selected_offer_id=offer_id, **extra))
+        db.add(
+            EnergyOffer(
+                id=offer_id,
+                provider_id="fournisseur-1",
+                name=f"Offre {offer_type}",
+                offer_type=offer_type,
+                subscription_price=Decimal("10"),
+            )
+        )
+    db.add(
+        PDL(
+            usage_point_id=USAGE_POINT,
+            user_id="utilisateur-1",
+            pricing_option=pricing_option,
+            selected_offer_id=offer_id,
+            **extra,
+        )
+    )
 
 
 def add_consumption(db: AsyncSession) -> None:
@@ -169,7 +184,7 @@ async def test_stats_publish_hp_hc_for_offpeak_contracts(
 
 
 async def test_stats_without_pricing_option_nor_offer_stay_base(db: AsyncSession) -> None:
-    """PDL sans option ni offre : profil BASE, totaux seuls. C'est le symptôme vu en 2.16.0 avec une offre Tempo."""
+    """PDL sans option ni offre choisie : profil BASE, totaux seuls (le cas BASE légitime, sans clé HC/HP)"""
     add_pdl(db, None)
     add_consumption(db)
     await db.commit()
