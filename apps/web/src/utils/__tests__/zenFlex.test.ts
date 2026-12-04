@@ -1,0 +1,55 @@
+import { describe, expect, it } from 'vitest'
+import { isOffpeakTime, offpeakFraction } from '@/utils/offpeakHours'
+import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar } from '@/utils/zenFlex'
+import type { ZenFlexDayType } from '@/utils/zenFlex'
+
+const offer = { offer_type: 'SEASONAL', name: 'Zen Week-End - Option Flex', hc_price_winter: 0.2142, hp_price_winter: 0.7467, hc_price_summer: 0.1595, hp_price_summer: 0.2142 }
+const reversed = { ...offer, hc_price_winter: 0.1595, hp_price_winter: 0.2142, hc_price_summer: 0.2142, hp_price_summer: 0.7467 }
+
+describe('Zen Flex', () => {
+  it('reconnaît le type et le nom de production sans tenir compte de la casse', () => {
+    expect(isZenFlexOffer({ offer_type: '  zen_flex  ' })).toBe(true)
+    expect(isZenFlexOffer({ offer_type: 'SEASONAL', name: 'Zen Week-End - Option Flex' })).toBe(true)
+    expect(isZenFlexOffer({ name: 'offre OPTION FLEX' })).toBe(true)
+    expect(isZenFlexOffer({ offer_type: 'SEASONAL', name: 'Offre saisonnière' })).toBe(false)
+    expect(isZenFlexOffer(null)).toBe(false)
+    expect(isZenFlexOffer(undefined)).toBe(false)
+  })
+
+  it('déduit les saisons du prix HP, y compris les chaînes décimales', () => {
+    expect(getZenFlexSeasons(offer)).toEqual({ eco: 'summer', sobriete: 'winter' })
+    expect(getZenFlexSeasons({ ...reversed, hp_price_summer: '0.7467', hp_price_winter: '0.2142' })).toEqual({ eco: 'winter', sobriete: 'summer' })
+  })
+
+  it.each([{ }, { hp_price_winter: 0, hp_price_summer: 0.2 }, { hp_price_winter: 0.2, hp_price_summer: 0 }, { hp_price_winter: 0.2, hp_price_summer: 0.2 }])('utilise la convention si les HP sont absents, nuls ou égaux : %o', (prices) => {
+    expect(getZenFlexSeasons(prices)).toEqual({ eco: 'summer', sobriete: 'winter' })
+  })
+
+  it.each([offer, reversed, { ...offer, hc_price_winter: '0.2142', hp_price_winter: '0.7467', hc_price_summer: '0.1595', hp_price_summer: '0.2142' }])('applique les prix selon le jour : %o', (prices) => {
+    expect(getZenFlexDayPrices(prices, 'ECO')).toEqual({ hcPrice: 0.1595, hpPrice: 0.2142, known: true })
+    expect(getZenFlexDayPrices(prices, 'BONUS')).toEqual({ hcPrice: 0.1595, hpPrice: 0.2142, known: true })
+    expect(getZenFlexDayPrices(prices, 'SOBRIETE')).toEqual({ hcPrice: 0.2142, hpPrice: 0.7467, known: true })
+    expect(getZenFlexDayPrices(prices, null)).toEqual({ hcPrice: 0.1595, hpPrice: 0.2142, known: false })
+    expect(getZenFlexDayPrices(prices, undefined)).toEqual({ hcPrice: 0.1595, hpPrice: 0.2142, known: false })
+  })
+
+  it('applique la grille fixe EDF et répartit un créneau à cheval sur 13 h', () => {
+    expect(ZEN_FLEX_OFFPEAK_RANGES).toEqual([{ startHour: 13, startMin: 0, endHour: 18, endMin: 0 }, { startHour: 20, startMin: 0, endHour: 8, endMin: 0 }])
+    for (const [hour, minute, expected] of [[7, 0, true], [8, 0, false], [12, 59, false], [13, 0, true], [17, 59, true], [18, 0, false], [19, 59, false], [20, 0, true], [23, 30, true]] as const) {
+      expect(isOffpeakTime(hour, minute, ZEN_FLEX_OFFPEAK_RANGES)).toBe(expected)
+    }
+    expect(offpeakFraction(12, 45, 30, ZEN_FLEX_OFFPEAK_RANGES)).toBe(0.5)
+  })
+
+  it('retient la date civile des chaînes et le jour de Paris pour les instants UTC', () => {
+    expect(zenFlexDateKey('2026-12-05T00:30:00')).toBe('2026-12-05')
+    expect(zenFlexDateKey('2026-12-05 00:30:00')).toBe('2026-12-05')
+    expect(zenFlexDateKey(new Date('2026-12-04T23:30:00Z'))).toBe('2026-12-05')
+    expect(zenFlexDateKey(new Date('2026-07-04T22:30:00Z'))).toBe('2026-07-05')
+    expect(zenFlexDateKey(new Date('2026-12-04T22:30:00Z'))).toBe('2026-12-04')
+  })
+
+  it('construit le calendrier en ignorant les types inconnus', () => {
+    expect(buildZenFlexCalendar([{ date: '2026-12-01', day_type: 'ECO' }, { date: '2026-12-02', day_type: 'SOBRIETE' }, { date: '2026-12-03', day_type: 'BONUS' }, { date: '2026-12-04', day_type: 'AUTRE' as ZenFlexDayType }])).toEqual(new Map([['2026-12-01', 'ECO'], ['2026-12-02', 'SOBRIETE'], ['2026-12-03', 'BONUS']]))
+  })
+})
