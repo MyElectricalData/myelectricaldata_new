@@ -6,7 +6,6 @@ from contextlib import contextmanager
 import httpx
 import pytest
 from fastapi import HTTPException
-from fastapi.routing import APIRoute
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import StaticPool
@@ -16,6 +15,7 @@ from src.main import app
 from src.models import Base, Role, User
 from src.models.database import get_db
 from src.models.seed import init_default_roles_and_permissions
+from src.services.openapi_filter import documented_routes
 from src.utils.auth import create_access_token
 
 METHODES = {"get", "post", "put", "patch", "delete", "trace"}
@@ -28,7 +28,8 @@ def operations(spec):
 
 
 def routes_documentees():
-    return [route for route in app.routes if isinstance(route, APIRoute) and route.include_in_schema]
+    # Même parcours que le filtre : en FastAPI 0.165+, `app.routes` ne voit pas les routeurs inclus
+    return documented_routes(app)
 
 
 def chemin_reel(chemin):
