@@ -170,3 +170,17 @@ def test_prochaine_echeance_retient_le_premier_job_de_sync(service, monkeypatch)
     ]]
     monkeypatch.setattr(module_scheduler.scheduler, "_scheduler", SimpleNamespace(get_jobs=lambda: jobs))
     assert getattr(service, "_next_planned_sync_at")() == PLANNED
+
+
+async def test_complet_garde_la_memoire_courbe_non_souscrite(service, monkeypatch):
+    """Le chemin « rien ne manque » ne doit pas effacer la mémoire ADAM-ERR0191 (MED-122)."""
+    statut = preparer(service)
+    marqueur = f"{module_sync.NO_SERVICE_MARKER}{(date.today() - timedelta(days=10)).isoformat()}"
+    statut.error_message = marqueur
+    statut.last_error_at = datetime.now(UTC)
+    service._find_missing_ranges.return_value = []
+    monkeypatch.setattr(SyncService, "_next_planned_sync_at", lambda self: PLANNED, raising=False)
+    await energie(service, AsyncMock())
+    assert statut.error_message == marqueur
+    assert statut.status == SyncStatusType.SUCCESS
+    assert statut.next_sync_at == PLANNED

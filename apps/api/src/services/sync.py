@@ -17,7 +17,7 @@ import httpx
 from sqlalchemy import select, and_, delete, func, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..adapters.myelectricaldata import RateLimitExceededError, get_med_adapter
+from ..adapters.myelectricaldata import GatewayResponseError, RateLimitExceededError, get_med_adapter
 from ..models import PDL, EnergyProvider, EnergyOffer
 from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
@@ -100,6 +100,21 @@ def _next_midnight_utc() -> datetime:
     now = datetime.now(UTC)
     return datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=UTC)
 
+
+def _error_text(error: BaseException) -> str:
+    """Message lisible d'une erreur ; son type quand str() est vide (httpx.ReadTimeout(""), MED-153)."""
+    return str(error) or type(error).__name__
+
+
+def _is_gateway_unavailable(error: BaseException) -> bool:
+    """Passerelle indisponible (5xx, erreur réseau ou timeout, page de proxy en 200) : les chunks suivants
+    échoueraient pareil, on s'arrête et le passage suivant du planificateur reprend (MED-153).
+
+    Une erreur métier (ValueError de parsing, ADAM-ERR0191 en 200, PARTIAL_DATA) n'en est pas une.
+    """
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code >= 500
+    return isinstance(error, (httpx.TransportError, GatewayResponseError))
 
 
 # Quota de la passerelle : compté par compte et remis à zéro à minuit UTC. Gardé en mémoire
@@ -483,6 +498,22 @@ class SyncService:
         await self.refresh_shared_owners()
         return True
 
+    def _next_planned_sync_at(self) -> datetime:
+        """Prochain passage réel du planificateur (jobs sync_all_*), maintenant + 30 min sans planificateur.
+
+        Sert de next_sync_at après chaque passage, données manquantes ou non, succès ou échec (MED-153) :
+        l'ancien « maintenant + 30 min » restait figé dès que plus rien ne manquait (issue #235).
+        """
+        from ..scheduler import scheduler  # import paresseux : le planificateur importe ce module
+
+        aps = scheduler._scheduler
+        planned = [
+            job.next_run_time.astimezone(UTC)
+            for job in (aps.get_jobs() if aps is not None else [])
+            if job.id.startswith("sync_all_") and job.next_run_time is not None
+        ]
+        return min(planned) if planned else datetime.now(UTC) + timedelta(minutes=30)
+
     async def _sync_one(self, usage_point_id: str, results: dict[str, Any]) -> None:
         """Synchronise un PDL dans le bilan de sync_all (erreurs, blocage au quota)."""
         if _quota_blocked():
@@ -560,9 +591,28 @@ class SyncService:
                     continue
                 await self._sync_one(usage_point_id, results)
 
+        except RateLimitExceededError as e:
+            # Pas de repli : chaque PDL local essuierait le même refus
+            logger.warning(f"[SYNC] Quota atteint dès la liste des PDL : {e}")
+            results["errors"].append({"pdl": None, "error": f"rate_limited: {e}"})
+            _block_until(e.retry_at)
         except Exception as e:
-            logger.error(f"[SYNC] Failed to get usage points: {e}")
-            results["errors"].append({"pdl": None, "error": str(e)})
+            # Liste illisible (timeout, 5xx du matin) : les PDL connus localement restent à synchroniser.
+            # Rien n'est purgé ni désactivé sur une liste qu'on n'a pas pu lire (MED-153, cf. MED-112)
+            local = (
+                await self.db.execute(
+                    select(PDL).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
+                )
+            ).scalars().all()
+            logger.error(
+                f"[SYNC] Failed to get usage points ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs"
+            )
+            results["errors"].append({
+                "pdl": None,
+                "error": f"Liste des PDL illisible ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs",
+            })
+            for pdl in local:
+                await self._sync_one(pdl.usage_point_id, results)
 
         await self._sync_all_shared(results, own_usage_points)
 
@@ -999,6 +1049,10 @@ class SyncService:
 
         if not missing_ranges:
             logger.debug(f"[SYNC] max_power pour {usage_point_id}: aucune donnée manquante")
+            sync_status.status = SyncStatusType.SUCCESS
+            sync_status.error_message = None
+            sync_status.next_sync_at = self._next_planned_sync_at()
+            await self.db.commit()
             return 0
 
         sync_status.status = SyncStatusType.RUNNING
@@ -1007,10 +1061,11 @@ class SyncService:
 
         total_synced = 0
         rate_limit_error: RateLimitExceededError | None = None
+        gateway_error: Exception | None = None
         errors: list[str] = []
 
         for range_start, range_end in missing_ranges:
-            if rate_limit_error:
+            if rate_limit_error or gateway_error:
                 break
             current_start = range_start
             while current_start < range_end:
@@ -1038,9 +1093,13 @@ class SyncService:
                     await self.db.refresh(sync_status)
                     logger.warning(
                         f"[SYNC] Erreur fetch max_power pour {usage_point_id} "
-                        f"({current_start} - {current_end}): {e}"
+                        f"({current_start} - {current_end}): {_error_text(e)}"
                     )
-                    errors.append(str(e))
+                    errors.append(_error_text(e))
+                    if _is_gateway_unavailable(e):
+                        # Passerelle indisponible : les années suivantes échoueraient pareil (MED-153)
+                        gateway_error = e
+                        break
                 current_start = current_end
 
         if rate_limit_error:
@@ -1048,9 +1107,12 @@ class SyncService:
             sync_status.error_message = str(rate_limit_error)
             sync_status.next_sync_at = rate_limit_error.retry_at or _next_midnight_utc()
         else:
-            sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
+            if gateway_error:
+                sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
+            else:
+                sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
             sync_status.error_message = "; ".join(errors[:5]) if errors else None
-            sync_status.next_sync_at = datetime.now(UTC) + timedelta(minutes=30)
+            sync_status.next_sync_at = self._next_planned_sync_at()
 
         sync_status.error_count = (sync_status.error_count or 0) + len(errors)
         sync_status.records_synced_last_run = total_synced
@@ -1126,6 +1188,12 @@ class SyncService:
                 f"[SYNC] {data_type}/{granularity.value} complet pour {usage_point_id}, "
                 f"aucune donnée manquante"
             )
+            sync_status.status = SyncStatusType.SUCCESS
+            if not no_service_before:
+                # La mémoire ADAM-ERR0191 (NO_SERVICE_MARKER) vit dans ce message : la garder (MED-122)
+                sync_status.error_message = None
+            sync_status.next_sync_at = self._next_planned_sync_at()
+            await self.db.commit()
             return 0
 
         logger.info(
@@ -1141,6 +1209,7 @@ class SyncService:
         total_synced = 0
         errors = []
         rate_limit_error: RateLimitExceededError | None = None
+        gateway_error: Exception | None = None
 
         try:
             chunk_size = 7 if granularity == DataGranularity.DETAILED else 365
@@ -1207,23 +1276,32 @@ class SyncService:
                     await self.db.rollback()
                     logger.warning(
                         f"[SYNC] Erreur fetch {data_type}/{granularity.value} "
-                        f"pour {usage_point_id} ({current_start} - {current_end}): {e}"
+                        f"pour {usage_point_id} ({current_start} - {current_end}): {_error_text(e)}"
                     )
-                    errors.append(str(e))
+                    errors.append(_error_text(e))
+                    if _is_gateway_unavailable(e):
+                        # Passerelle indisponible (5xx, timeout) : les chunks suivants échoueraient pareil
+                        # et allongeraient le passage, que le verrou ferait sauter au cron suivant (MED-153)
+                        gateway_error = e
+                        break
 
             # Update sync status
             if rate_limit_error:
                 sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
                 sync_status.error_message = str(rate_limit_error)
                 sync_status.next_sync_at = rate_limit_error.retry_at or _next_midnight_utc()
+            elif gateway_error:
+                sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
+                sync_status.error_message = "; ".join(errors[:5])
+                sync_status.next_sync_at = self._next_planned_sync_at()
             elif errors:
                 sync_status.status = SyncStatusType.PARTIAL
                 sync_status.error_message = "; ".join(errors[:5])
-                sync_status.next_sync_at = datetime.now(UTC) + timedelta(minutes=30)
+                sync_status.next_sync_at = self._next_planned_sync_at()
             else:
                 sync_status.status = SyncStatusType.SUCCESS
                 sync_status.error_message = None
-                sync_status.next_sync_at = datetime.now(UTC) + timedelta(minutes=30)
+                sync_status.next_sync_at = self._next_planned_sync_at()
             if no_service_before:
                 # Mémorisé dans le message (pas de migration) ; last_error_at date la constatation
                 sync_status.error_message = f"{NO_SERVICE_MARKER}{no_service_before.isoformat()}" + (
