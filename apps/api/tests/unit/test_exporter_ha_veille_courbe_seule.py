@@ -161,3 +161,59 @@ async def test_get_date_range_total_compte_la_courbe_des_jours_sans_daily(sessio
     await seed_days(session)
 
     assert await StatisticsService(session).get_date_range_total(PDL, EMPTY_DAY, YESTERDAY) == 22000
+
+
+async def test_courbe_a_23_heures_ignoree_un_jour_ordinaire(session: AsyncSession) -> None:
+    """Deux créneaux manquants un jour de 24 h : 23 h de courbe ne font pas un jour complet."""
+    session.add_all([daily(DAY_BEFORE, 10000), *curve(YESTERDAY)[:46]])
+    await session.commit()
+    stats = StatisticsService(session)
+
+    assert await stats.get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {DAY_BEFORE: 10000}
+    assert await stats.get_date_range_total(PDL, EMPTY_DAY, YESTERDAY) == 10000
+
+
+async def test_jour_de_passage_a_l_heure_d_ete_complet_a_23_heures(session: AsyncSession) -> None:
+    """Le 29/03/2026 dure 23 h à Paris : ses 46 créneaux font un jour complet."""
+    changement = date(2026, 3, 29)
+    session.add_all(curve(changement)[:46])
+    await session.commit()
+
+    assert await StatisticsService(session).get_daily_totals_range(PDL, changement, changement) == {changement: 11500}
+
+
+async def test_pas_deduit_des_horaires_quand_il_n_est_pas_declare(session: AsyncSession) -> None:
+    """Courbe au pas de 10 minutes sans pas déclaré : 144 points à 600 W = 14 400 Wh, pas 43 200."""
+    points = [
+        ConsumptionData(
+            usage_point_id=PDL,
+            date=YESTERDAY,
+            granularity=DataGranularity.DETAILED,
+            interval_start=f"{minute // 60:02d}:{minute % 60:02d}",
+            value=600,
+            raw_data=None,
+        )
+        for minute in range(0, 1440, 10)
+    ]
+    session.add_all(points)
+    await session.commit()
+    stats = StatisticsService(session)
+
+    assert await stats.get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {YESTERDAY: 14400}
+    assert await stats.get_day_total(PDL, YESTERDAY) == 14400
+
+
+async def test_creneau_en_double_de_valeurs_differentes_prend_toujours_le_meme(session: AsyncSession) -> None:
+    """"08:00" et "08:00:00" divergent : le premier dans l'ordre (date, interval_start) l'emporte, comme l'exporteur."""
+    doublon = ConsumptionData(
+        usage_point_id=PDL,
+        date=YESTERDAY,
+        granularity=DataGranularity.DETAILED,
+        interval_start="08:00:00",
+        value=9000,
+        raw_data={"p": "PT30M"},
+    )
+    session.add_all([doublon, *curve(YESTERDAY)])
+    await session.commit()
+
+    assert await StatisticsService(session).get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {YESTERDAY: 12000}

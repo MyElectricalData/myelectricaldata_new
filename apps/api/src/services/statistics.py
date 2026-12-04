@@ -13,25 +13,34 @@ Statistics types:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..adapters.enedis_format import iso_duration_to_minutes
 from ..models.client_mode import ConsumptionData, DataGranularity, MaxPowerData, ProductionData
 from ..models.tempo_day import TempoDay
-from .exporters.tariff import declared_interval_minutes, interval_minutes, offpeak_slot_fraction
-from .local_data import _interval_of
+from .exporters.tariff import declared_interval_minutes, infer_interval_minutes, interval_minutes, offpeak_slot_fraction
 
 logger = logging.getLogger(__name__)
 
 # Day names in French (Monday=0) for MQTT topics
 DAY_NAMES = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
 
-# Courbe d'un jour jugée complète pour remplacer un relevé DAILY absent : 23 h, jour du passage à l'heure d'été
-COMPLETE_DAY_MINUTES = 23 * 60
+PARIS = ZoneInfo("Europe/Paris")
+
+
+def _day_minutes(day: date) -> int:
+    """Durée du jour civil à Paris en minutes (1440, 1380 le jour du passage à l'heure d'été)
+
+    Une courbe qui n'atteint pas cette durée a des créneaux manquants : elle ne remplace pas un relevé DAILY.
+    Le jour du passage à l'heure d'hiver (25 h) reste plafonné à 1440 : 48 créneaux de 30 minutes suffisent.
+    """
+    start = datetime.combine(day, time(), tzinfo=PARIS).astimezone(timezone.utc)
+    end = datetime.combine(day + timedelta(days=1), time(), tzinfo=PARIS).astimezone(timezone.utc)
+    return min(1440, int((end - start).total_seconds() // 60))
 
 
 class StatisticsService:
@@ -59,12 +68,14 @@ class StatisticsService:
         """Wh par jour tirés de la courbe de charge (points DETAILED)
 
         Chaque point est une puissance moyenne (W) sur son pas : Wh = W × minutes / 60, arrondi par jour.
-        Un créneau écrit sous deux formes ("08:00" et "08:00:00", relevés v5 puis Data Connect 2026)
-        n'est compté qu'une fois. Repli commun de get_day_total et des totaux de plage (#238).
+        Le pas est celui que le relevé déclare, sinon celui que les horaires du jour laissent déduire (comme
+        l'exporteur pour HP/HC, 30 minutes en dernier recours). Un créneau écrit sous deux formes ("08:00" et
+        "08:00:00", relevés v5 puis Data Connect 2026) n'est compté qu'une fois, la première lue dans l'ordre
+        (date, interval_start), comme l'exporteur. Repli commun de get_day_total et des totaux de plage (#238).
 
         Args:
             days_without_daily: ne lire que les jours sans relevé DAILY (filtré en SQL)
-            complete_only: écarter un jour dont la courbe couvre moins de COMPLETE_DAY_MINUTES
+            complete_only: écarter un jour dont les créneaux ne couvrent pas toute sa durée (_day_minutes)
         """
         model = self._get_model(direction)
         query = (
@@ -73,6 +84,7 @@ class StatisticsService:
             .where(model.granularity == DataGranularity.DETAILED)
             .where(model.date >= start_date)
             .where(model.date <= end_date)
+            .order_by(model.date, model.interval_start)
         )
         if days_without_daily:
             query = query.where(
@@ -85,23 +97,26 @@ class StatisticsService:
                 )
             )
         result = await self.db.execute(query)
-        wh: dict[date, float] = {}
-        minutes_by_day: dict[date, int] = {}
+        slots_by_day: dict[date, list[tuple[str | None, int, int | None]]] = {}
         seen: set[tuple[date, str]] = set()
         for row in result.all():
+            slot = None
             if row.interval_start:
                 slot = ":".join(part.zfill(2) for part in row.interval_start.split(":")[:2])
                 if (row.date, slot) in seen:
                     continue
                 seen.add((row.date, slot))
-            minutes = iso_duration_to_minutes(_interval_of(row.raw_data))
-            wh[row.date] = wh.get(row.date, 0.0) + row.value * minutes / 60
-            minutes_by_day[row.date] = minutes_by_day.get(row.date, 0) + minutes
-        return {
-            d: round(v)
-            for d, v in wh.items()
-            if not complete_only or minutes_by_day[d] >= COMPLETE_DAY_MINUTES
-        }
+            raw = row.raw_data if isinstance(row.raw_data, dict) else None
+            slots_by_day.setdefault(row.date, []).append((slot, row.value, declared_interval_minutes(raw)))
+
+        totals: dict[date, int] = {}
+        for day, slots in slots_by_day.items():
+            fallback = infer_interval_minutes(slot for slot, _, declared in slots if not declared)
+            steps = [declared or fallback for _, _, declared in slots]
+            if complete_only and sum(steps) < _day_minutes(day):
+                continue
+            totals[day] = round(sum(value * step / 60 for (_, value, _), step in zip(slots, steps)))
+        return totals
 
     # =========================================================================
     # ANNUAL STATISTICS (Calendar-based)
