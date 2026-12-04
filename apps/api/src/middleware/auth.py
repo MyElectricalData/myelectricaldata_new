@@ -15,14 +15,12 @@ from ..models import User
 from ..models.database import get_db
 from ..utils import decode_access_token
 from ..config import settings
+from .access import DEMO_EMAIL, Principal, Requirement, can_access, guard
 import logging
 
 # OAuth2 Client Credentials for Swagger UI
 
 logger = logging.getLogger(__name__)
-
-# Demo account email constant
-DEMO_EMAIL = "demo@myelectricaldata.fr"
 
 oauth2_scheme = OAuth2(
     flows=OAuthFlowsModel(
@@ -174,12 +172,13 @@ def is_demo_user(user: User) -> bool:
     return user.email == DEMO_EMAIL
 
 
+@guard(Requirement("not_demo"))
 async def require_not_demo(current_user: User = Depends(get_current_user)) -> User:
     """
     Middleware that blocks demo accounts from performing write operations.
     Use this dependency on any endpoint that modifies data.
     """
-    if is_demo_user(current_user):
+    if not can_access(Principal.from_user(current_user), Requirement("not_demo")):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Le compte de démonstration est en lecture seule"
