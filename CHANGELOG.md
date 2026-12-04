@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.18.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.2...2.18.3) (2026-12-04)
+
+### Bug Fixes
+
+* **web:** MED-157 / icone Administration reduite vers une page permise ([e2138eb](https://github.com/MyElectricalData/myelectricaldata_new/commit/e2138ebfa7b59e72316f8461d964c464c415335a))
+* **web:** MED-157 / sous-menu Consommation au clic, menu reduit sans flyout ([83cc7fc](https://github.com/MyElectricalData/myelectricaldata_new/commit/83cc7fc4d1a6174c86dbf99cc699af6b4cad6d0b))
+
 ## [2.18.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.18.1...2.18.2) (2026-12-03)
 
 ### Bug Fixes
