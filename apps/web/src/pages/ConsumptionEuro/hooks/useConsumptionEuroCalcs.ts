@@ -6,6 +6,8 @@ import type { EnergyOffer } from '@/api/energy'
 import type { YearlyCost, MonthlyCost, SelectedOfferWithProvider } from '../types/euro.types'
 import type { APIResponse, EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
+import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 
 interface UseConsumptionEuroCalcsProps {
   selectedPDL: string | null
@@ -105,6 +107,7 @@ export function useConsumptionEuroCalcs({
   hcHpCalculationTrigger: _hcHpCalculationTrigger
 }: UseConsumptionEuroCalcsProps) {
   const queryClient = useQueryClient()
+  const { preset, customDate } = useDatePreferencesStore()
 
   // Determine date range for Tempo data (last 2 years)
   const tempoDateRange = useMemo(() => {
@@ -156,6 +159,7 @@ export function useConsumptionEuroCalcs({
     const allReadings: Array<{
       date: Date
       dateKey: string // YYYY-MM-DD for tempo lookup
+      day: string // jour du relevé (YYYY-MM-DD de l'API, début de créneau) : bornes des périodes (MED-38)
       energyKwh: number
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
     }> = []
@@ -192,6 +196,7 @@ export function useConsumptionEuroCalcs({
         allReadings.push({
           date: apiDateTime,
           dateKey,
+          day: dateTimeStr.slice(0, 10),
           energyKwh,
           hcShare
         })
@@ -201,7 +206,7 @@ export function useConsumptionEuroCalcs({
     if (allReadings.length === 0) return []
 
     // Remove duplicates
-    const uniqueReadingsMap = new Map<string, { date: Date; dateKey: string; energyKwh: number; hcShare: number }>()
+    const uniqueReadingsMap = new Map<string, { date: Date; dateKey: string; day: string; energyKwh: number; hcShare: number }>()
     allReadings.forEach(reading => {
       const key = reading.date.toISOString()
       if (!uniqueReadingsMap.has(key)) {
@@ -210,39 +215,25 @@ export function useConsumptionEuroCalcs({
     })
 
     const uniqueReadings = Array.from(uniqueReadingsMap.values())
-    // reduce et non Math.max(...) : six ans de courbe dépassent la limite d'arguments de Safari (MED-64)
-    const mostRecentDate = uniqueReadings.reduce((max, r) => r.date > max ? r.date : max, uniqueReadings[0].date)
+    // Bornes au JOUR des relevés (minuit UTC), reduce et non Math.max(...) : six ans de courbe dépassent la
+    // limite d'arguments de Safari (MED-64)
+    const mostRecentDay = uniqueReadings.reduce((max, r) => r.day > max ? r.day : max, uniqueReadings[0].day)
+    const oldestDay = uniqueReadings.reduce((min, r) => r.day < min ? r.day : min, uniqueReadings[0].day)
 
-    // Define 2 rolling 365-day periods
-    const periods = []
+    // Période courante et précédente selon la période d'analyse (MED-38) : en année glissante, les deux
+    // dernières années de 365 jours ; sinon la période entamée et la période complète d'avant. Comparaison
+    // au jour (fins incluses, jours calendaires entiers, MED-127).
+    const periods = analysisPeriodBlocks(
+      preset,
+      customDate,
+      new Date(`${mostRecentDay}T00:00:00.000Z`),
+      new Date(`${oldestDay}T00:00:00.000Z`)
+    ).slice(0, 2).map(({ start, end, label }) => ({ start, end, label }))
 
-    // Period 1: Last 365 days, en jours calendaires entiers (MED-127) : le premier jour part de minuit,
-    // sinon ses relevés d'avant l'heure du dernier relevé sortaient des deux périodes alors que le jour
-    // comptait comme couvert (abonnement et moyennes sur une journée entière)
-    const period1End = new Date(mostRecentDate)
-    const period1Start = new Date(mostRecentDate)
-    period1Start.setHours(0, 0, 0, 0)
-    period1Start.setDate(period1Start.getDate() - 364)
-
-    periods.push({
-      start: period1Start,
-      end: period1End,
-      label: period1End.getFullYear().toString()
-    })
-
-    // Period 2: Previous 365 days, jusqu'à la veille de period1Start incluse (fin de journée)
-    const period2End = new Date(period1Start.getTime() - 1)
-    const period2Start = new Date(period1Start)
-    period2Start.setDate(period2Start.getDate() - 365)
-
-    periods.push({
-      start: period2Start,
-      end: period2End,
-      label: period2End.getFullYear().toString()
-    })
+    const dayLabel = (date: Date) => date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
     const result = periods.map(period => {
-      const periodReadings = uniqueReadings.filter(r => r.date >= period.start && r.date <= period.end)
+      const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
 
       // Group by month
       const monthlyData: Record<string, {
@@ -356,7 +347,7 @@ export function useConsumptionEuroCalcs({
 
       return {
         year: period.label,
-        periodLabel: `${period.start.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })} - ${period.end.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}`,
+        periodLabel: `${dayLabel(period.start)} - ${dayLabel(period.end)}`,
         months,
         totalKwh,
         hcKwh,
@@ -374,7 +365,7 @@ export function useConsumptionEuroCalcs({
     }).filter(p => p.months.length >= 1) // Include periods with at least 1 month of data
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, queryClient, tempoColorMap])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, queryClient, tempoColorMap, preset, customDate])
 
   return {
     yearlyCosts
