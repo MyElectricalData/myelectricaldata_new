@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { parseOffpeakHours, offpeakFraction } from '@/utils/offpeakHours'
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexDaysQueryOptions } from '@/api/zen-flex'
-import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexDateKey } from '@/utils/zenFlex'
+import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import type { EnergyOffer } from '@/api/energy'
 import type { YearlyCost, MonthlyCost, SelectedOfferWithProvider } from '../types/euro.types'
 import type { APIResponse, EnedisMeasure, MeasureReading, PDL } from '@/types/api'
@@ -129,8 +129,10 @@ export function useConsumptionEuroCalcs({
 
   // Calendrier Zen Flex (MED-33) : offre typée ZEN_FLEX ou nommée « Option Flex » (les offres de prod sont SEASONAL)
   const isZenFlex = isZenFlexOffer(selectedOffer)
+  // Calendrier entier (lancement de l'offre le 01/11/2023 à demain, défauts de l'API) et non les deux dernières
+  // années : les périodes calculées s'arrêtent au dernier relevé, qui peut être plus ancien qu'aujourd'hui
   const { data: zenFlexResponse } = useQuery({
-    ...zenFlexDaysQueryOptions(tempoDateRange.startDate, tempoDateRange.endDate),
+    ...zenFlexDaysQueryOptions(),
     enabled: isZenFlex,
   })
   const zenFlexCalendar = useMemo(
@@ -200,8 +202,10 @@ export function useConsumptionEuroCalcs({
         const energyWh = readingEnergyWh(reading, unit, intervalLength)
         const energyKwh = energyWh / 1000
 
-        const hour = apiDateTime.getHours()
-        const minute = apiDateTime.getMinutes()
+        // Zen Flex : heure de Paris (grille EDF fixe), indépendante du fuseau du navigateur
+        const { hour, minute } = isZenFlex
+          ? zenFlexClock(reading.date)
+          : { hour: apiDateTime.getHours(), minute: apiDateTime.getMinutes() }
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRanges)
 
         allReadings.push({

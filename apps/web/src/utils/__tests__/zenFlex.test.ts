@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isOffpeakTime, offpeakFraction } from '@/utils/offpeakHours'
-import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar, zenFlexSeasonKey, countZenFlexDaysBySeason } from '@/utils/zenFlex'
+import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, zenFlexClock, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar, zenFlexSeasonKey, countZenFlexDaysBySeason } from '@/utils/zenFlex'
 import type { ZenFlexDayType } from '@/utils/zenFlex'
 
 const offer = { offer_type: 'SEASONAL', name: 'Zen Week-End - Option Flex', hc_price_winter: 0.2142, hp_price_winter: 0.7467, hc_price_summer: 0.1595, hp_price_summer: 0.2142 }
@@ -47,6 +47,16 @@ describe('Zen Flex', () => {
     expect(zenFlexDateKey(new Date('2026-12-04T23:30:00Z'))).toBe('2026-12-05')
     expect(zenFlexDateKey(new Date('2026-07-04T22:30:00Z'))).toBe('2026-07-05')
     expect(zenFlexDateKey(new Date('2026-12-04T22:30:00Z'))).toBe('2026-12-04')
+  })
+
+  it("lit l'heure de Paris, pas celle du navigateur", () => {
+    // sans fuseau : déjà à l'heure de Paris, lue telle quelle
+    expect(zenFlexClock('2026-12-05 12:30:00')).toEqual({ hour: 12, minute: 30 })
+    expect(zenFlexClock('2026-03-29T02:30:00')).toEqual({ hour: 2, minute: 30 })
+    // instants : convertis (UTC+1 en hiver, UTC+2 en été)
+    expect(zenFlexClock('2026-12-05T12:30:00Z')).toEqual({ hour: 13, minute: 30 })
+    expect(zenFlexClock('2026-07-05T12:30:00+00:00')).toEqual({ hour: 14, minute: 30 })
+    expect(zenFlexClock('2026-12-05T23:30:00Z')).toEqual({ hour: 0, minute: 30 })
   })
 
   it('construit le calendrier en ignorant les types inconnus', () => {

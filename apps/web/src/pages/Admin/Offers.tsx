@@ -1708,10 +1708,14 @@ export default function Offers() {
 
                 {/* Seasonal Pricing (Enercoop Flexi WATT 2 saisons) */}
                 <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-lg">
-                  <h3 className="text-sm font-semibold mb-3 text-blue-900 dark:text-blue-100">❄️☀️ Prix saisonniers (Enercoop Flexi WATT 2 saisons)</h3>
+                  <h3 className="text-sm font-semibold mb-3 text-blue-900 dark:text-blue-100">
+                    {isZenFlexOffer(editingOffer)
+                      ? '🌿 Prix Zen Flex (Option Flex : *_winter = Sobriété, *_summer = Éco)'
+                      : '❄️☀️ Prix saisonniers (Enercoop Flexi WATT 2 saisons)'}
+                  </h3>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">Hiver HC (€/kWh) - Nov-Mars</label>
+                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">{isZenFlexOffer(editingOffer) ? 'Sobriété HC (€/kWh)' : 'Hiver HC (€/kWh) - Nov-Mars'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -1724,7 +1728,7 @@ export default function Offers() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">Hiver HP (€/kWh) - Nov-Mars</label>
+                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">{isZenFlexOffer(editingOffer) ? 'Sobriété HP (€/kWh)' : 'Hiver HP (€/kWh) - Nov-Mars'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -1737,7 +1741,7 @@ export default function Offers() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">Été HC (€/kWh) - Avr-Oct</label>
+                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">{isZenFlexOffer(editingOffer) ? 'Éco HC (€/kWh)' : 'Été HC (€/kWh) - Avr-Oct'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -1750,7 +1754,7 @@ export default function Offers() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">Été HP (€/kWh) - Avr-Oct</label>
+                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">{isZenFlexOffer(editingOffer) ? 'Éco HP (€/kWh)' : 'Été HP (€/kWh) - Avr-Oct'}</label>
                       <input
                         type="number"
                         step="0.00001"

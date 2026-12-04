@@ -79,6 +79,13 @@ describe('useConsumptionEuroCalcs : Zen Flex', () => {
     await waitFor(() => expect(result.current.yearlyCosts[0].consumptionCost).toBeCloseTo(5 * 0.2142, 6))
   })
 
+  it("demande le calendrier entier, sans borne liée à la date du jour", async () => {
+    renderCalcs(offer)
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('zen-flex/days', expect.anything()))
+    const call = vi.mocked(apiClient.get).mock.calls.find(([path]) => path === 'zen-flex/days')
+    expect(call?.[1] ?? {}).toEqual({})
+  })
+
   it('ne demande pas le calendrier pour une offre saisonnière ordinaire', () => {
     renderCalcs({ ...offer, name: 'Offre saisonnière' })
     expect(vi.mocked(apiClient.get).mock.calls.some(([path]) => path === 'zen-flex/days')).toBe(false)

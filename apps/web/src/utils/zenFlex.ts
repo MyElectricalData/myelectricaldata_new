@@ -83,6 +83,21 @@ export function zenFlexDateKey(value: string | Date): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value)
 }
 
+/**
+ * Heure et minute de Paris d'un relevé, avec la même règle que zenFlexDateKey : une chaîne sans fuseau est déjà
+ * à l'heure de Paris (lue telle quelle, sans passer par le fuseau du navigateur), un instant est converti.
+ */
+export function zenFlexClock(value: string): { hour: number; minute: number } {
+  const normalized = value.trim().replace(' ', 'T')
+  const naive = !/(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
+  const literal = normalized.match(/T(\d{2}):(\d{2})/)
+  if (naive && literal) return { hour: parseInt(literal[1], 10), minute: parseInt(literal[2], 10) }
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    .formatToParts(new Date(normalized))
+  const get = (type: string) => parseInt(parts.find((p) => p.type === type)?.value ?? '0', 10)
+  return { hour: get('hour'), minute: get('minute') }
+}
+
 /** Carte date -> type de jour ; les types inconnus sont ignorés (le jour reste inconnu) */
 export function buildZenFlexCalendar(days: ReadonlyArray<{ date: string; day_type: ZenFlexDayType | string }> | null | undefined): Map<string, ZenFlexDayType> {
   const map = new Map<string, ZenFlexDayType>()
