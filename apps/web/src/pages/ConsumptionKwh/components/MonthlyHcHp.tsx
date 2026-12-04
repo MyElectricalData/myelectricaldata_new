@@ -46,11 +46,15 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
     if (monthlyHcHpByYear.length === 0) return new Set([0])
 
     // Find index of the most recent year (highest year number)
-    const mostRecentIndex = monthlyHcHpByYear.reduce((maxIdx, current, currentIdx, array) => {
-      return parseInt(current.year) > parseInt(array[maxIdx].year) ? currentIdx : maxIdx
-    }, 0)
+    const mostRecentOf = (indexes: number[]) => indexes.reduce((maxIdx, currentIdx) =>
+      parseInt(monthlyHcHpByYear[currentIdx].year) > parseInt(monthlyHcHpByYear[maxIdx].year) ? currentIdx : maxIdx
+    , indexes[0])
+    // Fenêtre complète la plus récente d'abord : la période en cours d'un preset à date de début (MED-38) n'a que
+    // quelques mois, elle reste sélectionnable
+    const all = monthlyHcHpByYear.map((_, idx) => idx)
+    const complete = all.filter(idx => (monthlyHcHpByYear[idx].totalDays ?? 365) >= 365)
 
-    return new Set([mostRecentIndex])
+    return new Set([mostRecentOf(complete.length > 0 ? complete : all)])
   })
 
   // Zoom state

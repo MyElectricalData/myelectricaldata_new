@@ -1,13 +1,12 @@
 import { useId } from 'react'
 import { Calendar } from 'lucide-react'
-import { useQueryClient } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
 import { usePdlStore } from '@/stores/pdlStore'
 import { getReadings } from '@/utils/enedisMeasure'
-import { analysisReferenceDate } from '@/utils/historyRange'
+import { analysisPeriodBlocks, analysisReferenceDate } from '@/utils/historyRange'
 import {
   useDatePreferencesStore,
-  getDateRangeFromPreset,
   DATE_PRESET_LABELS,
   DATE_PRESET_DESCRIPTIONS,
   MONTH_LABELS,
@@ -32,17 +31,21 @@ const formatDisplayDate = (dateStr: string) => {
  */
 export default function AnalysisPeriodSettings() {
   const { preset, customDate, setPreset, setCustomDate } = useDatePreferencesStore()
-  // Fin de l'aperçu = dernière date de consommation disponible du PDL, comme les pages (MED-38) ; hier sinon
-  const queryClient = useQueryClient()
+  // Plage de l'aperçu = période en cours telle que les pages la calculent (même helper, MED-38) : elle finit à la
+  // dernière consommation disponible du PDL, hier sinon. Observateur sans requête : l'aperçu suit le cache.
   const selectedPdl = usePdlStore((state) => state.selectedPdl)
-  const cached = selectedPdl
-    ? (queryClient.getQueryData(['consumptionDaily', selectedPdl]) as { data?: unknown } | undefined)
-    : undefined
+  const { data: cached } = useQuery<{ data?: unknown }>({
+    queryKey: ['consumptionDaily', selectedPdl],
+    queryFn: skipToken,
+  })
   const lastAvailable = getReadings(cached?.data).reduce<string | null>((latest, reading) => {
     const day = reading.date?.slice(0, 10)
     return day && (latest === null || day > latest) ? day : latest
   }, null)
-  const { start, end } = getDateRangeFromPreset(preset, customDate, analysisReferenceDate(lastAvailable))
+  const reference = analysisReferenceDate(lastAvailable)
+  const [current] = analysisPeriodBlocks(preset, customDate, reference, reference)
+  const start = current.start.toISOString().slice(0, 10)
+  const end = current.end.toISOString().slice(0, 10)
   const { isServerMode } = useAppMode()
   const dayId = useId()
   const monthId = useId()

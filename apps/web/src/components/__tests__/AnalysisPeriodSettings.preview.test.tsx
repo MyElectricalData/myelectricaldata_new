@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { act, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { dailyHistory } from '@/test/history'
 import { usePdlStore } from '@/stores/pdlStore'
@@ -26,5 +26,24 @@ describe('Aperçu de la période d’analyse', () => {
     show(false)
     expect(screen.getByText('13 octobre 2026')).toBeInTheDocument()
     expect(screen.getByText('3 décembre 2026')).toBeInTheDocument()
+  })
+  it('suit le cache : la consommation arrivée après le rendu met l’aperçu à jour', async () => {
+    const client = new QueryClient()
+    render(<QueryClientProvider client={client}><AnalysisPeriodSettings /></QueryClientProvider>)
+    expect(screen.getByText('3 décembre 2026')).toBeInTheDocument()
+
+    act(() => {
+      client.setQueryData(['consumptionDaily', 'pdl'], { success: true, data: dailyHistory('CONS', 1000, '2026-01-01', '2026-09-20') })
+    })
+
+    // Notification du cache différée par react-query (notifyManager) : attente du nouveau rendu
+    expect(await screen.findByText('13 octobre 2025')).toBeInTheDocument()
+    expect(screen.getByText('20 septembre 2026')).toBeInTheDocument()
+  })
+  it('année glissante : même début que les pages (lendemain de la date un an avant)', () => {
+    useDatePreferencesStore.setState({ preset: 'rolling' })
+    show(true)
+    expect(screen.getByText('21 septembre 2025')).toBeInTheDocument()
+    expect(screen.getByText('20 septembre 2026')).toBeInTheDocument()
   })
 })

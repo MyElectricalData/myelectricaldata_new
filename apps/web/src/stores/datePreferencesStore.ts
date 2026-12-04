@@ -82,20 +82,16 @@ export function normalizeCustomDate(date: CustomDate): CustomDate {
  */
 export function getDateRangeFromPreset(
   preset: DatePreset,
-  customDate?: CustomDate,
-  // Fin de la plage (minuit UTC), ex. la dernière date de données disponible (MED-38) ; hier par défaut
-  endDay?: Date
+  customDate?: CustomDate
 ): { start: string; end: string } {
   const now = new Date()
   // Hier à midi pour éviter les problèmes de timezone
-  const yesterday = endDay
-    ? new Date(endDay.getUTCFullYear(), endDay.getUTCMonth(), endDay.getUTCDate(), 12, 0, 0, 0)
-    : new Date(
-        now.getFullYear(),
-        now.getMonth(),
-        now.getDate() - 1,
-        12, 0, 0, 0
-      )
+  const yesterday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() - 1,
+    12, 0, 0, 0
+  )
 
   const formatDate = (date: Date): string => {
     return date.getFullYear() + '-' +
