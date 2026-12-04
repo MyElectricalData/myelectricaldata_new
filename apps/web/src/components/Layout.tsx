@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Home, LogOut, Moon, Sun, Heart, Shield, BookOpen, Calculator, Users, Menu, X, Calendar, ChevronLeft, ChevronRight, HelpCircle, UserCircle, Zap, TrendingUp, Trash2, Scale, ChevronDown, Euro, Activity, Database, Radio, ExternalLink, SlidersHorizontal } from 'lucide-react'
+import { Home, LogOut, Sun, Heart, Shield, Calculator, Users, Menu, X, Calendar, ChevronLeft, ChevronRight, HelpCircle, UserCircle, Zap, TrendingUp, Trash2, Scale, ChevronDown, Euro, Activity, Database, Radio, ExternalLink, SlidersHorizontal } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { useAppMode } from '@/hooks/useAppMode'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -7,7 +7,7 @@ import { useThemeStore } from '@/stores/themeStore'
 import { useState, useEffect } from 'react'
 import { toast } from '@/stores/notificationStore'
 import AdminTabs from './AdminTabs'
-import ApiDocsTabs from './ApiDocsTabs'
+import HelpTabs from './HelpTabs'
 import ConsumptionTabs from './ConsumptionTabs'
 import ContributeTabs from './ContributeTabs'
 import DonationModal from './DonationModal'
@@ -24,7 +24,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth()
   const { canAccessAdmin, hasPermission } = usePermissions()
   const { isClientMode, isServerMode } = useAppMode()
-  const { isDark, toggleTheme } = useThemeStore()
+  const { isDark } = useThemeStore()
   const location = useLocation()
   const seoProps = useSEO()
   const isAdminLogsPage = location.pathname === '/admin/logs'
@@ -155,6 +155,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
   // Check if we're on a consumption page (for active state and tabs)
   const isConsumptionPage = location.pathname.startsWith('/consumption')
+  // Pages regroupées sous l'entrée « Aide » (onglets HelpTabs)
+  const isHelpPage = location.pathname === '/faq' || location.pathname.startsWith('/api-docs')
 
   // Clear cache function (admin only)
   const handleClearCache = async () => {
@@ -533,52 +535,22 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </button>
           )}
 
-          {/* FAQ and Documentation - separator only in server mode */}
+          {/* Aide (FAQ, documentation API, docs externes en onglets) et passerelle - separator only in server mode */}
           <div className={isServerMode ? 'border-t border-gray-300 dark:border-gray-600 pt-1 mt-1' : ''}>
             <Link
               to="/faq"
               className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
-                location.pathname === '/faq'
+                isHelpPage
                   ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
                   : 'hover:bg-gray-100 dark:hover:bg-gray-700'
               }`}
-              title={sidebarCollapsed ? 'FAQ Enedis' : ''}
-            >
-              <HelpCircle size={20} className="flex-shrink-0" />
-              {!sidebarCollapsed && <span className="font-medium">FAQ Enedis</span>}
-            </Link>
-
-            <Link
-              to="/api-docs"
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
-                location.pathname === '/api-docs'
-                  ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
-                  : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-              }`}
-              title={sidebarCollapsed ? 'Documentation API' : ''}
+              title={sidebarCollapsed ? 'Aide' : ''}
+              aria-label="Aide"
               data-tour="nav-api-docs"
             >
-              <BookOpen size={20} className="flex-shrink-0" />
-              {!sidebarCollapsed && <span className="font-medium">Documentation API</span>}
+              <HelpCircle size={20} className="flex-shrink-0" />
+              {!sidebarCollapsed && <span className="font-medium">Aide</span>}
             </Link>
-
-            {/* Liens documentation externe */}
-            <a
-              href={isClientMode
-                ? 'https://myelectricaldata.github.io/myelectricaldata_new/local-client/'
-                : 'https://myelectricaldata.github.io/myelectricaldata_new/server-mode/'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
-              title={sidebarCollapsed ? 'Documentation' : ''}
-            >
-              <ExternalLink size={20} className="flex-shrink-0" />
-              {!sidebarCollapsed && (
-                <span className="font-medium">
-                  {isClientMode ? 'Docs Client' : 'Docs Serveur'}
-                </span>
-              )}
-            </a>
 
             {/* Lien vers la passerelle (simulateur, contributions, compte) - mode client */}
             {isClientMode && (
@@ -597,14 +569,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
           {/* User Actions with separator */}
           <div className="border-t border-gray-300 dark:border-gray-600 pt-1 mt-1">
-            <button
-              onClick={toggleTheme}
-              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-              title={sidebarCollapsed ? (isDark ? 'Mode clair' : 'Mode sombre') : ''}
-            >
-              {isDark ? <Sun size={20} className="flex-shrink-0" /> : <Moon size={20} className="flex-shrink-0" />}
-              {!sidebarCollapsed && <span className="font-medium">{isDark ? 'Mode clair' : 'Mode sombre'}</span>}
-            </button>
 
             {/* Settings link - Server mode only */}
             {isServerMode && (
@@ -945,60 +909,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             </Link>
           )}
 
-          <button
-            onClick={() => {
-              toggleTheme()
-              setMobileMenuOpen(false)
-            }}
-            className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors"
-          >
-            {isDark ? <Sun size={20} /> : <Moon size={20} />}
-            <span className="font-medium">{isDark ? 'Mode clair' : 'Mode sombre'}</span>
-          </button>
-
-          {/* FAQ and Documentation - separator only in server mode */}
+          {/* Aide (FAQ, documentation API, docs externes en onglets) et passerelle - separator only in server mode */}
           <div className={isServerMode ? 'border-t border-gray-300 dark:border-gray-600 pt-1 mt-1' : ''}>
             <Link
               to="/faq"
               onClick={() => setMobileMenuOpen(false)}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
-                location.pathname === '/faq'
+                isHelpPage
                   ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
                   : 'hover:bg-gray-100 dark:hover:bg-gray-700'
               }`}
             >
               <HelpCircle size={20} />
-              <span className="font-medium">FAQ Enedis</span>
+              <span className="font-medium">Aide</span>
             </Link>
-
-            <Link
-              to="/api-docs"
-              onClick={() => setMobileMenuOpen(false)}
-              className={`flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors ${
-                location.pathname === '/api-docs'
-                  ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
-                  : 'hover:bg-gray-100 dark:hover:bg-gray-700'
-              }`}
-            >
-              <BookOpen size={20} />
-              <span className="font-medium">Documentation API</span>
-            </Link>
-
-            {/* Lien documentation externe */}
-            <a
-              href={isClientMode
-                ? 'https://myelectricaldata.github.io/myelectricaldata_new/local-client/'
-                : 'https://myelectricaldata.github.io/myelectricaldata_new/server-mode/'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
-              onClick={() => setMobileMenuOpen(false)}
-            >
-              <ExternalLink size={20} />
-              <span className="font-medium">
-                {isClientMode ? 'Docs Client' : 'Docs Serveur'}
-              </span>
-            </a>
 
             {/* Lien vers la passerelle (simulateur, contributions, compte) - mode client */}
             {isClientMode && (
@@ -1037,7 +961,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <div className="sticky top-0 z-20 flex-shrink-0">
           <PageHeader />
           {location.pathname.startsWith('/admin') && <AdminTabs />}
-          {location.pathname.startsWith('/api-docs') && <ApiDocsTabs />}
+          {isHelpPage && <HelpTabs />}
           {isConsumptionPage && <ConsumptionTabs />}
           {location.pathname.startsWith('/contribute') && <ContributeTabs />}
         </div>

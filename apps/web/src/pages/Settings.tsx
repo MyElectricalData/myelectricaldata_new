@@ -4,17 +4,16 @@ import { useNavigate, useLocation } from 'react-router-dom'
 import { toast } from '@/stores/notificationStore'
 import { authApi } from '@/api/auth'
 import { useAuth } from '@/hooks/useAuth'
-import { useThemeStore } from '@/stores/themeStore'
 import AnalysisPeriodSettings from '@/components/AnalysisPeriodSettings'
+import ThemeSettings from '@/components/ThemeSettings'
 import { useIsDemo } from '@/hooks/useIsDemo'
-import { Trash2, TrendingUp, Copy, RefreshCw, Key, Lock, LogOut, Palette, Eye, EyeOff, Share2 } from 'lucide-react'
+import { Trash2, TrendingUp, Copy, RefreshCw, Key, Lock, LogOut, Eye, EyeOff, Share2 } from 'lucide-react'
 
 export default function Settings() {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const queryClient = useQueryClient()
-  const { mode, setMode } = useThemeStore()
   const isDemo = useIsDemo()
 
   // State for password change
@@ -447,59 +446,7 @@ export default function Settings() {
         </div>
       </div>
 
-      {/* Theme Selector */}
-      <div className="card">
-        <div className="flex items-center gap-2 mb-4">
-          <Palette className="text-primary-600 dark:text-primary-400" size={24} />
-          <h2 className="text-xl font-semibold">Thème</h2>
-        </div>
-        <div className="space-y-3">
-          <p className="text-sm text-gray-600 dark:text-gray-400">
-            Choisissez l'apparence de l'interface
-          </p>
-          <div className="grid grid-cols-3 gap-3">
-            <button
-              onClick={() => setMode('light')}
-              className={`p-4 rounded-lg border-2 transition-colors ${
-                mode === 'light'
-                  ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                  : 'border-gray-200 dark:border-gray-700 hover:border-primary-300 dark:hover:border-primary-700'
-              }`}
-            >
-              <div className="text-center">
-                <div className="text-2xl mb-2">☀️</div>
-                <div className="text-sm font-medium">Clair</div>
-              </div>
-            </button>
-            <button
-              onClick={() => setMode('dark')}
-              className={`p-4 rounded-lg border-2 transition-colors ${
-                mode === 'dark'
-                  ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                  : 'border-gray-200 dark:border-gray-700 hover:border-primary-300 dark:hover:border-primary-700'
-              }`}
-            >
-              <div className="text-center">
-                <div className="text-2xl mb-2">🌙</div>
-                <div className="text-sm font-medium">Sombre</div>
-              </div>
-            </button>
-            <button
-              onClick={() => setMode('system')}
-              className={`p-4 rounded-lg border-2 transition-colors ${
-                mode === 'system'
-                  ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                  : 'border-gray-200 dark:border-gray-700 hover:border-primary-300 dark:hover:border-primary-700'
-              }`}
-            >
-              <div className="text-center">
-                <div className="text-2xl mb-2">💻</div>
-                <div className="text-sm font-medium">Système</div>
-              </div>
-            </button>
-          </div>
-        </div>
-      </div>
+      <ThemeSettings />
 
       <AnalysisPeriodSettings />
 
