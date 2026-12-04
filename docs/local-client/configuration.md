@@ -201,16 +201,10 @@ MQTT_RETAIN=true
 
 ### VictoriaMetrics
 
-```bash
-# URL de l'API d'import
-VICTORIAMETRICS_URL=http://localhost:8428
-
-# Headers additionnels (format JSON)
-VICTORIAMETRICS_HEADERS={"Authorization": "Bearer token123"}
-
-# Activer l'export automatique (défaut: false)
-VICTORIAMETRICS_ENABLED=false
-```
+Aucune variable d'environnement ne règle l'exportateur : la configuration (URL, base, identifiants) se
+fait dans la page **VictoriaMetrics** de l'interface. Seule `VITE_DEFAULT_VM_URL` (conteneur frontend,
+voir plus haut) préremplit l'URL d'une nouvelle configuration. Détail :
+[VictoriaMetrics](integrations/victoriametrics.md).
 
 ### Jeedom
 
@@ -256,10 +250,6 @@ HOMEASSISTANT_INTERVAL=60
 MQTT_BROKER=mqtt://mosquitto:1883
 MQTT_TOPIC_PREFIX=energy
 MQTT_ENABLED=true
-
-# VictoriaMetrics (désactivé)
-VICTORIAMETRICS_URL=http://victoriametrics:8428
-VICTORIAMETRICS_ENABLED=false
 
 # Jeedom (désactivé)
 JEEDOM_URL=http://jeedom.local

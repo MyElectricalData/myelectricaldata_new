@@ -635,6 +635,5 @@ DATABASE_URL=sqlite+aiosqlite:////app/data/myelectricaldata.db
 # Exports (optionnel)
 HOMEASSISTANT_URL=http://homeassistant.local:8123
 MQTT_BROKER=mqtt://localhost:1883
-VICTORIAMETRICS_URL=http://localhost:8428
 JEEDOM_URL=http://jeedom.local
 ```

@@ -63,14 +63,16 @@ l'exportateur.
 ### Bouton Tester
 
 Il envoie une écriture **vide** au même endpoint que l'export (`POST {url}/write?db=<base>`, mêmes
-identifiants) : la cible vérifie l'authentification et la base, sans rien enregistrer. Le test passe
-donc si et seulement si les écritures de l'export passeront. En cas de refus, le message donne la
-cause :
+identifiants) : la cible vérifie l'authentification et la base, sans rien enregistrer. Il obtient donc
+le même statut que l'écriture réelle pour l'accès, les identifiants et la base. Il ne valide pas le
+contenu des points : une cible qui refuse les données elles-mêmes (par exemple InfluxDB, mesure
+existante dont un champ a un autre type) passe le test puis refuse l'export, le message d'erreur de
+l'export est alors dans les journaux de l'API. En cas de refus du test, le message donne la cause :
 
 | Statut | Cause probable | Correction |
 | --- | --- | --- |
 | 401 ou 403 | identifiants refusés | InfluxDB 2.x : un **jeton API** en mot de passe ; sinon vérifier utilisateur et mot de passe |
-| 404 | base introuvable | InfluxDB 1.8 : `CREATE DATABASE` ; InfluxDB 2.x : nom exact d'un bucket |
+| 404 | base introuvable, ou chemin de l'URL faux | InfluxDB 1.8 : `CREATE DATABASE` ; InfluxDB 2.x : nom exact d'un bucket ; l'URL est celle du service, sans chemin |
 | autre | refus de la cible | lire le statut et les journaux de la cible |
 
 Une cible injoignable (URL ou port faux, DNS) donne une erreur de connexion.
