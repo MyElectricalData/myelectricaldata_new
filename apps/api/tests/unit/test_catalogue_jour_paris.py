@@ -1,6 +1,6 @@
 """Règles du catalogue et dates des contributions en heure de Paris."""
 from collections.abc import AsyncIterator, Awaitable, Callable
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -14,8 +14,6 @@ from src.models.base import Base
 from src.routers import energy_offers
 
 ANCIENNE = datetime(2026, 2, 5, tzinfo=UTC)
-NOUVELLE = "2026-08-01"
-VEILLE = date(2026, 7, 31)
 # Fin de la veille à Paris : l'ancienne offre reste en vigueur tout le 31/07 (simulateur, export HA)
 FIN_VEILLE = datetime(2026, 7, 31, 23, 59, 59, tzinfo=ZoneInfo("Europe/Paris"))
 
@@ -62,27 +60,6 @@ async def enercoop(db: AsyncSession) -> SimpleNamespace:
     return SimpleNamespace(contributeur=contributeur, fournisseur=fournisseur, basicwatt=basicwatt, autre=autre)
 
 
-def nouvelle_puissance(base: SimpleNamespace, kva: int, valid_from: str = NOUVELLE, **pricing: object) -> OfferContribution:
-    """Contribution NEW_OFFER telle que la construit useOfferSubmission pour une nouvelle puissance."""
-    return OfferContribution(
-        contributor_user_id=base.contributeur.id, contribution_type="NEW_OFFER",
-        existing_provider_id=base.fournisseur.id, offer_name=f"BasicWatt - {kva} kVA", offer_type="BASE",
-        power_kva=kva, pricing_data={"subscription_price": 20.0 + kva, "base_price": 0.28, **pricing},
-        price_sheet_url="https://example.org/grille.pdf", valid_from=datetime.fromisoformat(valid_from).replace(tzinfo=UTC),
-    )
-
-
-def cloture(base: SimpleNamespace, offre: EnergyOffer, valid_to: str) -> OfferContribution:
-    """Contribution UPDATE_OFFER qui ne change que la date de fin d'une offre existante."""
-    return OfferContribution(
-        contributor_user_id=base.contributeur.id, contribution_type="UPDATE_OFFER",
-        existing_provider_id=base.fournisseur.id, existing_offer_id=offre.id, offer_name=offre.name,
-        offer_type=offre.offer_type, power_kva=offre.power_kva,
-        pricing_data={"subscription_price": offre.subscription_price, "base_price": offre.base_price, "valid_to": valid_to},
-        price_sheet_url="https://example.org/grille.pdf", valid_from=offre.valid_from,
-    )
-
-
 Approbation = Callable[[AsyncSession, list[str]], Awaitable[None]]
 
 
@@ -107,14 +84,6 @@ async def soumettre(db: AsyncSession, contributions: list[OfferContribution]) ->
     db.add_all(contributions)
     await db.commit()
     return [c.id for c in contributions]
-
-
-async def offres(db: AsyncSession, nom: str) -> dict[tuple[int, date], date | None]:
-    """(puissance, début) -> fin, pour toutes les offres d'un nom."""
-    db.expire_all()
-    lignes = (await db.execute(select(EnergyOffer).where(EnergyOffer.name == nom))).scalars().all()
-    return {(o.power_kva, o.valid_from.date()): (o.valid_to.date() if o.valid_to else None) for o in lignes}
-
 
 
 ANCIEN_PRIX = datetime(2026, 1, 1, tzinfo=UTC)
