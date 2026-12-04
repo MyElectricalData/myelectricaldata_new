@@ -30,6 +30,9 @@ logger = logging.getLogger(__name__)
 # Day names in French (Monday=0) for MQTT topics
 DAY_NAMES = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
 
+# Courbe d'un jour jugée complète pour remplacer un relevé DAILY absent : 23 h, jour du passage à l'heure d'été
+COMPLETE_DAY_MINUTES = 23 * 60
+
 
 class StatisticsService:
     """Calculate aggregated statistics from local PostgreSQL data"""
@@ -49,28 +52,56 @@ class StatisticsService:
         start_date: date,
         end_date: date,
         direction: str = "consumption",
-        skip: set[date] | frozenset[date] = frozenset(),
+        *,
+        days_without_daily: bool = False,
+        complete_only: bool = False,
     ) -> dict[date, int]:
-        """Wh par jour tirés de la courbe de charge (points DETAILED), jours de `skip` exclus
+        """Wh par jour tirés de la courbe de charge (points DETAILED)
 
         Chaque point est une puissance moyenne (W) sur son pas : Wh = W × minutes / 60, arrondi par jour.
-        Repli commun de get_day_total et get_daily_totals_range pour un jour sans relevé DAILY (#238).
+        Un créneau écrit sous deux formes ("08:00" et "08:00:00", relevés v5 puis Data Connect 2026)
+        n'est compté qu'une fois. Repli commun de get_day_total et des totaux de plage (#238).
+
+        Args:
+            days_without_daily: ne lire que les jours sans relevé DAILY (filtré en SQL)
+            complete_only: écarter un jour dont la courbe couvre moins de COMPLETE_DAY_MINUTES
         """
         model = self._get_model(direction)
-        result = await self.db.execute(
-            select(model.date, model.value, model.raw_data)
+        query = (
+            select(model.date, model.interval_start, model.value, model.raw_data)
             .where(model.usage_point_id == usage_point_id)
             .where(model.granularity == DataGranularity.DETAILED)
             .where(model.date >= start_date)
             .where(model.date <= end_date)
         )
+        if days_without_daily:
+            query = query.where(
+                model.date.not_in(
+                    select(model.date)
+                    .where(model.usage_point_id == usage_point_id)
+                    .where(model.granularity == DataGranularity.DAILY)
+                    .where(model.date >= start_date)
+                    .where(model.date <= end_date)
+                )
+            )
+        result = await self.db.execute(query)
         wh: dict[date, float] = {}
+        minutes_by_day: dict[date, int] = {}
+        seen: set[tuple[date, str]] = set()
         for row in result.all():
-            if row.date in skip:
-                continue
+            if row.interval_start:
+                slot = ":".join(part.zfill(2) for part in row.interval_start.split(":")[:2])
+                if (row.date, slot) in seen:
+                    continue
+                seen.add((row.date, slot))
             minutes = iso_duration_to_minutes(_interval_of(row.raw_data))
             wh[row.date] = wh.get(row.date, 0.0) + row.value * minutes / 60
-        return {d: round(v) for d, v in wh.items()}
+            minutes_by_day[row.date] = minutes_by_day.get(row.date, 0) + minutes
+        return {
+            d: round(v)
+            for d, v in wh.items()
+            if not complete_only or minutes_by_day[d] >= COMPLETE_DAY_MINUTES
+        }
 
     # =========================================================================
     # ANNUAL STATISTICS (Calendar-based)
@@ -679,7 +710,8 @@ class StatisticsService:
         """Total Wh pour une plage de dates arbitraire (inclusive)
 
         Utile pour : current_week (lundi→hier), current_month (1er→hier),
-        current_year (1er janvier→hier), etc.
+        current_year (1er janvier→hier), etc. Les jours sans relevé DAILY mais à courbe complète
+        comptent leur total de courbe, comme dans get_daily_totals_range (cumuls cohérents avec la veille, #238).
         """
         model = self._get_model(direction)
 
@@ -690,7 +722,10 @@ class StatisticsService:
             .where(model.date >= start_date)
             .where(model.date <= end_date)
         )
-        return int(result.scalar() or 0)
+        curve = await self._curve_totals_wh(
+            usage_point_id, start_date, end_date, direction, days_without_daily=True, complete_only=True
+        )
+        return int(result.scalar() or 0) + sum(curve.values())
 
     async def get_daily_totals_range(
         self,
@@ -703,7 +738,7 @@ class StatisticsService:
 
         Remplace N appels individuels à get_day_total.
 
-        Un jour sans relevé DAILY mais avec une courbe de charge prend le total de la courbe,
+        Un jour sans relevé DAILY mais avec une courbe de charge complète prend le total de la courbe,
         comme get_day_total (#238 : la veille n'arrive parfois qu'en courbe, la carte restait à J-2).
 
         Returns:
@@ -721,7 +756,9 @@ class StatisticsService:
         )
         totals = {row[0]: int(row[1]) for row in result.all()}
         totals.update(
-            await self._curve_totals_wh(usage_point_id, start_date, end_date, direction, skip=set(totals))
+            await self._curve_totals_wh(
+                usage_point_id, start_date, end_date, direction, days_without_daily=True, complete_only=True
+            )
         )
         return totals
 

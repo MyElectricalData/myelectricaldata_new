@@ -109,6 +109,9 @@ async def test_veille_sans_valeur_quotidienne_mais_avec_courbe(session: AsyncSes
     assert published["dailyweek"].split(",")[0] == "2026-12-03T00:00:00"
     assert published["daily"][0] == pytest.approx(12.0)
     assert published["yesterday"] == pytest.approx(12.0)
+    # Cumuls cohérents avec la veille : lundi 30/11 → 03/12 et 1er → 03/12 = 10 kWh (DAILY) + 12 kWh (courbe)
+    assert published["current_week"] == pytest.approx(22.0)
+    assert published["current_month"] == pytest.approx(22.0)
 
 
 async def test_get_daily_totals_range_repli_sur_la_courbe(session: AsyncSession) -> None:
@@ -124,3 +127,37 @@ async def test_valeur_quotidienne_prioritaire_sur_la_courbe(session: AsyncSessio
 
     assert await stats.get_day_total(PDL, YESTERDAY) == 8000
     assert await stats.get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {YESTERDAY: 8000}
+
+
+async def test_courbe_incomplete_ignoree_par_les_totaux_de_plage(session: AsyncSession) -> None:
+    """Une veille à moitié en courbe ne remplace pas J-2 : la carte publierait un total sous-évalué."""
+    session.add_all([daily(DAY_BEFORE, 10000), *curve(YESTERDAY)[:24]])
+    await session.commit()
+    stats = StatisticsService(session)
+
+    assert await stats.get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {DAY_BEFORE: 10000}
+    assert await stats.get_date_range_total(PDL, EMPTY_DAY, YESTERDAY) == 10000
+
+
+async def test_creneau_en_double_compte_une_fois(session: AsyncSession) -> None:
+    """Même créneau sous deux écritures ("08:00" v5 et "08:00:00" Data Connect) : compté une fois."""
+    doublon = ConsumptionData(
+        usage_point_id=PDL,
+        date=YESTERDAY,
+        granularity=DataGranularity.DETAILED,
+        interval_start="08:00:00",
+        value=500,
+        raw_data={"p": "PT30M"},
+    )
+    session.add_all([*curve(YESTERDAY), doublon])
+    await session.commit()
+    stats = StatisticsService(session)
+
+    assert await stats.get_daily_totals_range(PDL, EMPTY_DAY, YESTERDAY) == {YESTERDAY: 12000}
+    assert await stats.get_day_total(PDL, YESTERDAY) == 12000
+
+
+async def test_get_date_range_total_compte_la_courbe_des_jours_sans_daily(session: AsyncSession) -> None:
+    await seed_days(session)
+
+    assert await StatisticsService(session).get_date_range_total(PDL, EMPTY_DAY, YESTERDAY) == 22000
