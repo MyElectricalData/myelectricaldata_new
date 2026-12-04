@@ -1,5 +1,43 @@
 # Changelog
 
+## [2.22.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.0...2.22.1) (2026-12-04)
+
+### Bug Fixes
+
+* **web:** MED-142 / l'aperçu de la période d'analyse dit « (hier) » et annonce la fin complète ([#240](https://github.com/MyElectricalData/myelectricaldata_new/issues/240)) ([176746a](https://github.com/MyElectricalData/myelectricaldata_new/commit/176746a2fff6a16e336d332e9de471d936b0f6f4))
+
+## [2.22.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.21.0...2.22.0) (2026-12-04)
+
+### Features
+
+* **api:** MED-164 / script de latence par route et par minute (logs ingress) ([d20bf79](https://github.com/MyElectricalData/myelectricaldata_new/commit/d20bf79f78823d8fda91adef087b51e1919a4b41))
+* **codex:** MED-164 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Contexte : dépôt FastAPI MyElectricalData (apps/api, Python, pytest-asyn ([6cfdbcf](https://github.com/MyElectricalData/myelectricaldata_new/commit/6cfdbcf3d0b20548f7ba68fb1fc349f73c8807b5))
+* **codex:** MED-164 / job [#2](https://github.com/MyElectricalData/myelectricaldata_new/issues/2) : Contexte : dépôt MyElectricalData (apps/api, Python 3.12+, pytest). Tâch ([d11b0fa](https://github.com/MyElectricalData/myelectricaldata_new/commit/d11b0fabeef0b8014dd260855cf7ea0b5b2d6e73))
+
+### Bug Fixes
+
+* **api:** MED-164 / revue : session propre au calcul, cle sans collision ALL, epoque anti-refresh, CSP retiree ([3bc8e01](https://github.com/MyElectricalData/myelectricaldata_new/commit/3bc8e01c02234a22fc07e5d730ddb4095432281d))
+* **web:** MED-164 / nginx n'ajoute pas de Cache-Control a /api, doc du cache et de la mesure ([6791af7](https://github.com/MyElectricalData/myelectricaldata_new/commit/6791af733e5e77c1e56dddfacccb8f7288c413f9))
+
+### Performance
+
+* **api:** MED-164 / generation-forecast en cache Valkey avec calcul unique ([98890d7](https://github.com/MyElectricalData/myelectricaldata_new/commit/98890d7abb1a1a717129c4a2ec46634017cb5320))
+* **web:** MED-164 / assets haches en cache un an, gzip precompile, en-tetes de securite retablis ([d963fd1](https://github.com/MyElectricalData/myelectricaldata_new/commit/d963fd19ab2cd2c1dd896b4ea64706d2f5ede748))
+
+## [2.21.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.20.1...2.21.0) (2026-12-04)
+
+### Features
+
+* **api:** MED-163 / /openapi.json filtre la spec selon l appelant ([91caa81](https://github.com/MyElectricalData/myelectricaldata_new/commit/91caa8115a2cd1da97cd06bc273db9027f307e72))
+* **api:** MED-163 / gardes introspectables et decision can_access partagee ([40a85de](https://github.com/MyElectricalData/myelectricaldata_new/commit/40a85dec8f07627646c11c64da6ef5970dbaec27))
+* **codex:** MED-163 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : CONTEXTE ([690bfbe](https://github.com/MyElectricalData/myelectricaldata_new/commit/690bfbe151f201bb410eecf7875562d935fa6079))
+
+## [2.20.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.20.0...2.20.1) (2026-12-04)
+
+### Bug Fixes
+
+* **api:** MED-140 / export HA, current_month_last_year et current_week_evolution sur des périodes de même longueur ([#244](https://github.com/MyElectricalData/myelectricaldata_new/issues/244)) ([77cb6dc](https://github.com/MyElectricalData/myelectricaldata_new/commit/77cb6dcb25d282ac0b8691cb3f129e4ce391e61d))
+
 ## [2.20.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.19.0...2.20.0) (2026-12-04)
 
 ### Features

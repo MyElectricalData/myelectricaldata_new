@@ -5,7 +5,7 @@ from sqlalchemy.orm import selectinload
 from ..models import User, Role, Permission
 from ..models.database import get_db
 from ..schemas import APIResponse, ErrorDetail, RoleCreate, RoleUpdate
-from ..middleware import get_current_user
+from ..middleware import require_admin_flag
 import logging
 
 
@@ -36,16 +36,10 @@ def _serialize_role(role: Role) -> dict:
 
 @router.get("", response_model=APIResponse)
 async def list_roles(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """List all roles with their permissions (Admin only)"""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         result = await db.execute(
             select(Role).options(selectinload(Role.permissions)).order_by(Role.name)
@@ -69,16 +63,10 @@ async def list_roles(
 @router.post("", response_model=APIResponse)
 async def create_role(
     role_data: RoleCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """Create a new role (Admin only)"""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         # Check if role name already exists
         result = await db.execute(select(Role).where(Role.name == role_data.name))
@@ -136,16 +124,10 @@ async def create_role(
 # Static routes must come before dynamic routes like /{role_id}
 @router.get("/permissions", response_model=APIResponse)
 async def list_permissions(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """List all available permissions (Admin only)"""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         result = await db.execute(select(Permission).order_by(Permission.resource, Permission.name))
         permissions = result.scalars().all()
@@ -180,16 +162,10 @@ async def list_permissions(
 async def update_user_role(
     user_id: str = Path(..., description="User ID (UUID)", openapi_examples={"user_uuid": {"summary": "User UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     request_data: dict = Body(..., openapi_examples={"assign_role": {"summary": "Assign role to user", "value": {"role_id": "550e8400-e29b-41d4-a716-446655440001"}}}),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """Update user's role (Admin only)"""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     role_id = request_data.get("role_id")
 
     try:
@@ -244,16 +220,10 @@ async def update_user_role(
 @router.get("/{role_id}", response_model=APIResponse)
 async def get_role(
     role_id: str = Path(..., description="Role ID (UUID)"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """Get a specific role by ID (Admin only)"""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         result = await db.execute(
             select(Role).where(Role.id == role_id).options(selectinload(Role.permissions))
@@ -284,16 +254,10 @@ async def get_role(
 async def update_role(
     role_data: RoleUpdate,
     role_id: str = Path(..., description="Role ID (UUID)"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """Update a role (Admin only). System roles cannot be modified."""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         result = await db.execute(
             select(Role).where(Role.id == role_id).options(selectinload(Role.permissions))
@@ -354,16 +318,10 @@ async def update_role(
 @router.delete("/{role_id}", response_model=APIResponse)
 async def delete_role(
     role_id: str = Path(..., description="Role ID (UUID)"),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """Delete a role (Admin only). System roles cannot be deleted."""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         result = await db.execute(
             select(Role).where(Role.id == role_id).options(selectinload(Role.permissions))
@@ -424,16 +382,10 @@ async def delete_role(
 async def update_role_permissions(
     role_id: str = Path(..., description="Role ID (UUID)", openapi_examples={"role_uuid": {"summary": "Role UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     permission_ids: list[str] = Body(..., embed=True, openapi_examples={"permissions": {"summary": "Permission IDs", "value": ["550e8400-e29b-41d4-a716-446655440001", "550e8400-e29b-41d4-a716-446655440002"]}}),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_admin_flag),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
     """Update permissions for a role (Admin only)"""
-    if not current_user.is_admin:
-        return APIResponse(
-            success=False,
-            error=ErrorDetail(code="FORBIDDEN", message="Admin access required")
-        )
-
     try:
         # Get role
         result = await db.execute(

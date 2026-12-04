@@ -214,7 +214,7 @@ User → Frontend (React) → Backend (FastAPI) → Adapter → Enedis API
 - **`adapters/`**: Enedis API wrapper with rate limiting (5 req/sec)
 - **`routers/`**: FastAPI endpoints (accounts, pdl, enedis, admin, energy_offers)
 - **`models/`**: SQLAlchemy models (User, PDL, Token, Role, EnergyProvider, EnergyOffer)
-- **`middleware/`**: Auth verification, admin checks
+- **`middleware/`**: Auth verification, admin checks. Les gardes (`require_admin`, `require_admin_flag`, `require_permission`, `require_action`, `require_not_demo`) déclarent leur exigence dans `middleware/access.py` et tranchent par `can_access`, que `services/openapi_filter.py` rappelle pour filtrer la doc API : `/openapi.json`, `/docs` et `/redoc` ne montrent que les routes qui ne renverraient pas 403 à l'appelant (spec en `Cache-Control: private, no-store`, anonyme = jamais d'administration). Protéger une route par une de ces gardes en `Depends`, jamais par un test inline (`current_user.is_admin`, `role.name`…) : il ne serait pas caché de la doc (un test unitaire échoue sur toute route `/admin` sans exigence reconnue)
 - **`services/`**: Cache (Valkey with Fernet encryption), email, rate limiter, **price scrapers**
 - **`schemas/`**: Pydantic request/response validation
 - **`config/`**: Settings with auto-detection of database type
