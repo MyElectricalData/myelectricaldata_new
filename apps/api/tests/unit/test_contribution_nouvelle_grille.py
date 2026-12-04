@@ -218,23 +218,26 @@ async def test_grille_ouverte_sans_date_de_debut_est_close(
 
 
 @pytest.mark.asyncio
-async def test_lot_qui_echoue_sur_une_nouvelle_grille_ne_ferme_pas_l_ancienne(
-    db: AsyncSession, enercoop: SimpleNamespace
+@pytest.mark.parametrize("approuver", CHEMINS)
+async def test_nouvelle_grille_en_power_variants_sans_pricing_data(
+    db: AsyncSession, enercoop: SimpleNamespace, approuver: Approbation
 ) -> None:
-    """Une NEW_OFFER `power_variants` (pricing_data absent) échoue en lot : aucune clôture sans remplaçante."""
+    """Une variante sans prix commun crée sa grille et clôt uniquement sa puissance."""
     contribution = OfferContribution(
         contributor_user_id=enercoop.contributeur.id, contribution_type="NEW_OFFER",
         existing_provider_id=enercoop.fournisseur.id, offer_name="BasicWatt", offer_type="BASE",
         power_variants=[{"power_kva": 6, "subscription_price": 26.0, "base_price": 0.28}],
-        price_sheet_url="https://example.org/grille.pdf", valid_from=datetime.fromisoformat(NOUVELLE).replace(tzinfo=UTC),
+        pricing_data=None, price_sheet_url="https://example.org/grille.pdf",
+        valid_from=datetime(2026, 8, 1, tzinfo=UTC),
     )
     [cid] = await soumettre(db, [contribution])
-    admin = SimpleNamespace(id=None, email="admin@example.org")
+    await approuver(db, [cid])
 
-    reponse = await energy_offers.bulk_approve_contributions({"contribution_ids": [cid]}, current_user=admin, db=db)
-
-    assert reponse.success
-    assert reponse.data["processed"] == 0
-    assert all(fin is None for fin in (await fins(db, "BasicWatt")).values())
-    await db.refresh(contribution)
-    assert contribution.status == "pending"
+    db.expire_all()
+    lignes = (await db.execute(select(EnergyOffer).where(EnergyOffer.name == "BasicWatt"))).scalars().all()
+    anciennes = {o.power_kva: o for o in lignes if o.valid_from == ANCIENNE}
+    [nouvelle] = [o for o in lignes if o.valid_from == datetime(2026, 8, 1, tzinfo=UTC)]
+    assert (nouvelle.power_kva, float(nouvelle.subscription_price), float(nouvelle.base_price)) == (6, 26.0, 0.28)
+    assert anciennes[6].valid_to == FIN_VEILLE
+    assert anciennes[3].valid_to is None and anciennes[9].valid_to is None
+    assert (await db.get(OfferContribution, cid)).status == "approved"
