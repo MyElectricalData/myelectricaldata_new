@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator, Callable
 
-from fastapi import FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from .middleware.trusted_host import TrustedHostExceptHealthMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from .adapters import enedis_adapter
 from .config import APP_VERSION, settings
 from .logging_config import setup_logging
-from .models.database import init_db
+from .models.database import get_db, init_db
 from .routers import (
     accounts_router,
     admin_router,
@@ -32,6 +32,9 @@ from .routers.admin_rte import router as admin_rte_router
 from .schemas import APIResponse, ErrorDetail, HealthCheckResponse
 from .services import cache_service
 from .services.scheduler import start_background_tasks
+from .services.openapi_filter import filtered_openapi, resolve_principal
+from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.routing import Route
 
 # Client mode imports (only when CLIENT_MODE is enabled)
 if settings.CLIENT_MODE:
@@ -319,6 +322,23 @@ else:
     app.include_router(roles_router)
     app.include_router(logs_router)
     app.include_router(admin_rte_router)
+
+
+# OpenAPI spec filtered by caller (MED-163): replaces FastAPI's built-in route, which serves the same
+# full spec to everyone. /docs and /redoc keep FastAPI's pages, which load this URL (root_path + /openapi.json).
+app.router.routes = [
+    r for r in app.router.routes if not (type(r) is Route and r.path == app.openapi_url)
+]
+
+
+@app.get("/openapi.json", include_in_schema=False)
+async def openapi_for_caller(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+    """OpenAPI spec limited to the operations the caller may use (anonymous: no admin route)."""
+    principal = await resolve_principal(request, db)
+    return JSONResponse(
+        filtered_openapi(app, principal),
+        headers={"Cache-Control": "private, no-store", "Vary": "Cookie, Authorization"},
+    )
 
 
 # Root endpoint
