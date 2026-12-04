@@ -103,18 +103,21 @@ Export vers une base de données time-series VictoriaMetrics.
 
 | Champ | Description |
 |-------|-------------|
-| URL | URL de l'API VictoriaMetrics |
-| Username | Utilisateur (optionnel) |
-| Password | Mot de passe (optionnel) |
-| Labels | Labels additionnels (JSON) |
+| URL | URL de VictoriaMetrics (ou d'InfluxDB 1.8 / 2.x) |
+| Base de données | Ajoutée comme label `db` (InfluxDB : base ou bucket) |
+| Utilisateur | Optionnel |
+| Mot de passe | Optionnel (InfluxDB 2.x : jeton API) |
 
-**Métriques exportées** :
+Écriture en line protocol InfluxDB sur `POST {url}/write?db=<base>`. Le bouton **Tester** fait une
+écriture vide au même endpoint : il échoue si l'export serait refusé (401, 403, 404).
+
+**Métriques exportées** (extrait, liste complète dans [VictoriaMetrics](./integrations/victoriametrics.md)) :
 
 ```
-myelectricaldata_consumption_wh{pdl="xxx", type="daily"}
-myelectricaldata_production_wh{pdl="xxx", type="daily"}
-myelectricaldata_tempo_color{pdl="xxx"}
-myelectricaldata_ecowatt_level{pdl="xxx"}
+electricity_consumption_value_kwh{db="myelectricaldata", usage_point_id="xxx", granularity="daily"}
+electricity_production_value_kwh{db="myelectricaldata", usage_point_id="xxx", granularity="daily"}
+tempo_color_color_value{db="myelectricaldata", day="tomorrow"}
+ecowatt_level{db="myelectricaldata", day="j0"}
 ```
 
 ### Jeedom
@@ -375,9 +378,9 @@ myelectricaldata_export_records_total{destination="victoriametrics"}
 
 ### VictoriaMetrics : "400 Bad Request"
 
-- Vérifier le format des métriques
-- Utiliser `/api/v1/import` et non `/api/v1/write`
-- Vérifier les labels (pas de caractères spéciaux)
+- La cible a refusé le line protocol : lire ses journaux, qui citent la ligne rejetée
+- Vérifier que l'URL pointe sur VictoriaMetrics ou InfluxDB (l'exportateur y ajoute `/write`)
+- 401, 403 ou 404 : voir [Bouton Tester](./integrations/victoriametrics.md#bouton-tester)
 
 ### Jeedom : "API Error"
 

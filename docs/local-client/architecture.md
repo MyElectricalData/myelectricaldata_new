@@ -438,7 +438,7 @@ Sans ce mécanisme, les ~104 semaines des deux dernières années étaient redem
 │    │    │  │   PUBLISH myelectricaldata/{pdl}/consumption                   │
 │    │    │  │                                                                │
 │    │    │  ├─ VictoriaMetricsExporter                                       │
-│    │    │  │   POST /api/v1/import                                          │
+│    │    │  │   POST /write?db=<base> (line protocol InfluxDB)               │
 │    │    │  │                                                                │
 │    │    │  └─ JeedomExporter                                                │
 │    │    │      POST /core/api/jeeApi.php                                    │
