@@ -31,7 +31,7 @@ def test_zen_flex_pdf_assigne_eco_a_ete_et_sobriete_a_hiver(
     monkeypatch.setattr(edf_scraper.pdfplumber, "open", faux_pdf)
     offres = EDFPriceScraper()._parse_zen_weekend_pdf(b"faux PDF")
     offre = next(
-        o for o in offres if o.offer_type == "ZEN_FLEX" and o.power_kva == power_kva
+        o for o in offres if o.name == "Zen Week-End - Option Flex" and o.power_kva == power_kva
     )
 
     assert offre.hc_price_summer == pytest.approx(hc_eco)
@@ -39,3 +39,5 @@ def test_zen_flex_pdf_assigne_eco_a_ete_et_sobriete_a_hiver(
     assert offre.hc_price_winter == pytest.approx(hc_sobriete)
     assert offre.hp_price_winter == pytest.approx(hp_sobriete)
     assert offre.hp_price_winter > offre.hp_price_summer
+    # Même type que les offres de la base : le rafraîchissement les met à jour au lieu d'en créer d'autres
+    assert offre.offer_type == "SEASONAL"
