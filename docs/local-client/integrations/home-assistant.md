@@ -132,6 +132,12 @@ L'identifiant suggéré passe par `default_entity_id` (Home Assistant 2025.10 et
 | `sensor.myelectricaldata_linky_{pdl}_max_power` | VA | Puissance maximale atteinte (jour le plus récent des 31 derniers), historique en attributs |
 | `binary_sensor.myelectricaldata_linky_{pdl}_max_power_over` | - | Allumé quand cette puissance dépasse la puissance souscrite (absent sans puissance souscrite connue) |
 
+La valeur d'un jour vient du relevé quotidien d'Enedis. Quand il n'est pas encore arrivé (la veille
+n'est souvent disponible que par la courbe de charge), l'export additionne la courbe de ce jour, à
+condition qu'elle soit complète : un jour dont il manque des créneaux n'est pas pris pour la veille,
+l'export reste alors sur le dernier jour connu plutôt que de publier un total trop bas. Les cumuls de
+la semaine, du mois et de l'année suivent la même règle.
+
 Les capteurs de coût n'ont pas de `state_class` : leur état est le coût de la veille, qui monte et
 descend, et le recorder en déduirait une somme fausse. L'historique long terme du coût passe par les
 statistiques du panneau Énergie (voir plus bas), qui portent leur propre somme. Sans offre

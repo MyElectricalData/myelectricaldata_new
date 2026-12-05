@@ -203,8 +203,8 @@ def test_fenetre_forcee_seulement_apres_six_heures():
 
 async def test_get_day_total_replie_sur_le_detail_au_pas_30_minutes():
     detail = [
-        SimpleNamespace(value=1000, interval_start="00:00", raw_data={"p": "PT30M"}),
-        SimpleNamespace(value=3000, interval_start="00:30", raw_data={"p": "PT30M"}),
+        SimpleNamespace(date=YESTERDAY, value=1000, interval_start="00:00", raw_data={"p": "PT30M"}),
+        SimpleNamespace(date=YESTERDAY, value=3000, interval_start="00:30", raw_data={"p": "PT30M"}),
     ]
     stats = StatisticsService(db_with(FakeResult(scalar=None), FakeResult(rows=detail)))
 
@@ -214,7 +214,7 @@ async def test_get_day_total_replie_sur_le_detail_au_pas_30_minutes():
 async def test_get_day_total_replie_sur_le_detail_au_pas_10_minutes():
     """La PR supposait W/2 (pas de 30 min) : faux pour un compteur au pas de 10 minutes."""
     detail = [
-        SimpleNamespace(value=600, interval_start=f"00:{m:02d}", raw_data={"p": "PT10M"})
+        SimpleNamespace(date=YESTERDAY, value=600, interval_start=f"00:{m:02d}", raw_data={"p": "PT10M"})
         for m in range(0, 60, 10)
     ]
     stats = StatisticsService(db_with(FakeResult(scalar=None), FakeResult(rows=detail)))
