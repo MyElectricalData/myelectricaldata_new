@@ -12,7 +12,7 @@ Uses APScheduler for task scheduling.
 import asyncio
 import logging
 from datetime import datetime, UTC, timedelta
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 from .config import settings
 
@@ -28,6 +28,11 @@ logger = logging.getLogger(__name__)
 # 15 min, garde 5 min pour que ses passages restent espacés.
 GATEWAY_JITTER_SECONDS = 600
 FREQUENT_GATEWAY_JITTER_SECONDS = 300
+
+# Jobs de synchro PDL (MED-153) : APScheduler saute par défaut un passage en retard de plus d'1 s (boucle
+# occupée, conteneur en pause). Un retard de 25 min reste rattrapé, une seule fois (coalesce), avant le
+# créneau suivant (toutes les 30 min le matin) ; le verrou évite le chevauchement.
+SYNC_JOB_OPTIONS: dict[str, Any] = {"coalesce": True, "misfire_grace_time": 25 * 60}
 
 # Try to import apscheduler
 try:
@@ -52,6 +57,8 @@ class SyncScheduler:
         self._running = False
         # Une seule sync PDL à la fois : la sync du démarrage peut encore tourner au cron suivant
         self._sync_lock = asyncio.Lock()
+        # Bilan du dernier passage de synchro PDL (MED-153), exposé par /sync/status
+        self.last_sync_run: dict[str, Any] | None = None
 
     def start(self) -> None:
         """Start the scheduler
@@ -78,6 +85,7 @@ class SyncScheduler:
         self._scheduler.add_job(
             self._run_sync,
             id="sync_all_startup",
+            **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (startup)",
             replace_existing=True,
             next_run_time=datetime.now(UTC),
@@ -86,6 +94,7 @@ class SyncScheduler:
             self._run_sync,
             trigger=CronTrigger(hour="6-9", minute="*/30", jitter=GATEWAY_JITTER_SECONDS),
             id="sync_all_morning",
+            **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (6h-9h30 every 30 min)",
             replace_existing=True,
         )
@@ -93,6 +102,7 @@ class SyncScheduler:
             self._run_sync,
             trigger=CronTrigger(hour="12,18", minute=0, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_all_daytime",
+            **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (12h, 18h)",
             replace_existing=True,
         )
@@ -222,6 +232,12 @@ class SyncScheduler:
 
     async def _run_sync_locked(self) -> None:
         logger.info("[SCHEDULER] Starting scheduled sync...")
+        run: dict[str, Any] = {
+            "started_at": datetime.now(UTC).isoformat(),
+            "finished_at": None,
+            "success": False,
+            "error": None,
+        }
 
         try:
             # Import here to avoid circular imports
@@ -233,13 +249,21 @@ class SyncScheduler:
                 result = await sync_service.sync_all()
 
                 if result.get("success"):
+                    run["success"] = True
                     logger.info("[SCHEDULER] Sync completed successfully")
                 else:
                     errors = result.get("errors", [])
+                    run["error"] = "; ".join(
+                        f"{e.get('pdl') or 'global'} : {e.get('error')}" for e in errors[:5]
+                    ) or "Synchro en échec sans détail"
                     logger.warning(f"[SCHEDULER] Sync completed with {len(errors)} errors")
 
         except Exception as e:
-            logger.error(f"[SCHEDULER] Sync failed: {e}")
+            run["error"] = str(e) or type(e).__name__
+            logger.error(f"[SCHEDULER] Sync failed: {run['error']}")
+        finally:
+            run["finished_at"] = datetime.now(UTC).isoformat()
+            self.last_sync_run = run
 
         await self._run_scheduled_exports(force=True)
 

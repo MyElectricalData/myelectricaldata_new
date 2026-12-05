@@ -361,6 +361,15 @@ Le mode client utilise une stratégie **local-first** pour minimiser les appels 
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
+#### PDL en production seule
+
+Un PDL dont `has_consumption` est à faux ne demande à la passerelle ni la consommation quotidienne, ni la
+courbe de charge, ni la puissance max : la synchro affiche `skipped (no consumption)` pour ces types, comme
+elle le fait pour la production d'un PDL sans `has_production`. Un PDL absent de la base locale garde la
+consommation active (valeur par défaut du modèle). L'export Home Assistant suit le même réglage (voir
+[Intégration Home Assistant](integrations/home-assistant.md#pdl-en-production-seule)). Les exports MQTT et
+VictoriaMetrics n'en tiennent pas encore compte.
+
 #### Courbe de charge non souscrite (ADAM-ERR0191)
 
 Certains PDL n'ont pas de courbe de charge (pas de 30 minutes) chez Enedis : par exemple la production d'un
@@ -544,7 +553,9 @@ class SyncScheduler:
 
     def start(self):
         # Sync données PDL : au démarrage, toutes les 30 min de 6h à 9h30 (publication de J-1
-        # par Enedis), puis 12h et 18h ; une seule sync à la fois (verrou)
+        # par Enedis), puis 12h et 18h ; une seule sync à la fois (verrou, partagé avec
+        # POST /sync/trigger) ; coalesce + misfire_grace_time de 25 min : un passage en retard est
+        # rattrapé une seule fois (SYNC_JOB_OPTIONS) ; fuseau = TZ du conteneur
         self._scheduler.add_job(self._run_sync, next_run_time=datetime.now(UTC))
         self._scheduler.add_job(self._run_sync, trigger=CronTrigger(hour="6-9", minute="*/30"))
         self._scheduler.add_job(self._run_sync, trigger=CronTrigger(hour="12,18", minute=0))

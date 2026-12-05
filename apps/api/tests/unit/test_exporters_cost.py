@@ -18,6 +18,8 @@ def make_exporter(config: dict | None = None) -> HomeAssistantExporter:
     exporter.use_tls = False
     exporter.prefix = "myelectricaldata"
     exporter.discovery_prefix = "homeassistant"
+    # PDL avec consommation (#234) : la base de ces tests est un MagicMock, la lecture du drapeau est doublée
+    exporter._pdls_without_consumption = AsyncMock(return_value=set())  # type: ignore[method-assign]
     return exporter
 
 

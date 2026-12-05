@@ -91,7 +91,25 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 | Consommation France | 8h, 14h, 20h |
 | Prévisions de production | 9h, 21h |
 
-Une synchronisation des PDL encore en cours au créneau suivant n'est pas relancée en parallèle.
+Une synchronisation des PDL encore en cours au créneau suivant n'est pas relancée en parallèle. Le
+déclenchement manuel (`POST /sync/trigger`) passe sous le même verrou : si une synchronisation tourne,
+il répond `already_running` au lieu d'en lancer une seconde.
+
+Le planificateur n'a pas de fuseau propre : il suit `TZ` (voir plus haut). Avec `TZ=UTC`, les créneaux
+« 6h à 9h30 » tombent de 7h à 10h30 à Paris ; le compose et le chart client fixent `Europe/Paris`.
+
+Reprise après un incident :
+
+- un passage en retard de 25 min au plus (boucle occupée, conteneur en pause) est rattrapé, une seule
+  fois, même si plusieurs créneaux ont été manqués ;
+- une réponse 5xx ou un délai dépassé de la passerelle (502 ou 504 le matin, quand elle est chargée)
+  arrête la synchronisation du type de données en cours, qui reprend au passage suivant (30 min plus
+  tard le matin). L'erreur affichée porte le vrai statut HTTP ;
+- si la liste des PDL (`GET /pdl`) est illisible, les PDL actifs de la base locale sont synchronisés
+  quand même, et aucun PDL n'est purgé ni désactivé ;
+- `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
+  `last_scheduled_sync` (début, fin, succès et erreur du dernier passage). `next_sync_at` d'un PDL
+  suit le même prochain passage, données manquantes ou non.
 
 ### Hôtes acceptés
 

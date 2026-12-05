@@ -1,5 +1,29 @@
 # Changelog
 
+## [2.24.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.0...2.24.1) (2026-12-05)
+
+### Bug Fixes
+
+* **api:** MED-143 / l'import complet HA épargne les séries de conso d'un PDL production seule ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([0a117f5](https://github.com/MyElectricalData/myelectricaldata_new/commit/0a117f5bc4e231466f4ab49b2759df4923c409ba))
+* **api:** MED-143 / PDL production seule, ni synchro ni export de consommation ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([7285622](https://github.com/MyElectricalData/myelectricaldata_new/commit/7285622d5afa01f08a7005192ab38a891f191041))
+
+### Refactoring
+
+* **api:** MED-143 / l'effacement de l'import complet HA réutilise le motif _statistic_belongs_to ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([345dd52](https://github.com/MyElectricalData/myelectricaldata_new/commit/345dd5240c6d00c2c79d3708b61a2a6c3a662b8e))
+
+## [2.24.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.23.0...2.24.0) (2026-12-05)
+
+### Features
+
+* **codex:** MED-153 / job [#2](https://github.com/MyElectricalData/myelectricaldata_new/issues/2) : Tu ecris UNIQUEMENT des tests (aucune modification de code applicatif so ([60c383f](https://github.com/MyElectricalData/myelectricaldata_new/commit/60c383f3c14652710c6f44fc099f9730ea1266d4))
+
+### Bug Fixes
+
+* **api:** MED-153 / passages de synchro rattrapés, trigger sous verrou, bilan exposé ([d858e25](https://github.com/MyElectricalData/myelectricaldata_new/commit/d858e2531b381e7bca853454c168950e08cdc651))
+* **api:** MED-153 / repli sur les PDL locaux, arrêt des chunks au 1er 5xx, échéance planifiée ([6eb9008](https://github.com/MyElectricalData/myelectricaldata_new/commit/6eb9008446a9d2d2f5363dbe127af20cfc2b53b9))
+* **api:** MED-153 / revue : statut relu après rollback, 5xx JSON gardé, erreur de passerelle au bilan ([55e3ca4](https://github.com/MyElectricalData/myelectricaldata_new/commit/55e3ca4705c9670e58b99e46fb9067c08b5d5c1c))
+* **api:** MED-153 / statut HTTP réel sur un 5xx à corps vide, 200 illisible et timeout typés ([4cf64a8](https://github.com/MyElectricalData/myelectricaldata_new/commit/4cf64a81918b02fdb87f6f973cb18269be442fd7)), closes [#235](https://github.com/MyElectricalData/myelectricaldata_new/issues/235)
+
 ## [2.23.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.2...2.23.0) (2026-12-05)
 
 ### Features
