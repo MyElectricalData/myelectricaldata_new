@@ -8,7 +8,6 @@ fréquent (zen-flex, 15 min).
 """
 
 from datetime import datetime
-from zoneinfo import ZoneInfo
 
 import pytest
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -16,8 +15,6 @@ from apscheduler.triggers.cron import CronTrigger
 
 from src.config import settings
 from src.scheduler import SyncScheduler
-
-PARIS = ZoneInfo("Europe/Paris")
 
 # Crons qui appellent la passerelle (les jobs « startup » sont des DateTrigger : hors sujet ici)
 CRONS_PASSERELLE = {
@@ -73,10 +70,11 @@ async def test_les_exports_locaux_restent_a_l_heure(jobs):
 
 async def test_la_gigue_etale_reellement_les_declenchements(jobs):
     """Au point de consommation : les échéances calculées par le trigger sont dispersées, retardées de 0 à GIGUE_MAX secondes après l'heure pile."""
-    maintenant = datetime(2026, 12, 5, 20, 55, tzinfo=PARIS)
-    pile = datetime(2026, 12, 5, 21, 0, tzinfo=PARIS)
     for id_ in ("sync_generation_forecast", "sync_zen_flex"):
         trigger = jobs[id_].trigger
+        # 21:00 dans le fuseau du trigger (TZ du conteneur) : le test ne dépend pas du fuseau de la machine
+        maintenant = datetime(2026, 12, 5, 20, 55, tzinfo=trigger.timezone)
+        pile = datetime(2026, 12, 5, 21, 0, tzinfo=trigger.timezone)
         echeances = [trigger.get_next_fire_time(None, maintenant) for _ in range(300)]
         ecarts = [(echeance - pile).total_seconds() for echeance in echeances]
         # 300 tirages uniformes sur [0, jitter] couvrent au moins 80 % de la gigue minimale
