@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.22.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.1...2.22.2) (2026-12-05)
+
+### Bug Fixes
+
+* **api:** MED-138 / cumuls de la carte Linky avec le même repli courbe, jour complet et créneaux dédoublonnés ([#238](https://github.com/MyElectricalData/myelectricaldata_new/issues/238)) ([4a8f667](https://github.com/MyElectricalData/myelectricaldata_new/commit/4a8f6678b325a1e7c0a284d203a800160272e6af))
+* **api:** MED-138 / get_daily_totals_range se replie sur la courbe pour un jour sans relevé quotidien ([#238](https://github.com/MyElectricalData/myelectricaldata_new/issues/238)) ([8cca04c](https://github.com/MyElectricalData/myelectricaldata_new/commit/8cca04cc51e9cbfdaafbb182d4941829d3a95e18))
+* **api:** MED-138 / repli courbe : jour complet exact, pas déduit, tri déterministe ([d275ddd](https://github.com/MyElectricalData/myelectricaldata_new/commit/d275ddd47c0b4a6acbcefe97ae9eb3ab1873d57e))
+
 ## [2.22.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.0...2.22.1) (2026-12-04)
 
 ### Bug Fixes
