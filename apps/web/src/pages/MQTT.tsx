@@ -30,11 +30,26 @@ import {
   Settings,
   Wifi,
   Lock,
-  Tag,
   MessageSquare,
 } from 'lucide-react'
 import MetricsSection from '@/components/MetricsSection'
 import { getRuntimeDefaults } from '@/utils/runtimeDefaults'
+
+// Topics publies par l'export MQTT (run_full_export de l'API), meme liste que
+// docs/local-client/integrations/mqtt.md. Le quotidien et la courbe de charge
+// ne sont pas publies en MQTT.
+const MQTT_TOPICS: { path: string; note?: string }[] = [
+  { path: '<pdl>/consumption/stats', note: 'totaux, + HP/HC si contrat heures creuses' },
+  { path: '<pdl>/production/stats' },
+  { path: '<pdl>/power/stats' },
+  { path: 'tempo/today' },
+  { path: 'tempo/tomorrow' },
+  { path: 'tempo/remaining' },
+  { path: 'zen_flex/today' },
+  { path: 'zen_flex/tomorrow' },
+  { path: 'ecowatt/today' },
+  { path: 'status' },
+]
 
 export default function MQTT() {
   const runtimeDefaults = getRuntimeDefaults()
@@ -48,9 +63,6 @@ export default function MQTT() {
 
   // Form state
   const [formEnabled, setFormEnabled] = useState(true)
-  const [formConsumption, setFormConsumption] = useState(true)
-  const [formProduction, setFormProduction] = useState(true)
-  const [formDetailed, setFormDetailed] = useState(false)
   const [formIntervalMinutes, setFormIntervalMinutes] = useState<number | null>(30)
 
   // MQTT config
@@ -85,9 +97,6 @@ export default function MQTT() {
       if (!fullConfig) return
 
       setFormEnabled(fullConfig.is_enabled)
-      setFormConsumption(fullConfig.export_consumption)
-      setFormProduction(fullConfig.export_production)
-      setFormDetailed(fullConfig.export_detailed)
       setFormIntervalMinutes(fullConfig.export_interval_minutes ?? null)
 
       const cfg = fullConfig.config as MQTTConfig
@@ -124,9 +133,6 @@ export default function MQTT() {
         return exportApi.updateConfig(existingConfig.id, {
           config,
           is_enabled: formEnabled,
-          export_consumption: formConsumption,
-          export_production: formProduction,
-          export_detailed: formDetailed,
           export_interval_minutes: formIntervalMinutes,
         })
       } else {
@@ -135,9 +141,6 @@ export default function MQTT() {
           export_type: 'mqtt',
           config,
           is_enabled: formEnabled,
-          export_consumption: formConsumption,
-          export_production: formProduction,
-          export_detailed: formDetailed,
           export_interval_minutes: formIntervalMinutes,
         }
         return exportApi.createConfig(createData)
@@ -246,12 +249,12 @@ export default function MQTT() {
       <div className="mb-6 p-4 bg-gray-50 dark:bg-gray-900/30 border border-gray-200 dark:border-gray-700 rounded-lg">
         <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Structure des topics</h3>
         <div className="font-mono text-xs text-gray-600 dark:text-gray-400 space-y-1">
-          <p><span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/&lt;pdl&gt;/consumption/daily</p>
-          <p><span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/&lt;pdl&gt;/consumption/detailed</p>
-          <p><span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/&lt;pdl&gt;/consumption/stats <span className="text-gray-500">(totaux, + HP/HC si contrat heures creuses)</span></p>
-          <p><span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/&lt;pdl&gt;/production/daily</p>
-          <p><span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/tempo/today</p>
-          <p><span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/ecowatt/today</p>
+          {MQTT_TOPICS.map(({ path, note }) => (
+            <p key={path}>
+              <span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/{path}
+              {note && <span className="text-gray-500"> ({note})</span>}
+            </p>
+          ))}
         </div>
       </div>
 
@@ -433,7 +436,7 @@ export default function MQTT() {
                     className="w-full px-4 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
                   />
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    Exemple: <strong>{topicPrefix || 'myelectricaldata'}</strong>/12345678901234/consumption/daily
+                    Exemple: <strong>{topicPrefix || 'myelectricaldata'}</strong>/12345678901234/consumption/stats
                   </p>
                 </div>
 
@@ -464,52 +467,6 @@ export default function MQTT() {
                       Activer le flag Retain (conserver le dernier message)
                     </label>
                   </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Data Options */}
-            <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
-              <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
-                <Tag size={20} className="text-primary-600 dark:text-primary-400" />
-                Donnees a exporter
-              </h3>
-              <div className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="export-consumption"
-                    checked={formConsumption}
-                    onChange={(e) => setFormConsumption(e.target.checked)}
-                    className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
-                  />
-                  <label htmlFor="export-consumption" className="text-sm text-gray-700 dark:text-gray-300">
-                    Consommation
-                  </label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="export-production"
-                    checked={formProduction}
-                    onChange={(e) => setFormProduction(e.target.checked)}
-                    className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
-                  />
-                  <label htmlFor="export-production" className="text-sm text-gray-700 dark:text-gray-300">
-                    Production (si disponible)
-                  </label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    id="export-detailed"
-                    checked={formDetailed}
-                    onChange={(e) => setFormDetailed(e.target.checked)}
-                    className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
-                  />
-                  <label htmlFor="export-detailed" className="text-sm text-gray-700 dark:text-gray-300">
-                    Donnees detaillees (courbe de charge 30 min)
-                  </label>
                 </div>
               </div>
             </div>
@@ -613,21 +570,6 @@ export default function MQTT() {
 
             {/* Tags */}
             <div className="flex flex-wrap gap-2">
-              {formConsumption && (
-                <span className="text-xs px-2 py-1 bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 rounded">
-                  Consommation
-                </span>
-              )}
-              {formProduction && (
-                <span className="text-xs px-2 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 rounded">
-                  Production
-                </span>
-              )}
-              {formDetailed && (
-                <span className="text-xs px-2 py-1 bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 rounded">
-                  Donnees detaillees
-                </span>
-              )}
               {mqttTls && (
                 <span className="text-xs px-2 py-1 bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-300 rounded">
                   TLS
