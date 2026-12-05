@@ -3,17 +3,22 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..middleware import require_action
 from ..models import User
-from ..models.database import get_db
+from ..models.database import async_session_maker, get_db
 from ..schemas import APIResponse, ErrorDetail
+from ..services.response_cache import SharedResponseCache
 from ..services.rte import rte_service
 
 logger = logging.getLogger(__name__)
+
+# MED-164 : tous les clients auto-hébergés appellent /tempo/days sans dates à l'heure pile (~530 Ko)
+days_cache = SharedResponseCache("tempo:days:response", ttl=300, label="TEMPO")
 
 router = APIRouter(prefix="/tempo", tags=["Tempo Calendar"])
 
@@ -77,6 +82,7 @@ async def get_tempo_calendar(
 
 @router.get("/days", response_model=APIResponse)
 async def get_tempo_days(
+    request: Request,
     start_date: str | None = Query(
         None,
         description="Start date (YYYY-MM-DD)",
@@ -93,8 +99,7 @@ async def get_tempo_days(
             "current_month": {"summary": "End of October", "value": "2024-10-31"},
         },
     ),
-    db: AsyncSession = Depends(get_db),
-) -> APIResponse:
+) -> APIResponse | Response:
     """
     Get Tempo Calendar days from cache (public endpoint)
 
@@ -103,18 +108,15 @@ async def get_tempo_days(
         end_date: Optional end date (YYYY-MM-DD)
     """
     try:
-        # Parse dates if provided
-        start_dt = None
-        end_dt = None
+        start_dt = datetime.fromisoformat(start_date).replace(tzinfo=UTC) if start_date else None
+        end_dt = datetime.fromisoformat(end_date).replace(tzinfo=UTC) if end_date else None
+    except ValueError as e:
+        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Invalid date format: {e}"))
 
-        if start_date:
-            start_dt = datetime.fromisoformat(start_date).replace(tzinfo=UTC)
-        if end_date:
-            end_dt = datetime.fromisoformat(end_date).replace(tzinfo=UTC)
-
-        # Get data from cache
-        tempo_days = await rte_service.get_tempo_days(db, start_dt, end_dt)
-
+    async def compute() -> str:
+        # Session propre au calcul : il peut survivre à la requête qui l'a lancé (shield)
+        async with async_session_maker() as db:
+            tempo_days = await rte_service.get_tempo_days(db, start_dt, end_dt)
         return APIResponse(
             success=True,
             data=[
@@ -126,10 +128,13 @@ async def get_tempo_days(
                 }
                 for day in tempo_days
             ],
-        )
+        ).model_dump_json()
 
-    except ValueError as e:
-        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Invalid date format: {e}"))
+    try:
+        key = days_cache.key(
+            start_dt.isoformat() if start_dt else None, end_dt.isoformat() if end_dt else None
+        )
+        return await days_cache.respond(request, key, compute)
     except Exception as e:
         logger.error(f"[TEMPO ERROR] {str(e)}")
         return APIResponse(success=False, error=ErrorDetail(code="SERVER_ERROR", message=str(e)))
@@ -215,6 +220,9 @@ async def refresh_tempo_cache(
         else:
             # Server mode: fetch from RTE API
             updated_count = await rte_service.update_tempo_cache(db)
+
+        # MED-164 : les réponses en cache ne doivent pas survivre à une actualisation manuelle
+        days_cache.invalidate()
 
         return APIResponse(
             success=True,
