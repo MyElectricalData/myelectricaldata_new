@@ -94,6 +94,10 @@ prorata des minutes.
 
 `{prefix}/{pdl}/production/stats` publie `yesterday_kwh`, `this_month_kwh` et `this_year_kwh` pour la production.
 
+Les valeurs `this_year_*` partent du début de la **période d'analyse** choisie dans **Préférences** (année
+Tempo, glissante, calendaire ou date personnalisée). Tant qu'aucune période n'y a été choisie, c'est le
+1er janvier (année civile).
+
 `{prefix}/{pdl}/power/stats` publie la puissance maximale du jour le plus récent des 31 derniers :
 `date`, `event_time`, `value_va`, `value_kva`, `subscribed_power_kva` (puissance du contrat),
 `is_over_subscribed`, `load_ratio_percent`, ainsi que `history` (VA) et `history_kva` par jour.

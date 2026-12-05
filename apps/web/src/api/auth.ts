@@ -43,7 +43,21 @@ export const authApi = {
     return apiClient.post<ClientCredentials>('accounts/regenerate-secret')
   },
 
-  getUsageStats: async () => {
+  /**
+   * Période d'analyse du mode client, persistée pour les exports Home Assistant et MQTT (MED-38).
+   * Le backend la normalise (jour ramené au mois, date ignorée hors « custom »).
+   */
+  getAnalysisPeriod: async () => {
+    return apiClient.get<{ analysis_period: { preset: string; custom_date: { day: number; month: number } | null } | null }>(
+      'accounts/analysis-period',
+    )
+  },
+
+  saveAnalysisPeriod: async (period: { preset: string; custom_date: { day: number; month: number } | null }) => {
+    return apiClient.put<{ analysis_period: typeof period | null }>('accounts/analysis-period', period)
+  },
+
+    getUsageStats: async () => {
     return apiClient.get('accounts/usage-stats')
   },
 

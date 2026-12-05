@@ -6,6 +6,7 @@ import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import AnalysisPeriodSettings from '../AnalysisPeriodSettings'
 
+vi.mock('@/api/auth', () => ({ authApi: { getAnalysisPeriod: vi.fn(() => Promise.resolve({ success: true, data: { analysis_period: null } })), saveAnalysisPeriod: vi.fn() } }))
 vi.mock('@/hooks/useAppMode', () => ({ useAppMode: () => ({ mode: 'client', isClientMode: true, isServerMode: false }) }))
 const original = useDatePreferencesStore.getState()
 const originalPdl = usePdlStore.getState().selectedPdl

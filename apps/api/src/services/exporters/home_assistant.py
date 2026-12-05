@@ -46,6 +46,7 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...models.zen_flex_day import ZenFlexDayType
+from .analysis_period import analysis_previous_window, analysis_year_window, load_analysis_period
 from .base import BaseExporter
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
@@ -1435,6 +1436,14 @@ class HomeAssistantExporter(BaseExporter):
         return date(today.year - 1, 1, 1), date(today.year - 1, 12, 31)
 
     @staticmethod
+    def _previous_period_range(year_start: date) -> tuple[date, date]:
+        """Période complète précédant celle qui commence à `year_start` (MED-38) : du même jour un an avant à la veille
+
+        Au 1er janvier (aucune préférence), c'est l'année civile précédente, comme _previous_year_range.
+        """
+        return analysis_previous_window(year_start, year_start)[0], year_start - timedelta(days=1)
+
+    @staticmethod
     def _safe_evolution(current: float, previous: float) -> float:
         """Calcule le pourcentage d'évolution, retourne 0 si previous est 0"""
         if previous == 0:
@@ -1762,15 +1771,16 @@ class HomeAssistantExporter(BaseExporter):
         # ATTRIBUTS "ANNEE"
         # =====================================================================
 
-        first_of_year = date(today.year, 1, 1)
+        # « Année » = période d'analyse enregistrée dans l'interface (MED-38) : année civile sans préférence,
+        # sinon du dernier jour de référence (1er septembre, date personnalisée…) jusqu'à hier
+        first_of_year, _ = analysis_year_window(await load_analysis_period(db, pdl), today)
         current_year_wh = await stats.get_date_range_total(
             pdl, first_of_year, yesterday, direction
         )
         current_year_kwh = round(current_year_wh / 1000, 2)
 
         # Même période A-1
-        first_of_year_ly = date(today.year - 1, 1, 1)
-        yesterday_ly = self._same_day_last_year(yesterday)
+        first_of_year_ly, yesterday_ly = analysis_previous_window(first_of_year, yesterday)
         current_year_ly_wh = await stats.get_date_range_total(
             pdl, first_of_year_ly, yesterday_ly, direction
         )
@@ -1778,8 +1788,8 @@ class HomeAssistantExporter(BaseExporter):
 
         yearly_evolution = self._safe_evolution(current_year_kwh, current_year_ly_kwh)
 
-        # Année civile précédente complète (A-1, du 1er janvier au 31 décembre)
-        last_year_start, last_year_end = self._previous_year_range(today)
+        # Période précédente complète (année civile A-1 sans préférence) : un an avant le début, jusqu'à la veille
+        last_year_start, last_year_end = self._previous_period_range(first_of_year)
         last_year_wh = await stats.get_date_range_total(
             pdl, last_year_start, last_year_end, direction
         )
@@ -1791,7 +1801,8 @@ class HomeAssistantExporter(BaseExporter):
 
         if has_detailed and has_offpeak:
             hp_year_wh, hc_year_wh = await stats.get_hp_hc_year_total(
-                pdl, today.year, offpeak_ranges, direction, weekend_offpeak
+                pdl, today.year, offpeak_ranges, direction, weekend_offpeak,
+                start_date=first_of_year, end_date=yesterday,
             )
             total_year_hp_hc = hp_year_wh + hc_year_wh
             peak_offpeak_percent = (
