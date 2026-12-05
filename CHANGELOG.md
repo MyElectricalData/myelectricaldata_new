@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.24.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.0...2.24.1) (2026-12-05)
+
+### Bug Fixes
+
+* **api:** MED-143 / l'import complet HA épargne les séries de conso d'un PDL production seule ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([0a117f5](https://github.com/MyElectricalData/myelectricaldata_new/commit/0a117f5bc4e231466f4ab49b2759df4923c409ba))
+* **api:** MED-143 / PDL production seule, ni synchro ni export de consommation ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([7285622](https://github.com/MyElectricalData/myelectricaldata_new/commit/7285622d5afa01f08a7005192ab38a891f191041))
+
+### Refactoring
+
+* **api:** MED-143 / l'effacement de l'import complet HA réutilise le motif _statistic_belongs_to ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([345dd52](https://github.com/MyElectricalData/myelectricaldata_new/commit/345dd5240c6d00c2c79d3708b61a2a6c3a662b8e))
+
 ## [2.24.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.23.0...2.24.0) (2026-12-05)
 
 ### Features
