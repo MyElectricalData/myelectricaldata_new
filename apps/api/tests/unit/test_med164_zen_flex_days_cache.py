@@ -21,7 +21,7 @@ PARAMETRES = {"start": "2026-12-01"}
 def environnement(monkeypatch):
     valkey = FauxValkey()
     monkeypatch.setattr(cache_service, "redis_client", valkey)
-    monkeypatch.setattr(zen_flex.settings, "CLIENT_MODE", False)
+    monkeypatch.setattr(zen_flex.settings, "SERVER_MODE", True)  # CLIENT_MODE = not SERVER_MODE
     etat = SimpleNamespace(appels=[], erreurs=[], valeur="ECO", nombre=1,
                            demarre=asyncio.Event(), continuer=None)
     instant = datetime(2026, 10, 1, 12, tzinfo=UTC)
