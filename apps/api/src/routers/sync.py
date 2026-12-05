@@ -138,14 +138,30 @@ async def trigger_sync(
     Returns:
         Dict with sync job status
     """
+    from ..scheduler import scheduler
+
+    # Même verrou que le planificateur (MED-153) : jamais deux synchros complètes en parallèle
+    if scheduler._sync_lock.locked():
+        logger.info("[API] Sync trigger ignored: a sync is already running")
+        return {
+            "status": "already_running",
+            "message": "A sync is already running. Check /sync/status for progress.",
+        }
+
     logger.info("[API] Sync triggered manually")
 
     async def run_sync() -> None:
-        # Create a NEW database session for background task
-        # The request's session is closed when the HTTP response is sent
-        async with async_session_maker() as background_db:
-            sync_service = SyncService(background_db)
-            await sync_service.sync_all()
+        lock = scheduler._sync_lock
+        if lock.locked():
+            # Un passage planifié a pris le verrou entre la réponse et cette tâche : il fait le travail
+            logger.info("[API] Manual sync skipped: a scheduled sync started meanwhile")
+            return
+        async with lock:
+            # Create a NEW database session for background task
+            # The request's session is closed when the HTTP response is sent
+            async with async_session_maker() as background_db:
+                sync_service = SyncService(background_db)
+                await sync_service.sync_all()
 
     background_tasks.add_task(run_sync)
 
@@ -205,9 +221,14 @@ async def get_sync_status(
     sync_service = SyncService(db)
     statuses = await sync_service.get_sync_status_all()
 
+    from ..scheduler import scheduler
+
     return {
         "pdls": statuses,
         "count": len(statuses),
+        # Planificateur (MED-153) : prochain passage réel et bilan du dernier, erreur comprise
+        "next_scheduled_sync_at": sync_service._next_planned_sync_at().isoformat(),
+        "last_scheduled_sync": scheduler.last_sync_run,
     }
 
 
