@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.23.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.2...2.23.0) (2026-12-05)
+
+### Features
+
+* **codex:** MED-144 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Contexte : dépôt myelectricaldata_new, front React/Vite/vitest dans apps ([55d94d0](https://github.com/MyElectricalData/myelectricaldata_new/commit/55d94d08d2853240012407bf28b72d78339de648))
+
+### Bug Fixes
+
+* **web:** MED-144 / la page MQTT liste les topics réellement publiés ([#224](https://github.com/MyElectricalData/myelectricaldata_new/issues/224)) ([316ee9e](https://github.com/MyElectricalData/myelectricaldata_new/commit/316ee9effc3bef5416e5590e8858e6305e3b6c77))
+
 ## [2.22.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.1...2.22.2) (2026-12-05)
 
 ### Bug Fixes
