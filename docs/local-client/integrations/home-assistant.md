@@ -155,6 +155,9 @@ choisie dans Préférences, c'est l'année civile (du 1er janvier, et `last_year
 31 décembre de l'an dernier). Les capteurs `this_year_hp` / `this_year_hc` et le pourcentage heures
 pleines de l'année suivent la même période ; les jours Tempo restants gardent la saison Tempo
 (1er septembre au 31 août).
+Préférences affiche la période que les exports appliquent réellement ; si elle diffère du choix affiché
+(par exemple un choix fait avant la version qui l'enregistre côté serveur), le bouton **Appliquer ce choix
+aux exports** l'enregistre.
 
 Les attributs mensuels et hebdomadaires comparent toujours des périodes de même longueur, arrêtées
 au dernier jour qui a des données :

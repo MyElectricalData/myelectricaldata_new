@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { Calendar } from 'lucide-react'
-import { skipToken, useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
 import { authApi } from '@/api/auth'
 import { toast } from '@/stores/notificationStore'
@@ -60,15 +60,32 @@ export default function AnalysisPeriodSettings() {
 
   // Mode client : chaque choix EXPLICITE est aussi enregistré côté serveur, pour les exports Home Assistant et
   // MQTT (MED-38). Rien n'est envoyé au chargement : sans choix, les exports restent en année civile.
+  // Ce que les exports appliquent réellement : le choix affiché vient du navigateur (défaut Tempo, ou un choix
+  // antérieur à MED-38 jamais envoyé), le serveur peut n'avoir rien (NULL = année civile) ou un autre choix
+  const queryClient = useQueryClient()
+  const { data: serverResponse } = useQuery({
+    queryKey: ['analysisPeriod'],
+    queryFn: () => authApi.getAnalysisPeriod(),
+    enabled: isClientMode,
+  })
+  const serverPeriod = serverResponse?.success ? serverResponse.data?.analysis_period ?? null : undefined
+  const displayedPeriod = (nextPreset: DatePreset, nextCustomDate: CustomDate) => ({
+    preset: nextPreset,
+    custom_date: nextPreset === 'custom' ? normalizeCustomDate(nextCustomDate) : null,
+  })
+  const exportsInSync = serverPeriod !== undefined && serverPeriod !== null &&
+    JSON.stringify(serverPeriod) === JSON.stringify(displayedPeriod(preset, customDate))
+  const describePeriod = (period: { preset: string; custom_date: { day: number; month: number } | null }) =>
+    period.preset === 'custom' && period.custom_date
+      ? `date personnalisée, ${period.custom_date.day} ${MONTH_LABELS[period.custom_date.month - 1].toLowerCase()}`
+      : DATE_PRESET_LABELS[period.preset as DatePreset] ?? period.preset
+
   const persistForExports = (nextPreset: DatePreset, nextCustomDate: CustomDate) => {
     if (!isClientMode) return
-    const period = {
-      preset: nextPreset,
-      custom_date: nextPreset === 'custom' ? normalizeCustomDate(nextCustomDate) : null,
-    }
-    authApi.saveAnalysisPeriod(period).then(
+    authApi.saveAnalysisPeriod(displayedPeriod(nextPreset, nextCustomDate)).then(
       (response) => {
-        if (!response.success) toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
+        if (response.success) queryClient.setQueryData(['analysisPeriod'], response)
+        else toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
       },
       () => toast.error("Période non enregistrée pour les exports Home Assistant et MQTT"),
     )
@@ -101,6 +118,23 @@ export default function AnalysisPeriodSettings() {
             Votre choix sert aussi aux exports Home Assistant et MQTT (année en cours, même période l'an dernier, période
             précédente). Tant que vous n'avez rien choisi ici, ils restent en année civile.
           </p>
+        )}
+        {isClientMode && serverPeriod !== undefined && (
+          <div className="flex flex-wrap items-center gap-3 text-sm" data-testid="exports-period-status">
+            <span className="text-gray-700 dark:text-gray-300">
+              Exports Home Assistant et MQTT :{' '}
+              <strong>{serverPeriod ? describePeriod(serverPeriod) : 'année civile (aucun choix enregistré)'}</strong>
+            </span>
+            {!exportsInSync && (
+              <button
+                type="button"
+                onClick={() => persistForExports(preset, customDate)}
+                className="px-3 py-1 rounded-lg border border-teal-500 text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-900/20"
+              >
+                Appliquer ce choix aux exports
+              </button>
+            )}
+          </div>
         )}
 
         {/* Preset Selection */}
