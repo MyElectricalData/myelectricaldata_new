@@ -212,3 +212,33 @@ export function detailCalendarStart(windowStart: Date, availableDates: Iterable<
   const oldestDate = new Date(oldest)
   return oldestDate < windowStart ? oldestDate : windowStart
 }
+
+/**
+ * Superpose des périodes d'analyse par numéro de mois, pour les courbes annuelles (une colonne `<prefix>_<label>`
+ * par période). Une période qui commence en cours de mois (13/10) touche deux fois le même mois civil (octobre de
+ * l'année de début, puis celui de l'année de fin) : les deux moitiés s'additionnent, sinon la seconde écrase la
+ * première et la courbe ne recolle plus avec les cartes (MED-38). Lignes triées par numéro de mois.
+ */
+export function overlayMonthsByNumber<M extends { month: string }>(
+  periods: ReadonlyArray<{ label: string; byMonth: ReadonlyArray<M> }>,
+  field: keyof M & string,
+  prefix: string,
+): Array<Record<string, string | number>> {
+  const rows = new Map<string, Record<string, string | number>>()
+  for (const period of periods) {
+    for (const monthData of period.byMonth) {
+      const monthNum = monthData.month.substring(5, 7)
+      let row = rows.get(monthNum)
+      if (!row) {
+        row = {
+          monthLabel: new Date(`2000-${monthNum}-01`).toLocaleDateString('fr-FR', { month: 'short' }),
+          monthNum,
+        }
+        rows.set(monthNum, row)
+      }
+      const key = `${prefix}_${period.label}`
+      row[key] = (Number(row[key]) || 0) + Number(monthData[field])
+    }
+  }
+  return Array.from(rows.values()).sort((a, b) => String(a.monthNum).localeCompare(String(b.monthNum)))
+}

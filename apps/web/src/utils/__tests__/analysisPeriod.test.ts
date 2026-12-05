@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { analysisPeriodBlocks, analysisReferenceDate } from '../historyRange'
+import { analysisPeriodBlocks, analysisReferenceDate, overlayMonthsByNumber } from '../historyRange'
 
 // MED-38 : helper unique des périodes d'analyse (Consommation, HC/HP, Production, Consommation en euros, Bilan).
 // Contrat : bornes à minuit UTC (les relevés journaliers sont à minuit UTC), fin INCLUSE, blocs du plus récent au
@@ -141,5 +141,47 @@ describe('analysisReferenceDate : dernière date disponible, repli sur hier', ()
   it('renvoie minuit UTC', () => {
     expect(analysisReferenceDate('2026-12-01', now).toISOString()).toBe('2026-12-01T00:00:00.000Z')
     expect(analysisReferenceDate(null, now).toISOString()).toBe('2026-12-03T00:00:00.000Z')
+  })
+})
+
+// Une période qui commence en cours de mois (13/10) touche deux fois le même mois civil : octobre de l'année de
+// début (13 au 31) et octobre de l'année de fin (1er au 12). La courbe annuelle superpose les périodes par numéro de
+// mois : les deux moitiés s'additionnent, sinon la seconde écrase la première et la courbe ne recolle plus avec
+// les cartes.
+describe('overlayMonthsByNumber : courbes annuelles superposées par numéro de mois', () => {
+  it('additionne les deux moitiés du mois d\'une période qui commence en cours de mois', () => {
+    const rows = overlayMonthsByNumber(
+      [{
+        label: '2025-2026',
+        byMonth: [
+          { month: '2025-10', production: 60 },
+          { month: '2025-11', production: 100 },
+          { month: '2026-10', production: 40 },
+        ],
+      }],
+      'production',
+      'production',
+    )
+
+    expect(rows.find((row) => row.monthNum === '10')?.['production_2025-2026']).toBe(100)
+    expect(rows.find((row) => row.monthNum === '11')?.['production_2025-2026']).toBe(100)
+    const total = rows.reduce((sum, row) => sum + Number(row['production_2025-2026'] ?? 0), 0)
+    expect(total).toBe(200)
+  })
+
+  it('une colonne par période, lignes triées par numéro de mois', () => {
+    const rows = overlayMonthsByNumber(
+      [
+        { label: '2026', byMonth: [{ month: '2026-03', consumption: 5 }, { month: '2026-01', consumption: 7 }] },
+        { label: '2025', byMonth: [{ month: '2025-01', consumption: 9 }] },
+      ],
+      'consumption',
+      'consumption',
+    )
+
+    expect(rows.map((row) => row.monthNum)).toEqual(['01', '03'])
+    expect(rows[0]).toMatchObject({ consumption_2026: 7, consumption_2025: 9 })
+    expect(rows[1]).toMatchObject({ consumption_2026: 5 })
+    expect(rows[1].consumption_2025).toBeUndefined()
   })
 })
