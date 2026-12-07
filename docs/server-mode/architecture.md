@@ -334,6 +334,24 @@ await cache_service.set_raw(key, value)
 
 Limite connue : plusieurs workers uvicorn ou plusieurs réplicas partageraient le cache Valkey mais pas la tâche en cours, chacun calculerait une fois ; il faudrait alors un verrou Valkey.
 
+`GET /tempo/days` et `GET /zen-flex/days` suivent le même modèle (`SharedResponseCache`, `services/response_cache.py`), avec deux différences :
+
+- le corps est **compressé en gzip une seule fois par calcul** et gardé tel quel dans Valkey (clés `tempo:days:response:e<époque>:<début>:<fin>` et `zen_flex:days:response:e<époque>:<début>:<fin>`, TTL de 300 s) ; il est servi compressé (`Content-Encoding: gzip`, `Vary: Accept-Encoding`) à un client qui l'accepte, décompressé sinon ;
+- `POST /tempo/refresh` et `POST /zen-flex/refresh` n'effacent pas de clés (un `SCAN` de Valkey coûtait 65 s en prod, MED-141) : ils incrémentent une **époque** comprise dans la clé, les anciennes entrées expirent seules. L'époque est propre au process, comme la tâche en cours.
+
+Les clés portent les dates demandées par le client : un client qui envoie des dates inhabituelles crée sa propre entrée, qui vit 300 s. Leur nombre est borné par la mémoire de Valkey (`maxmemory` avec éviction `allkeys-lru` sur le déploiement de production).
+
+Chaque vrai calcul laisse une ligne `[TEMPO] calcul (cache miss) …` ou `[ZEN_FLEX] calcul (cache miss) …`.
+
+#### Pool de connexions Valkey
+
+Le pool par défaut de redis-py 8.x est plafonné à 100 connexions et lève `MaxConnectionsError` au-delà : pendant une rafale de clients, chaque lecture en trop devenait un « cache miss » silencieux, donc un recalcul. Le cache utilise un pool **bloquant** (MED-164) : une commande attend une connexion libre au lieu d'échouer.
+
+- **`REDIS_MAX_CONNECTIONS`** : taille du pool (défaut : 256) ;
+- **`REDIS_POOL_TIMEOUT_SECONDS`** : attente maximale d'une connexion libre (défaut : 5). Au-delà, une lecture vaut « cache miss » et une écriture n'est pas faite : la requête est servie, sans erreur.
+
+Un échec Valkey (panne, pool saturé) est journalisé en `WARNING [CACHE] … Valkey impossible`, **une ligne par opération et par fenêtre de 10 s**, avec le nombre d'échecs tus depuis la ligne précédente. Quelques lignes pendant une rafale sont un signal ; aucune ligne en régime normal est l'état attendu.
+
 ### Logs applicatifs
 
 Valkey garde aussi les logs INFO et plus pour la page d'administration `/admin/logs`, en clair (aucune donnée Enedis chiffrée dedans) : une liste par niveau (`logs:<niveau>`), plafonnée (1000 lignes en info, 5000 en warning et error) et expirant 24 heures après la dernière ligne. Un seul thread écrit, sur une connexion réutilisée ; la page lit les listes sans balayer le keyspace. Détail : [Logs](./administration/logs.md).

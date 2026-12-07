@@ -295,6 +295,12 @@ def setup_logging(debug_sql: bool = False, cache_service: "CacheService | None" 
         logger.setLevel(logging.DEBUG)
         logger.propagate = True
 
+    # MED-164 : à DEBUG, SQLAlchemy fabrique un LogRecord par requête et par ligne de résultat, que
+    # sql_filter jette ensuite (environ 6 % du temps actif de la boucle mesuré par py-spy en prod).
+    # Sans DEBUG_SQL, seuls ses avertissements et erreurs sont produits.
+    if not debug_sql:
+        logging.getLogger("sqlalchemy").setLevel(logging.WARNING)
+
     debug_status = "enabled" if debug_sql else "disabled"
     redis_status = "enabled" if (cache_service and cache_service.redis_client) else "disabled"
     logging.info(

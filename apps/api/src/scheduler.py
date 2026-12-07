@@ -12,7 +12,7 @@ Uses APScheduler for task scheduling.
 import asyncio
 import logging
 from datetime import datetime, UTC, timedelta
-from typing import Optional, TYPE_CHECKING
+from typing import Any, Optional, TYPE_CHECKING
 
 from .config import settings
 
@@ -21,6 +21,18 @@ if TYPE_CHECKING:
     from .models.client_mode import ExportConfig
 
 logger = logging.getLogger(__name__)
+
+# MED-164 : sans gigue, tous les clients auto-hébergés appellent la passerelle à la même seconde
+# (811 appels en une minute à 21:00 le 04/12). Chaque cron est retardé d'un tirage uniforme entre
+# 0 et N secondes (APScheduler, jamais en avance). 10 min étalent la rafale ; zen-flex, toutes les
+# 15 min, garde 5 min pour que ses passages restent espacés.
+GATEWAY_JITTER_SECONDS = 600
+FREQUENT_GATEWAY_JITTER_SECONDS = 300
+
+# Jobs de synchro PDL (MED-153) : APScheduler saute par défaut un passage en retard de plus d'1 s (boucle
+# occupée, conteneur en pause). Un retard de 25 min reste rattrapé, une seule fois (coalesce), avant le
+# créneau suivant (toutes les 30 min le matin) ; le verrou évite le chevauchement.
+SYNC_JOB_OPTIONS: dict[str, Any] = {"coalesce": True, "misfire_grace_time": 25 * 60}
 
 # Try to import apscheduler
 try:
@@ -45,6 +57,8 @@ class SyncScheduler:
         self._running = False
         # Une seule sync PDL à la fois : la sync du démarrage peut encore tourner au cron suivant
         self._sync_lock = asyncio.Lock()
+        # Bilan du dernier passage de synchro PDL (MED-153), exposé par /sync/status
+        self.last_sync_run: dict[str, Any] | None = None
 
     def start(self) -> None:
         """Start the scheduler
@@ -71,21 +85,24 @@ class SyncScheduler:
         self._scheduler.add_job(
             self._run_sync,
             id="sync_all_startup",
+            **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (startup)",
             replace_existing=True,
             next_run_time=datetime.now(UTC),
         )
         self._scheduler.add_job(
             self._run_sync,
-            trigger=CronTrigger(hour="6-9", minute="*/30"),
+            trigger=CronTrigger(hour="6-9", minute="*/30", jitter=GATEWAY_JITTER_SECONDS),
             id="sync_all_morning",
+            **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (6h-9h30 every 30 min)",
             replace_existing=True,
         )
         self._scheduler.add_job(
             self._run_sync,
-            trigger=CronTrigger(hour="12,18", minute=0),
+            trigger=CronTrigger(hour="12,18", minute=0, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_all_daytime",
+            **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (12h, 18h)",
             replace_existing=True,
         )
@@ -103,7 +120,7 @@ class SyncScheduler:
         # (RTE publie vers 10h40) + run immédiat au démarrage pour remplir l'historique si absent
         self._scheduler.add_job(
             self._run_tempo_sync,
-            trigger=CronTrigger(minute=0, hour="7-23"),
+            trigger=CronTrigger(minute=0, hour="7-23", jitter=GATEWAY_JITTER_SECONDS),
             id="sync_tempo",
             name="Sync Tempo calendar from gateway",
             replace_existing=True,
@@ -120,7 +137,7 @@ class SyncScheduler:
         # Zen Flex : J+1 publié par EDF en cours de journée, même rythme que Tempo
         self._scheduler.add_job(
             self._run_zen_flex_sync,
-            trigger=CronTrigger(minute="*/15", hour="6-23"),
+            trigger=CronTrigger(minute="*/15", hour="6-23", jitter=FREQUENT_GATEWAY_JITTER_SECONDS),
             id="sync_zen_flex",
             name="Sync Zen Flex calendar from gateway",
             replace_existing=True,
@@ -131,7 +148,7 @@ class SyncScheduler:
         # 1. Daily at 17h00 - RTE updates J+3 around 17h
         self._scheduler.add_job(
             self._run_ecowatt_sync,
-            trigger=CronTrigger(hour=17, minute=0),
+            trigger=CronTrigger(hour=17, minute=0, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_ecowatt_daily",
             name="Sync EcoWatt daily at 17h",
             replace_existing=True,
@@ -139,7 +156,7 @@ class SyncScheduler:
         # 2. Friday at 12h15 - RTE updates earlier on Fridays
         self._scheduler.add_job(
             self._run_ecowatt_sync,
-            trigger=CronTrigger(day_of_week="fri", hour=12, minute=15),
+            trigger=CronTrigger(day_of_week="fri", hour=12, minute=15, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_ecowatt_friday",
             name="Sync EcoWatt Friday at 12h15",
             replace_existing=True,
@@ -147,7 +164,7 @@ class SyncScheduler:
         # 3. Fallback at 8h30 and 20h30 if J+3 data is incomplete (and at startup)
         self._scheduler.add_job(
             self._run_ecowatt_sync_if_incomplete,
-            trigger=CronTrigger(hour="8,20", minute=30),
+            trigger=CronTrigger(hour="8,20", minute=30, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_ecowatt_fallback",
             name="Sync EcoWatt if incomplete (8h30, 20h30)",
             replace_existing=True,
@@ -158,7 +175,7 @@ class SyncScheduler:
         # (au démarrage seulement si la dernière sync a plus de 6 h : redémarrages répétés)
         self._scheduler.add_job(
             self._run_consumption_france_sync,
-            trigger=CronTrigger(hour="8,14,20", minute=0),
+            trigger=CronTrigger(hour="8,14,20", minute=0, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_consumption_france",
             name="Sync Consumption France from gateway (8h, 14h, 20h)",
             replace_existing=True,
@@ -175,7 +192,7 @@ class SyncScheduler:
         # Add Generation Forecast sync job - 9h, 21h (au démarrage si plus de 12 h)
         self._scheduler.add_job(
             self._run_generation_forecast_sync,
-            trigger=CronTrigger(hour="9,21", minute=0),
+            trigger=CronTrigger(hour="9,21", minute=0, jitter=GATEWAY_JITTER_SECONDS),
             id="sync_generation_forecast",
             name="Sync Generation Forecast from gateway (9h, 21h)",
             replace_existing=True,
@@ -215,6 +232,12 @@ class SyncScheduler:
 
     async def _run_sync_locked(self) -> None:
         logger.info("[SCHEDULER] Starting scheduled sync...")
+        run: dict[str, Any] = {
+            "started_at": datetime.now(UTC).isoformat(),
+            "finished_at": None,
+            "success": False,
+            "error": None,
+        }
 
         try:
             # Import here to avoid circular imports
@@ -226,13 +249,21 @@ class SyncScheduler:
                 result = await sync_service.sync_all()
 
                 if result.get("success"):
+                    run["success"] = True
                     logger.info("[SCHEDULER] Sync completed successfully")
                 else:
                     errors = result.get("errors", [])
+                    run["error"] = "; ".join(
+                        f"{e.get('pdl') or 'global'} : {e.get('error')}" for e in errors[:5]
+                    ) or "Synchro en échec sans détail"
                     logger.warning(f"[SCHEDULER] Sync completed with {len(errors)} errors")
 
         except Exception as e:
-            logger.error(f"[SCHEDULER] Sync failed: {e}")
+            run["error"] = str(e) or type(e).__name__
+            logger.error(f"[SCHEDULER] Sync failed: {run['error']}")
+        finally:
+            run["finished_at"] = datetime.now(UTC).isoformat()
+            self.last_sync_run = run
 
         await self._run_scheduled_exports(force=True)
 
