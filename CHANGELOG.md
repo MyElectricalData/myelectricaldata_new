@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.26.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.25.0...2.26.0) (2026-12-07)
+
+### Features
+
+* **codex:** MED-164 / job [#3](https://github.com/MyElectricalData/myelectricaldata_new/issues/3) : Contexte : dépôt myelectricaldata_new (passerelle FastAPI, apps/api). Tâ ([0c7b98b](https://github.com/MyElectricalData/myelectricaldata_new/commit/0c7b98b638c53b3d91658f3f153b1d8e3da44a5c))
+
+### Bug Fixes
+
+* **api:** MED-164 / pool Valkey bloquant et borné, échecs Valkey journalisés ([3427fc4](https://github.com/MyElectricalData/myelectricaldata_new/commit/3427fc49d091e72e9f9014eb7049ad92730e435e))
+* **api:** MED-164 / revue : get() avale toute exception du client, response_cache partage le limiteur de logs Valkey ([7e03ee0](https://github.com/MyElectricalData/myelectricaldata_new/commit/7e03ee0638db92c70788971f14ecc37df5f1e89e))
+
+### Performance
+
+* **api:** MED-164 / cache partagé de tempo/days et zen-flex/days (gzip en Valkey, un calcul par clé) ([8917680](https://github.com/MyElectricalData/myelectricaldata_new/commit/891768001c14b9c17ef4377d5d74de33d7e84569))
+* **api:** MED-164 / gigue des crons client qui appellent la passerelle ([3f2dd34](https://github.com/MyElectricalData/myelectricaldata_new/commit/3f2dd34f6ca698249a0fff9e6a5bf54c4c8836ef))
+* **api:** MED-164 / SQLAlchemy ne fabrique plus de LogRecord par requete sans DEBUG_SQL ([1393212](https://github.com/MyElectricalData/myelectricaldata_new/commit/13932128de8f36369d5eaeeb45137f628dae44b0))
+
 ## [2.25.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.1...2.25.0) (2026-12-07)
 
 ### Features
