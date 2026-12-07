@@ -4,18 +4,23 @@ import logging
 from datetime import date, timedelta
 from typing import cast
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..middleware import require_action
 from ..models import User
-from ..models.database import get_db
+from ..models.database import async_session_maker, get_db
 from ..models.zen_flex_day import ZenFlexDay
 from ..schemas import APIResponse, ErrorDetail
 from ..services.edf_zen_flex import OFFER_START, edf_zen_flex_service, paris_today
+from ..services.response_cache import SharedResponseCache
 
 logger = logging.getLogger(__name__)
+
+# MED-164 : les clients auto-hébergés appellent /zen-flex/days tous les quarts d'heure, à la même seconde
+days_cache = SharedResponseCache("zen_flex:days:response", ttl=300, label="ZEN_FLEX")
 
 router = APIRouter(prefix="/zen-flex", tags=["Zen Flex Calendar"])
 
@@ -30,10 +35,10 @@ def _serialize(day: ZenFlexDay) -> dict:
 
 @router.get("/days", response_model=APIResponse)
 async def get_zen_flex_days(
+    request: Request,
     start: str | None = Query(None, description="Date de début incluse (YYYY-MM-DD), défaut : lancement de l'offre"),
     end: str | None = Query(None, description="Date de fin incluse (YYYY-MM-DD), défaut : demain"),
-    db: AsyncSession = Depends(get_db),
-) -> APIResponse:
+) -> APIResponse | Response:
     """
     Calendrier Zen Flex (public, utilisé par la synchro du mode client)
 
@@ -45,8 +50,14 @@ async def get_zen_flex_days(
     except ValueError as e:
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Format de date invalide : {e}"))
 
-    days = await edf_zen_flex_service.get_days(db, start_day, end_day)
-    return APIResponse(success=True, data=[_serialize(day) for day in days])
+    async def compute() -> str:
+        # Session propre au calcul : il peut survivre à la requête qui l'a lancé (shield)
+        async with async_session_maker() as db:
+            days = await edf_zen_flex_service.get_days(db, start_day, end_day)
+        return APIResponse(success=True, data=[_serialize(day) for day in days]).model_dump_json()
+
+    # Clé sur les dates résolues : la fin par défaut (demain) change de clé à minuit Paris
+    return await days_cache.respond(request, days_cache.key(start_day.isoformat(), end_day.isoformat()), compute)
 
 
 @router.get("/today", response_model=APIResponse)
@@ -84,6 +95,9 @@ async def refresh_zen_flex(
         result = await SyncService(db).sync_zen_flex()
     else:
         result = await edf_zen_flex_service.update_zen_flex_cache(db)
+
+    # MED-164 : même partiel (erreurs), le rafraîchissement a pu écrire des jours : plus de réponse en cache
+    days_cache.invalidate()
 
     if result.get("errors"):
         # Les jours lus avant l'erreur sont enregistrés : les compteurs le disent
