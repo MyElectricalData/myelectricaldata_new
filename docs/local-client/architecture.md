@@ -555,8 +555,11 @@ class SyncScheduler:
         # Sync données PDL : au démarrage, toutes les 30 min de 6h à 9h30 (publication de J-1
         # par Enedis), puis 12h et 18h ; une seule sync à la fois (verrou, partagé avec
         # POST /sync/trigger) ; coalesce + misfire_grace_time de 25 min : un passage en retard est
-        # rattrapé une seule fois (SYNC_JOB_OPTIONS) ; fuseau = TZ du conteneur
-        self._scheduler.add_job(self._run_sync, next_run_time=datetime.now(UTC))
+        # rattrapé une seule fois (SYNC_JOB_OPTIONS) ; fuseau = TZ du conteneur.
+        # Les passages « au démarrage » (ici et plus bas) partent après un délai aléatoire de 0 à 5 min
+        # (STARTUP_JITTER_SECONDS, MED-171) et les crons sont retardés de 0 à 10 min (MED-164) ;
+        # la liste des PDL n'est relue sur la passerelle qu'une fois par heure au plus (PDL_LIST_MAX_AGE)
+        self._scheduler.add_job(self._run_sync, next_run_time=_startup_run_time())
         self._scheduler.add_job(self._run_sync, trigger=CronTrigger(hour="6-9", minute="*/30"))
         self._scheduler.add_job(self._run_sync, trigger=CronTrigger(hour="12,18", minute=0))
 
