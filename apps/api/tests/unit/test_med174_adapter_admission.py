@@ -1,0 +1,131 @@
+"""MED-174 : l'adaptateur applique l'admission avant HTTP et partage les GET identiques."""
+
+import asyncio
+import time
+from datetime import UTC, datetime, timedelta
+
+import pytest
+import redis.asyncio as redis
+
+from src.adapters.enedis import EnedisAdapter
+from src.config import settings
+from src.routers import enedis as router
+from src.services import enedis_quota
+from src.services.cache import cache_service
+from src.services.enedis_quota import EnedisRateLimited
+from tests.unit import test_enedis_fin_exclue as harnais
+from tests.unit.test_enedis_fin_exclue import j, raw_call
+from tests.unit.test_med131_quota_horaire import FauxHttp, QUOTIDIEN
+from tests.unit.valkey_reel import valkey_url
+
+cache = harnais.cache
+enedis = harnais.enedis
+FENETRE = 0.9
+
+
+class HttpRetenu(FauxHttp):
+    """Faux HTTP enregistrant les instants et laissant les concurrents se rejoindre."""
+    def __init__(self):
+        super().__init__()
+        self.instants = []
+        self.entree = asyncio.Event()
+        self.libere = asyncio.Event()
+
+    async def request(self, method, url, **kwargs):
+        self.instants.append(time.monotonic())
+        self.entree.set()
+        await self.libere.wait()
+        return await super().request(method, url, **kwargs)
+
+
+def adaptateur(http):
+    adapter = EnedisAdapter()
+    adapter._client = http
+    return adapter
+
+
+async def test_vingt_appels_http_respectent_le_seau(valkey_url, monkeypatch):
+    """Vingt requêtes HTTP distinctes respectent ensemble cinq appels par fenêtre."""
+    from src.services.enedis_admission import current_user
+    client = redis.from_url(valkey_url)
+    await client.flushdb()
+    monkeypatch.setattr(cache_service, "redis_client", client)
+    http = HttpRetenu()
+    http.libere.set()
+    token = current_user.set(None)
+    try:
+        adapter = adaptateur(http)
+        await asyncio.gather(*(adapter._make_request("GET", QUOTIDIEN, params={"pointId": str(i)}) for i in range(20)))
+        assert len(http.instants) == 20
+        assert all(sum(0 <= b - a < FENETRE for b in http.instants) <= 5 for a in http.instants)
+    finally:
+        current_user.reset(token)
+        await client.aclose()
+
+
+async def test_refus_file_ne_consomme_ni_http_ni_quota(valkey_url, monkeypatch):
+    """Une file pleine refuse avant l'appel HTTP et avant la consommation horaire."""
+    from src.services.enedis_admission import slot
+    client = redis.from_url(valkey_url)
+    await client.flushdb()
+    monkeypatch.setattr(cache_service, "redis_client", client)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_QUEUE_MAX_WAIT_SECONDS", 0.0)
+    http = HttpRetenu()
+    http.libere.set()
+    try:
+        for _ in range(5):
+            async with slot(None):
+                pass
+        avant = await enedis_quota.snapshot()
+        with pytest.raises(EnedisRateLimited) as refus:
+            await adaptateur(http)._make_request("GET", QUOTIDIEN)
+        assert refus.value.reason == "queue_full"
+        assert not http.instants
+        assert await enedis_quota.snapshot() == avant
+    finally:
+        await client.aclose()
+
+
+async def test_get_identiques_dedupliques_et_post_distincts(monkeypatch):
+    """Les GET identiques partagent HTTP, les jetons, paramètres et POST restent distincts."""
+    from src.services.enedis_admission import current_user
+    monkeypatch.setattr(cache_service, "redis_client", None)
+    monkeypatch.setattr(settings, "ENEDIS_RATE_LIMIT", 100)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_FALLBACK_RATE", 100)
+    http = HttpRetenu()
+    adapter = adaptateur(http)
+    token = current_user.set(None)
+    async def appel(methode="GET", jeton="a", param="1"):
+        return await adapter._make_request(methode, QUOTIDIEN, headers={"Authorization": jeton}, params={"pointId": param})
+    taches = [asyncio.create_task(appel()) for _ in range(10)]
+    try:
+        await http.entree.wait()
+        await asyncio.sleep(0)
+        autres = [asyncio.create_task(appel("GET", "b")), asyncio.create_task(appel("GET", "a", "2")), asyncio.create_task(appel("POST")), asyncio.create_task(appel("POST"))]
+        await asyncio.sleep(0)
+        http.libere.set()
+        resultats = await asyncio.gather(*taches, *autres)
+        assert len(http.instants) == 5
+        assert all(r == resultats[0] for r in resultats[:10])
+    finally:
+        http.libere.set()
+        current_user.reset(token)
+
+
+@pytest.mark.parametrize("raison", ["queue_full", "user_inflight"])
+async def test_route_conserve_le_contrat_du_refus_horaire(raison, enedis, cache, monkeypatch):
+    """Les nouveaux refus ont le même corps et statut que le refus horaire."""
+    from src.services.enedis_admission import current_user
+    assert current_user.get() is None
+    reprise = datetime.now(UTC) + timedelta(minutes=1)
+    async def reponse(pdl, start, end, token):
+        raise EnedisRateLimited(reprise, reason=raison_courante[0])
+    monkeypatch.setattr(enedis, "get_consumption_daily", reponse)
+    raison_courante = ["hourly_limit"]
+    horaire = await raw_call(router.get_consumption_daily, j(10), j(0), True)
+    raison_courante[0] = raison
+    nouveau = await raw_call(router.get_consumption_daily, j(10), j(0), True)
+    assert nouveau.model_dump(mode="json") == horaire.model_dump(mode="json")
+    assert nouveau.error.code == "ENEDIS_RATE_LIMITED"
+    assert datetime.fromisoformat(nouveau.model_dump(mode="json")["error"]["retry_at"]) == reprise
+    assert router.enedis_refusal_status(EnedisRateLimited(reprise, reason=raison)) == router.enedis_refusal_status(EnedisRateLimited(reprise))
