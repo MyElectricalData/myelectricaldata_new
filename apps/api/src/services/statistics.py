@@ -13,22 +13,34 @@ Statistics types:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..adapters.enedis_format import iso_duration_to_minutes
 from ..models.client_mode import ConsumptionData, DataGranularity, MaxPowerData, ProductionData
 from ..models.tempo_day import TempoDay
-from .exporters.tariff import declared_interval_minutes, interval_minutes, offpeak_slot_fraction
-from .local_data import _interval_of
+from .exporters.tariff import declared_interval_minutes, infer_interval_minutes, interval_minutes, offpeak_slot_fraction
 
 logger = logging.getLogger(__name__)
 
 # Day names in French (Monday=0) for MQTT topics
 DAY_NAMES = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+
+PARIS = ZoneInfo("Europe/Paris")
+
+
+def _day_minutes(day: date) -> int:
+    """Durée du jour civil à Paris en minutes (1440, 1380 le jour du passage à l'heure d'été)
+
+    Une courbe qui n'atteint pas cette durée a des créneaux manquants : elle ne remplace pas un relevé DAILY.
+    Le jour du passage à l'heure d'hiver (25 h) reste plafonné à 1440 : 48 créneaux de 30 minutes suffisent.
+    """
+    start = datetime.combine(day, time(), tzinfo=PARIS).astimezone(timezone.utc)
+    end = datetime.combine(day + timedelta(days=1), time(), tzinfo=PARIS).astimezone(timezone.utc)
+    return min(1440, int((end - start).total_seconds() // 60))
 
 
 class StatisticsService:
@@ -42,6 +54,69 @@ class StatisticsService:
         if direction == "production":
             return ProductionData
         return ConsumptionData
+
+    async def _curve_totals_wh(
+        self,
+        usage_point_id: str,
+        start_date: date,
+        end_date: date,
+        direction: str = "consumption",
+        *,
+        days_without_daily: bool = False,
+        complete_only: bool = False,
+    ) -> dict[date, int]:
+        """Wh par jour tirés de la courbe de charge (points DETAILED)
+
+        Chaque point est une puissance moyenne (W) sur son pas : Wh = W × minutes / 60, arrondi par jour.
+        Le pas est celui que le relevé déclare, sinon celui que les horaires du jour laissent déduire (comme
+        l'exporteur pour HP/HC, 30 minutes en dernier recours). Un créneau écrit sous deux formes ("08:00" et
+        "08:00:00", relevés v5 puis Data Connect 2026) n'est compté qu'une fois, la première lue dans l'ordre
+        (date, interval_start), comme l'exporteur. Repli commun de get_day_total et des totaux de plage (#238).
+
+        Args:
+            days_without_daily: ne lire que les jours sans relevé DAILY (filtré en SQL)
+            complete_only: écarter un jour dont les créneaux ne couvrent pas toute sa durée (_day_minutes)
+        """
+        model = self._get_model(direction)
+        query = (
+            select(model.date, model.interval_start, model.value, model.raw_data)
+            .where(model.usage_point_id == usage_point_id)
+            .where(model.granularity == DataGranularity.DETAILED)
+            .where(model.date >= start_date)
+            .where(model.date <= end_date)
+            .order_by(model.date, model.interval_start)
+        )
+        if days_without_daily:
+            query = query.where(
+                model.date.not_in(
+                    select(model.date)
+                    .where(model.usage_point_id == usage_point_id)
+                    .where(model.granularity == DataGranularity.DAILY)
+                    .where(model.date >= start_date)
+                    .where(model.date <= end_date)
+                )
+            )
+        result = await self.db.execute(query)
+        slots_by_day: dict[date, list[tuple[str | None, int, int | None]]] = {}
+        seen: set[tuple[date, str]] = set()
+        for row in result.all():
+            slot = None
+            if row.interval_start:
+                slot = ":".join(part.zfill(2) for part in row.interval_start.split(":")[:2])
+                if (row.date, slot) in seen:
+                    continue
+                seen.add((row.date, slot))
+            raw = row.raw_data if isinstance(row.raw_data, dict) else None
+            slots_by_day.setdefault(row.date, []).append((slot, row.value, declared_interval_minutes(raw)))
+
+        totals: dict[date, int] = {}
+        for day, slots in slots_by_day.items():
+            fallback = infer_interval_minutes(slot for slot, _, declared in slots if not declared)
+            steps = [declared or fallback for _, _, declared in slots]
+            if complete_only and sum(steps) < _day_minutes(day):
+                continue
+            totals[day] = round(sum(value * step / 60 for (_, value, _), step in zip(slots, steps)))
+        return totals
 
     # =========================================================================
     # ANNUAL STATISTICS (Calendar-based)
@@ -161,16 +236,9 @@ class StatisticsService:
         if daily is not None:
             return int(daily)
 
-        # Pas de valeur quotidienne : somme des points détaillés (W moyens sur leur pas) convertis en Wh
-        detail = await self.db.execute(
-            select(model.value, model.raw_data)
-            .where(model.usage_point_id == usage_point_id)
-            .where(model.granularity == DataGranularity.DETAILED)
-            .where(model.date == target_date)
-        )
-        return round(
-            sum(row.value * iso_duration_to_minutes(_interval_of(row.raw_data)) / 60 for row in detail.all())
-        )
+        # Pas de valeur quotidienne : repli sur la courbe de charge
+        curve = await self._curve_totals_wh(usage_point_id, target_date, target_date, direction)
+        return curve.get(target_date, 0)
 
     async def get_current_year_by_month(
         self, usage_point_id: str, direction: str = "consumption"
@@ -659,7 +727,8 @@ class StatisticsService:
         """Total Wh pour une plage de dates arbitraire (inclusive)
 
         Utile pour : current_week (lundi→hier), current_month (1er→hier),
-        current_year (1er janvier→hier), etc.
+        current_year (1er janvier→hier), etc. Les jours sans relevé DAILY mais à courbe complète
+        comptent leur total de courbe, comme dans get_daily_totals_range (cumuls cohérents avec la veille, #238).
         """
         model = self._get_model(direction)
 
@@ -670,7 +739,10 @@ class StatisticsService:
             .where(model.date >= start_date)
             .where(model.date <= end_date)
         )
-        return int(result.scalar() or 0)
+        curve = await self._curve_totals_wh(
+            usage_point_id, start_date, end_date, direction, days_without_daily=True, complete_only=True
+        )
+        return int(result.scalar() or 0) + sum(curve.values())
 
     async def get_daily_totals_range(
         self,
@@ -682,6 +754,9 @@ class StatisticsService:
         """Totaux journaliers pour une plage de dates en une seule requête
 
         Remplace N appels individuels à get_day_total.
+
+        Un jour sans relevé DAILY mais avec une courbe de charge complète prend le total de la courbe,
+        comme get_day_total (#238 : la veille n'arrive parfois qu'en courbe, la carte restait à J-2).
 
         Returns:
             Dict {date: Wh}. Les jours sans données ne sont pas inclus.
@@ -696,7 +771,13 @@ class StatisticsService:
             .where(model.date <= end_date)
             .group_by(model.date)
         )
-        return {row[0]: int(row[1]) for row in result.all()}
+        totals = {row[0]: int(row[1]) for row in result.all()}
+        totals.update(
+            await self._curve_totals_wh(
+                usage_point_id, start_date, end_date, direction, days_without_daily=True, complete_only=True
+            )
+        )
+        return totals
 
     async def get_detailed_range(
         self,

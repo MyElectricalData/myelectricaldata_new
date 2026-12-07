@@ -102,6 +102,21 @@ restée retenue sur le broker.
 
 ## Entités créées
 
+### PDL en production seule
+
+Un PDL sans consommation (`has_consumption` à faux, par exemple un point de production seule) n'est ni
+synchronisé en consommation, ni exporté en consommation :
+
+- aucun capteur de consommation, d'heures pleines / creuses, de puissance max ni de coût n'est publié ;
+  seuls ses capteurs de production le sont ;
+- les capteurs de consommation créés avant cette version sont retirés à chaque export (message de
+  découverte vide retenu, sans effet s'ils n'existent plus) ;
+- l'import vers le panneau Énergie n'écrit ni série de consommation ni série de coût pour ce PDL. Les
+  statistiques déjà présentes dans Home Assistant restent : rien n'est supprimé, et l'import **Complet**
+  les épargne aussi quand il efface le préfixe (leur historique s'arrête à la dernière heure importée).
+
+Un PDL absent de la base locale garde le comportement par défaut : consommation active.
+
 ### Identifiant des entités (`entity_id`)
 
 Chaque entité est créée avec l'`entity_id` `sensor.<unique_id>`, par exemple
@@ -131,6 +146,12 @@ L'identifiant suggéré passe par `default_entity_id` (Home Assistant 2025.10 et
 | `sensor.myelectricaldata_linky_{pdl}_cost_{tarif}` | EUR | Coût de la veille par tarif (`hp`, `hc`), uniquement avec le détail horaire de la veille |
 | `sensor.myelectricaldata_linky_{pdl}_max_power` | VA | Puissance maximale atteinte (jour le plus récent des 31 derniers), historique en attributs |
 | `binary_sensor.myelectricaldata_linky_{pdl}_max_power_over` | - | Allumé quand cette puissance dépasse la puissance souscrite (absent sans puissance souscrite connue) |
+
+La valeur d'un jour vient du relevé quotidien d'Enedis. Quand il n'est pas encore arrivé (la veille
+n'est souvent disponible que par la courbe de charge), l'export additionne la courbe de ce jour, à
+condition qu'elle soit complète : un jour dont il manque des créneaux n'est pas pris pour la veille,
+l'export reste alors sur le dernier jour connu plutôt que de publier un total trop bas. Les cumuls de
+la semaine, du mois et de l'année suivent la même règle.
 
 Les capteurs de coût n'ont pas de `state_class` : leur état est le coût de la veille, qui monte et
 descend, et le recorder en déduirait une somme fausse. L'historique long terme du coût passe par les
@@ -299,7 +320,9 @@ Le coût utilise l'offre sélectionnée sur le PDL :
 
 - **Complet (réinitialise)** : supprime les statistiques du préfixe, puis réimporte tout l'historique
   présent dans la base locale, chaque série partant de 0. Un échec de la suppression n'interrompt pas
-  l'import (avertissement dans les logs).
+  l'import (avertissement dans les logs). Les séries de consommation et de coût d'un PDL en production
+  seule ne sont pas supprimées : l'import ne les réécrit plus
+  (voir [PDL en production seule](#pdl-en-production-seule)).
 - **Différentiel (rapide)** : lit dans Home Assistant la dernière heure et la dernière somme de chaque
   série (consommation, coût et production, séparément), puis n'importe que les heures plus récentes,
   en prolongeant cette somme. Une série sans point sur les 30 derniers jours (Tempo rouge d'avril à

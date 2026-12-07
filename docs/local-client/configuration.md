@@ -91,7 +91,27 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 | Consommation France | 8h, 14h, 20h |
 | Prévisions de production | 9h, 21h |
 
-Une synchronisation des PDL encore en cours au créneau suivant n'est pas relancée en parallèle.
+**Gigue** (MED-164) : chaque passage est retardé d'un tirage aléatoire de 0 à 10 minutes (0 à 5 minutes pour la synchronisation fréquente de Zen Flex), jamais en avance. Sans cela, tous les clients auto-hébergés appelaient la passerelle à la même seconde (811 appels en une minute à 21h) et la saturaient. Les créneaux ci-dessus sont donc des **débuts de fenêtre** : une synchronisation prévue à 21h peut partir jusqu'à 21h10. Elle n'agit qu'à partir de la version qui la contient. Les exports planifiés (intervalle propre, aucun appel à la passerelle) n'ont pas de gigue.
+
+Une synchronisation des PDL encore en cours au créneau suivant n'est pas relancée en parallèle. Le
+déclenchement manuel (`POST /sync/trigger`) passe sous le même verrou : si une synchronisation tourne,
+il répond `already_running` au lieu d'en lancer une seconde.
+
+Le planificateur n'a pas de fuseau propre : il suit `TZ` (voir plus haut). Avec `TZ=UTC`, les créneaux
+« 6h à 9h30 » tombent de 7h à 10h30 à Paris ; le compose et le chart client fixent `Europe/Paris`.
+
+Reprise après un incident :
+
+- un passage en retard de 25 min au plus (boucle occupée, conteneur en pause) est rattrapé, une seule
+  fois, même si plusieurs créneaux ont été manqués ;
+- une réponse 5xx ou un délai dépassé de la passerelle (502 ou 504 le matin, quand elle est chargée)
+  arrête la synchronisation du type de données en cours, qui reprend au passage suivant (30 min plus
+  tard le matin). L'erreur affichée porte le vrai statut HTTP ;
+- si la liste des PDL (`GET /pdl`) est illisible, les PDL actifs de la base locale sont synchronisés
+  quand même, et aucun PDL n'est purgé ni désactivé ;
+- `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
+  `last_scheduled_sync` (début, fin, succès et erreur du dernier passage). `next_sync_at` d'un PDL
+  suit le même prochain passage, données manquantes ou non.
 
 ### Hôtes acceptés
 
@@ -133,6 +153,8 @@ DEBUG=true
 # Logs SQL (défaut: false)
 DEBUG_SQL=true
 ```
+
+Sans `DEBUG_SQL`, SQLAlchemy ne produit plus que ses avertissements et ses erreurs (MED-164) : à `DEBUG`, il fabriquait un enregistrement de log par requête, aussitôt jeté par le filtre, ce qui coûtait environ 6 % du temps actif de la passerelle en production.
 
 ---
 

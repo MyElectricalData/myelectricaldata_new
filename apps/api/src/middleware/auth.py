@@ -38,6 +38,23 @@ oauth2_scheme = OAuth2(
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+async def _active_user_by_client_secret(db: AsyncSession, token: str) -> Optional[User]:
+    """Return the active user owning this client_secret, or None.
+
+    MED-156: the secret used to be compared against every active user (all rows loaded on each
+    API-key request), which blocked the event loop during the clients' synchronized bursts until
+    the liveness probe on /ping timed out. The indexed lookup loads at most one row; the
+    constant-time comparison on that row is kept as a guard (database collation, padding).
+    """
+    result = await db.execute(
+        select(User).where(User.client_secret == token, User.is_active == True).limit(1)  # noqa: E712
+    )
+    user = result.scalars().first()
+    if user is not None and secrets.compare_digest(user.client_secret, token):
+        return user
+    return None
+
+
 async def get_current_user(
     request: Request,
     oauth_token: Optional[str] = Security(oauth2_scheme),
@@ -99,15 +116,9 @@ async def get_current_user(
             else:
                 logger.error("[AUTH] User not found in database")
 
-    # Try API key (client_secret) - iterate to use constant-time comparison
+    # Try API key (client_secret)
     logger.debug("[AUTH] Trying API key authentication")
-    result = await db.execute(select(User).where(User.is_active == True))  # noqa: E712
-    users = result.scalars().all()
-    user = None
-    for u in users:
-        if secrets.compare_digest(u.client_secret, token):
-            user = u
-            break
+    user = await _active_user_by_client_secret(db, token)
     if user:
         if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
             raise HTTPException(
@@ -157,14 +168,8 @@ async def get_current_user_optional(
             if user and user.is_active:
                 return user
 
-    # Try API key (client_secret) - iterate to use constant-time comparison
-    result = await db.execute(select(User).where(User.is_active == True))  # noqa: E712
-    users = result.scalars().all()
-    for u in users:
-        if secrets.compare_digest(u.client_secret, token):
-            return u
-
-    return None
+    # Try API key (client_secret)
+    return await _active_user_by_client_secret(db, token)
 
 
 def is_demo_user(user: User) -> bool:

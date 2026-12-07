@@ -1,5 +1,74 @@
 # Changelog
 
+## [2.26.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.25.0...2.26.0) (2026-12-07)
+
+### Features
+
+* **codex:** MED-164 / job [#3](https://github.com/MyElectricalData/myelectricaldata_new/issues/3) : Contexte : dépôt myelectricaldata_new (passerelle FastAPI, apps/api). Tâ ([0c7b98b](https://github.com/MyElectricalData/myelectricaldata_new/commit/0c7b98b638c53b3d91658f3f153b1d8e3da44a5c))
+
+### Bug Fixes
+
+* **api:** MED-164 / pool Valkey bloquant et borné, échecs Valkey journalisés ([3427fc4](https://github.com/MyElectricalData/myelectricaldata_new/commit/3427fc49d091e72e9f9014eb7049ad92730e435e))
+* **api:** MED-164 / revue : get() avale toute exception du client, response_cache partage le limiteur de logs Valkey ([7e03ee0](https://github.com/MyElectricalData/myelectricaldata_new/commit/7e03ee0638db92c70788971f14ecc37df5f1e89e))
+
+### Performance
+
+* **api:** MED-164 / cache partagé de tempo/days et zen-flex/days (gzip en Valkey, un calcul par clé) ([8917680](https://github.com/MyElectricalData/myelectricaldata_new/commit/891768001c14b9c17ef4377d5d74de33d7e84569))
+* **api:** MED-164 / gigue des crons client qui appellent la passerelle ([3f2dd34](https://github.com/MyElectricalData/myelectricaldata_new/commit/3f2dd34f6ca698249a0fff9e6a5bf54c4c8836ef))
+* **api:** MED-164 / SQLAlchemy ne fabrique plus de LogRecord par requete sans DEBUG_SQL ([1393212](https://github.com/MyElectricalData/myelectricaldata_new/commit/13932128de8f36369d5eaeeb45137f628dae44b0))
+
+## [2.25.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.1...2.25.0) (2026-12-07)
+
+### Features
+
+* **codex:** MED-156 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Contexte : dépôt myelectricaldata_new (backend FastAPI + SQLAlchemy asyn ([9508186](https://github.com/MyElectricalData/myelectricaldata_new/commit/95081865aea10b59c74344377e9b5d45fdec00c9))
+
+### Bug Fixes
+
+* **api:** MED-156 / auth par client_secret indexée, sans balayage des utilisateurs ([82d16bd](https://github.com/MyElectricalData/myelectricaldata_new/commit/82d16bdb07d05e7966e610d65dce3069f8be7389))
+
+## [2.24.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.0...2.24.1) (2026-12-05)
+
+### Bug Fixes
+
+* **api:** MED-143 / l'import complet HA épargne les séries de conso d'un PDL production seule ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([0a117f5](https://github.com/MyElectricalData/myelectricaldata_new/commit/0a117f5bc4e231466f4ab49b2759df4923c409ba))
+* **api:** MED-143 / PDL production seule, ni synchro ni export de consommation ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([7285622](https://github.com/MyElectricalData/myelectricaldata_new/commit/7285622d5afa01f08a7005192ab38a891f191041))
+
+### Refactoring
+
+* **api:** MED-143 / l'effacement de l'import complet HA réutilise le motif _statistic_belongs_to ([#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)) ([345dd52](https://github.com/MyElectricalData/myelectricaldata_new/commit/345dd5240c6d00c2c79d3708b61a2a6c3a662b8e))
+
+## [2.24.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.23.0...2.24.0) (2026-12-05)
+
+### Features
+
+* **codex:** MED-153 / job [#2](https://github.com/MyElectricalData/myelectricaldata_new/issues/2) : Tu ecris UNIQUEMENT des tests (aucune modification de code applicatif so ([60c383f](https://github.com/MyElectricalData/myelectricaldata_new/commit/60c383f3c14652710c6f44fc099f9730ea1266d4))
+
+### Bug Fixes
+
+* **api:** MED-153 / passages de synchro rattrapés, trigger sous verrou, bilan exposé ([d858e25](https://github.com/MyElectricalData/myelectricaldata_new/commit/d858e2531b381e7bca853454c168950e08cdc651))
+* **api:** MED-153 / repli sur les PDL locaux, arrêt des chunks au 1er 5xx, échéance planifiée ([6eb9008](https://github.com/MyElectricalData/myelectricaldata_new/commit/6eb9008446a9d2d2f5363dbe127af20cfc2b53b9))
+* **api:** MED-153 / revue : statut relu après rollback, 5xx JSON gardé, erreur de passerelle au bilan ([55e3ca4](https://github.com/MyElectricalData/myelectricaldata_new/commit/55e3ca4705c9670e58b99e46fb9067c08b5d5c1c))
+* **api:** MED-153 / statut HTTP réel sur un 5xx à corps vide, 200 illisible et timeout typés ([4cf64a8](https://github.com/MyElectricalData/myelectricaldata_new/commit/4cf64a81918b02fdb87f6f973cb18269be442fd7)), closes [#235](https://github.com/MyElectricalData/myelectricaldata_new/issues/235)
+
+## [2.23.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.2...2.23.0) (2026-12-05)
+
+### Features
+
+* **codex:** MED-144 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Contexte : dépôt myelectricaldata_new, front React/Vite/vitest dans apps ([55d94d0](https://github.com/MyElectricalData/myelectricaldata_new/commit/55d94d08d2853240012407bf28b72d78339de648))
+
+### Bug Fixes
+
+* **web:** MED-144 / la page MQTT liste les topics réellement publiés ([#224](https://github.com/MyElectricalData/myelectricaldata_new/issues/224)) ([316ee9e](https://github.com/MyElectricalData/myelectricaldata_new/commit/316ee9effc3bef5416e5590e8858e6305e3b6c77))
+
+## [2.22.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.1...2.22.2) (2026-12-05)
+
+### Bug Fixes
+
+* **api:** MED-138 / cumuls de la carte Linky avec le même repli courbe, jour complet et créneaux dédoublonnés ([#238](https://github.com/MyElectricalData/myelectricaldata_new/issues/238)) ([4a8f667](https://github.com/MyElectricalData/myelectricaldata_new/commit/4a8f6678b325a1e7c0a284d203a800160272e6af))
+* **api:** MED-138 / get_daily_totals_range se replie sur la courbe pour un jour sans relevé quotidien ([#238](https://github.com/MyElectricalData/myelectricaldata_new/issues/238)) ([8cca04c](https://github.com/MyElectricalData/myelectricaldata_new/commit/8cca04cc51e9cbfdaafbb182d4941829d3a95e18))
+* **api:** MED-138 / repli courbe : jour complet exact, pas déduit, tri déterministe ([d275ddd](https://github.com/MyElectricalData/myelectricaldata_new/commit/d275ddd47c0b4a6acbcefe97ae9eb3ab1873d57e))
+
 ## [2.22.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.22.0...2.22.1) (2026-12-04)
 
 ### Bug Fixes

@@ -87,6 +87,7 @@ Publication vers un broker MQTT compatible.
 ```
 {prefix}/{pdl}/consumption/stats     # totaux, dont {yesterday,this_week,this_month,this_year}_{hp,hc}_kwh
 {prefix}/{pdl}/production/stats
+{prefix}/{pdl}/power/stats           # puissance maximale du jour le plus récent des 31 derniers
 {prefix}/tempo/today                 # {"color": "BLUE", "date": "..."}
 {prefix}/tempo/tomorrow
 {prefix}/tempo/remaining             # jours restants par couleur dans la saison

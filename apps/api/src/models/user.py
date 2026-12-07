@@ -19,7 +19,8 @@ class User(Base, TimestampMixin):
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     client_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
-    client_secret: Mapped[str] = mapped_column(String(128), nullable=False)
+    # Indexed (MED-156): API-key auth looks the secret up directly instead of scanning every user.
+    client_secret: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)  # Kept for backward compatibility
     email_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)

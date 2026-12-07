@@ -29,6 +29,8 @@ Les API Enedis sont soumises à un quota strict de 5 appels par seconde. Sans m�
 
 - **`REDIS_URL`** : URL de connexion à Valkey (protocole Redis compatible, ex: `redis://valkey:6379/0`)
 - **`CACHE_TTL_SECONDS`** : Durée de vie du cache (défaut: 86400 = 24h)
+- **`REDIS_MAX_CONNECTIONS`** : Taille du pool de connexions Valkey, bloquant (défaut: 256). Une commande attend une connexion libre au lieu d'échouer en rafale (MED-164)
+- **`REDIS_POOL_TIMEOUT_SECONDS`** : Attente maximale d'une connexion libre (défaut: 5) ; au-delà, lecture = cache miss, écriture non faite, sans erreur pour l'appelant
 - **`ENEDIS_RATE_LIMIT`** : Limite de requêtes/seconde vers Enedis, par processus (défaut: 5)
 - **`ENEDIS_HOURLY_LIMIT`** : Plafond d'appels par heure UTC et par API Enedis, partagé par tous les processus dans Valkey (défaut: 1000, `0` = aucun plafond). Enedis refuse au-delà avec des 429 jusqu'à l'heure pleine suivante (MED-131)
 - **`ENEDIS_LOAD_CURVE_HOURLY_SHARE`** : Part de ce plafond réservée aux courbes de charge (défaut: 0.3, `0` ou `1` = pas de budget séparé) : un premier import de plusieurs semaines est étalé sur plusieurs heures et ne vide pas l'heure des autres mesures

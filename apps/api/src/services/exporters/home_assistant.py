@@ -690,30 +690,36 @@ class HomeAssistantExporter(BaseExporter):
                     logger.error(f"[HA-MQTT] EcoWatt export failed: {e}")
                     results["errors"].append(f"ecowatt: {str(e)}")
 
+                # PDL production seule : aucun capteur de consommation, ceux d'avant sont retirés (#234)
+                no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
                 # Per-PDL exports (content-card-linky compatible)
                 for pdl in usage_point_ids:
                     try:
-                        # Sensor principal compatible content-card-linky (consommation)
-                        count = await self._export_linky_card_stats(
-                            client, stats, db, pdl, "consumption"
-                        )
-                        results["consumption"] += count
-                        results["linky_card"] += count
+                        if pdl in no_consumption:
+                            await self._clear_consumption_entities(client, pdl)
+                        else:
+                            # Sensor principal compatible content-card-linky (consommation)
+                            count = await self._export_linky_card_stats(
+                                client, stats, db, pdl, "consumption"
+                            )
+                            results["consumption"] += count
+                            results["linky_card"] += count
 
-                        # Statistiques de consommation agrégées (7j, 14j, 30j)
-                        count_c_stats = await self._export_consumption_stats(client, stats, pdl, include_main=False)
-                        results["consumption"] += count_c_stats
+                            # Statistiques de consommation agrégées (7j, 14j, 30j)
+                            count_c_stats = await self._export_consumption_stats(client, stats, pdl, include_main=False)
+                            results["consumption"] += count_c_stats
 
-                        # Capteurs HP/HC (contrats à heures creuses)
-                        results["consumption"] += await self._export_hp_hc_sensors(client, db, pdl)
+                            # Capteurs HP/HC (contrats à heures creuses)
+                            results["consumption"] += await self._export_hp_hc_sensors(client, db, pdl)
 
-                        # Puissance maximale
-                        count_mp = await self._export_max_power_sensor(client, stats, db, pdl)
-                        results["max_power"] = results.get("max_power", 0) + count_mp
+                            # Puissance maximale
+                            count_mp = await self._export_max_power_sensor(client, stats, db, pdl)
+                            results["max_power"] = results.get("max_power", 0) + count_mp
 
-                        # Coûts
-                        count_cost = await self._export_cost_sensors(client, stats, db, pdl)
-                        results["cost"] = results.get("cost", 0) + count_cost
+                            # Coûts
+                            count_cost = await self._export_cost_sensors(client, stats, db, pdl)
+                            results["cost"] = results.get("cost", 0) + count_cost
 
                         # Sensor production (si applicable)
                         count = await self._export_linky_card_stats(
@@ -881,26 +887,33 @@ class HomeAssistantExporter(BaseExporter):
                     results["errors"].append(f"ecowatt: {str(e)}")
                     await emit(f"EcoWatt : erreur ({e})", "warning")
 
+                # PDL production seule : aucun capteur de consommation, ceux d'avant sont retirés (#234)
+                no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
                 # Par PDL
                 for pdl in usage_point_ids:
                     try:
-                        count_c = await self._export_linky_card_stats(client, stats, db, pdl, "consumption")
-                        results["consumption"] += count_c
-                        results["linky_card"] += count_c
+                        count_c = count_mp = count_cost = 0
+                        if pdl in no_consumption:
+                            await self._clear_consumption_entities(client, pdl)
+                        else:
+                            count_c = await self._export_linky_card_stats(client, stats, db, pdl, "consumption")
+                            results["consumption"] += count_c
+                            results["linky_card"] += count_c
 
-                        count_c_stats = await self._export_consumption_stats(client, stats, pdl, include_main=False)
-                        results["consumption"] += count_c_stats
-                        count_c += count_c_stats
+                            count_c_stats = await self._export_consumption_stats(client, stats, pdl, include_main=False)
+                            results["consumption"] += count_c_stats
+                            count_c += count_c_stats
 
-                        count_hp_hc = await self._export_hp_hc_sensors(client, db, pdl)
-                        results["consumption"] += count_hp_hc
-                        count_c += count_hp_hc
+                            count_hp_hc = await self._export_hp_hc_sensors(client, db, pdl)
+                            results["consumption"] += count_hp_hc
+                            count_c += count_hp_hc
 
-                        count_mp = await self._export_max_power_sensor(client, stats, db, pdl)
-                        results["max_power"] = results.get("max_power", 0) + count_mp
+                            count_mp = await self._export_max_power_sensor(client, stats, db, pdl)
+                            results["max_power"] = results.get("max_power", 0) + count_mp
 
-                        count_cost = await self._export_cost_sensors(client, stats, db, pdl)
-                        results["cost"] = results.get("cost", 0) + count_cost
+                            count_cost = await self._export_cost_sensors(client, stats, db, pdl)
+                            results["cost"] = results.get("cost", 0) + count_cost
 
                         count_p = await self._export_linky_card_stats(client, stats, db, pdl, "production")
                         results["production"] += count_p
@@ -958,6 +971,61 @@ class HomeAssistantExporter(BaseExporter):
 
         logger.info(f"[HA-MQTT] Full export with progress completed: {results}")
         return results
+
+    async def _pdls_without_consumption(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
+        """PDL production seule (has_consumption=False) parmi usage_point_ids (#234)
+
+        Un PDL absent de la base garde le défaut du modèle (consommation active), comme la synchro.
+        """
+        if not usage_point_ids:
+            return set()
+        from ...models.pdl import PDL
+        result = await db.execute(
+            select(PDL.usage_point_id).where(
+                PDL.usage_point_id.in_(usage_point_ids), PDL.has_consumption.is_(False)
+            )
+        )
+        return set(result.scalars().all())
+
+    async def _clear_consumption_entities(self, client: aiomqtt.Client, pdl: str) -> int:
+        """Retire de Home Assistant les entités de consommation d'un PDL production seule (#234)
+
+        Consommation (principale et 7, 14, 30 jours), HP/HC, puissance maximale (et son capteur binaire de
+        dépassement) et coût : configuration de découverte, état et attributs vidés par un message vide
+        retenu, plus la copie que les versions précédentes retenaient sous "homeassistant/" quand le
+        préfixe est personnalisé. Sans état gardé, rejoué à chaque export : sans effet si rien n'existe.
+        Renvoie le nombre d'entités visées.
+        """
+        topics = [
+            f"{self.prefix}_consumption/{pdl}",
+            *[f"{self.prefix}_consumption_last_{days}_day/{pdl}" for days in (7, 14, 30)],
+            *[
+                f"{self.prefix}_consumption_{period}_{tariff}/{pdl}"
+                for period in ("yesterday", "this_week", "this_month", "this_year")
+                for tariff in ("hp", "hc")
+            ],
+            f"{self.prefix}_max_power/{pdl}",
+            f"{self.prefix}_cost/{pdl}",
+            *[f"{self.prefix}_cost_{tariff}/{pdl}" for tariff in ("hp", "hc")],
+        ]
+        for topic in topics:
+            for kind in ("config", "state", "attributes"):
+                await client.publish(f"{self.discovery_prefix}/sensor/{topic}/{kind}", payload=b"", retain=True)
+            if self.discovery_prefix != "homeassistant":
+                await client.publish(f"homeassistant/sensor/{topic}/config", payload=b"", retain=True)
+        # Capteur binaire de dépassement de la puissance souscrite (cf. _publish_binary_sensor)
+        await client.publish(
+            f"{self.discovery_prefix}/binary_sensor/{self.prefix}/linky_{pdl}_max_power_over/config",
+            payload=b"",
+            retain=True,
+        )
+        await client.publish(
+            f"{self.discovery_prefix}/binary_sensor/{self.prefix}_max_power_over/{pdl}/state",
+            payload=b"",
+            retain=True,
+        )
+        logger.info(f"[HA-MQTT] PDL {pdl} sans consommation : {len(topics) + 1} entités de consommation retirées")
+        return len(topics) + 1
 
     async def _publish_sensor_old_format(
         self,
@@ -4071,6 +4139,31 @@ class HomeAssistantExporter(BaseExporter):
                 "message": f"Erreur: {str(e)}",
             }
 
+    async def _clear_for_full_import(self, no_consumption: set[str]) -> dict[str, Any]:
+        """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
+        production seule (#234) : l'import ne les réécrit plus, les effacer en détruirait l'historique
+
+        Sans PDL production seule, c'est l'effacement du préfixe d'avant, tel quel.
+        """
+        if not no_consumption:
+            return await self.clear_statistics()
+        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        listing = await self.list_statistics(prefix)
+        if not listing.get("success"):
+            return listing
+        # Motif des séries d'un PDL : celui de _statistic_belongs_to (consommation et coût par tarif, coût total,
+        # production). Seule la production de ces PDL est effacée, l'import la réécrit ; le reste est épargné.
+        # Une liste vide est sans effet (clear_statistics n'efface le préfixe entier que pour None)
+        pdls = list(no_consumption)
+        rewritten = {f"{prefix}:production_{pdl}" for pdl in pdls}
+        return await self.clear_statistics(
+            [
+                stat_id
+                for stat_id in listing.get("statistic_ids", [])
+                if stat_id in rewritten or not self._statistic_belongs_to(prefix, stat_id, pdls)
+            ]
+        )
+
     async def _read_incremental_state(
         self, usage_point_ids: list[str]
     ) -> tuple[str | None, dict[str, float], dict[str, str], datetime | None]:
@@ -4142,9 +4235,13 @@ class HomeAssistantExporter(BaseExporter):
                 incremental = False
                 clear_first = False
 
+        # PDL production seule : ni séries de consommation ni coût importés (#234), et l'effacement d'un import
+        # complet les épargne (l'historique que l'import ne réécrit plus)
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
-            clear_result = await self.clear_statistics()
+            clear_result = await self._clear_for_full_import(no_consumption)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
 
@@ -4199,16 +4296,23 @@ class HomeAssistantExporter(BaseExporter):
                     (
                         init_consumption, init_cost, init_production, last_consumption, last_cost, last_production
                     ) = self._extract_per_pdl_state(prefix, pdl, last_sums_raw, last_dates_raw)
+                    has_consumption = pdl not in no_consumption
+                    if not has_consumption:
+                        # PDL production seule (#234) : ses anciennes séries de consommation et de coût restent
+                        # dans HA, intactes, mais ne comptent plus pour le point de reprise
+                        last_consumption, last_cost = {}, {}
                     # Each PDL reads the database back from the oldest resume point of ITS series
                     pdl_since = await self._incremental_since(
                         db, pdl, last_consumption, last_cost, last_production,
-                        self._total_cost_resume(prefix, pdl, last_dates_raw),
+                        self._total_cost_resume(prefix, pdl, last_dates_raw) if has_consumption else None,
                     )
 
                     # Get consumption data by tariff
                     logger.info(f"[HA-WS] Getting consumption data for PDL {pdl}" + (f" (since {pdl_since})" if pdl_since else ""))
                     # Consumption read WITHOUT filter: the cost series has its own resume point
-                    consumption_hours = await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since)
+                    consumption_hours = (
+                        await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since) if has_consumption else {}
+                    )
                     consumption_by_tariff = {
                         tag: self._continue_series(stats, last_consumption.get(tag), init_consumption.get(tag, 0.0))
                         for tag, stats in consumption_hours.items()
@@ -4244,8 +4348,12 @@ class HomeAssistantExporter(BaseExporter):
 
                     # Get cost data from consumption and energy offer prices
                     logger.info(f"[HA-WS] Calculating costs for PDL {pdl}")
-                    cost_by_tariff, total_cost = await self._cost_series_for_import(
-                        db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw
+                    cost_by_tariff, total_cost = (
+                        await self._cost_series_for_import(
+                            db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw
+                        )
+                        if has_consumption
+                        else ({}, [])
                     )
 
                     for tariff_tag, cost_stats in cost_by_tariff.items():
@@ -4402,10 +4510,14 @@ class HomeAssistantExporter(BaseExporter):
         total_steps = 2 + (num_pdls * 7)
         current_step = 0
 
+        # PDL production seule : ni séries de consommation ni coût importés (#234), et l'effacement d'un import
+        # complet les épargne (l'historique que l'import ne réécrit plus)
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
         # Step 1: Clear si demandé (disabled for incremental mode)
         if clear_first and not incremental:
             await emit_progress(current_step, total_steps, "Suppression des anciennes statistiques...")
-            clear_result = await self.clear_statistics()
+            clear_result = await self._clear_for_full_import(no_consumption)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
         elif incremental:
@@ -4462,10 +4574,15 @@ class HomeAssistantExporter(BaseExporter):
                     (
                         init_consumption, init_cost, init_production, last_consumption, last_cost, last_production
                     ) = self._extract_per_pdl_state(prefix, pdl, last_sums_raw, last_dates_raw)
+                    has_consumption = pdl not in no_consumption
+                    if not has_consumption:
+                        # PDL production seule (#234) : ses anciennes séries de consommation et de coût restent
+                        # dans HA, intactes, mais ne comptent plus pour le point de reprise
+                        last_consumption, last_cost = {}, {}
                     # Each PDL reads the database back from the oldest resume point of ITS series
                     pdl_since = await self._incremental_since(
                         db, pdl, last_consumption, last_cost, last_production,
-                        self._total_cost_resume(prefix, pdl, last_dates_raw),
+                        self._total_cost_resume(prefix, pdl, last_dates_raw) if has_consumption else None,
                     )
 
                     # Callback de progression par chunk : affiche le nb importé / total en temps réel
@@ -4489,7 +4606,9 @@ class HomeAssistantExporter(BaseExporter):
                         results["consumption"], results["cost"], results["production"]
                     )
                     # Consumption read WITHOUT filter: the cost series has its own resume point
-                    consumption_hours = await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since)
+                    consumption_hours = (
+                        await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since) if has_consumption else {}
+                    )
                     consumption_by_tariff = {
                         tag: self._continue_series(stats, last_consumption.get(tag), init_consumption.get(tag, 0.0))
                         for tag, stats in consumption_hours.items()
@@ -4540,8 +4659,12 @@ class HomeAssistantExporter(BaseExporter):
                         f"PDL {pdl_idx + 1}/{num_pdls}: Calcul des coûts...",
                         results["consumption"], results["cost"], results["production"]
                     )
-                    cost_by_tariff, total_cost = await self._cost_series_for_import(
-                        db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw
+                    cost_by_tariff, total_cost = (
+                        await self._cost_series_for_import(
+                            db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw
+                        )
+                        if has_consumption
+                        else ({}, [])
                     )
                     current_step += 1
 
