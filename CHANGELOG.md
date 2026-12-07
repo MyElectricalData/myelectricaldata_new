@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.25.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.1...2.25.0) (2026-12-07)
+
+### Features
+
+* **codex:** MED-156 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Contexte : dépôt myelectricaldata_new (backend FastAPI + SQLAlchemy asyn ([9508186](https://github.com/MyElectricalData/myelectricaldata_new/commit/95081865aea10b59c74344377e9b5d45fdec00c9))
+
+### Bug Fixes
+
+* **api:** MED-156 / auth par client_secret indexée, sans balayage des utilisateurs ([82d16bd](https://github.com/MyElectricalData/myelectricaldata_new/commit/82d16bdb07d05e7966e610d65dce3069f8be7389))
+
 ## [2.24.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.24.0...2.24.1) (2026-12-05)
 
 ### Bug Fixes
