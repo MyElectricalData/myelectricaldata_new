@@ -91,6 +91,8 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 | Consommation France | 8h, 14h, 20h |
 | Prévisions de production | 9h, 21h |
 
+**Gigue** (MED-164) : chaque passage est retardé d'un tirage aléatoire de 0 à 10 minutes (0 à 5 minutes pour la synchronisation fréquente de Zen Flex), jamais en avance. Sans cela, tous les clients auto-hébergés appelaient la passerelle à la même seconde (811 appels en une minute à 21h) et la saturaient. Les créneaux ci-dessus sont donc des **débuts de fenêtre** : une synchronisation prévue à 21h peut partir jusqu'à 21h10. Elle n'agit qu'à partir de la version qui la contient. Les exports planifiés (intervalle propre, aucun appel à la passerelle) n'ont pas de gigue.
+
 Une synchronisation des PDL encore en cours au créneau suivant n'est pas relancée en parallèle. Le
 déclenchement manuel (`POST /sync/trigger`) passe sous le même verrou : si une synchronisation tourne,
 il répond `already_running` au lieu d'en lancer une seconde.
@@ -151,6 +153,8 @@ DEBUG=true
 # Logs SQL (défaut: false)
 DEBUG_SQL=true
 ```
+
+Sans `DEBUG_SQL`, SQLAlchemy ne produit plus que ses avertissements et ses erreurs (MED-164) : à `DEBUG`, il fabriquait un enregistrement de log par requête, aussitôt jeté par le filtre, ce qui coûtait environ 6 % du temps actif de la passerelle en production.
 
 ---
 
