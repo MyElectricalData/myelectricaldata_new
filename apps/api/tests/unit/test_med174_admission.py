@@ -1,6 +1,11 @@
 """MED-174 : admission globale atomique, attente bornée et partage des appels identiques.
 
 Le faux de reprise suppose que le module envoie son script Lua par la seule méthode eval.
+
+Contrat du script Lua (Claude, relecture phase test) : `eval` rend UN entier, l'attente en millisecondes avant
+l'admission (0 = tout de suite) ; un entier NÉGATIF = refus (file pleine), sa valeur absolue est l'attente estimée,
+et aucun créneau n'est réservé. `max_wait=0.0` est une vraie valeur (refus dès qu'il faut attendre) : tester
+`is None`, jamais la véracité.
 """
 
 import asyncio
