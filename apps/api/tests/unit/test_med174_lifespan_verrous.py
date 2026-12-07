@@ -164,7 +164,7 @@ async def test_init_db_entierement_sous_verrou(monkeypatch):
     monkeypatch.setattr(seed, "init_default_roles_and_permissions", amorce("roles"))
     monkeypatch.setattr(seed, "init_default_energy_offers", amorce("offres"))
     monkeypatch.setattr(seed, "sync_admin_users", amorce("admins"))
-    monkeypatch.setattr(settings, "CLIENT_MODE", False)
+    monkeypatch.setattr(settings, "SERVER_MODE", True)
 
     await database.init_db()
     await database.init_db()
