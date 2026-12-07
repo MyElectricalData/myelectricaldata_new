@@ -438,7 +438,7 @@ Sans ce mécanisme, les ~104 semaines des deux dernières années étaient redem
 │    │    │  │   PUBLISH myelectricaldata/{pdl}/consumption                   │
 │    │    │  │                                                                │
 │    │    │  ├─ VictoriaMetricsExporter                                       │
-│    │    │  │   POST /api/v1/import                                          │
+│    │    │  │   POST /write?db=<base> (line protocol InfluxDB)               │
 │    │    │  │                                                                │
 │    │    │  └─ JeedomExporter                                                │
 │    │    │      POST /core/api/jeeApi.php                                    │
@@ -635,6 +635,5 @@ DATABASE_URL=sqlite+aiosqlite:////app/data/myelectricaldata.db
 # Exports (optionnel)
 HOMEASSISTANT_URL=http://homeassistant.local:8123
 MQTT_BROKER=mqtt://localhost:1883
-VICTORIAMETRICS_URL=http://localhost:8428
 JEEDOM_URL=http://jeedom.local
 ```

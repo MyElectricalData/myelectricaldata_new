@@ -32,6 +32,10 @@ TEMPO_QUOTAS = {
 }
 
 
+class VictoriaMetricsWriteError(Exception):
+    """The target answered but refused the test write"""
+
+
 class VictoriaMetricsExporter(BaseExporter):
     """Full-featured VictoriaMetrics exporter
 
@@ -73,24 +77,56 @@ class VictoriaMetricsExporter(BaseExporter):
         return None
 
     async def test_connection(self) -> bool:
-        """Test connection to VictoriaMetrics
+        """Test that the target accepts writes (VictoriaMetrics, InfluxDB 1.8, InfluxDB 2.x)
+
+        Sends an EMPTY line protocol write to the same endpoint, database and
+        credentials as the real export. The target authenticates the request and
+        resolves the database (or bucket) without storing anything, so the status
+        matches the one a real write would get. ``GET /health`` only proved that
+        the service answered: InfluxDB 2.x without a token said ok, then refused
+        every write with 401.
 
         Returns:
-            True if connection successful
+            True if the target accepts writes
 
         Raises:
-            Exception if connection fails
+            VictoriaMetricsWriteError: write refused (HTTP status, actionable French message)
+            httpx.RequestError: target unreachable
         """
         async with httpx.AsyncClient(timeout=10.0) as client:
-            # Check health endpoint
-            response = await client.get(
-                f"{self.url}/health",
+            response = await client.post(
+                f"{self.url}/write",
+                params={"db": self.database},
+                content=b"",
+                headers={"Content-Type": "text/plain"},
                 auth=self._get_auth(),
             )
-            response.raise_for_status()
 
-            logger.info(f"[VM] Connected to VictoriaMetrics at {self.url}")
-            return True
+        if not response.is_success:
+            raise VictoriaMetricsWriteError(self._write_refused_message(response.status_code))
+
+        logger.info(f"[VM] Write accepted by {self.url} (db={self.database})")
+        return True
+
+    def _write_refused_message(self, status: int) -> str:
+        """Explain a refused test write in French, with the fix for each target"""
+        if status in (401, 403):
+            return (
+                f"écriture refusée (HTTP {status}) : identifiants refusés. "
+                "InfluxDB 2.x : mettre un jeton API avec droit d'écriture sur le bucket "
+                "dans le champ mot de passe (nom d'utilisateur quelconque). "
+                "InfluxDB 1.8 ou VictoriaMetrics : vérifier l'utilisateur et le mot de passe."
+            )
+        if status == 404:
+            return (
+                f"écriture refusée (HTTP 404) : base « {self.database} » introuvable, "
+                f"ou {self.url}/write n'existe pas. "
+                f"InfluxDB 1.8 : créer la base (CREATE DATABASE \"{self.database}\"). "
+                "InfluxDB 2.x : le champ base doit porter le nom exact d'un bucket existant. "
+                "Vérifier aussi l'URL : adresse du service seule, sans chemin (ex. http://hote:8428), "
+                "le chemin /write est ajouté automatiquement."
+            )
+        return f"écriture refusée (HTTP {status}) par {self.url}/write."
 
     def _to_line_protocol(
         self,
