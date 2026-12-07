@@ -1,3 +1,5 @@
+# ruff: noqa: F811
+# (fixture importée puis reçue en argument : le motif pytest habituel)
 """MED-174 : verrous PostgreSQL dédiés au démarrage et à l'élection du leader."""
 
 import asyncio
@@ -10,7 +12,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-from tests.unit.postgres_reel import postgres_url
+from tests.unit.postgres_reel import postgres_url  # noqa: F401
 
 SECTION = 0.3
 ATTENTE_MAX = 2.0

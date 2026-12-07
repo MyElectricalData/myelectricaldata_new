@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     REDIS_MAX_CONNECTIONS: int = 256
     # Attente maximale d'une connexion libre ; au-delà, lecture = « cache miss », écriture = non mise en cache
     REDIS_POOL_TIMEOUT_SECONDS: float = 5.0
+    # Délais de lecture et de connexion des commandes Valkey (MED-174) : explicites, car redis-py 6.4 (verrou)
+    # n'en pose aucun et un Valkey gelé bloquait alors indéfiniment la requête
+    REDIS_SOCKET_TIMEOUT: float = 5.0
+    REDIS_SOCKET_CONNECT_TIMEOUT: float = 5.0
 
     # Enedis API
     ENEDIS_CLIENT_ID: str = ""
@@ -88,7 +92,17 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200
 
     # Rate Limiting
-    ENEDIS_RATE_LIMIT: int = 5  # requests per second
+    # Appels Enedis par seconde pour TOUTE la passerelle : seau global partagé dans Valkey (MED-174)
+    ENEDIS_RATE_LIMIT: int = 5
+    # Repli si Valkey est en panne : débit PAR PROCESSUS, à garder sous ENEDIS_RATE_LIMIT / nombre de pods
+    ENEDIS_FALLBACK_RATE: int = 2
+    # Attente maximale dans la file d'admission ; au-delà, refus ENEDIS_RATE_LIMITED + retry_at (sous les 60 s
+    # du client 2.15.x et de l'Ingress)
+    ENEDIS_QUEUE_MAX_WAIT_SECONDS: float = 15.0
+    # Appels Enedis en vol par utilisateur et par processus (0 = sans plafond)
+    ENEDIS_USER_MAX_INFLIGHT: int = 4
+    # Plusieurs pods (MED-174) : un seul exécute les tâches de fond ; les autres retentent l'élection à ce rythme
+    LEADER_RETRY_SECONDS: float = 5.0
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
     # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)

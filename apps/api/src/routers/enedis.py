@@ -23,6 +23,7 @@ from ..adapters.enedis_format import (
     v5_to_2026,
 )
 from ..services import cache_service, rate_limiter
+from ..services import enedis_admission
 from ..services.enedis_quota import EnedisRateLimited
 import logging
 
@@ -373,12 +374,21 @@ def enedis_refusal_retry_at(error: BaseException) -> datetime | None:
     return None
 
 
+# Refus de la file d'admission Enedis (MED-174), présentés aux clients comme un refus horaire
+ADMISSION_REASONS = frozenset({"queue_full", "user_inflight"})
+
+
 def enedis_refusal_reason(error: BaseException) -> str | None:
-    """Raison d'un refus local (hourly_limit, load_curve_budget, enedis_429), None pour un refus venu d'Enedis."""
+    """Raison d'un refus local (hourly_limit, load_curve_budget, enedis_429), None pour un refus venu d'Enedis.
+
+    Les refus de la file d'admission (MED-174 : `queue_full`, `user_inflight`) sont rendus comme `hourly_limit` :
+    même corps que le refus horaire, que les clients déployés savent déjà traiter (attendre `retry_at`, ici
+    quelques secondes). La vraie raison reste dans le message de l'exception, journalisé côté passerelle.
+    """
     current: BaseException | None = error
     while current is not None:
         if isinstance(current, EnedisRateLimited):
-            return current.reason
+            return "hourly_limit" if current.reason in ADMISSION_REASONS else current.reason
         current = current.__cause__
     return None
 
@@ -677,7 +687,11 @@ def validate_date_range(start: str, end: str, max_years: int, endpoint_type: str
 async def check_rate_limit(user_id: str, use_cache: bool, is_admin: bool = False, endpoint: str | None = None) -> tuple[bool, APIResponse | None]:
     """
     Check rate limit for user. Returns (is_allowed, error_response_or_none)
+
+    Pose aussi l'utilisateur de la requête pour la file d'admission Enedis (MED-174) : ses appels Enedis
+    comptent dans son plafond d'appels en vol. La variable de contexte vit avec la tâche de la requête.
     """
+    enedis_admission.current_user.set(str(user_id))
     is_allowed, current_count, limit = await rate_limiter.increment_and_check(user_id, use_cache, is_admin, endpoint)
     if not is_allowed:
         error_response = APIResponse(

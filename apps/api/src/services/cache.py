@@ -26,6 +26,10 @@ def build_redis_client(url: str) -> redis.Redis:
         url,
         max_connections=settings.REDIS_MAX_CONNECTIONS,
         timeout=settings.REDIS_POOL_TIMEOUT_SECONDS,
+        # Délais explicites (MED-174) : redis-py 6.4 n'en a pas par défaut, 8.x 5 s ; un Valkey gelé lève
+        # TimeoutError au lieu de bloquer la requête (et l'admission Enedis retombe sur son repli local)
+        socket_timeout=settings.REDIS_SOCKET_TIMEOUT,
+        socket_connect_timeout=settings.REDIS_SOCKET_CONNECT_TIMEOUT,
         encoding="utf-8",
         decode_responses=False,
     )

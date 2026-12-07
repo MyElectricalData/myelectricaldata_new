@@ -1,4 +1,6 @@
 import asyncio
+import copy
+import hashlib
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -8,6 +10,7 @@ from typing import Any, Optional, cast
 import httpx
 
 from ..config import settings
+from ..services import enedis_admission
 from ..services.enedis_quota import EnedisRateLimited
 from .enedis_format import (
     address_v5_to_2026,
@@ -20,8 +23,23 @@ from .enedis_format import (
 logger = logging.getLogger(__name__)
 
 
+# Appels OAuth (hors plafond horaire) : attente plus longue plutôt qu'un refus, l'utilisateur attend son jeton
+OAUTH_MAX_WAIT_SECONDS = 30.0
+
+
+def _coalesce_key(method: str, url: str, headers: Optional[dict[str, str]], params: Optional[dict[str, Any]]) -> str:
+    """Empreinte d'un GET : même URL, mêmes paramètres et même jeton (jamais gardé en clair)."""
+    authorization = (headers or {}).get("Authorization", "")
+    raw = repr((method.upper(), url, sorted((params or {}).items()), authorization))
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
 class RateLimiter:
-    """Rate limiter for Enedis API calls (5 req/sec)"""
+    """Limiteur en mémoire d'UN processus (N appels par fenêtre glissante).
+
+    Depuis MED-174, le 5/s de la passerelle est tenu par le seau global partagé (`enedis_admission`) ;
+    ce limiteur ne sert plus que de frein local facultatif (`EnedisAdapter.rate_limiter`, None par défaut).
+    """
 
     def __init__(self, max_calls: int = 5, time_frame: float = 1.0):
         self.max_calls = max_calls
@@ -76,7 +94,8 @@ class EnedisAdapter:
         self.base_url = settings.enedis_base_url
         self.client_id = settings.ENEDIS_CLIENT_ID
         self.client_secret = settings.ENEDIS_CLIENT_SECRET
-        self.rate_limiter = RateLimiter(max_calls=settings.ENEDIS_RATE_LIMIT)
+        # Frein local facultatif en plus du seau global (MED-174) : None en production
+        self.rate_limiter: Optional[RateLimiter] = None
         self.api_mode = settings.ENEDIS_API_MODE
         self._client: Optional[httpx.AsyncClient] = None
 
@@ -115,21 +134,62 @@ class EnedisAdapter:
         params: Optional[dict[str, Any]] = None,
         json: Optional[dict[str, Any]] = None,
     ) -> Any:
-        """Make rate-limited request to Enedis API
+        """Appel Enedis admis par le seau global, compté dans le plafond horaire, partagé s'il est identique.
 
-        Plafond horaire commun (MED-131) contrôlé AVANT l'appel : au plafond, EnedisRateLimited est levé sans
-        appeler Enedis. Chaque réponse est comptée ; un 429 arme une pause et porte son heure de reprise en
+        Ordre (MED-174) : refus sans consommation (pause après 429, heure pleine : `precheck`), file d'admission
+        globale 5/s (`slot` : attente bornée, plafond par utilisateur, refus `queue_full` / `user_inflight`),
+        comptage horaire au moment où l'appel part (`acquire`, MED-131), puis HTTP. Un refus local lève
+        EnedisRateLimited sans appeler Enedis. Un 429 d'Enedis arme une pause et porte son heure de reprise en
         attribut `retry_at` de l'HTTPStatusError (retrouvée par le routeur, même chaînée sous un ValueError).
+
+        Les GET identiques simultanés (URL, paramètres, jeton) font UN appel ; chacun reçoit sa propre copie
+        du résultat, que les appelants transforment parfois en place.
         """
-        from ..config import settings
+        if method.upper() == "GET" and data is None and json is None:
+            result = await enedis_admission.coalesce(
+                _coalesce_key(method, url, headers, params),
+                lambda: self._admitted_request(method, url, headers, data, params, json),
+            )
+            return copy.deepcopy(result)
+        return await self._admitted_request(method, url, headers, data, params, json)
+
+    async def _admitted_request(
+        self,
+        method: str,
+        url: str,
+        headers: Optional[dict[str, str]],
+        data: Optional[dict[str, Any]],
+        params: Optional[dict[str, Any]],
+        json: Optional[dict[str, Any]],
+    ) -> Any:
         from ..services import enedis_quota
 
-        api = await enedis_quota.acquire(url)
-        reserved_at = enedis_quota.now()
-        await self.rate_limiter.acquire()
+        api = enedis_quota.api_of(url)
         if api is not None:
-            # Une rafale attend son tour dans le 5/s : une pause armée entre-temps vaut pour elle aussi
-            await enedis_quota.recheck(api, url, reserved_at)
+            await enedis_quota.precheck(url)
+            user = enedis_admission.current_user.get()
+            max_wait: Optional[float] = None
+        else:
+            user, max_wait = None, OAUTH_MAX_WAIT_SECONDS
+        async with enedis_admission.slot(user, max_wait=max_wait):
+            if self.rate_limiter is not None:
+                await self.rate_limiter.acquire()
+            # Compté quand l'appel part : une pause armée pendant l'attente, ou une heure changée, valent ici
+            await enedis_quota.acquire(url)
+            return await self._send(method, url, headers, data, params, json, api)
+
+    async def _send(
+        self,
+        method: str,
+        url: str,
+        headers: Optional[dict[str, str]],
+        data: Optional[dict[str, Any]],
+        params: Optional[dict[str, Any]],
+        json: Optional[dict[str, Any]],
+        api: Optional[str],
+    ) -> Any:
+        from ..config import settings
+        from ..services import enedis_quota
 
         if settings.DEBUG:
             logger.debug("=" * 80)

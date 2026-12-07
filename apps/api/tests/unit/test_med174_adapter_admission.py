@@ -1,3 +1,5 @@
+# ruff: noqa: F811
+# (fixture importée puis reçue en argument : le motif pytest habituel)
 """MED-174 : l'adaptateur applique l'admission avant HTTP et partage les GET identiques."""
 
 import asyncio
@@ -16,7 +18,7 @@ from src.services.enedis_quota import EnedisRateLimited
 from tests.unit import test_enedis_fin_exclue as harnais
 from tests.unit.test_enedis_fin_exclue import j, raw_call
 from tests.unit.test_med131_quota_horaire import FauxHttp, QUOTIDIEN
-from tests.unit.valkey_reel import valkey_url
+from tests.unit.valkey_reel import valkey_url  # noqa: F401
 
 cache = harnais.cache
 enedis = harnais.enedis
@@ -125,7 +127,9 @@ async def test_route_conserve_le_contrat_du_refus_horaire(raison, enedis, cache,
     horaire = await raw_call(router.get_consumption_daily, j(10), j(0), True)
     raison_courante[0] = raison
     nouveau = await raw_call(router.get_consumption_daily, j(10), j(0), True)
-    assert nouveau.model_dump(mode="json") == horaire.model_dump(mode="json")
+    # Horodatage de la réponse exclu : il diffère de quelques microsecondes entre les deux appels
+    sans_horodatage = lambda reponse: {k: v for k, v in reponse.model_dump(mode="json").items() if k != "timestamp"}  # noqa: E731
+    assert sans_horodatage(nouveau) == sans_horodatage(horaire)
     assert nouveau.error.code == "ENEDIS_RATE_LIMITED"
     assert datetime.fromisoformat(nouveau.model_dump(mode="json")["error"]["retry_at"]) == reprise
     assert router.enedis_refusal_status(EnedisRateLimited(reprise, reason=raison)) == router.enedis_refusal_status(EnedisRateLimited(reprise))

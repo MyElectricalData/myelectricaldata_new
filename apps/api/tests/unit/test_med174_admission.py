@@ -1,3 +1,5 @@
+# ruff: noqa: F811
+# (fixture importée puis reçue en argument : le motif pytest habituel)
 """MED-174 : admission globale atomique, attente bornée et partage des appels identiques.
 
 Le faux de reprise suppose que le module envoie son script Lua par la seule méthode eval.
@@ -23,7 +25,7 @@ from redis.exceptions import ConnectionError, TimeoutError
 from src.config import settings
 from src.services.cache import cache_service
 from src.services.enedis_quota import EnedisRateLimited
-from tests.unit.valkey_reel import valkey_url
+from tests.unit.valkey_reel import valkey_url  # noqa: F401
 
 FENETRE = 0.9
 DUREE_MIN = 6.9

@@ -94,7 +94,11 @@ async def test_un_appel_qui_part_apres_l_heure_pleine_compte_dans_la_nouvelle_he
 
     regler(monkeypatch, 2)
     adapter.rate_limiter = LimiteurBloque()
-    rafale = [asyncio.create_task(appel(adapter)) for _ in range(2)]
+    # Deux PDL distincts : deux GET identiques simultanés ne feraient qu'un appel depuis MED-174 (coalesce)
+    rafale = [
+        asyncio.create_task(adapter._make_request("GET", QUOTIDIEN, headers={}, params={"pointId": f"9999999999999{i}"}))
+        for i in range(2)
+    ]
     await laisser_courir()
 
     horloge.avance(minutes=46)  # 11:01 UTC : l'heure de la réservation est passée
