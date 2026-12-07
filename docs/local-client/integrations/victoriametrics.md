@@ -98,6 +98,9 @@ relecture des points côté base).
 
 - **InfluxDB 2.x** : l'identifiant et le mot de passe du compte admin sont refusés (401), seul le
   jeton API passe en mot de passe. Une base qui n'est pas le nom d'un bucket donne une erreur 404.
+- **Politique de rétention** : ne la mettez pas dans le champ « Base de données » (`enedis/autogen`
+  donne une erreur 404 « database not found ») : saisissez le nom de la base seul (`enedis`). L'exportateur n'envoie que le paramètre
+  `db`, jamais `rp` : les points partent dans la politique de rétention par défaut de la base.
 - Le bouton **Tester** détecte ces deux cas (401 et 404) avant le premier export.
 - Dans InfluxDB, les données gardent la forme mesure + champs (`electricity_consumption`, champ
   `value_kwh`) au lieu des noms de séries VictoriaMetrics décrits plus bas.
