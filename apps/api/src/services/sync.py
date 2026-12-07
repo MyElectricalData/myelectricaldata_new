@@ -159,6 +159,32 @@ def _retry_at_from(value: Any) -> datetime | None:
     return None
 
 
+# Liste des PDL du compte (MED-171) : sync_all la relisait à chaque passage (988 /pdl en 4 min lors d'une
+# rafale). Le planificateur la réutilise tant qu'elle a moins d'une heure ; une lecture fraîche (passage
+# manuel, liste demandée par l'utilisateur) la remplace. Seule une liste lue avec succès est gardée.
+PDL_LIST_MAX_AGE = timedelta(hours=1)
+_pdl_list_cache: tuple[datetime, dict[str, Any]] | None = None
+
+
+def invalidate_pdl_list_cache() -> None:
+    """Oublie la liste mémorisée : la prochaine synchro relit la passerelle (changement de compte, de PDL)."""
+    global _pdl_list_cache
+    _pdl_list_cache = None
+
+
+def _remember_pdl_list(response: dict[str, Any]) -> None:
+    global _pdl_list_cache
+    _pdl_list_cache = (datetime.now(UTC), response)
+
+
+def _cached_pdl_list(max_age: timedelta | None) -> dict[str, Any] | None:
+    """Liste mémorisée si elle a moins de `max_age`, sinon None (None = toujours relire)."""
+    if max_age is None or _pdl_list_cache is None:
+        return None
+    fetched_at, response = _pdl_list_cache
+    return response if datetime.now(UTC) - fetched_at < max_age else None
+
+
 # Verrous globaux pour éviter les syncs concurrentes
 _energy_sync_lock = asyncio.Lock()
 
@@ -255,6 +281,7 @@ class SyncService:
         try:
             # Get all usage points from API
             usage_points_response = await self.adapter.get_usage_points()
+            _remember_pdl_list(usage_points_response)
             remote_pdls = usage_points_response.get("usage_points", [])
 
             logger.info(f"[SYNC] Found {len(remote_pdls)} PDLs in remote API")
@@ -564,8 +591,12 @@ class SyncService:
         for usage_point_id in shared["synced"]:
             await self._sync_one(usage_point_id, results)
 
-    async def sync_all(self) -> dict[str, Any]:
+    async def sync_all(self, max_pdl_list_age: timedelta | None = None) -> dict[str, Any]:
         """Sync all data for all PDLs
+
+        Args:
+            max_pdl_list_age: réutilise la liste des PDL lue depuis moins longtemps (planificateur, MED-171) ;
+                None relit toujours la passerelle (passage manuel)
 
         Returns:
             Dict with sync results for each PDL
@@ -582,8 +613,12 @@ class SyncService:
             return results
 
         try:
-            # Get all usage points from API
-            usage_points_response = await self.adapter.get_usage_points()
+            usage_points_response = _cached_pdl_list(max_pdl_list_age)
+            if usage_points_response is None:
+                usage_points_response = await self.adapter.get_usage_points()
+                _remember_pdl_list(usage_points_response)
+            else:
+                logger.info("[SYNC] Liste des PDL lue il y a moins d'une heure, réutilisée")
             usage_points = usage_points_response.get("usage_points", [])
             own_usage_points = {up["usage_point_id"] for up in usage_points if up.get("usage_point_id")}
 
