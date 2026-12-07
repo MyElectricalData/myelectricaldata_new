@@ -173,8 +173,11 @@ def invalidate_pdl_list_cache() -> None:
 
 
 def _remember_pdl_list(response: dict[str, Any]) -> None:
+    """Mémorise une liste non vide. get_usage_points rend aussi {"usage_points": []} sur une réponse
+    illisible (HTTP 200 success=false) : la garder une heure ferait passer un incident pour « plus aucun
+    PDL » (et pour une liste propre vide au volet des PDL partagés). Une liste vide se relit donc."""
     global _pdl_list_cache
-    _pdl_list_cache = (datetime.now(UTC), response)
+    _pdl_list_cache = (datetime.now(UTC), response) if response.get("usage_points") else None
 
 
 def _cached_pdl_list(max_age: timedelta | None) -> dict[str, Any] | None:

@@ -117,6 +117,16 @@ async def test_echec_de_la_liste_n_est_pas_mis_en_cache(service, horloge, quota)
     verifier_pdl(service, [PDL_A, PDL_B])
 
 
+async def test_liste_vide_n_est_pas_mise_en_cache(service, horloge):
+    """get_usage_points rend une liste vide sur une réponse illisible (200 success=false) : jamais gardée."""
+    service.adapter.get_usage_points.side_effect = [liste(), liste(PDL_A, PDL_B)]
+    await service.sync_all(max_pdl_list_age=module_sync.PDL_LIST_MAX_AGE)
+    horloge.instant += timedelta(minutes=10)
+    await service.sync_all(max_pdl_list_age=module_sync.PDL_LIST_MAX_AGE)
+    assert service.adapter.get_usage_points.await_count == 2
+    verifier_pdl(service, [PDL_A, PDL_B])
+
+
 async def test_synchronisation_de_liste_utilisateur_rafraichit_le_cache(service, horloge):
     """La liste demandée par l'utilisateur est réutilisée par le passage planifié."""
     service.adapter.get_usage_points.side_effect = [liste(PDL_A), liste(PDL_A, PDL_B)]
