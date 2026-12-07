@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.26.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.1...2.26.2) (2026-12-07)
+
+### Bug Fixes
+
+* **api:** MED-163 / la spec filtree voit les routeurs inclus sous FastAPI 0.165 ([eaa47bd](https://github.com/MyElectricalData/myelectricaldata_new/commit/eaa47bd96f07cdd6084bfaadba47f1efb205dc93))
+
 ## [2.26.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.0...2.26.1) (2026-12-07)
 
 ### Bug Fixes
