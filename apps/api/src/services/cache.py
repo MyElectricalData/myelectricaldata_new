@@ -1,26 +1,73 @@
 import json
 import logging
+import time
 import redis.asyncio as redis
+from redis.exceptions import RedisError
 from typing import Any, Optional, cast
 from cryptography.fernet import Fernet
 from ..config import settings
 
 logger = logging.getLogger(__name__)
 
+# Une rafale d'échecs Valkey (pool saturé, Valkey en panne) donne une ligne par opération et par fenêtre,
+# avec le nombre d'échecs tus depuis la ligne précédente.
+VALKEY_WARNING_INTERVAL_SECONDS = 10.0
+
+
+def build_redis_client(url: str) -> redis.Redis:
+    """Client Valkey sur un pool BLOQUANT et borné (MED-164).
+
+    Le pool par défaut de redis-py 8.x lève MaxConnectionsError au-delà de 100 connexions : pendant une
+    rafale des clients auto-hébergés, chaque lecture en trop devenait un « cache miss » silencieux. Ici une
+    commande attend une connexion libre, au plus REDIS_POOL_TIMEOUT_SECONDS. Le client possède le pool
+    (from_pool) : le fermer ferme aussi ses connexions.
+    """
+    pool = redis.BlockingConnectionPool.from_url(
+        url,
+        max_connections=settings.REDIS_MAX_CONNECTIONS,
+        timeout=settings.REDIS_POOL_TIMEOUT_SECONDS,
+        encoding="utf-8",
+        decode_responses=False,
+    )
+    return redis.Redis.from_pool(pool)
+
 
 class CacheService:
     def __init__(self) -> None:
         self.redis_client: Optional[redis.Redis] = None
         self.ttl = settings.CACHE_TTL_SECONDS
+        # opération -> (instant de la dernière ligne, échecs tus depuis)
+        self._warned: dict[str, tuple[float, int]] = {}
+
+    def _warn_valkey(self, operation: str, error: Exception, key: Optional[str] = None) -> None:
+        """Journalise un échec Valkey, une ligne par opération et par fenêtre.
+
+        ``key`` n'est passée que pour les clés publiques : celles de make_cache_key commencent par un PDL.
+        """
+        now = time.monotonic()
+        last, suppressed = self._warned.get(operation, (None, 0))
+        if last is not None and now - last < VALKEY_WARNING_INTERVAL_SECONDS:
+            self._warned[operation] = (last, suppressed + 1)
+            return
+        self._warned[operation] = (now, 0)
+        where = f" ({key})" if key else ""
+        tus = f", {suppressed} échec(s) tus depuis la ligne précédente" if suppressed else ""
+        logger.warning(f"[CACHE] {operation} Valkey impossible{where} : {type(error).__name__}: {error}{tus}")
 
     async def connect(self) -> None:
         """Connect to Redis (graceful failure in client mode without Redis)"""
         try:
-            self.redis_client = await redis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=False)
+            self.redis_client = build_redis_client(settings.REDIS_URL)
             # Test connection
             await self.redis_client.ping()
-            logger.info("[CACHE] Connected to Redis/Valkey")
+            logger.info(
+                "[CACHE] Connected to Redis/Valkey (pool bloquant, %s connexions, attente %s s)",
+                settings.REDIS_MAX_CONNECTIONS,
+                settings.REDIS_POOL_TIMEOUT_SECONDS,
+            )
         except Exception as e:
+            if self.redis_client is not None:
+                await self.redis_client.aclose()
             if settings.CLIENT_MODE:
                 # In client mode, Redis is optional - we use PostgreSQL for storage
                 logger.info("[CACHE] Redis not available in client mode - using PostgreSQL only")
@@ -33,7 +80,7 @@ class CacheService:
     async def disconnect(self) -> None:
         """Disconnect from Redis"""
         if self.redis_client:
-            await self.redis_client.close()
+            await self.redis_client.aclose()
 
     def _get_cipher(self, encryption_key: str) -> Fernet:
         """Get Fernet cipher with user's client_secret as key"""
@@ -51,6 +98,10 @@ class CacheService:
 
         try:
             encrypted_data = await self.redis_client.get(key)
+        except RedisError as e:
+            self._warn_valkey("lecture", e)
+            return None
+        try:
             if not encrypted_data:
                 return None
 
@@ -73,6 +124,9 @@ class CacheService:
             cache_ttl = ttl if ttl is not None else self.ttl
             await self.redis_client.setex(key, cache_ttl, encrypted_data)
             return True
+        except RedisError as e:
+            self._warn_valkey("écriture", e)
+            return False
         except Exception:
             return False
 
@@ -84,6 +138,9 @@ class CacheService:
         try:
             await self.redis_client.delete(key)
             return True
+        except RedisError as e:
+            self._warn_valkey("suppression", e)
+            return False
         except Exception:
             return False
 
@@ -97,6 +154,9 @@ class CacheService:
             if data:
                 return data.decode() if isinstance(data, bytes) else data
             return None
+        except RedisError as e:
+            self._warn_valkey("lecture", e, key)
+            return None
         except Exception:
             return None
 
@@ -109,6 +169,9 @@ class CacheService:
             cache_ttl = ttl if ttl is not None else self.ttl
             await self.redis_client.setex(key, cache_ttl, value)
             return True
+        except RedisError as e:
+            self._warn_valkey("écriture", e, key)
+            return False
         except Exception:
             return False
 
@@ -124,6 +187,9 @@ class CacheService:
 
             if keys:
                 return cast(int, await self.redis_client.delete(*keys))
+            return 0
+        except RedisError as e:
+            self._warn_valkey("purge", e)
             return 0
         except Exception:
             return 0
