@@ -23,6 +23,8 @@ def _reset_sync_quota_block(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.services import sync
 
     monkeypatch.setattr(sync, "_quota_blocked_until", None)
+    # Liste des PDL mémorisée par sync_all (MED-171) : autre état de module
+    monkeypatch.setattr(sync, "_pdl_list_cache", None)
 
 
 @pytest.fixture(autouse=True)
