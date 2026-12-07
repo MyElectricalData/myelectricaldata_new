@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.26.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.0...2.26.1) (2026-12-07)
+
+### Bug Fixes
+
+* **api:** MED-155 / message 404 du test VictoriaMetrics, URL au mauvais chemin ([d8d713c](https://github.com/MyElectricalData/myelectricaldata_new/commit/d8d713cfc4496ffd0a2206cf96ee30eb08488c4b))
+* **api:** MED-155 / test_connection VictoriaMetrics par écriture vide au lieu de /health ([aeb4f6a](https://github.com/MyElectricalData/myelectricaldata_new/commit/aeb4f6a6ec020e45cc24226e708dd20a77dc1b93))
+
 ## [2.26.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.25.0...2.26.0) (2026-12-07)
 
 ### Features
