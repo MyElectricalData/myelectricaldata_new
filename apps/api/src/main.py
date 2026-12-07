@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -31,7 +32,8 @@ from .routers import (
 from .routers.admin_rte import router as admin_rte_router
 from .schemas import APIResponse, ErrorDetail, HealthCheckResponse
 from .services import cache_service
-from .services.scheduler import start_background_tasks
+from .services.scheduler import run_background_tasks_as_leader
+from .services.startup_lock import SCHEDULER_LEADER_KEY, LeaderElection
 from .services.openapi_filter import filtered_openapi, resolve_principal
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.routing import Route
@@ -61,8 +63,11 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Start background tasks (TEMPO cache refresh, etc.) - SERVER MODE ONLY
     # In client mode, sync_scheduler handles this via SyncService (gateway-based)
+    # Plusieurs pods (MED-174) : seul le leader élu par verrou PostgreSQL les fait tourner
+    leader_loop: asyncio.Task[None] | None = None
     if not settings.CLIENT_MODE:
-        start_background_tasks()
+        election = LeaderElection(settings.DATABASE_URL, SCHEDULER_LEADER_KEY)
+        leader_loop = asyncio.create_task(run_background_tasks_as_leader(election))
 
     # Start sync scheduler in client mode
     if settings.CLIENT_MODE:
@@ -113,6 +118,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
 
     # Shutdown
+    if leader_loop is not None:
+        leader_loop.cancel()
+        await asyncio.gather(leader_loop, return_exceptions=True)
     if settings.CLIENT_MODE:
         sync_scheduler.stop()
     await cache_service.disconnect()

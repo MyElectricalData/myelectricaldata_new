@@ -2,10 +2,12 @@
 import asyncio
 import logging
 from datetime import datetime, UTC, timedelta
+from typing import Protocol
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..config import settings
 from ..models.database import async_session_maker
 from ..models.refresh_tracker import RefreshTracker
 from .edf_zen_flex import edf_zen_flex_service
@@ -282,12 +284,61 @@ async def refresh_zen_flex_cache_task() -> None:
         await asyncio.sleep(600)
 
 
-def start_background_tasks() -> None:
-    """Start all background tasks"""
-    asyncio.create_task(refresh_tempo_cache_task())
-    asyncio.create_task(refresh_ecowatt_cache_task())
-    asyncio.create_task(refresh_tempo_forecast_cache_task())
-    asyncio.create_task(refresh_consumption_france_cache_task())
-    asyncio.create_task(refresh_generation_forecast_cache_task())
-    asyncio.create_task(refresh_zen_flex_cache_task())
+def start_background_tasks() -> list["asyncio.Task[None]"]:
+    """Start all background tasks ; rend les tâches pour qu'un pod qui perd la main puisse les annuler."""
+    tasks = [
+        asyncio.create_task(refresh_tempo_cache_task()),
+        asyncio.create_task(refresh_ecowatt_cache_task()),
+        asyncio.create_task(refresh_tempo_forecast_cache_task()),
+        asyncio.create_task(refresh_consumption_france_cache_task()),
+        asyncio.create_task(refresh_generation_forecast_cache_task()),
+        asyncio.create_task(refresh_zen_flex_cache_task()),
+    ]
     logger.info("[SCHEDULER] Background tasks started (Tempo, EcoWatt, Tempo Forecast, Consumption France, Generation Forecast, Zen Flex)")
+    return tasks
+
+
+class Election(Protocol):
+    """Contrat de startup_lock.LeaderElection utilisé ici."""
+
+    async def try_acquire(self) -> bool: ...
+
+    async def still_leader(self) -> bool: ...
+
+    async def release(self) -> None: ...
+
+
+async def _cancel(tasks: list["asyncio.Task[None]"]) -> None:
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
+async def run_background_tasks_as_leader(election: Election) -> None:
+    """Tâches de fond sur UN seul pod (MED-174) : celui qui tient le verrou de leader.
+
+    Les autres pods retentent l'élection toutes les LEADER_RETRY_SECONDS ; le leader vérifie à chaque tour qu'il
+    tient toujours le verrou, et arrête ses tâches s'il l'a perdu (connexion coupée) pour laisser la main.
+    Annulée à l'arrêt du pod : annule les tâches et rend le verrou. Une erreur d'élection (base injoignable)
+    n'arrête pas la boucle.
+    """
+    tasks: list["asyncio.Task[None]"] = []
+    try:
+        while True:
+            try:
+                if tasks:
+                    if not await election.still_leader():
+                        logger.warning("[SCHEDULER] verrou de leader perdu : tâches de fond arrêtées sur ce pod")
+                        await _cancel(tasks)
+                        tasks = []
+                elif await election.try_acquire():
+                    tasks = start_background_tasks()
+            except Exception as e:
+                logger.warning(f"[SCHEDULER] élection du leader en échec : {type(e).__name__}: {e}")
+            await asyncio.sleep(settings.LEADER_RETRY_SECONDS)
+    finally:
+        await _cancel(tasks)
+        try:
+            await election.release()
+        except Exception as e:
+            logger.warning(f"[SCHEDULER] verrou de leader non rendu : {type(e).__name__}: {e}")

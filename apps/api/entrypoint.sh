@@ -4,8 +4,9 @@ set -e
 echo "Starting MyElectricalData API..."
 
 # Run database migrations
+# Sous verrou PostgreSQL (MED-174) : avec plusieurs pods, une seule migration à la fois (sans effet en SQLite)
 echo "Applying database migrations..."
-alembic upgrade head
+python -m src.services.startup_lock --key 174001 -- alembic upgrade head
 echo "Migrations applied successfully"
 
 # Start the application
