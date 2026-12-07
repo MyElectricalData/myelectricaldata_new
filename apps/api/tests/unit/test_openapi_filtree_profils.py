@@ -175,3 +175,19 @@ async def test_metadonnees_de_la_spec_intactes(contexte):
         for cle in ('openapi', 'info', 'servers'):
             assert spec.get(cle) == complet.get(cle), (profil, cle)
         assert spec['components']['securitySchemes'] == complet['components']['securitySchemes']
+
+
+def test_chaque_operation_documentee_est_jugee_par_le_filtre():
+    """Correctif FastAPI 0.165.1 (MED-163) : les routeurs inclus restent des `_IncludedRouter` dans
+    `app.routes`. Toute opération de la spec complète doit être vue par le filtre (sinon elle tombe
+    dans l'échec fermé et disparaît de la doc de tous), et les helpers de test doivent voir les mêmes
+    routes, faute de quoi la cohérence spec / gardes se vérifie à vide."""
+    from src.middleware.access import ANONYMOUS
+    from src.services.openapi_filter import _visible_operations
+    attendues = {(m.lower(), chemin) for chemin, item in app.openapi()["paths"].items()
+                 for m in item if m.lower() in METHODES | {"head", "options"}}
+    jugees = set((m, chemin) for chemin, m in _visible_operations(app, ANONYMOUS))
+    assert attendues - jugees == set()
+    vues_par_les_tests = {(m.lower(), r.path_format) for r in routes_documentees() for m in r.methods}
+    assert vues_par_les_tests == attendues
+    assert len(attendues) > 100

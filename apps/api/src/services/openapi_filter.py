@@ -7,6 +7,7 @@ La doc ne montre que les opérations dont TOUTES les gardes laissent passer l'ap
 import copy
 from typing import Any
 
+import fastapi.routing
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.routing import APIRoute
 from sqlalchemy import select
@@ -37,11 +38,26 @@ async def resolve_principal(request: Request, db: AsyncSession) -> Principal:
     return Principal.from_user(loaded, loaded.role.permissions if loaded.role else None)
 
 
+def documented_routes(app: FastAPI) -> list[Any]:
+    """Routes documentées, parcourues comme le fait `get_openapi` de la version de FastAPI installée.
+
+    Depuis FastAPI 0.165, `app.routes` garde chaque routeur inclus en un `_IncludedRouter` : seul
+    `iter_route_contexts` en déplie les routes, en `RouteContext` dont le `dependant` combine les
+    dépendances du routeur et celles de la route (c'est lui qu'il faut juger). Avant (0.118, verrou
+    du dépôt), les routes sont déjà aplaties dans `app.routes`. Chaque élément rendu expose
+    `path_format`, `methods`, `dependant` et `include_in_schema`.
+    """
+    iter_route_contexts = getattr(fastapi.routing, "iter_route_contexts", None)
+    if iter_route_contexts is None:
+        candidates: list[Any] = [route for route in app.routes if isinstance(route, APIRoute)]
+    else:
+        candidates = [ctx for ctx in iter_route_contexts(app.routes) if isinstance(ctx.original_route, APIRoute)]
+    return [route for route in candidates if route.include_in_schema]
+
+
 def _visible_operations(app: FastAPI, principal: Principal) -> dict[tuple[str, str], bool]:
     visible: dict[tuple[str, str], bool] = {}
-    for route in app.routes:
-        if not isinstance(route, APIRoute) or not route.include_in_schema:
-            continue
+    for route in documented_routes(app):
         allowed = all(can_access(principal, req) for req in requirements_of(route.dependant))
         for method in route.methods:
             # Première route enregistrée = celle que le routage sert
