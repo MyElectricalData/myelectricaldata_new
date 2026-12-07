@@ -106,7 +106,7 @@ class SharedResponseCache:
         try:
             data = await client.get(key)
         except Exception as e:
-            logger.warning(f"[RESPONSE CACHE] lecture Valkey impossible ({key}) : {e}")
+            cache_service.warn_valkey("lecture réponse", e, key)
             return None
         return data if isinstance(data, bytes) else None
 
@@ -118,5 +118,5 @@ class SharedResponseCache:
             await client.setex(key, self.ttl, compressed)
             return True
         except Exception as e:
-            logger.warning(f"[RESPONSE CACHE] écriture Valkey impossible ({key}) : {e}")
+            cache_service.warn_valkey("écriture réponse", e, key)
             return False

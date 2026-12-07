@@ -39,7 +39,7 @@ class CacheService:
         # opération -> (instant de la dernière ligne, échecs tus depuis)
         self._warned: dict[str, tuple[float, int]] = {}
 
-    def _warn_valkey(self, operation: str, error: Exception, key: Optional[str] = None) -> None:
+    def warn_valkey(self, operation: str, error: Exception, key: Optional[str] = None) -> None:
         """Journalise un échec Valkey, une ligne par opération et par fenêtre.
 
         ``key`` n'est passée que pour les clés publiques : celles de make_cache_key commencent par un PDL.
@@ -98,8 +98,9 @@ class CacheService:
 
         try:
             encrypted_data = await self.redis_client.get(key)
-        except RedisError as e:
-            self._warn_valkey("lecture", e)
+        except Exception as e:
+            # Pas seulement RedisError : une exception brute du client reste un « miss », comme avant MED-164
+            self.warn_valkey("lecture", e)
             return None
         try:
             if not encrypted_data:
@@ -125,7 +126,7 @@ class CacheService:
             await self.redis_client.setex(key, cache_ttl, encrypted_data)
             return True
         except RedisError as e:
-            self._warn_valkey("écriture", e)
+            self.warn_valkey("écriture", e)
             return False
         except Exception:
             return False
@@ -139,7 +140,7 @@ class CacheService:
             await self.redis_client.delete(key)
             return True
         except RedisError as e:
-            self._warn_valkey("suppression", e)
+            self.warn_valkey("suppression", e)
             return False
         except Exception:
             return False
@@ -155,7 +156,7 @@ class CacheService:
                 return data.decode() if isinstance(data, bytes) else data
             return None
         except RedisError as e:
-            self._warn_valkey("lecture", e, key)
+            self.warn_valkey("lecture", e, key)
             return None
         except Exception:
             return None
@@ -170,7 +171,7 @@ class CacheService:
             await self.redis_client.setex(key, cache_ttl, value)
             return True
         except RedisError as e:
-            self._warn_valkey("écriture", e, key)
+            self.warn_valkey("écriture", e, key)
             return False
         except Exception:
             return False
@@ -189,7 +190,7 @@ class CacheService:
                 return cast(int, await self.redis_client.delete(*keys))
             return 0
         except RedisError as e:
-            self._warn_valkey("purge", e)
+            self.warn_valkey("purge", e)
             return 0
         except Exception:
             return 0

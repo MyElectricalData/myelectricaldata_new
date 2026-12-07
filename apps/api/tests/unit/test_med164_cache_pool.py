@@ -131,3 +131,45 @@ async def test_cle_chiffree_illisible_reste_silencieuse(caplog):
 
     assert await service.get(service.make_cache_key(PDL, "contract"), "secret") is None
     assert valkey_warnings(caplog) == []
+
+
+@pytest.mark.asyncio
+async def test_get_chiffre_avale_toute_exception_du_client():
+    """Revue MED-164 : un get() qui plante autrement qu'en RedisError (socket brute) reste un « miss »,
+    comme avant la scission du try : il ne doit jamais remonter jusqu'à la route."""
+    service = CacheService()
+    service.redis_client = FailingClient(OSError("connection reset"))
+    assert await service.get("user:cache:x", "secret") is None
+
+
+@pytest.mark.asyncio
+async def test_cache_de_reponses_valkey_en_panne_une_ligne_par_operation_et_par_fenetre(monkeypatch, caplog):
+    """Revue MED-164 : response_cache journalisait une ligne par requete (1000 par rafale Valkey en panne),
+    il partage maintenant le limiteur de cache_service."""
+    import asyncio
+
+    from starlette.requests import Request
+
+    from src.services import response_cache as response_cache_module
+    from src.services.response_cache import SharedResponseCache
+
+    client = FailingClient(MaxConnectionsError("Too many connections"))
+    monkeypatch.setattr(cache_module.cache_service, "redis_client", client)
+    monkeypatch.setattr(cache_module.cache_service, "_warned", {})
+    cache = SharedResponseCache("test:med164:rafale", ttl=300, label="TEST")
+    request = Request({"type": "http", "headers": []})
+
+    async def compute() -> str:
+        return "{}"
+
+    caplog.set_level(logging.INFO)
+    await asyncio.gather(*(cache.respond(request, f"k{i}", compute) for i in range(50)))
+
+    lignes = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING and r.name in (cache_module.logger.name, response_cache_module.logger.name)
+    ]
+    # une pour la lecture, une pour l'ecriture : pas une par requete
+    assert len(lignes) == 2, [r.getMessage() for r in lignes]
+    assert client.calls >= 100
