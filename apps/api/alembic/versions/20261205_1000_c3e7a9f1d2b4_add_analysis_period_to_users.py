@@ -1,7 +1,7 @@
 """Add analysis_period to users (période d'analyse du client local, MED-38)
 
 Revision ID: c3e7a9f1d2b4
-Revises: b8d1f3a5c7e9
+Revises: c4e8a1f6d2b9
 Create Date: 2026-12-05 10:00:00
 
 Colonne JSON nullable : NULL = aucune préférence enregistrée, les exports Home Assistant et MQTT gardent
@@ -17,7 +17,7 @@ from sqlalchemy import inspect
 
 
 revision: str = "c3e7a9f1d2b4"
-down_revision: Union[str, None] = "b8d1f3a5c7e9"
+down_revision: Union[str, None] = "c4e8a1f6d2b9"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
