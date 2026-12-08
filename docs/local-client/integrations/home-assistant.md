@@ -37,6 +37,9 @@ L'exporteur Home Assistant du mode client fonctionne selon deux modes, utilisabl
   Assistant configurée sur ce broker.
 - **Statistiques** : un token d'accès longue durée et un accès réseau à Home Assistant.
 
+Les deux modes sont indépendants : le **panneau Énergie seul** ne demande aucun broker MQTT, et
+MQTT Discovery seul ne demande ni URL ni token.
+
 :::tip Home Assistant OS sans Docker
 Le mode client tourne d'ordinaire dans Docker, à côté de Home Assistant. Sur Home Assistant OS, l'[add-on communautaire et non officiel de Marlboro62](https://github.com/Marlboro62/hassio-addons) l'installe depuis la boutique des add-ons, après ajout de son dépôt. Il est maintenu par son auteur, pas par le projet.
 :::
@@ -56,7 +59,7 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 
 | Champ | Défaut | Description |
 |-------|--------|-------------|
-| `mqtt_broker`, `mqtt_port` | `1883` | Broker MQTT (ex. `core-mosquitto`) |
+| `mqtt_broker`, `mqtt_port` | `1883` | Broker MQTT (ex. `core-mosquitto`). Facultatif si seul le panneau Énergie est utilisé |
 | `mqtt_username`, `mqtt_password` | | Identifiants du broker (facultatifs) |
 | `mqtt_use_tls` | `false` | Connexion TLS au broker |
 | `discovery_prefix` | `homeassistant` | Préfixe de discovery de **votre** intégration MQTT |
@@ -65,8 +68,32 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 | `export_rte_tempo` | `true` | Capteurs **RTE Tempo** : couleur du jour et du lendemain (`tempo_today`, `tempo_tomorrow`). Case « RTE Tempo » de la page |
 | `export_edf_tempo` | `true` | Capteurs **EDF Tempo** : jours restants et prix du kWh (`tempo_info`, `tempo_days_*`, `tempo_price_*`). Case « EDF Tempo » |
 | `export_zen_flex` | `true` | Capteurs **EDF Zen Flex** : jour Éco, Sobriété ou Bonus (`zen_flex_today`, `zen_flex_tomorrow`). Case « EDF Zen Flex » |
-| `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques |
+| `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques. Facultatifs si seul MQTT Discovery est utilisé |
+| `mqtt_enabled`, `energy_enabled` | `true` | Interrupteurs « Activer MQTT Discovery » et « Activer Energy Dashboard » de la page |
 | `statistic_id_prefix` | `myelectricaldata` | Préfixe des statistiques du panneau Énergie |
+
+### Panneau Énergie sans broker MQTT
+
+MQTT Discovery n'est actif que si son interrupteur est allumé **et** qu'un broker est renseigné.
+L'interrupteur étant allumé par défaut, un utilisateur qui n'a besoin que du panneau Énergie peut le
+laisser tel quel avec un broker vide : la page prévient à l'enregistrement (« MQTT Discovery est
+coché sans broker : seul l'Energy Dashboard sera exporté »), l'export MQTT est simplement ignoré, et
+les passes planifiées et manuelles importent les statistiques. Décocher l'interrupteur évite cet
+avertissement. L'enregistrement est refusé si aucun des deux modes n'est exploitable (ni broker, ni
+URL et token).
+
+### Tester la connexion
+
+Le bouton **Tester la connexion** ne teste que ce qui est configuré :
+
+| Configuration | Test réalisé |
+|---------------|--------------|
+| MQTT Discovery avec broker | Connexion au broker et publication de `<entity_prefix>/status` (retenu) |
+| Energy Dashboard avec `ha_url` et `ha_token` | Authentification sur l'API WebSocket de Home Assistant (délai de 30 s) |
+| Les deux | Les deux tests, chacun doit réussir |
+| Aucun des deux | Erreur « Rien à tester » |
+
+Un broker saisi alors que l'interrupteur MQTT est éteint n'est pas testé.
 
 ### Capteurs à créer (Tempo, Zen Flex)
 
@@ -411,6 +438,13 @@ Pour un affichage plus riche que la carte d'entités, [@Marlboro62](https://gith
 ---
 
 ## Dépannage
+
+### « Rien à tester » ou broker MQTT manquant
+
+- « Rien à tester » : ni MQTT Discovery (interrupteur allumé et broker) ni l'Energy Dashboard
+  (interrupteur allumé, URL et token) n'est exploitable : renseigner l'un des deux
+- Page Home Assistant sans métriques MQTT alors que le panneau Énergie fonctionne : normal sans
+  broker, la lecture des métriques MQTT n'est tentée que si MQTT Discovery est actif
 
 ### Aucune entité créée
 
