@@ -89,6 +89,10 @@ Le topic `{prefix}/{pdl}/consumption/stats` publie les totaux de consommation en
 Pour un contrat à heures creuses disposant de données détaillées (30 min), il contient aussi
 `{periode}_hp_kwh` et `{periode}_hc_kwh`, avec `{periode}` valant `yesterday`, `this_week`,
 `this_month` ou `this_year` (par exemple `this_month_hp_kwh`).
+Quand le PDL n'a pas d'option tarifaire (ni sur le PDL, ni dans les données du contrat), c'est le type de
+l'offre choisie dans le client (Heures Creuses, Tempo...) qui en tient lieu, depuis la version 2.16.1 ;
+en 2.16.0, un tel PDL était traité comme un contrat Base et le topic ne contenait que les totaux
+(l'offre Zen Flex, elle, était déjà prise en compte).
 Un créneau à cheval sur une limite d'heures creuses (plage 23h32-5h32, par exemple) est réparti au
 prorata des minutes.
 
