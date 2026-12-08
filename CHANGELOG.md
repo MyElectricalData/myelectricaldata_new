@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.28.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.1...2.28.2) (2026-12-08)
+
+### Bug Fixes
+
+* **docs:** MED-152 / precise le cas 2.16.0 de la doc MQTT, format et typage du test ([f916b46](https://github.com/MyElectricalData/myelectricaldata_new/commit/f916b4635ec2aae7bc1b8d73eeb02b7f8199f248))
+
 ## [2.28.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.0...2.28.1) (2026-12-08)
 
 ### Bug Fixes
