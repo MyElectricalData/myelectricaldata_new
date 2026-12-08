@@ -26,6 +26,22 @@ from .tariff import (
 logger = logging.getLogger(__name__)
 
 
+async def pdls_without_consumption(db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
+    """PDL production seule (has_consumption=False) parmi usage_point_ids (#234, MED-173)
+
+    Un PDL absent de la base garde le défaut du modèle (consommation active), comme la synchro.
+    Garde commune aux exports Home Assistant, MQTT et VictoriaMetrics, et au chemin per-PDL du planificateur.
+    """
+    if not usage_point_ids:
+        return set()
+    from ...models.pdl import PDL
+
+    result = await db.execute(
+        select(PDL.usage_point_id).where(PDL.usage_point_id.in_(usage_point_ids), PDL.has_consumption.is_(False))
+    )
+    return set(result.scalars().all())
+
+
 class BaseExporter(ABC):
     """Abstract base class for data exporters
 
@@ -102,6 +118,10 @@ class BaseExporter(ABC):
             Number of records exported
         """
         pass
+
+    async def _pdls_without_consumption(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
+        """PDL production seule parmi usage_point_ids : cf. pdls_without_consumption"""
+        return await pdls_without_consumption(db, usage_point_ids)
 
     async def _get_pdl_contract_info(
         self, db: AsyncSession, pdl: str

@@ -68,6 +68,8 @@ export interface YearlyCost {
   /** Coût moyen d'un mois de 30,44 jours (365,25 / 12), calculé sur les jours couverts */
   avgMonthlyCost: number
   avgMonthlyKwh: number
+  // Zen Flex (MED-33) : jours avec relevés absents du calendrier EDF, facturés au prix Éco
+  zenFlexUnknownDays?: number
 }
 
 // Chart data point for cost visualization

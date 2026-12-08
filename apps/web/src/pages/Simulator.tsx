@@ -8,6 +8,9 @@ import { PeriodSelector } from '@/components/PeriodSelector'
 import type { EnergyProvider, EnergyOffer } from '@/api/energy'
 import { offersWithHistoryQueryOptions, providersQueryOptions } from '@/api/energyQueries'
 import { tempoApi, type TempoDay } from '@/api/tempo'
+import { zenFlexApi } from '@/api/zen-flex'
+import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, type ZenFlexDayType } from '@/utils/zenFlex'
+import { isOffpeakTime } from '@/utils/offpeakHours'
 import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
@@ -618,6 +621,19 @@ export default function Simulator() {
         logger.warn('Could not fetch TEMPO colors:', error)
       }
 
+      // Calendrier Zen Flex (MED-33) : seulement si une offre Zen Flex est simulée
+      let zenFlexCalendar = new Map<string, ZenFlexDayType>()
+      if (Array.isArray(offersData) && offersData.some((o: EnergyOffer) => isZenFlexOffer(o))) {
+        try {
+          const zenFlexResponse = await zenFlexApi.getDays(startDate, endDate)
+          if (zenFlexResponse.success && Array.isArray(zenFlexResponse.data)) {
+            zenFlexCalendar = buildZenFlexCalendar(zenFlexResponse.data)
+          }
+        } catch (error) {
+          logger.warn('Could not fetch Zen Flex calendar:', error)
+        }
+      }
+
       // Get subscribed power from selected PDL
       const selectedPdlData = Array.isArray(pdlsData) ? pdlsData.find((p) => p.usage_point_id === selectedPdl) : undefined
       const subscribedPower = selectedPdlData?.subscribed_power
@@ -663,7 +679,7 @@ export default function Simulator() {
       }
 
       // Calculer les simulations pour chaque offre
-      const result = calculateSimulationsForAllOffers(allData, offersToSimulate, providersData || [], tempoColors, pdl)
+      const result = calculateSimulationsForAllOffers(allData, offersToSimulate, providersData || [], tempoColors, pdl, zenFlexCalendar)
 
       logger.log('Simulation result:', result)
 
@@ -681,7 +697,7 @@ export default function Simulator() {
     }
   }, [selectedPdl, pdlsData, offersData, allOffersIncludingExpired, providersData, cachedConsumptionData, simulationStartDate, simulationEndDate, periodLabel])
 
-  const calculateSimulationsForAllOffers = (consumptionData: EnedisMeasure[], offers: EnergyOffer[], providers: EnergyProvider[], tempoColors: TempoDay[], pdl?: PDL) => {
+  const calculateSimulationsForAllOffers = (consumptionData: EnedisMeasure[], offers: EnergyOffer[], providers: EnergyProvider[], tempoColors: TempoDay[], pdl?: PDL, zenFlexCalendar: Map<string, ZenFlexDayType> = new Map()) => {
     // Create a map of date -> TEMPO color for fast lookup
     const tempoColorMap = new Map<string, 'BLUE' | 'WHITE' | 'RED'>()
     if (Array.isArray(tempoColors)) {
@@ -771,6 +787,9 @@ export default function Simulator() {
     const results = offers.map((offer) => {
       const provider = providers.find((p) => p.id === offer.provider_id)
       const subscriptionCostYear = offer.subscription_price * periodMonths
+      // Type effectif (MED-33) : les offres Zen Flex de la base sont SEASONAL nommées « Option Flex »,
+      // elles doivent passer par le calcul Zen Flex (calendrier EDF) et non par le calcul saisonnier
+      const offerType = isZenFlexOffer(offer) ? 'ZEN_FLEX' : offer.offer_type
 
       let energyCost = 0
 
@@ -785,6 +804,8 @@ export default function Simulator() {
       // ZEN_FLEX breakdown: Eco days (normal) vs Sobriété days (peak pricing)
       let zenFlexEcoHcKwh = 0, zenFlexEcoHpKwh = 0
       let zenFlexSobrietyHcKwh = 0, zenFlexSobrietyHpKwh = 0
+      let zenFlexEcoPrices = { hcPrice: 0, hpPrice: 0 }, zenFlexSobrietyPrices = { hcPrice: 0, hpPrice: 0 }
+      let zenFlexSobrietyDays = 0, zenFlexBonusDays = 0, zenFlexUnknownDays = 0
       // EJP breakdown: Normal days (343j) vs Peak days (22j)
       let ejpNormalKwh = 0, ejpPeakKwh = 0
       let ejpPeakDaysCount = 0
@@ -813,7 +834,7 @@ export default function Simulator() {
           // Standard BASE pricing
           energyCost = totalKwh * offer.base_price
         }
-      } else if (offer.offer_type === 'SEASONAL' && offer.hc_price_winter && offer.hp_price_winter) {
+      } else if (offerType === 'SEASONAL' && offer.hc_price_winter && offer.hp_price_winter) {
         // SEASONAL calculation (Enercoop Flexi WATT 2 saisons)
         logger.log(`[SIMULATOR] SEASONAL calculation for ${offer.name}`)
         logger.log(`[SIMULATOR] Seasonal prices:`, {
@@ -1095,103 +1116,53 @@ export default function Simulator() {
           peakPrice: offer.ejp_peak,
           energyCost: energyCost.toFixed(2)
         })
-      } else if (offer.offer_type === 'ZEN_FLEX' && offer.hc_price_winter && offer.hp_price_winter) {
-        // ZEN_FLEX calculation: EDF Zen Week-End - Option Flex
-        // - 345 "Eco" days: normal HC/HP pricing (hc_price_winter/hp_price_winter)
-        // - 20 "Sobriété" days: HP price is much higher (hp_price_summer used for this)
-        // - Weekends are ALWAYS Eco days
-        // - Sobriété days are the 20 coldest weekdays (approximated using TEMPO RED days in January)
-        logger.log(`[SIMULATOR] ZEN_FLEX calculation for ${offer.name}`)
-        logger.log(`[SIMULATOR] ZEN_FLEX prices:`, {
-          hc_price_eco: offer.hc_price_winter,
-          hp_price_eco: offer.hp_price_winter,
-          hc_price_sobriety: offer.hc_price_summer,
-          hp_price_sobriety: offer.hp_price_summer,
-        })
+      } else if (offerType === 'ZEN_FLEX' && offer.hc_price_winter && offer.hp_price_winter) {
+        // EDF Zen Week-End Option Flex (MED-33), comme le back-end (tariff.py) :
+        // - type de chaque jour d'après le calendrier publié par EDF (/zen-flex/days) ;
+        // - jour Sobriété au prix Sobriété, jours Éco et Bonus au prix Éco (remise Bonus non modélisée) ;
+        // - jour absent du calendrier (avant le 01/11/2023 ou pas encore publié) au prix Éco, compté ;
+        // - prix Éco et Sobriété tranchés par « HP le plus cher = Sobriété » ;
+        // - heures creuses fixées par EDF (13h-18h et 20h-8h), pas celles du contrat.
+        const ecoPrices = getZenFlexDayPrices(offer, 'ECO')
+        const sobrietyPrices = getZenFlexDayPrices(offer, 'SOBRIETE')
+        zenFlexEcoPrices = { hcPrice: ecoPrices.hcPrice, hpPrice: ecoPrices.hpPrice }
+        zenFlexSobrietyPrices = { hcPrice: sobrietyPrices.hcPrice, hpPrice: sobrietyPrices.hpPrice }
 
-        // Identify the 20 coldest weekdays using TEMPO RED days (mostly in January)
-        // First, collect all unique weekdays in the consumption data
-        const allWeekdays = new Set<string>()
-        allConsumptionFinal.forEach((item) => {
-          if (!isWeekend(item.date)) {
-            allWeekdays.add(item.dateOnly)
-          }
-        })
-
-        // Get RED days that are weekdays, sorted by date (January first = coldest)
-        const redWeekdays: string[] = []
-        allConsumptionFinal.forEach((item) => {
-          const color = tempoColorMap.get(item.dateOnly)
-          if (color === 'RED' && !isWeekend(item.date) && !redWeekdays.includes(item.dateOnly)) {
-            redWeekdays.push(item.dateOnly)
-          }
-        })
-
-        // Sort by date to prioritize January (coldest month)
-        redWeekdays.sort((a, b) => {
-          const dateA = new Date(a)
-          const dateB = new Date(b)
-          // Prioritize by month (January = 0 = coldest)
-          const monthA = dateA.getMonth()
-          const monthB = dateB.getMonth()
-          // Transform months so winter months come first: Jan=0, Feb=1, Dec=2, Nov=3, ...
-          const winterOrder = (m: number) => m <= 2 ? m : (12 - m + 3)
-          return winterOrder(monthA) - winterOrder(monthB)
-        })
-
-        // Select up to 20 Sobriété days
-        const sobrietyDays = new Set(redWeekdays.slice(0, 20))
-
-        logger.log(`[ZEN_FLEX] Found ${redWeekdays.length} RED weekdays, using ${sobrietyDays.size} as Sobriété days`)
-        logger.log(`[ZEN_FLEX] Sobriété days:`, Array.from(sobrietyDays))
+        const sobrietyDaySet = new Set<string>()
+        const bonusDaySet = new Set<string>()
+        const unknownDaySet = new Set<string>()
 
         allConsumptionFinal.forEach((item) => {
-          const hour = item.hour || 0
           const kwh = item.value / 1000
-          const itemIsWeekend = isWeekend(item.date)
+          const isHC = isOffpeakTime(item.hour || 0, 0, ZEN_FLEX_OFFPEAK_RANGES)
+          const dayType = zenFlexCalendar.get(item.dateOnly)
 
-          // Determine if HC or HP (22:00-06:00 = HC for Zen Flex)
-          const isHC = hour >= 22 || hour < 6
-
-          // Weekends are always Eco days
-          if (itemIsWeekend) {
-            if (isHC) {
-              zenFlexEcoHcKwh += kwh
-            } else {
-              zenFlexEcoHpKwh += kwh
-            }
+          if (dayType === 'SOBRIETE') {
+            sobrietyDaySet.add(item.dateOnly)
+            if (isHC) zenFlexSobrietyHcKwh += kwh
+            else zenFlexSobrietyHpKwh += kwh
           } else {
-            // Weekday: check if Sobriété day
-            if (sobrietyDays.has(item.dateOnly)) {
-              // Sobriété day: higher prices
-              if (isHC) {
-                zenFlexSobrietyHcKwh += kwh
-              } else {
-                zenFlexSobrietyHpKwh += kwh
-              }
-            } else {
-              // Eco day: normal prices
-              if (isHC) {
-                zenFlexEcoHcKwh += kwh
-              } else {
-                zenFlexEcoHpKwh += kwh
-              }
-            }
+            if (dayType === 'BONUS') bonusDaySet.add(item.dateOnly)
+            else if (!dayType) unknownDaySet.add(item.dateOnly)
+            if (isHC) zenFlexEcoHcKwh += kwh
+            else zenFlexEcoHpKwh += kwh
           }
         })
 
-        // Calculate costs
-        // Eco days use hc_price_winter/hp_price_winter
-        // Sobriété days use hc_price_summer/hp_price_summer (which are the higher "sobriété" prices)
-        const ecoCost = (zenFlexEcoHcKwh * offer.hc_price_winter) + (zenFlexEcoHpKwh * offer.hp_price_winter)
-        const sobrietyCost = (zenFlexSobrietyHcKwh * (offer.hc_price_summer || offer.hc_price_winter)) +
-                            (zenFlexSobrietyHpKwh * (offer.hp_price_summer || offer.hp_price_winter))
+        zenFlexSobrietyDays = sobrietyDaySet.size
+        zenFlexBonusDays = bonusDaySet.size
+        zenFlexUnknownDays = unknownDaySet.size
+
+        const ecoCost = (zenFlexEcoHcKwh * ecoPrices.hcPrice) + (zenFlexEcoHpKwh * ecoPrices.hpPrice)
+        const sobrietyCost = (zenFlexSobrietyHcKwh * sobrietyPrices.hcPrice) + (zenFlexSobrietyHpKwh * sobrietyPrices.hpPrice)
         energyCost = ecoCost + sobrietyCost
 
         logger.log(`[ZEN_FLEX] Result for ${offer.name}:`, {
           eco: { hcKwh: zenFlexEcoHcKwh.toFixed(2), hpKwh: zenFlexEcoHpKwh.toFixed(2), cost: ecoCost.toFixed(2) },
           sobriety: { hcKwh: zenFlexSobrietyHcKwh.toFixed(2), hpKwh: zenFlexSobrietyHpKwh.toFixed(2), cost: sobrietyCost.toFixed(2) },
-          sobrietyDaysCount: sobrietyDays.size,
+          sobrietyDays: zenFlexSobrietyDays,
+          bonusDays: zenFlexBonusDays,
+          unknownDays: zenFlexUnknownDays,
           totalEnergyCost: energyCost.toFixed(2)
         })
       }
@@ -1200,7 +1171,7 @@ export default function Simulator() {
 
       // Prepare detailed breakdown by offer type
       let breakdown: any = {}
-      if (offer.offer_type === 'SEASONAL') {
+      if (offerType === 'SEASONAL') {
         breakdown = { hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh }
       } else if (offer.offer_type === 'HC_HP' || offer.offer_type === 'WEEKEND' || offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'HC_WEEKEND') {
         breakdown = { hcKwh, hpKwh, hcWeekendKwh, hpWeekendKwh }
@@ -1208,8 +1179,13 @@ export default function Simulator() {
         breakdown = { blueHcKwh, blueHpKwh, whiteHcKwh, whiteHpKwh, redHcKwh, redHpKwh }
       } else if (offer.offer_type === 'BASE' || offer.offer_type === 'BASE_WEEKEND') {
         breakdown = { baseWeekdayKwh, baseWeekendKwh }
-      } else if (offer.offer_type === 'ZEN_FLEX') {
-        breakdown = { zenFlexEcoHcKwh, zenFlexEcoHpKwh, zenFlexSobrietyHcKwh, zenFlexSobrietyHpKwh }
+      } else if (offerType === 'ZEN_FLEX') {
+        breakdown = {
+          zenFlexEcoHcKwh, zenFlexEcoHpKwh, zenFlexSobrietyHcKwh, zenFlexSobrietyHpKwh,
+          zenFlexEcoHcPrice: zenFlexEcoPrices.hcPrice, zenFlexEcoHpPrice: zenFlexEcoPrices.hpPrice,
+          zenFlexSobrietyHcPrice: zenFlexSobrietyPrices.hcPrice, zenFlexSobrietyHpPrice: zenFlexSobrietyPrices.hpPrice,
+          zenFlexSobrietyDays, zenFlexBonusDays, zenFlexUnknownDays,
+        }
       } else if (offer.offer_type === 'EJP') {
         breakdown = { ejpNormalKwh, ejpPeakKwh, ejpPeakDaysCount }
       }
@@ -1220,7 +1196,7 @@ export default function Simulator() {
       return {
         offerId: offer.id,
         offerName: offerNameWithoutPower,
-        offerType: offer.offer_type,
+        offerType,
         providerName: provider?.name || 'Inconnu',
         subscriptionCost: subscriptionCostYear,
         energyCost,
@@ -1399,7 +1375,8 @@ export default function Simulator() {
 
   const refOfferTypes = useMemo(() => {
     if (!offersForPdlPower.length) return []
-    const types = new Set(offersForPdlPower.map((o) => o.offer_type))
+    // Type effectif (MED-33) : une SEASONAL « Option Flex » se range sous Zen Flex, comme dans les résultats
+    const types = new Set(offersForPdlPower.map((o) => (isZenFlexOffer(o) ? 'ZEN_FLEX' : o.offer_type)))
     return Array.from(types).sort()
   }, [offersForPdlPower])
 
@@ -1411,7 +1388,7 @@ export default function Simulator() {
       filtered = filtered.filter((o) => o.provider_id === refOfferFilterProvider)
     }
     if (refOfferFilterType !== 'all') {
-      filtered = filtered.filter((o) => o.offer_type === refOfferFilterType)
+      filtered = filtered.filter((o) => (isZenFlexOffer(o) ? 'ZEN_FLEX' : o.offer_type) === refOfferFilterType)
     }
 
     // If there's a selected reference offer that's not in the filtered list, add it at the top
@@ -1953,6 +1930,28 @@ export default function Simulator() {
           pdf.text(`  ${formatPrice(result.offer.peak_day_price, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         }
+      } else if (result.offerType === 'ZEN_FLEX') {
+        // MED-33 : prix Éco et Sobriété tranchés par « HP le plus cher = Sobriété » (offre SEASONAL ou ZEN_FLEX)
+        const ecoPrices = getZenFlexDayPrices(result.offer, 'ECO')
+        const sobrietyPrices = getZenFlexDayPrices(result.offer, 'SOBRIETE')
+        pdf.setFont('helvetica', 'bold')
+        pdf.text('Jours Éco et Bonus:', margin + 3, detailY)
+        pdf.setFont('helvetica', 'normal')
+        detailY += 5
+        pdf.text(`  HC: ${formatPrice(ecoPrices.hcPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.text(`  HP: ${formatPrice(ecoPrices.hpPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.setFont('helvetica', 'bold')
+        pdf.text('Jours Sobriété:', margin + 3, detailY)
+        pdf.setFont('helvetica', 'normal')
+        detailY += 5
+        pdf.text(`  HC: ${formatPrice(sobrietyPrices.hcPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.text(`  HP: ${formatPrice(sobrietyPrices.hpPrice, 5)} € / kWh`, margin + 3, detailY)
+        detailY += 5
+        pdf.text('Heures creuses EDF : 13h-18h et 20h-8h', margin + 3, detailY)
+        detailY += 5
       } else if (result.offerType === 'EJP') {
         pdf.setFont('helvetica', 'bold')
         pdf.text('Jours Normaux (343j/an):', margin + 3, detailY)
@@ -2058,6 +2057,29 @@ export default function Simulator() {
             pdf.setFont('helvetica', 'normal')
             detailY += 5
             pdf.text(`  ${result.breakdown.peakDayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.peak_day_price, 5)} € = ${calcPrice(result.breakdown.peakDayKwh, result.offer.peak_day_price)} €`, margin + 3, detailY)
+            detailY += 5
+          }
+        } else if (result.offerType === 'ZEN_FLEX') {
+          const { zenFlexEcoHcKwh, zenFlexEcoHpKwh, zenFlexSobrietyHcKwh, zenFlexSobrietyHpKwh } = result.breakdown
+          const { zenFlexEcoHcPrice, zenFlexEcoHpPrice, zenFlexSobrietyHcPrice, zenFlexSobrietyHpPrice } = result.breakdown
+          pdf.setFont('helvetica', 'bold')
+          pdf.text(`Jours Éco et Bonus (${result.breakdown.zenFlexBonusDays ?? 0} jours Bonus, tarif Éco):`, margin + 3, detailY)
+          pdf.setFont('helvetica', 'normal')
+          detailY += 5
+          pdf.text(`  HC: ${zenFlexEcoHcKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexEcoHcPrice, 5)} € = ${calcPrice(zenFlexEcoHcKwh, zenFlexEcoHcPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          pdf.text(`  HP: ${zenFlexEcoHpKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexEcoHpPrice, 5)} € = ${calcPrice(zenFlexEcoHpKwh, zenFlexEcoHpPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          pdf.setFont('helvetica', 'bold')
+          pdf.text(`Jours Sobriété (${result.breakdown.zenFlexSobrietyDays ?? 0} jours):`, margin + 3, detailY)
+          pdf.setFont('helvetica', 'normal')
+          detailY += 5
+          pdf.text(`  HC: ${zenFlexSobrietyHcKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexSobrietyHcPrice, 5)} € = ${calcPrice(zenFlexSobrietyHcKwh, zenFlexSobrietyHcPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          pdf.text(`  HP: ${zenFlexSobrietyHpKwh?.toFixed(0)} kWh × ${formatPrice(zenFlexSobrietyHpPrice, 5)} € = ${calcPrice(zenFlexSobrietyHpKwh, zenFlexSobrietyHpPrice)} €`, margin + 3, detailY)
+          detailY += 5
+          if (result.breakdown.zenFlexUnknownDays > 0) {
+            pdf.text(`${result.breakdown.zenFlexUnknownDays} jour(s) sans calendrier EDF, comptés en Éco`, margin + 3, detailY)
             detailY += 5
           }
         } else if (result.offerType === 'EJP') {
@@ -2410,27 +2432,32 @@ export default function Simulator() {
         y += 8
       } else if (result.offerType === 'ZEN_FLEX') {
         pdf.setFont('helvetica', 'bold')
-        pdf.text('Tarif ZEN FLEX (Jours Éco / Jours Sobriété):', margin + 3, y)
+        pdf.text('Tarif ZEN FLEX (calendrier EDF, HC 13h-18h et 20h-8h):', margin + 3, y)
         pdf.setFont('helvetica', 'normal')
         y += 6
 
-        pdf.text('  🌿 JOURS ÉCO (~345 jours/an - tarif normal):', margin + 3, y)
+        pdf.text(`  JOURS ECO ET BONUS (${(result.breakdown.zenFlexBonusDays ?? 0)} jours Bonus, tarif Eco):`, margin + 3, y)
         y += 5
-        const ecoHcCost = result.breakdown.zenFlexEcoHcKwh * result.offer.hc_price_winter
-        pdf.text(`    -> HC: ${result.breakdown.zenFlexEcoHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hc_price_winter, 5)} €/kWh = ${ecoHcCost.toFixed(2)} €`, margin + 3, y)
+        const ecoHcCost = result.breakdown.zenFlexEcoHcKwh * result.breakdown.zenFlexEcoHcPrice
+        pdf.text(`    -> HC: ${result.breakdown.zenFlexEcoHcKwh?.toFixed(0)} kWh × ${formatPrice(result.breakdown.zenFlexEcoHcPrice, 5)} €/kWh = ${ecoHcCost.toFixed(2)} €`, margin + 3, y)
         y += 5
-        const ecoHpCost = result.breakdown.zenFlexEcoHpKwh * result.offer.hp_price_winter
-        pdf.text(`    -> HP: ${result.breakdown.zenFlexEcoHpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price_winter, 5)} €/kWh = ${ecoHpCost.toFixed(2)} €`, margin + 3, y)
+        const ecoHpCost = result.breakdown.zenFlexEcoHpKwh * result.breakdown.zenFlexEcoHpPrice
+        pdf.text(`    -> HP: ${result.breakdown.zenFlexEcoHpKwh?.toFixed(0)} kWh × ${formatPrice(result.breakdown.zenFlexEcoHpPrice, 5)} €/kWh = ${ecoHpCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  ** JOURS SOBRIETE (~20 jours/an - tarif majore):', margin + 3, y)
+        pdf.text(`  ** JOURS SOBRIETE (${result.breakdown.zenFlexSobrietyDays ?? 0} jours - tarif majore):`, margin + 3, y)
         y += 5
-        const sobrietyHcCost = result.breakdown.zenFlexSobrietyHcKwh * result.offer.hc_price_summer
-        pdf.text(`    -> HC: ${result.breakdown.zenFlexSobrietyHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hc_price_summer, 5)} €/kWh = ${sobrietyHcCost.toFixed(2)} €`, margin + 3, y)
+        const sobrietyHcCost = result.breakdown.zenFlexSobrietyHcKwh * result.breakdown.zenFlexSobrietyHcPrice
+        pdf.text(`    -> HC: ${result.breakdown.zenFlexSobrietyHcKwh?.toFixed(0)} kWh × ${formatPrice(result.breakdown.zenFlexSobrietyHcPrice, 5)} €/kWh = ${sobrietyHcCost.toFixed(2)} €`, margin + 3, y)
         y += 5
-        const sobrietyHpCost = result.breakdown.zenFlexSobrietyHpKwh * result.offer.hp_price_summer
-        pdf.text(`    -> HP: ${result.breakdown.zenFlexSobrietyHpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price_summer, 5)} €/kWh = ${sobrietyHpCost.toFixed(2)} €`, margin + 3, y)
+        const sobrietyHpCost = result.breakdown.zenFlexSobrietyHpKwh * result.breakdown.zenFlexSobrietyHpPrice
+        pdf.text(`    -> HP: ${result.breakdown.zenFlexSobrietyHpKwh?.toFixed(0)} kWh × ${formatPrice(result.breakdown.zenFlexSobrietyHpPrice, 5)} €/kWh = ${sobrietyHpCost.toFixed(2)} €`, margin + 3, y)
         y += 6
+
+        if (result.breakdown.zenFlexUnknownDays > 0) {
+          pdf.text(`  ${result.breakdown.zenFlexUnknownDays} jour(s) sans calendrier EDF, comptes en Eco`, margin + 3, y)
+          y += 6
+        }
 
         pdf.setFont('helvetica', 'bold')
         pdf.text(`  TOTAL ÉNERGIE: ${result.energyCost.toFixed(2)} €`, margin + 3, y)
@@ -3316,45 +3343,48 @@ export default function Simulator() {
                                       {/* Jours Éco */}
                                       <div className="space-y-2">
                                         <div className="text-xs font-semibold text-green-600 dark:text-green-400 uppercase tracking-wide flex items-center gap-1">
-                                          <span className="w-3 h-3 rounded-full bg-green-500"></span> Jours Éco (345j/an)
+                                          <span className="w-3 h-3 rounded-full bg-green-500"></span> Jours Éco et Bonus
                                         </div>
                                         <div className="grid grid-cols-2 gap-2">
                                           <div className="p-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
                                             <div className="text-xs text-green-600 dark:text-green-400 font-medium">HC</div>
                                             <div className="text-sm font-bold text-green-800 dark:text-green-200">{result.breakdown.zenFlexEcoHcKwh?.toFixed(0)} kWh</div>
-                                            <div className="text-xs text-green-600 dark:text-green-400">{calcPrice(result.breakdown.zenFlexEcoHcKwh, result.offer.hc_price_winter)} €</div>
+                                            <div className="text-xs text-green-600 dark:text-green-400">{calcPrice(result.breakdown.zenFlexEcoHcKwh, result.breakdown.zenFlexEcoHcPrice)} €</div>
                                           </div>
                                           <div className="p-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
                                             <div className="text-xs text-green-600 dark:text-green-400 font-medium">HP</div>
                                             <div className="text-sm font-bold text-green-800 dark:text-green-200">{result.breakdown.zenFlexEcoHpKwh?.toFixed(0)} kWh</div>
-                                            <div className="text-xs text-green-600 dark:text-green-400">{calcPrice(result.breakdown.zenFlexEcoHpKwh, result.offer.hp_price_winter)} €</div>
+                                            <div className="text-xs text-green-600 dark:text-green-400">{calcPrice(result.breakdown.zenFlexEcoHpKwh, result.breakdown.zenFlexEcoHpPrice)} €</div>
                                           </div>
                                         </div>
                                       </div>
                                       {/* Jours Sobriété */}
                                       <div className="space-y-2">
                                         <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide flex items-center gap-1">
-                                          <span className="w-3 h-3 rounded-full bg-red-500"></span> Jours Sobriété (20j/an)
+                                          <span className="w-3 h-3 rounded-full bg-red-500"></span> Jours Sobriété ({result.breakdown.zenFlexSobrietyDays ?? 0} j)
                                         </div>
                                         <div className="grid grid-cols-2 gap-2">
                                           <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                             <div className="text-xs text-red-600 dark:text-red-400 font-medium">HC</div>
                                             <div className="text-sm font-bold text-red-800 dark:text-red-200">{result.breakdown.zenFlexSobrietyHcKwh?.toFixed(0)} kWh</div>
-                                            <div className="text-xs text-red-600 dark:text-red-400">{calcPrice(result.breakdown.zenFlexSobrietyHcKwh, result.offer.hc_price_summer)} €</div>
+                                            <div className="text-xs text-red-600 dark:text-red-400">{calcPrice(result.breakdown.zenFlexSobrietyHcKwh, result.breakdown.zenFlexSobrietyHcPrice)} €</div>
                                           </div>
                                           <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                             <div className="text-xs text-red-600 dark:text-red-400 font-medium">HP</div>
                                             <div className="text-sm font-bold text-red-800 dark:text-red-200">{result.breakdown.zenFlexSobrietyHpKwh?.toFixed(0)} kWh</div>
-                                            <div className="text-xs text-red-600 dark:text-red-400">{calcPrice(result.breakdown.zenFlexSobrietyHpKwh, result.offer.hp_price_summer)} €</div>
+                                            <div className="text-xs text-red-600 dark:text-red-400">{calcPrice(result.breakdown.zenFlexSobrietyHpKwh, result.breakdown.zenFlexSobrietyHpPrice)} €</div>
                                           </div>
                                         </div>
                                       </div>
-                                      {/* Warning about Sobriété days estimation */}
-                                      <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border-l-4 border-amber-400">
-                                        <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
-                                          <span className="flex-shrink-0 text-base">⚠️</span>
+                                      {/* Calendrier EDF réel (MED-33) : jours sans calendrier comptés en Éco */}
+                                      <div className="p-3 rounded-lg bg-teal-50 dark:bg-teal-900/20 border-l-4 border-teal-400">
+                                        <div className="flex items-start gap-2 text-xs text-teal-700 dark:text-teal-300">
+                                          <span className="flex-shrink-0 text-base">📅</span>
                                           <div>
-                                            <strong>Estimation des jours Sobriété :</strong> Les 20 jours de sobriété sont estimés à partir des jours Tempo Rouge les plus fréquents (statistiquement les plus froids). Les jours réels sont définis par EDF et ne sont pas récupérables automatiquement.
+                                            <strong>Calendrier EDF :</strong> chaque jour est facturé selon son type publié par EDF (Sobriété au tarif majoré, Éco et Bonus au tarif Éco), avec les heures creuses de l'offre (13h-18h et 20h-8h).
+                                            {result.breakdown.zenFlexUnknownDays > 0 && (
+                                              <> {result.breakdown.zenFlexUnknownDays} {result.breakdown.zenFlexUnknownDays > 1 ? 'jours sans calendrier, comptés' : 'jour sans calendrier, compté'} en Éco.</>
+                                            )}
                                           </div>
                                         </div>
                                       </div>
@@ -3507,26 +3537,26 @@ export default function Simulator() {
                                       {/* ZEN_FLEX prices */}
                                       {result.offerType === 'ZEN_FLEX' && (
                                         <div className="space-y-2">
-                                          <div className="text-xs font-semibold text-green-600 dark:text-green-400 uppercase tracking-wide">🌿 Jours Éco (345j)</div>
+                                          <div className="text-xs font-semibold text-green-600 dark:text-green-400 uppercase tracking-wide">🌿 Jours Éco et Bonus</div>
                                           <div className="grid grid-cols-2 gap-2">
                                             <div className="p-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-center">
                                               <div className="text-xs text-green-600 dark:text-green-400">HC</div>
-                                              <div className="text-sm font-bold text-green-800 dark:text-green-200">{formatPrice(result.offer.hc_price_winter, 5)} €</div>
+                                              <div className="text-sm font-bold text-green-800 dark:text-green-200">{formatPrice(result.breakdown.zenFlexEcoHcPrice, 5)} €</div>
                                             </div>
                                             <div className="p-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-center">
                                               <div className="text-xs text-green-600 dark:text-green-400">HP</div>
-                                              <div className="text-sm font-bold text-green-800 dark:text-green-200">{formatPrice(result.offer.hp_price_winter, 5)} €</div>
+                                              <div className="text-sm font-bold text-green-800 dark:text-green-200">{formatPrice(result.breakdown.zenFlexEcoHpPrice, 5)} €</div>
                                             </div>
                                           </div>
-                                          <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide">⚡ Jours Sobriété (20j)</div>
+                                          <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide">⚡ Jours Sobriété</div>
                                           <div className="grid grid-cols-2 gap-2">
                                             <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-center">
                                               <div className="text-xs text-red-600 dark:text-red-400">HC</div>
-                                              <div className="text-sm font-bold text-red-800 dark:text-red-200">{formatPrice(result.offer.hc_price_summer, 5)} €</div>
+                                              <div className="text-sm font-bold text-red-800 dark:text-red-200">{formatPrice(result.breakdown.zenFlexSobrietyHcPrice, 5)} €</div>
                                             </div>
                                             <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-center">
                                               <div className="text-xs text-red-600 dark:text-red-400">HP</div>
-                                              <div className="text-sm font-bold text-red-800 dark:text-red-200">{formatPrice(result.offer.hp_price_summer, 5)} €</div>
+                                              <div className="text-sm font-bold text-red-800 dark:text-red-200">{formatPrice(result.breakdown.zenFlexSobrietyHpPrice, 5)} €</div>
                                             </div>
                                           </div>
                                         </div>
@@ -3793,17 +3823,17 @@ export default function Simulator() {
                                             {result.offerType === 'ZEN_FLEX' && (
                                               <div className="space-y-2">
                                                 <p className="text-xs text-gray-600 dark:text-gray-400 italic">
-                                                  Zen Flex propose des tarifs avantageux ~345 jours/an (Éco), mais majorés ~20 jours/an (Sobriété).
+                                                  Zen Flex facture chaque jour selon le calendrier publié par EDF : tarif Éco les jours Éco et Bonus, tarif majoré les jours Sobriété. Heures creuses : 13h-18h et 20h-8h.
                                                 </p>
                                                 <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-300 dark:border-green-700 font-mono text-xs">
-                                                  <div className="text-green-700 dark:text-green-300 font-semibold mb-1">🌿 Jours Éco (~345j)</div>
-                                                  <div>HC: {result.breakdown.zenFlexEcoHcKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.hc_price_winter, 5)} € = {calcPrice(result.breakdown.zenFlexEcoHcKwh, result.offer?.hc_price_winter)} €</div>
-                                                  <div>HP: {result.breakdown.zenFlexEcoHpKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.hp_price_winter, 5)} € = {calcPrice(result.breakdown.zenFlexEcoHpKwh, result.offer?.hp_price_winter)} €</div>
+                                                  <div className="text-green-700 dark:text-green-300 font-semibold mb-1">🌿 Jours Éco et Bonus</div>
+                                                  <div>HC: {result.breakdown.zenFlexEcoHcKwh?.toFixed(0)} kWh × {formatPrice(result.breakdown.zenFlexEcoHcPrice, 5)} € = {calcPrice(result.breakdown.zenFlexEcoHcKwh, result.breakdown.zenFlexEcoHcPrice)} €</div>
+                                                  <div>HP: {result.breakdown.zenFlexEcoHpKwh?.toFixed(0)} kWh × {formatPrice(result.breakdown.zenFlexEcoHpPrice, 5)} € = {calcPrice(result.breakdown.zenFlexEcoHpKwh, result.breakdown.zenFlexEcoHpPrice)} €</div>
                                                 </div>
                                                 <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-300 dark:border-red-700 font-mono text-xs">
-                                                  <div className="text-red-700 dark:text-red-300 font-semibold mb-1">⚡ Jours Sobriété (~20j)</div>
-                                                  <div>HC: {result.breakdown.zenFlexSobrietyHcKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.hc_price_summer, 5)} € = {calcPrice(result.breakdown.zenFlexSobrietyHcKwh, result.offer?.hc_price_summer)} €</div>
-                                                  <div>HP: {result.breakdown.zenFlexSobrietyHpKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.hp_price_summer, 5)} € = {calcPrice(result.breakdown.zenFlexSobrietyHpKwh, result.offer?.hp_price_summer)} €</div>
+                                                  <div className="text-red-700 dark:text-red-300 font-semibold mb-1">⚡ Jours Sobriété ({result.breakdown.zenFlexSobrietyDays ?? 0} j)</div>
+                                                  <div>HC: {result.breakdown.zenFlexSobrietyHcKwh?.toFixed(0)} kWh × {formatPrice(result.breakdown.zenFlexSobrietyHcPrice, 5)} € = {calcPrice(result.breakdown.zenFlexSobrietyHcKwh, result.breakdown.zenFlexSobrietyHcPrice)} €</div>
+                                                  <div>HP: {result.breakdown.zenFlexSobrietyHpKwh?.toFixed(0)} kWh × {formatPrice(result.breakdown.zenFlexSobrietyHpPrice, 5)} € = {calcPrice(result.breakdown.zenFlexSobrietyHpKwh, result.breakdown.zenFlexSobrietyHpPrice)} €</div>
                                                 </div>
                                               </div>
                                             )}

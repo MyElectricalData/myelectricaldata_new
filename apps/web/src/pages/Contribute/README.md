@@ -81,7 +81,10 @@ Le nom d'une offre est son nom commercial seul (`getCleanOfferName`) : la puissa
 dans `power_kva` et l'option dans `offer_type`. Le backend applique les mêmes règles
 (`apps/api/src/services/offer_names.py`).
 Seule exception : « Option Flex » reste dans le nom (« Zen Week-End - Option Flex »), car l'export
-Home Assistant s'en sert pour reconnaître une offre Zen Flex servie en `SEASONAL`.
+Home Assistant, le Simulateur et la page Consommation en euros s'en servent pour reconnaître une offre
+Zen Flex servie en `SEASONAL` (`isZenFlexOffer`, `apps/web/src/utils/zenFlex.ts`). Dans ses prix saisonniers,
+`*_summer` est le tarif Éco et `*_winter` le tarif Sobriété ; le calcul tranche en plus par « HP le plus
+cher = Sobriété ».
 
 ## Hooks personnalisés
 

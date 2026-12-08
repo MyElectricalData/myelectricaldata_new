@@ -237,31 +237,34 @@ describe('PowerVariantForm', () => {
       expect(screen.getByText(/HP Sobriété/)).toBeInTheDocument()
     })
 
-    it('ajoute une variante ZEN_FLEX', async () => {
+    it('enregistre les prix Éco en été et les prix Sobriété en hiver', async () => {
       const user = userEvent.setup()
       const onAddVariant = vi.fn()
-
-      renderWithProviders(
-        <PowerVariantForm {...defaultProps} offerType="ZEN_FLEX" onAddVariant={onAddVariant} />
-      )
-
+      renderWithProviders(<PowerVariantForm {...defaultProps} offerType="ZEN_FLEX" onAddVariant={onAddVariant} />)
       await user.selectOptions(screen.getByRole('combobox'), '6')
       await user.type(screen.getByPlaceholderText('12.34'), '12.00')
-
-      // ZEN_FLEX a des placeholders dupliqués (0.2068 apparaît 2 fois)
-      // On utilise getAllByRole('spinbutton') pour cibler par index
+      // Les champs numériques suivent l'ordre des libellés Éco puis Sobriété.
       const inputs = screen.getAllByRole('spinbutton')
-      // inputs[0] = subscription (12.34), inputs[1] = HC Éco (0.1546), inputs[2] = HP Éco (0.2068)
-      // inputs[3] = HC Sobriété (0.2068), inputs[4] = HP Sobriété (0.7562)
-      await user.type(inputs[1], '0.1546')
-      await user.type(inputs[2], '0.2068')
-      await user.type(inputs[3], '0.2068')
-      await user.type(inputs[4], '0.7562')
-
+      await user.type(inputs[1], '0.1595')
+      await user.type(inputs[2], '0.2142')
+      await user.type(inputs[3], '0.2142')
+      await user.type(inputs[4], '0.7467')
       await user.click(screen.getByRole('button', { name: /Ajouter cette variante/ }))
+      expect(onAddVariant).toHaveBeenCalledTimes(1)
+      expect(onAddVariant.mock.calls[0][0].pricing_data).toMatchObject({
+        hc_price_summer: 0.1595,
+        hp_price_summer: 0.2142,
+        hc_price_winter: 0.2142,
+        hp_price_winter: 0.7467,
+      })
+    })
 
-      const variant = onAddVariant.mock.calls[0][0]
-      expect(variant.pricing_data?.hc_price_winter).toBe(0.1546)
+    it('indique les heures creuses propres à Zen Flex', () => {
+      renderWithProviders(<PowerVariantForm {...defaultProps} offerType="ZEN_FLEX" />)
+      const help = screen.getByText(/Jours Éco/)
+      expect(help).toHaveTextContent(/13\s*h\s*(?:à|[-–])\s*18\s*h/i)
+      expect(help).toHaveTextContent(/20\s*h\s*(?:à|[-–])\s*8\s*h/i)
+      expect(help).not.toHaveTextContent(/22\s*h/i)
     })
   })
 
