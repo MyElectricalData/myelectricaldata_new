@@ -206,11 +206,22 @@ class MQTTExporter(BaseExporter):
         }
 
         async with await self._get_mqtt_client() as client:
+            # PDL production seule : ni consommation ni puissance max (#234, MED-173)
+            no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
             # Export consumption/production for each PDL
             for pdl in usage_point_ids:
+                if pdl in no_consumption:
+                    # À part : un broker qui refuse le message vide retenu ne coupe pas la production
+                    try:
+                        await self._clear_consumption_topics(client, pdl)
+                    except Exception as e:
+                        logger.warning(f"[MQTT] Clearing consumption topics failed for PDL {pdl}: {e}")
+                        results["errors"].append(f"PDL {pdl} (clear consumption): {str(e)}")
+
                 try:
                     # Export consumption stats
-                    stats = await self._get_consumption_stats(db, pdl)
+                    stats = None if pdl in no_consumption else await self._get_consumption_stats(db, pdl)
                     if stats:
                         topic = f"{self.topic_prefix}/{pdl}/consumption/stats"
                         await client.publish(
@@ -234,7 +245,7 @@ class MQTTExporter(BaseExporter):
                         results["production"] += 1
 
                     # Export max power stats
-                    mp_stats = await self._get_max_power_stats(db, pdl)
+                    mp_stats = None if pdl in no_consumption else await self._get_max_power_stats(db, pdl)
                     if mp_stats:
                         topic = f"{self.topic_prefix}/{pdl}/power/stats"
                         await client.publish(
@@ -322,6 +333,16 @@ class MQTTExporter(BaseExporter):
             )
 
         return results
+
+    async def _clear_consumption_topics(self, client: aiomqtt.Client, pdl: str) -> None:
+        """Vide les topics de consommation et de puissance max d'un PDL production seule (MED-173)
+
+        Message vide RETENU, quelle que soit l'option retain : c'est ce qui efface sur le broker le message
+        retenu par une version antérieure (sans retain, le vide ne remplacerait rien). Sans état gardé,
+        rejoué à chaque export : sans effet si rien n'était retenu. Comme _clear_consumption_entities (HA).
+        """
+        for suffix in ("consumption/stats", "power/stats"):
+            await client.publish(f"{self.topic_prefix}/{pdl}/{suffix}", payload=b"", qos=self.qos, retain=True)
 
     async def _get_max_power_stats(self, db: AsyncSession, pdl: str) -> dict[str, Any] | None:
         """Get max power statistics for a PDL"""

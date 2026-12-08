@@ -2,6 +2,7 @@ import { Tag, ArrowLeftRight, X, ChevronDown, ChevronUp } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { SelectedOfferWithProvider } from '../types/euro.types'
+import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
 
 interface EnergyOffer {
   id: string
@@ -65,6 +66,9 @@ export function OfferPricingCard({
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
   const offerType = selectedOffer.offer_type
+  const zenFlexPrices = isZenFlexOffer(selectedOffer)
+    ? { eco: getZenFlexDayPrices(selectedOffer, 'ECO'), sobriete: getZenFlexDayPrices(selectedOffer, 'SOBRIETE') }
+    : null
 
   // Format subscription for compact view
   const subscriptionValue = typeof selectedOffer.subscription_price === 'string'
@@ -287,8 +291,30 @@ export function OfferPricingCard({
         </div>
       )}
 
+      {/* Zen Flex (MED-33) : prix du jour selon le calendrier EDF, HC 13h-18h et 20h-8h */}
+      {zenFlexPrices && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <PriceItem label="HC Éco / Bonus" value={formatPricePerKwh(zenFlexPrices.eco.hcPrice)} highlight="purple" />
+            <PriceItem label="HP Éco / Bonus" value={formatPricePerKwh(zenFlexPrices.eco.hpPrice)} highlight="pink" />
+            <PriceItem label="HC Sobriété" value={formatPricePerKwh(zenFlexPrices.sobriete.hcPrice)} />
+            <PriceItem label="HP Sobriété" value={formatPricePerKwh(zenFlexPrices.sobriete.hpPrice)} highlight="red" />
+            <PriceItem
+              label="Abonnement"
+              value={`${formatCurrency(typeof selectedOffer.subscription_price === 'string' ? parseFloat(selectedOffer.subscription_price) : selectedOffer.subscription_price)}/mois`}
+            />
+            {selectedOffer.power_kva && (
+              <PriceItem label="Puissance" value={`${selectedOffer.power_kva} kVA`} />
+            )}
+          </div>
+          <p className="text-xs text-green-600 dark:text-green-400">
+            Les calculs utilisent le type de chaque jour publié par EDF (Éco, Sobriété, Bonus) et les heures creuses de l'offre (13h-18h et 20h-8h).
+          </p>
+        </div>
+      )}
+
       {/* Fallback for other types */}
-      {!['BASE', 'HC_HP', 'TEMPO', 'EJP'].includes(offerType) && (
+      {!zenFlexPrices && !['BASE', 'HC_HP', 'TEMPO', 'EJP'].includes(offerType) && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {selectedOffer.hc_price && <PriceItem label="Heures Creuses" value={formatPricePerKwh(selectedOffer.hc_price)} />}
           {selectedOffer.hp_price && <PriceItem label="Heures Pleines" value={formatPricePerKwh(selectedOffer.hp_price)} />}

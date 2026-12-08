@@ -104,6 +104,13 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         </button>
       </div>
 
+      {/* Zen Flex (MED-33) : jours sans calendrier EDF, facturés au prix Éco */}
+      {(currentYear.zenFlexUnknownDays ?? 0) > 0 && (
+        <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-xs text-amber-800 dark:text-amber-200">
+          {currentYear.zenFlexUnknownDays} {currentYear.zenFlexUnknownDays === 1 ? 'jour' : 'jours'} sans calendrier Zen Flex, {currentYear.zenFlexUnknownDays === 1 ? 'compté' : 'comptés'} en Éco (calendrier publié par EDF depuis le 1er novembre 2023).
+        </div>
+      )}
+
       {/* Stats Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Total Cost Card */}

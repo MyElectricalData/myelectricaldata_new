@@ -29,6 +29,7 @@ import ForgotPassword from './pages/ForgotPassword'
 import ResetPassword from './pages/ResetPassword'
 import Contribute from './pages/Contribute'
 import Tempo from './pages/Tempo'
+import ZenFlex from './pages/ZenFlex'
 import EcoWatt from './pages/EcoWatt'
 import France from './pages/France'
 import ConsumptionKwh from './pages/ConsumptionKwh'
@@ -327,6 +328,16 @@ function App() {
           <ProtectedRoute>
             <Layout>
               <Tempo />
+            </Layout>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/zen-flex"
+        element={
+          <ProtectedRoute>
+            <Layout>
+              <ZenFlex />
             </Layout>
           </ProtectedRoute>
         }

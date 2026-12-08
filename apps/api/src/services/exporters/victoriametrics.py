@@ -32,6 +32,10 @@ TEMPO_QUOTAS = {
 }
 
 
+class VictoriaMetricsWriteError(Exception):
+    """The target answered but refused the test write"""
+
+
 class VictoriaMetricsExporter(BaseExporter):
     """Full-featured VictoriaMetrics exporter
 
@@ -73,24 +77,56 @@ class VictoriaMetricsExporter(BaseExporter):
         return None
 
     async def test_connection(self) -> bool:
-        """Test connection to VictoriaMetrics
+        """Test that the target accepts writes (VictoriaMetrics, InfluxDB 1.8, InfluxDB 2.x)
+
+        Sends an EMPTY line protocol write to the same endpoint, database and
+        credentials as the real export. The target authenticates the request and
+        resolves the database (or bucket) without storing anything, so the status
+        matches the one a real write would get. ``GET /health`` only proved that
+        the service answered: InfluxDB 2.x without a token said ok, then refused
+        every write with 401.
 
         Returns:
-            True if connection successful
+            True if the target accepts writes
 
         Raises:
-            Exception if connection fails
+            VictoriaMetricsWriteError: write refused (HTTP status, actionable French message)
+            httpx.RequestError: target unreachable
         """
         async with httpx.AsyncClient(timeout=10.0) as client:
-            # Check health endpoint
-            response = await client.get(
-                f"{self.url}/health",
+            response = await client.post(
+                f"{self.url}/write",
+                params={"db": self.database},
+                content=b"",
+                headers={"Content-Type": "text/plain"},
                 auth=self._get_auth(),
             )
-            response.raise_for_status()
 
-            logger.info(f"[VM] Connected to VictoriaMetrics at {self.url}")
-            return True
+        if not response.is_success:
+            raise VictoriaMetricsWriteError(self._write_refused_message(response.status_code))
+
+        logger.info(f"[VM] Write accepted by {self.url} (db={self.database})")
+        return True
+
+    def _write_refused_message(self, status: int) -> str:
+        """Explain a refused test write in French, with the fix for each target"""
+        if status in (401, 403):
+            return (
+                f"écriture refusée (HTTP {status}) : identifiants refusés. "
+                "InfluxDB 2.x : mettre un jeton API avec droit d'écriture sur le bucket "
+                "dans le champ mot de passe (nom d'utilisateur quelconque). "
+                "InfluxDB 1.8 ou VictoriaMetrics : vérifier l'utilisateur et le mot de passe."
+            )
+        if status == 404:
+            return (
+                f"écriture refusée (HTTP 404) : base « {self.database} » introuvable, "
+                f"ou {self.url}/write n'existe pas. "
+                f"InfluxDB 1.8 : créer la base (CREATE DATABASE \"{self.database}\"). "
+                "InfluxDB 2.x : le champ base doit porter le nom exact d'un bucket existant. "
+                "Vérifier aussi l'URL : adresse du service seule, sans chemin (ex. http://hote:8428), "
+                "le chemin /write est ajouté automatiquement."
+            )
+        return f"écriture refusée (HTTP {status}) par {self.url}/write."
 
     def _to_line_protocol(
         self,
@@ -322,11 +358,15 @@ class VictoriaMetricsExporter(BaseExporter):
                 logger.error(f"[VM] Tempo global export failed: {e}")
                 results["errors"].append(f"tempo_global: {str(e)}")
 
+        # PDL production seule : ni consommation brute, ni stats ni Tempo de consommation (#234, MED-173)
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
         # Per-PDL exports
         for pdl in usage_point_ids:
+            with_consumption = pdl not in no_consumption
             try:
                 # Consumption data
-                if self.export_consumption_enabled:
+                if self.export_consumption_enabled and with_consumption:
                     consumption_lines = await self._build_data_lines(db, pdl, "consumption", now_ns)
                     lines.extend(consumption_lines)
                     results["consumption"] += len(consumption_lines)
@@ -339,12 +379,13 @@ class VictoriaMetricsExporter(BaseExporter):
 
                 # Aggregated statistics
                 if self.export_stats_enabled:
-                    stats_lines = await self._build_stats_lines(stats, pdl, now_ns)
+                    directions = ("consumption", "production") if with_consumption else ("production",)
+                    stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions)
                     lines.extend(stats_lines)
                     results["stats"] += len(stats_lines)
 
                 # Tempo consumption by color
-                if self.export_tempo_enabled:
+                if self.export_tempo_enabled and with_consumption:
                     tempo_consumption_lines = await self._build_tempo_consumption_lines(stats, pdl, now_ns)
                     lines.extend(tempo_consumption_lines)
                     results["tempo"] += len(tempo_consumption_lines)
@@ -449,14 +490,15 @@ class VictoriaMetricsExporter(BaseExporter):
         stats: Any,
         usage_point_id: str,
         now_ns: int,
+        directions: tuple[str, ...] = ("consumption", "production"),
     ) -> list[str]:
-        """Build InfluxDB lines for aggregated statistics"""
+        """Build InfluxDB lines for aggregated statistics (directions : sans consumption pour un PDL production seule)"""
         lines = []
         today = date.today()
         current_year = today.year
         iso_year, iso_week, _ = today.isocalendar()
 
-        for direction in ["consumption", "production"]:
+        for direction in directions:
             # This Year
             year_total = await stats.get_year_total(usage_point_id, current_year, direction)
             lines.append(self._to_line_protocol(

@@ -1,5 +1,65 @@
 # Changelog
 
+## [2.28.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.2...2.28.3) (2026-12-08)
+
+### Bug Fixes
+
+* **export:** MED-173 / garde has_consumption dans les exports MQTT et VictoriaMetrics ([f740a22](https://github.com/MyElectricalData/myelectricaldata_new/commit/f740a22c5e867f2471e98fcc58ce7fef9239d574)), closes [#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)
+* **export:** MED-173 / liste automatique du planificateur et vidage MQTT isolé (revue) ([85053f6](https://github.com/MyElectricalData/myelectricaldata_new/commit/85053f665253ad178cddb34fa50aba879b8abcd2)), closes [#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)
+
+## [2.28.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.1...2.28.2) (2026-12-08)
+
+### Bug Fixes
+
+* **docs:** MED-152 / precise le cas 2.16.0 de la doc MQTT, format et typage du test ([f916b46](https://github.com/MyElectricalData/myelectricaldata_new/commit/f916b4635ec2aae7bc1b8d73eeb02b7f8199f248))
+
+## [2.28.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.0...2.28.1) (2026-12-08)
+
+### Bug Fixes
+
+* **api:** MED-141 / purge du cache par pages de 1000 cles, un seul SCAN pour plusieurs motifs ([c52b2f9](https://github.com/MyElectricalData/myelectricaldata_new/commit/c52b2f994ba72a55e003d3b80415cc2c9d74992c))
+* **api:** MED-141 / regenerate-secret et suppression de compte commitent puis purgent en tache de fond ([25f208d](https://github.com/MyElectricalData/myelectricaldata_new/commit/25f208df5a86d64478fd7062884996ec1c2f59cd)), closes [#241](https://github.com/MyElectricalData/myelectricaldata_new/issues/241)
+
+## [2.28.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.27.0...2.28.0) (2026-12-08)
+
+### Features
+
+* **web:** MED-33 / ConsumptionEuro factures Zen Flex au vrai calendrier, grille HC EDF et compteur de jours inconnus ([d8a4897](https://github.com/MyElectricalData/myelectricaldata_new/commit/d8a48978580b5595e2a82bd7ecd6950c32950996))
+* **web:** MED-33 / helper Zen Flex (saisons, prix du jour, grille HC EDF, jour de Paris) et client zen-flex ([b1a7f0f](https://github.com/MyElectricalData/myelectricaldata_new/commit/b1a7f0fff631970518347c1cc32f0129336f38ea))
+* **web:** MED-33 / page calendrier /zen-flex (Éco, Sobriété, Bonus, aujourd hui et demain, compteurs de saison) ([636b7a2](https://github.com/MyElectricalData/myelectricaldata_new/commit/636b7a293f539b5c3b96e2f1d2829d18542e0bf4))
+* **web:** MED-33 / Simulateur : Zen Flex détecté avant SEASONAL, vrai calendrier EDF, grille HC 13h-18h et 20h-8h ([30aba55](https://github.com/MyElectricalData/myelectricaldata_new/commit/30aba559681047c8a49a0802fc368392a59dbff4))
+* **web:** MED-33 / synchro Zen Flex du mode client sur la page calendrier ([c147e64](https://github.com/MyElectricalData/myelectricaldata_new/commit/c147e64fdd165a1dde737ea24e46117afe233aef))
+
+### Bug Fixes
+
+* **api:** MED-33 / scraper EDF Option Flex en SEASONAL, Éco en *_summer et Sobriété en *_winter ([956ecc0](https://github.com/MyElectricalData/myelectricaldata_new/commit/956ecc0e5a63bd2ea04fcc75cfb303df882b1e99))
+* **web:** MED-33 / formulaire et admin Zen Flex : Éco en *_summer, Sobriété en *_winter, HC 13h-18h et 20h-8h ([14d894d](https://github.com/MyElectricalData/myelectricaldata_new/commit/14d894d4164dc612d2f316c1df90aff488072463))
+* **web:** MED-33 / revue Zen Flex : calendrier entier, heure de Paris, libelles Admin ([c7dc068](https://github.com/MyElectricalData/myelectricaldata_new/commit/c7dc06890972bc31c31e93ba257ce93da6b495ff))
+* **web:** MED-33 / verify : PDF du Simulateur et filtre de reference Zen Flex ([5d7e187](https://github.com/MyElectricalData/myelectricaldata_new/commit/5d7e1874e78e5eba77cfe34cd450dfa3a969b596))
+
+## [2.27.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.2...2.27.0) (2026-12-07)
+
+### Features
+
+* **api:** MED-171 / délai aléatoire au démarrage et liste des PDL relue au plus une fois par heure ([bd1f96c](https://github.com/MyElectricalData/myelectricaldata_new/commit/bd1f96c96fc783a4d49a5d0e721eb0238aaf85c8))
+
+### Bug Fixes
+
+* **api:** MED-171 / liste des PDL vide jamais mémorisée, doc du planificateur précisée ([0dc8f77](https://github.com/MyElectricalData/myelectricaldata_new/commit/0dc8f773ba39cdf960595551eb844166a4b3801f))
+
+## [2.26.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.1...2.26.2) (2026-12-07)
+
+### Bug Fixes
+
+* **api:** MED-163 / la spec filtree voit les routeurs inclus sous FastAPI 0.165 ([eaa47bd](https://github.com/MyElectricalData/myelectricaldata_new/commit/eaa47bd96f07cdd6084bfaadba47f1efb205dc93))
+
+## [2.26.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.0...2.26.1) (2026-12-07)
+
+### Bug Fixes
+
+* **api:** MED-155 / message 404 du test VictoriaMetrics, URL au mauvais chemin ([d8d713c](https://github.com/MyElectricalData/myelectricaldata_new/commit/d8d713cfc4496ffd0a2206cf96ee30eb08488c4b))
+* **api:** MED-155 / test_connection VictoriaMetrics par écriture vide au lieu de /health ([aeb4f6a](https://github.com/MyElectricalData/myelectricaldata_new/commit/aeb4f6a6ec020e45cc24226e708dd20a77dc1b93))
+
 ## [2.26.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.25.0...2.26.0) (2026-12-07)
 
 ### Features

@@ -971,21 +971,6 @@ class HomeAssistantExporter(BaseExporter):
         logger.info(f"[HA-MQTT] Full export with progress completed: {results}")
         return results
 
-    async def _pdls_without_consumption(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
-        """PDL production seule (has_consumption=False) parmi usage_point_ids (#234)
-
-        Un PDL absent de la base garde le défaut du modèle (consommation active), comme la synchro.
-        """
-        if not usage_point_ids:
-            return set()
-        from ...models.pdl import PDL
-        result = await db.execute(
-            select(PDL.usage_point_id).where(
-                PDL.usage_point_id.in_(usage_point_ids), PDL.has_consumption.is_(False)
-            )
-        )
-        return set(result.scalars().all())
-
     async def _clear_consumption_entities(self, client: aiomqtt.Client, pdl: str) -> int:
         """Retire de Home Assistant les entités de consommation d'un PDL production seule (#234)
 

@@ -2903,9 +2903,8 @@ async def delete_cache(
     # Cache keys format: consumption:detail:{usage_point_id}:{date}
     # Mesures (par jour, par point, unité) et réponses entières (make_cache_key : "{pdl}:<endpoint>...")
     patterns = [f"consumption:*:{usage_point_id}*", f"production:*:{usage_point_id}*", f"{usage_point_id}:*"]
-    deleted_keys = 0
-    for pattern in patterns:
-        deleted_keys += await cache_service.delete_pattern(pattern)
+    # Un seul parcours du keyspace pour les trois motifs (MED-141 : un SCAN par motif = 3 x 65 s)
+    deleted_keys = await cache_service.delete_patterns(patterns)
 
     response = CacheDeleteResponse(
         success=True, deleted_keys=deleted_keys, message=f"Deleted {deleted_keys} cached entries"

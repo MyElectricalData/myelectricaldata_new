@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { parseOffpeakHours, offpeakFraction } from '@/utils/offpeakHours'
 import { tempoApi, type TempoDay } from '@/api/tempo'
+import { zenFlexDaysQueryOptions } from '@/api/zen-flex'
+import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import type { EnergyOffer } from '@/api/energy'
 import type { YearlyCost, MonthlyCost, SelectedOfferWithProvider } from '../types/euro.types'
 import type { APIResponse, EnedisMeasure, MeasureReading, PDL } from '@/types/api'
@@ -128,6 +130,19 @@ export function useConsumptionEuroCalcs({
     staleTime: 24 * 60 * 60 * 1000, // 24 hours - tempo data doesn't change for past days
   })
 
+  // Calendrier Zen Flex (MED-33) : offre typée ZEN_FLEX ou nommée « Option Flex » (les offres de prod sont SEASONAL)
+  const isZenFlex = isZenFlexOffer(selectedOffer)
+  // Calendrier entier (lancement de l'offre le 01/11/2023 à demain, défauts de l'API) et non les deux dernières
+  // années : les périodes calculées s'arrêtent au dernier relevé, qui peut être plus ancien qu'aujourd'hui
+  const { data: zenFlexResponse } = useQuery({
+    ...zenFlexDaysQueryOptions(),
+    enabled: isZenFlex,
+  })
+  const zenFlexCalendar = useMemo(
+    () => buildZenFlexCalendar(zenFlexResponse?.success && Array.isArray(zenFlexResponse.data) ? zenFlexResponse.data : []),
+    [zenFlexResponse]
+  )
+
   // Create a map of date -> tempo color for quick lookup
   const tempoColorMap = useMemo(() => {
     const map = new Map<string, 'BLUE' | 'WHITE' | 'RED'>()
@@ -145,7 +160,8 @@ export function useConsumptionEuroCalcs({
       return []
     }
 
-    const offpeakRanges = parseOffpeakHours(selectedPDLDetails?.offpeak_hours)
+    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis
+    const offpeakRanges = isZenFlex ? ZEN_FLEX_OFFPEAK_RANGES : parseOffpeakHours(selectedPDLDetails?.offpeak_hours)
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
     const isTempo = selectedOffer.offer_type === 'TEMPO'
@@ -160,6 +176,7 @@ export function useConsumptionEuroCalcs({
       date: Date
       dateKey: string // YYYY-MM-DD for tempo lookup
       day: string // jour du relevé (YYYY-MM-DD de l'API, début de créneau) : bornes des périodes (MED-38)
+      zenFlexDay?: string // jour civil de Paris du relevé, pour le calendrier Zen Flex
       energyKwh: number
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
     }> = []
@@ -189,14 +206,17 @@ export function useConsumptionEuroCalcs({
         const energyWh = readingEnergyWh(reading, unit, intervalLength)
         const energyKwh = energyWh / 1000
 
-        const hour = apiDateTime.getHours()
-        const minute = apiDateTime.getMinutes()
+        // Zen Flex : heure de Paris (grille EDF fixe), indépendante du fuseau du navigateur
+        const { hour, minute } = isZenFlex
+          ? zenFlexClock(reading.date)
+          : { hour: apiDateTime.getHours(), minute: apiDateTime.getMinutes() }
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRanges)
 
         allReadings.push({
           date: apiDateTime,
           dateKey,
           day: dateTimeStr.slice(0, 10),
+          ...(isZenFlex ? { zenFlexDay: zenFlexDateKey(reading.date) } : {}),
           energyKwh,
           hcShare
         })
@@ -206,7 +226,7 @@ export function useConsumptionEuroCalcs({
     if (allReadings.length === 0) return []
 
     // Remove duplicates
-    const uniqueReadingsMap = new Map<string, { date: Date; dateKey: string; day: string; energyKwh: number; hcShare: number }>()
+    const uniqueReadingsMap = new Map<string, (typeof allReadings)[number]>()
     allReadings.forEach(reading => {
       const key = reading.date.toISOString()
       if (!uniqueReadingsMap.has(key)) {
@@ -234,6 +254,8 @@ export function useConsumptionEuroCalcs({
 
     const result = periods.map(period => {
       const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
+      // Jours avec relevés absents du calendrier Zen Flex : facturés au prix Éco, comptés pour l'affichage
+      const zenFlexUnknownDays = new Set<string>()
 
       // Group by month
       const monthlyData: Record<string, {
@@ -292,6 +314,14 @@ export function useConsumptionEuroCalcs({
           }
         }
 
+        if (isZenFlex && reading.zenFlexDay) {
+          // Jour Sobriété au prix Sobriété, Éco et Bonus au prix Éco, jour inconnu au prix Éco
+          const zenFlexPrices = getZenFlexDayPrices(selectedOffer, zenFlexCalendar.get(reading.zenFlexDay))
+          hcPrice = zenFlexPrices.hcPrice
+          hpPrice = zenFlexPrices.hpPrice
+          if (!zenFlexPrices.known) zenFlexUnknownDays.add(reading.zenFlexDay)
+        }
+
         const hcKwh = reading.energyKwh * reading.hcShare
         const hpKwh = reading.energyKwh - hcKwh
         monthlyData[monthKey].hcKwh += hcKwh
@@ -306,10 +336,11 @@ export function useConsumptionEuroCalcs({
         const data = monthlyData[monthKey]
         const totalKwh = data.hcKwh + data.hpKwh
 
-        // For tempo, costs are already calculated per-reading
-        // For other types, calculate here
-        const hcCost = isTempo ? data.hcCost : data.hcKwh * defaultPrices.hcPrice
-        const hpCost = isTempo ? data.hpCost : data.hpKwh * defaultPrices.hpPrice
+        // Tempo et Zen Flex : coûts calculés relevé par relevé (prix du jour)
+        // Autres types : calculés ici
+        const pricedPerReading = isTempo || isZenFlex
+        const hcCost = pricedPerReading ? data.hcCost : data.hcKwh * defaultPrices.hcPrice
+        const hpCost = pricedPerReading ? data.hpCost : data.hpKwh * defaultPrices.hpPrice
         const consumptionCost = hcCost + hpCost
 
         // Subscription cost for the month (prorated for partial months)
@@ -360,12 +391,13 @@ export function useConsumptionEuroCalcs({
         days,
         avgDailyCost: days > 0 ? totalCost / days : 0,
         avgMonthlyCost: days > 0 ? (totalCost / days) * MONTH_DAYS : 0,
-        avgMonthlyKwh: days > 0 ? (totalKwh / days) * MONTH_DAYS : 0
+        avgMonthlyKwh: days > 0 ? (totalKwh / days) * MONTH_DAYS : 0,
+        ...(isZenFlex ? { zenFlexUnknownDays: zenFlexUnknownDays.size } : {})
       }
     }).filter(p => p.months.length >= 1) // Include periods with at least 1 month of data
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, queryClient, tempoColorMap, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, queryClient, tempoColorMap, preset, customDate, isZenFlex, zenFlexCalendar])
 
   return {
     yearlyCosts
