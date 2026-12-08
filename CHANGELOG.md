@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.28.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.0...2.28.1) (2026-12-08)
+
+### Bug Fixes
+
+* **api:** MED-141 / purge du cache par pages de 1000 cles, un seul SCAN pour plusieurs motifs ([c52b2f9](https://github.com/MyElectricalData/myelectricaldata_new/commit/c52b2f994ba72a55e003d3b80415cc2c9d74992c))
+* **api:** MED-141 / regenerate-secret et suppression de compte commitent puis purgent en tache de fond ([25f208d](https://github.com/MyElectricalData/myelectricaldata_new/commit/25f208df5a86d64478fd7062884996ec1c2f59cd)), closes [#241](https://github.com/MyElectricalData/myelectricaldata_new/issues/241)
+
 ## [2.28.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.27.0...2.28.0) (2026-12-08)
 
 ### Features
