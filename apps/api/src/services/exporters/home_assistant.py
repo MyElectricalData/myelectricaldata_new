@@ -334,11 +334,13 @@ class HomeAssistantExporter(BaseExporter):
     _ha_version: str | None = None
 
     def _validate_config(self) -> None:
-        """Validate Home Assistant MQTT configuration"""
-        if not self.config.get("mqtt_broker"):
-            raise ValueError("MQTT broker hostname is required")
+        """Validate Home Assistant configuration
 
-        self.broker = self.config["mqtt_broker"]
+        Le broker MQTT est facultatif (MED-169) : une config du seul Energy Dashboard (URL et jeton HA)
+        doit se construire. Sans broker, MQTT Discovery est sauté (voir _mqtt_skip_reason).
+        """
+        # Le front enregistre "" quand le champ est vide : traité comme absent
+        self.broker: str | None = str(self.config.get("mqtt_broker") or "").strip() or None
         self.port = self.config.get("mqtt_port", 1883)
         self.username = self.config.get("mqtt_username")
         self.password = self.config.get("mqtt_password")
@@ -452,6 +454,9 @@ class HomeAssistantExporter(BaseExporter):
         Returns:
             Configured aiomqtt.Client instance
         """
+        if not self.broker:
+            raise ValueError("Broker MQTT non configuré : renseignez l'hôte du broker pour utiliser MQTT Discovery")
+
         tls_context = None
         if self.use_tls:
             tls_context = ssl.create_default_context()
@@ -465,23 +470,39 @@ class HomeAssistantExporter(BaseExporter):
         )
 
     async def test_connection(self) -> bool:
-        """Test connection to MQTT broker
+        """Tester les services configurés : broker MQTT et/ou API WebSocket de Home Assistant (MED-169)
+
+        MQTT est testé s'il est activé avec un broker, l'Energy Dashboard s'il est activé avec URL et jeton.
 
         Returns:
-            True if connection successful
+            True si chaque service testé répond
 
         Raises:
-            Exception if connection fails
+            ValueError si aucun des deux n'est configuré, Exception si une connexion échoue
         """
-        async with await self._get_mqtt_client() as client:
-            # Publish a test message
-            await client.publish(
-                f"{self.prefix}/status",
-                payload="online",
-                retain=True,
+        test_mqtt = self._mqtt_skip_reason(True) is None
+        test_energy = self._energy_skip_reason(True) is None
+        if not test_mqtt and not test_energy:
+            raise ValueError(
+                "Rien à tester : MQTT Discovery est désactivé ou sans broker, "
+                "et l'Energy Dashboard est désactivé ou sans URL et jeton Home Assistant"
             )
-            logger.info(f"[HA-MQTT] Connected to MQTT broker: {self.broker}:{self.port}")
-            return True
+
+        if test_mqtt:
+            async with await self._get_mqtt_client() as client:
+                # Publish a test message
+                await client.publish(
+                    f"{self.prefix}/status",
+                    payload="online",
+                    retain=True,
+                )
+                logger.info(f"[HA-MQTT] Connected to MQTT broker: {self.broker}:{self.port}")
+
+        if test_energy:
+            await self._ws_check_auth()
+            logger.info(f"[HA-WS] Authentifié sur Home Assistant {self._ha_version or '(version inconnue)'}")
+
+        return True
 
     async def export_consumption(
         self,
@@ -644,10 +665,9 @@ class HomeAssistantExporter(BaseExporter):
         stats = StatisticsService(db)
 
         # Flags de la config (préférences utilisateur) combinés avec les flags d'appel (contrôle scheduler)
-        mqtt_enabled = self.config.get("mqtt_enabled", True) and run_mqtt
         energy_enabled = self.config.get("energy_enabled", True) and run_energy
 
-        results = {
+        results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
             "linky_card": 0,
@@ -658,6 +678,9 @@ class HomeAssistantExporter(BaseExporter):
             "ecowatt": 0,
             "errors": [],
         }
+
+        # MQTT activé et broker renseigné (sinon sauté, avec erreur si rien d'autre n'est configuré)
+        mqtt_enabled = self._mqtt_will_run(run_mqtt, results["errors"])
 
         if mqtt_enabled:
             async with await self._get_mqtt_client() as client:
@@ -809,7 +832,8 @@ class HomeAssistantExporter(BaseExporter):
         stats = StatisticsService(db)
 
         # Flags de la config (préférences utilisateur) combinés avec les flags d'appel (contrôle scheduler)
-        mqtt_enabled = self.config.get("mqtt_enabled", True) and run_mqtt
+        errors: list[str] = []
+        mqtt_enabled = self._mqtt_will_run(run_mqtt, errors)
         energy_enabled = self.config.get("energy_enabled", True) and run_energy
         has_ws = energy_enabled and self._has_websocket_config()
         skip_reason = self._energy_skip_reason(run_energy)
@@ -824,7 +848,7 @@ class HomeAssistantExporter(BaseExporter):
             total_steps = 1  # Éviter division par zéro
         current_step = 0
 
-        results = {
+        results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
             "linky_card": 0,
@@ -833,7 +857,7 @@ class HomeAssistantExporter(BaseExporter):
             "tempo": 0,
             "zen_flex": 0,
             "ecowatt": 0,
-            "errors": [],
+            "errors": errors,
         }
 
         async def emit(message: str, status: str = "running"):
@@ -2935,6 +2959,18 @@ class HomeAssistantExporter(BaseExporter):
         """
         import asyncio
 
+        # Sans MQTT effectif, rien à lire : la page HA appelle cette lecture à chaque chargement (MED-169)
+        skip_reason = self._mqtt_skip_reason(True)
+        if skip_reason:
+            return {
+                "success": False,
+                "message": f"Lecture MQTT impossible : {skip_reason}",
+                "metrics": [],
+                "errors": [skip_reason],
+                "broker": f"{self.broker}:{self.port}" if self.broker else None,
+                "entity_prefix": self.prefix,
+            }
+
         metrics: list[dict[str, Any]] = []
         errors: list[str] = []
         # Mapping topic_base → unique_id (rempli par les messages config)
@@ -3348,6 +3384,52 @@ class HomeAssistantExporter(BaseExporter):
         if missing:
             return f"{' et '.join(missing)} Home Assistant manquant{'s' if len(missing) > 1 else ''} dans la configuration de l'export"
         return None
+
+    def _mqtt_skip_reason(self, run_mqtt: bool) -> str | None:
+        """Raison pour laquelle MQTT Discovery demandé n'aura pas lieu (None s'il a lieu, MED-169)"""
+        if not run_mqtt:
+            return None
+        if not self.config.get("mqtt_enabled", True):
+            return "MQTT Discovery désactivé dans la configuration de l'export"
+        if not self.broker:
+            return "broker MQTT manquant dans la configuration de l'export"
+        return None
+
+    def _mqtt_will_run(self, run_mqtt: bool, errors: list[str]) -> bool:
+        """Dire si la partie MQTT tourne ; sinon journaliser pourquoi (MED-169)
+
+        Broker manquant alors que MQTT est coché (cas par défaut du formulaire) : simple information si
+        l'Energy Dashboard est configuré (utilisateur Energy seul, y compris aux passes MQTT planifiées),
+        erreur sinon, pour ne pas rendre un succès vide.
+        """
+        reason = self._mqtt_skip_reason(run_mqtt)
+        if reason is None:
+            return run_mqtt
+        if self.config.get("mqtt_enabled", True) and self._energy_skip_reason(True) is not None:
+            logger.warning(f"[HA-MQTT] Export MQTT ignoré : {reason}")
+            errors.append(f"mqtt: {reason}")
+        else:
+            logger.info(f"[HA-MQTT] Export MQTT ignoré : {reason}")
+        return False
+
+    async def _ws_check_auth(self) -> None:
+        """Ouvrir l'API WebSocket de Home Assistant et s'authentifier, sans rien envoyer d'autre (MED-169)
+
+        Sert au test de connexion ; les poignées de main des imports restent les leurs.
+        """
+        async with self._ws_connect() as ws:
+            auth_req = json.loads(await ws.recv())
+            if auth_req.get("type") != "auth_required":
+                raise ConnectionError(f"Réponse inattendue de Home Assistant : {auth_req.get('type')!r}")
+
+            await ws.send(json.dumps({"type": "auth", "access_token": self.config.get("ha_token")}))
+            auth_result = json.loads(await ws.recv())
+
+            self._ha_version = auth_result.get("ha_version") or self._ha_version
+            if auth_result.get("type") != "auth_ok":
+                raise PermissionError(
+                    f"Authentification Home Assistant refusée : {auth_result.get('message', 'erreur inconnue')}"
+                )
 
     def _get_ws_url(self) -> str:
         """Get WebSocket URL from HA URL
