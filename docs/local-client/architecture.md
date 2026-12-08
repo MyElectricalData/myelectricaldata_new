@@ -367,8 +367,11 @@ Un PDL dont `has_consumption` est à faux ne demande à la passerelle ni la cons
 courbe de charge, ni la puissance max : la synchro affiche `skipped (no consumption)` pour ces types, comme
 elle le fait pour la production d'un PDL sans `has_production`. Un PDL absent de la base locale garde la
 consommation active (valeur par défaut du modèle). L'export Home Assistant suit le même réglage (voir
-[Intégration Home Assistant](integrations/home-assistant.md#pdl-en-production-seule)). Les exports MQTT et
-VictoriaMetrics n'en tiennent pas encore compte.
+[Intégration Home Assistant](integrations/home-assistant.md#pdl-en-production-seule)), comme les exports
+[MQTT](integrations/mqtt.md#pdl-en-production-seule) et
+[VictoriaMetrics / InfluxDB](integrations/victoriametrics.md#pdl-en-production-seule). Un export planifié
+sans liste de PDL prend tous ceux qui ont des données de consommation ou de production : un PDL en
+production seule, qui n'a plus de consommation locale, y reste donc pour sa production.
 
 #### Courbe de charge non souscrite (ADAM-ERR0191)
 

@@ -103,6 +103,17 @@ prorata des minutes.
 `is_over_subscribed`, `load_ratio_percent`, ainsi que `history` (VA) et `history_kva` par jour.
 Rien n'est publié sans historique de puissance maximale.
 
+### PDL en production seule
+
+Un PDL sans consommation (`has_consumption` à faux, par exemple un point de production seule) ne publie
+que `{prefix}/{pdl}/production/stats` : rien sur `consumption/stats` ni sur `power/stats`. À chaque export,
+ces deux topics reçoivent un message vide **retenu**, même avec l'option Retain désactivée : c'est ce qui
+efface sur le broker la dernière valeur retenue par les versions précédentes (sans effet si rien n'était
+retenu). Un abonné qui se connecte ensuite ne reçoit donc plus de consommation pour ce PDL.
+
+Un PDL absent de la base locale garde le comportement par défaut : consommation active. Voir aussi
+[PDL en production seule](home-assistant.md#pdl-en-production-seule) pour Home Assistant.
+
 ### Tempo
 
 | Topic | Payload | Description |
