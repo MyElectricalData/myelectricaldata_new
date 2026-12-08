@@ -3,6 +3,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsi
 import { Download, ZoomOut } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
+import { overlayMonthsByNumber } from '@/utils/historyRange'
 
 // Graph colors for production (green-themed to match production)
 const graphColors = ['#10B981', '#3B82F6', '#F59E0B', '#8B5CF6', '#EC4899', '#06B6D4']
@@ -114,35 +115,8 @@ export function AnnualProductionCurve({ chartData, isDarkMode }: AnnualProductio
       .filter((yearData): yearData is YearData => yearData !== undefined && yearData.byMonth !== undefined)
       .sort((a, b) => b.label.localeCompare(a.label)) // Sort by year descending
 
-    // Create a map using normalized month keys (YYYY-MM) to overlay years
-    const monthsMap = new Map<string, any>()
-
-    selectedYearsData.forEach((yearData) => {
-      yearData.byMonth.forEach(monthData => {
-        // Extract month from YYYY-MM format (e.g., "2025-01" -> "01")
-        const monthOnly = monthData.month.substring(5, 7) // Get MM part
-
-        // Create a normalized month label (e.g., "janv.")
-        const normalizedDate = new Date(`2000-${monthOnly}-01`)
-        const normalizedLabel = normalizedDate.toLocaleDateString('fr-FR', { month: 'short' })
-
-        if (!monthsMap.has(monthOnly)) {
-          monthsMap.set(monthOnly, {
-            monthLabel: normalizedLabel,
-            monthNum: monthOnly
-          })
-        }
-
-        const entry = monthsMap.get(monthOnly)!
-        // Add data for this year
-        entry[`production_${yearData.label}`] = monthData.production
-      })
-    })
-
-    // Convert to array and sort by month number
-    return Array.from(monthsMap.values()).sort((a, b) =>
-      a.monthNum.localeCompare(b.monthNum)
-    )
+    // Périodes superposées par numéro de mois ; les deux moitiés d'un mois coupé en deux s'additionnent (MED-38)
+    return overlayMonthsByNumber(selectedYearsData, 'production', 'production')
   })()
 
   const selectedYearsData = Array.from(selectedYears)
@@ -298,7 +272,7 @@ export function AnnualProductionCurve({ chartData, isDarkMode }: AnnualProductio
 
       <div className="p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
         <p className="text-sm text-blue-800 dark:text-blue-200">
-          <strong>ℹ️ Note :</strong> Cette courbe présente votre production mensuelle sur des périodes glissantes de 365 jours. Vous pouvez sélectionner plusieurs périodes pour les comparer.
+          <strong>ℹ️ Note :</strong> Cette courbe présente votre production mensuelle par période d'analyse (choisie dans les réglages : année Tempo, glissante, calendaire ou date personnalisée). Vous pouvez sélectionner plusieurs périodes pour les comparer.
         </p>
       </div>
     </div>

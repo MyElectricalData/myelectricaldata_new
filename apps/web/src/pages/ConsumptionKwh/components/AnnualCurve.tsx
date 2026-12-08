@@ -3,6 +3,7 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, Responsi
 import { Download, ZoomOut } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
+import { overlayMonthsByNumber } from '@/utils/historyRange'
 
 interface MonthData {
   month: string
@@ -122,35 +123,8 @@ export function AnnualCurve({ chartData, isDarkMode, title }: AnnualCurveProps) 
       .filter((yearData): yearData is YearData => yearData !== undefined && yearData.byMonth !== undefined)
       .sort((a, b) => b.label.localeCompare(a.label)) // Sort by year descending
 
-    // Create a map using normalized month keys (YYYY-MM) to overlay years
-    const monthsMap = new Map<string, any>()
-
-    selectedYearsData.forEach((yearData) => {
-      yearData.byMonth.forEach(monthData => {
-        // Extract month from YYYY-MM format (e.g., "2025-01" -> "01")
-        const monthOnly = monthData.month.substring(5, 7) // Get MM part
-
-        // Create a normalized month label (e.g., "janv.")
-        const normalizedDate = new Date(`2000-${monthOnly}-01`)
-        const normalizedLabel = normalizedDate.toLocaleDateString('fr-FR', { month: 'short' })
-
-        if (!monthsMap.has(monthOnly)) {
-          monthsMap.set(monthOnly, {
-            monthLabel: normalizedLabel,
-            monthNum: monthOnly
-          })
-        }
-
-        const entry = monthsMap.get(monthOnly)!
-        // Add data for this year
-        entry[`consumption_${yearData.label}`] = monthData.consumption
-      })
-    })
-
-    // Convert to array and sort by month number
-    return Array.from(monthsMap.values()).sort((a, b) =>
-      a.monthNum.localeCompare(b.monthNum)
-    )
+    // Périodes superposées par numéro de mois ; les deux moitiés d'un mois coupé en deux s'additionnent (MED-38)
+    return overlayMonthsByNumber(selectedYearsData, 'consumption', 'consumption')
   })()
 
   const selectedYearsData = Array.from(selectedYears)

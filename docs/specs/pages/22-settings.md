@@ -99,32 +99,37 @@ Page permettant aux utilisateurs de **gérer leurs paramètres de compte** et le
 - La suppression du compte est irréversible et nécessite une confirmation
 - Le thème est persistant et stocké dans le localStorage
 
-### Personnalisation de la plage de date par défaut (FAIT)
+### Période d'analyse (FAIT)
 
-Section permettant à l'utilisateur de choisir la plage de dates utilisée par défaut sur les pages avec un sélecteur de date (Consommation, Production, Bilan, etc.).
+Section `AnalysisPeriodSettings`, partagée entre « Mon compte » (mode serveur) et « Préférences » (mode client).
+Elle fixe la période de référence des cartes, courbes et comparaisons annuelles (MED-29, MED-38).
 
 **Presets disponibles :**
 
-| Preset          | Description                                        |
-| --------------- | -------------------------------------------------- |
-| Année glissante | De la même date il y a un an jusqu'à hier (défaut) |
-| Année en cours  | Du 1er janvier de l'année en cours jusqu'à hier    |
-| 6 derniers mois | Les 6 derniers mois jusqu'à hier                   |
-| 3 derniers mois | Les 3 derniers mois jusqu'à hier                   |
-| Ce mois-ci      | Du 1er du mois en cours jusqu'à hier               |
-| Cette semaine   | Du lundi de cette semaine jusqu'à hier             |
+| Preset             | Période                                                          | Libellé       |
+| ------------------ | ---------------------------------------------------------------- | ------------- |
+| Année Tempo        | Du 1er septembre au 31 août (défaut)                             | `2025-2026`   |
+| Année glissante    | Un an en arrière de la dernière date disponible                  | année de fin  |
+| Année calendaire   | Du 1er janvier au 31 décembre                                    | `2026`        |
+| Date personnalisée | Du jour/mois choisi au même jour moins un, l'année suivante      | `2025-2026`   |
 
-**Implémentation technique :**
+**Calcul (helper unique `analysisPeriodBlocks`, `utils/historyRange.ts`) :**
 
-- Store Zustand avec persist : `datePreferencesStore.ts`
-- Hook utilitaire : `useDefaultDateRange.ts`
-- Calcul dynamique des dates selon le preset sélectionné
-- Aperçu en temps réel de la plage calculée
-- Persistance dans localStorage
+- Blocs du plus récent au plus ancien, autant que l'historique en contient (MED-64), disjoints et contigus ; le bloc
+  en cours s'arrête à la dernière date disponible. Chaque bloc porte la même plage un an avant (comparaison N-1 à
+  durée égale, 29 février ramené au 28).
+- Bornes à minuit UTC, fins incluses, relevés comparés par jour (`isDayInRange`).
+- Un jour personnalisé invalide pour son mois est ramené au dernier jour valide (31/09 → 30/09).
+- L'aperçu de la section finit à la dernière consommation disponible du PDL (cache `consumptionDaily`), hier à
+  défaut (`analysisReferenceDate`), comme les pages.
 
 **Pages utilisant cette préférence :**
 
-- Consommation kWh (`ConsumptionKwh/index.tsx`)
-- Consommation Euro (`ConsumptionEuro/index.tsx`)
-- Production (`Production/index.tsx`)
-- Bilan (`Balance/index.tsx`)
+- Consommation kWh : cartes et courbe annuelles, répartition HC/HP annuelle et mensuelle
+- Consommation Euro : période en cours et période précédente
+- Production : cartes et courbe annuelles
+- Bilan : tableau annuel et comparaison mensuelle
+- Le tableau de bord (liste des PDL) n'est pas concerné ; le Simulateur garde sa propre lecture du preset
+
+Le choix est stocké dans le navigateur (`date-preferences-storage`) : les exports Home Assistant et MQTT, côté
+serveur, ne le lisent pas encore.

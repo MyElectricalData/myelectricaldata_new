@@ -1,9 +1,12 @@
 import { useId } from 'react'
 import { Calendar } from 'lucide-react'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
+import { usePdlStore } from '@/stores/pdlStore'
+import { getReadings } from '@/utils/enedisMeasure'
+import { analysisPeriodBlocks, analysisReferenceDate } from '@/utils/historyRange'
 import {
   useDatePreferencesStore,
-  getDateRangeFromPreset,
   getTheoreticalEndDate,
   DATE_PRESET_LABELS,
   DATE_PRESET_DESCRIPTIONS,
@@ -29,8 +32,24 @@ const formatDisplayDate = (dateStr: string) => {
  */
 export default function AnalysisPeriodSettings() {
   const { preset, customDate, setPreset, setCustomDate } = useDatePreferencesStore()
-  const { start, end } = getDateRangeFromPreset(preset, customDate)
-  // La plage s'arrête à hier : annoncer la vraie fin de la période quand elle est encore à venir (#240)
+  // Plage de l'aperçu = période en cours telle que les pages la calculent (même helper, MED-38) : elle finit à la
+  // dernière consommation disponible du PDL, hier sinon. Observateur sans requête : l'aperçu suit le cache.
+  const selectedPdl = usePdlStore((state) => state.selectedPdl)
+  const { data: cached } = useQuery<{ data?: unknown }>({
+    queryKey: ['consumptionDaily', selectedPdl],
+    queryFn: skipToken,
+  })
+  const lastAvailable = getReadings(cached?.data).reduce<string | null>((latest, reading) => {
+    const day = reading.date?.slice(0, 10)
+    return day && (latest === null || day > latest) ? day : latest
+  }, null)
+  const reference = analysisReferenceDate(lastAvailable)
+  const [current] = analysisPeriodBlocks(preset, customDate, reference, reference)
+  const start = current.start.toISOString().slice(0, 10)
+  const end = current.end.toISOString().slice(0, 10)
+  // Fin de la plage : hier, ou la dernière donnée quand la synchro a du retard (MED-38) ; annoncer la vraie
+  // fin de la période quand elle est encore à venir (#240)
+  const endLabel = end === analysisReferenceDate(null).toISOString().slice(0, 10) ? '(hier)' : '(dernière donnée disponible)'
   const theoreticalEnd = getTheoreticalEndDate(start)
   const showTheoreticalEnd = theoreticalEnd > end
   const { isServerMode } = useAppMode()
@@ -45,7 +64,9 @@ export default function AnalysisPeriodSettings() {
       </div>
       <div className="space-y-4">
         <p className="text-sm text-gray-600 dark:text-gray-400">
-          Choisissez la période de référence des cartes et de la courbe annuelles de la page Consommation (kWh).
+          Choisissez la période de référence des pages Consommation (kWh et euros), Production et Bilan : cartes
+          et courbes annuelles, répartition HC/HP, comparaisons avec la période précédente. Le tableau de bord
+          n'est pas concerné.
         </p>
 
         {/* Preset Selection */}
@@ -115,7 +136,7 @@ export default function AnalysisPeriodSettings() {
           </p>
           <p className={`text-sm text-teal-700 dark:text-teal-300 ${showTheoreticalEnd ? 'mb-1' : 'mb-3'}`}>
             Du <span className="font-semibold">{formatDisplayDate(start)}</span> au{' '}
-            <span className="font-semibold">{formatDisplayDate(end)}</span>{' '}(hier)
+            <span className="font-semibold">{formatDisplayDate(end)}</span>{' '}{endLabel}
           </p>
           {showTheoreticalEnd && (
             <p className="text-xs text-teal-600 dark:text-teal-400 mb-3">
