@@ -211,10 +211,15 @@ class MQTTExporter(BaseExporter):
 
             # Export consumption/production for each PDL
             for pdl in usage_point_ids:
-                try:
-                    if pdl in no_consumption:
+                if pdl in no_consumption:
+                    # À part : un broker qui refuse le message vide retenu ne coupe pas la production
+                    try:
                         await self._clear_consumption_topics(client, pdl)
+                    except Exception as e:
+                        logger.warning(f"[MQTT] Clearing consumption topics failed for PDL {pdl}: {e}")
+                        results["errors"].append(f"PDL {pdl} (clear consumption): {str(e)}")
 
+                try:
                     # Export consumption stats
                     stats = None if pdl in no_consumption else await self._get_consumption_stats(db, pdl)
                     if stats:

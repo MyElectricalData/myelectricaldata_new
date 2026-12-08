@@ -376,7 +376,7 @@ class SyncScheduler:
             run_mqtt: Exécuter la partie MQTT Discovery
             run_energy: Exécuter la partie Energy Dashboard
         """
-        from sqlalchemy import select
+        from sqlalchemy import select, union
 
         from .models.client_mode import (
             ConsumptionData,
@@ -396,8 +396,12 @@ class SyncScheduler:
         # Get PDLs to export
         usage_point_ids = config.usage_point_ids
         if not usage_point_ids:
-            # Get all PDLs with data
-            stmt = select(ConsumptionData.usage_point_id).distinct()
+            # Get all PDLs with data : consommation OU production, un PDL production seule
+            # n'ayant plus de consommation synchronisée depuis #234 (MED-173)
+            stmt = union(
+                select(ConsumptionData.usage_point_id),
+                select(ProductionData.usage_point_id),
+            )
             result = await db.execute(stmt)
             usage_point_ids = [row[0] for row in result.all()]
 

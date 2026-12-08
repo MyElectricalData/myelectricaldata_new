@@ -437,3 +437,51 @@ async def test_planificateur_vm_lot_mixte(db: AsyncSession, fake_vm: type[FakeVM
 
     assert {pdl for pdl, _ in fake_vm.consumption_calls} == {MIXED, UNKNOWN}
     assert {pdl for pdl, _ in fake_vm.production_calls} == {SOLAR, MIXED, UNKNOWN}
+
+
+# =============================================================================
+# Revue (Codex) : liste automatique du planificateur, échec du vidage MQTT
+# =============================================================================
+
+
+async def test_planificateur_liste_automatique_inclut_un_pdl_production_seule_sans_consommation(
+    db: AsyncSession, fake_vm: type[FakeVMExporter]
+) -> None:
+    """Sans liste de PDL, le planificateur prend aussi les PDL qui n'ont que de la production
+
+    Depuis #234 un PDL production seule n'a plus de consommation synchronisée : une liste tirée de
+    ConsumptionData seule le sautait, production comprise.
+    """
+    add_pdls(db)
+    add_data(db, MIXED)
+    db.add(ProductionData(usage_point_id=SOLAR, date=YESTERDAY, granularity=DataGranularity.DAILY, value=3000))
+    await db.commit()
+
+    await SyncScheduler()._run_export(db, vm_export_config([]))
+
+    assert {pdl for pdl, _ in fake_vm.production_calls} == {SOLAR, MIXED}
+    assert {pdl for pdl, _ in fake_vm.consumption_calls} == {MIXED}
+
+
+async def test_mqtt_echec_du_vidage_n_empeche_pas_la_production(
+    db: AsyncSession, mqtt_env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un broker qui refuse le message vide retenu ne coupe pas l'export de production du PDL"""
+    add_pdls(db)
+    await db.commit()
+    publish = FakeMQTTClient.publish
+
+    async def refuse_retained_clear(
+        self: FakeMQTTClient, topic: str, payload: Any = None, qos: int = 0, retain: bool = False
+    ) -> None:
+        if retain and is_empty(payload):
+            raise RuntimeError("retain not supported")
+        await publish(self, topic, payload=payload, qos=qos, retain=retain)
+
+    monkeypatch.setattr(FakeMQTTClient, "publish", refuse_retained_clear)
+
+    results = await mqtt_exporter(retain=False).run_full_export(db, [SOLAR])
+
+    assert mqtt_env.client.payloads(f"myelectricaldata/{SOLAR}/production/stats")
+    assert results["production"] == 1
+    assert any(SOLAR in err for err in results["errors"])
