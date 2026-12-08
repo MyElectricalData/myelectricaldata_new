@@ -62,7 +62,7 @@ Page permettant aux utilisateurs de **gérer leurs paramètres de compte** et le
 - Affichage du client_id avec bouton de copie
 - Gestion du client_secret avec un bouton pour le régénérer
 - ⚠️ Le client_secret n'est jamais stocké ni affiché. Vous l'avez reçu lors de la création de votre compte.
-- Avertissement : régénérer invalide l'ancien secret et supprime le cache
+- Avertissement : régénérer invalide l'ancien secret et supprime le cache (le secret est enregistré avant la réponse, la purge du cache se termine ensuite en tâche de fond)
 
 ### Modification du mot de passe (FAIT)
 
