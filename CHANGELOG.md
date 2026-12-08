@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.30.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.29.0...2.30.0) (2026-12-08)
+
+### Features
+
+* **api:** MED-38 / colonne users.analysis_period et migration idempotente ([7b220a0](https://github.com/MyElectricalData/myelectricaldata_new/commit/7b220a0d4e54c720959264fb5c9709da85eb6f25))
+* **api:** MED-38 / exports HA et MQTT sur la période d'analyse enregistrée ([84657db](https://github.com/MyElectricalData/myelectricaldata_new/commit/84657db400af342f0bb9141cf40a16fab5cd02e5))
+* **api:** MED-38 / routes GET, PUT et DELETE /accounts/analysis-period du mode client ([4e730a7](https://github.com/MyElectricalData/myelectricaldata_new/commit/4e730a7311c038fcd2e4e8a58f2de121cf111be0))
+* **codex:** MED-38 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Tâche MED-38, phase TEST : écris UNIQUEMENT des tests Python qui doivent ([09e6401](https://github.com/MyElectricalData/myelectricaldata_new/commit/09e64015e36e8bbf4949e132ed1e2d1b43ea71d7))
+* **web:** MED-38 / choix de la période enregistré pour les exports en mode client ([86f33d8](https://github.com/MyElectricalData/myelectricaldata_new/commit/86f33d89bf8a597a34b3e71b4a839a1a4c440575))
+* **web:** MED-38 / période réellement appliquée aux exports et bouton pour l'appliquer ([de9cb92](https://github.com/MyElectricalData/myelectricaldata_new/commit/de9cb92372274206b98eccf624d4283722a8f796))
+
+### Bug Fixes
+
+* **api:** MED-38 / migration analysis_period re-parentée sur c4e8a1f6d2b9 (tête de main), une seule tête Alembic ([48e975c](https://github.com/MyElectricalData/myelectricaldata_new/commit/48e975cd25f8f2e80e14d76999b6bab0cceb920e))
+
 ## [2.29.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.3...2.29.0) (2026-12-08)
 
 ### Features
