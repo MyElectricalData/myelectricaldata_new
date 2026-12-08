@@ -332,6 +332,8 @@ class HomeAssistantExporter(BaseExporter):
     # Version de Home Assistant, lue dans le message auth_ok à chaque connexion WebSocket
     # (None tant qu'aucune connexion n'a eu lieu : traitée comme une version récente)
     _ha_version: str | None = None
+    # Délai maximal de la poignée de main WebSocket du test de connexion (MED-169)
+    _WS_TEST_TIMEOUT_S: float = 30
 
     def _validate_config(self) -> None:
         """Validate Home Assistant configuration
@@ -3415,21 +3417,29 @@ class HomeAssistantExporter(BaseExporter):
     async def _ws_check_auth(self) -> None:
         """Ouvrir l'API WebSocket de Home Assistant et s'authentifier, sans rien envoyer d'autre (MED-169)
 
-        Sert au test de connexion ; les poignées de main des imports restent les leurs.
+        Sert au test de connexion ; les poignées de main des imports restent les leurs. Bornée par
+        _WS_TEST_TIMEOUT_S : open_timeout ne couvre que l'ouverture, et un serveur muet ferait sinon
+        attendre le bouton « Tester » sans fin.
         """
-        async with self._ws_connect() as ws:
-            auth_req = json.loads(await ws.recv())
-            if auth_req.get("type") != "auth_required":
-                raise ConnectionError(f"Réponse inattendue de Home Assistant : {auth_req.get('type')!r}")
+        try:
+            async with asyncio.timeout(self._WS_TEST_TIMEOUT_S):
+                async with self._ws_connect() as ws:
+                    auth_req = json.loads(await ws.recv())
+                    if auth_req.get("type") != "auth_required":
+                        raise ConnectionError(f"Réponse inattendue de Home Assistant : {auth_req.get('type')!r}")
 
-            await ws.send(json.dumps({"type": "auth", "access_token": self.config.get("ha_token")}))
-            auth_result = json.loads(await ws.recv())
+                    await ws.send(json.dumps({"type": "auth", "access_token": self.config.get("ha_token")}))
+                    auth_result = json.loads(await ws.recv())
+        except TimeoutError as e:
+            raise TimeoutError(
+                f"Home Assistant n'a pas répondu à l'authentification WebSocket en {self._WS_TEST_TIMEOUT_S} s"
+            ) from e
 
-            self._ha_version = auth_result.get("ha_version") or self._ha_version
-            if auth_result.get("type") != "auth_ok":
-                raise PermissionError(
-                    f"Authentification Home Assistant refusée : {auth_result.get('message', 'erreur inconnue')}"
-                )
+        self._ha_version = auth_result.get("ha_version") or self._ha_version
+        if auth_result.get("type") != "auth_ok":
+            raise PermissionError(
+                f"Authentification Home Assistant refusée : {auth_result.get('message', 'erreur inconnue')}"
+            )
 
     def _get_ws_url(self) -> str:
         """Get WebSocket URL from HA URL

@@ -239,3 +239,25 @@ async def test_parcours_energy_avec_construction_reelle_sans_broker(monkeypatch,
         assert not any(e.lower().startswith("mqtt:") for e in resultat["errors"])
         importer.assert_awaited_once()
     mqtt.assert_not_awaited()
+
+
+async def test_connexion_websocket_muette_echoue_au_lieu_d_attendre(monkeypatch):
+    """Revue MED-169 : un serveur qui accepte la connexion sans jamais répondre ne doit pas bloquer « Tester »."""
+    import asyncio
+
+    exporter = exporteur_sans_broker(mqtt_enabled=False, **HA)
+    monkeypatch.setattr(exporter, "_WS_TEST_TIMEOUT_S", 0.05)
+    ws = MagicMock()
+
+    async def muet():
+        await asyncio.sleep(3600)
+
+    ws.recv = AsyncMock(side_effect=muet)
+
+    @asynccontextmanager
+    async def websocket():
+        yield ws
+
+    monkeypatch.setattr(exporter, "_ws_connect", MagicMock(side_effect=websocket))
+    with pytest.raises(TimeoutError, match="n'a pas répondu"):
+        await asyncio.wait_for(exporter.test_connection(), timeout=5)
