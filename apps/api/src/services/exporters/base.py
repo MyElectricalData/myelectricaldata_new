@@ -169,7 +169,6 @@ class BaseExporter(ABC):
 
         offer = None
         selected_offer_id = getattr(pdl_data, "selected_offer_id", None) if pdl_data else None
-        offer = None
         if selected_offer_id:
             result = await db.execute(
                 select(EnergyOffer.offer_type, EnergyOffer.name, EnergyOffer.hc_schedules).where(
