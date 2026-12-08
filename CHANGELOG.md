@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.28.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.27.0...2.28.0) (2026-12-08)
+
+### Features
+
+* **web:** MED-33 / ConsumptionEuro factures Zen Flex au vrai calendrier, grille HC EDF et compteur de jours inconnus ([d8a4897](https://github.com/MyElectricalData/myelectricaldata_new/commit/d8a48978580b5595e2a82bd7ecd6950c32950996))
+* **web:** MED-33 / helper Zen Flex (saisons, prix du jour, grille HC EDF, jour de Paris) et client zen-flex ([b1a7f0f](https://github.com/MyElectricalData/myelectricaldata_new/commit/b1a7f0fff631970518347c1cc32f0129336f38ea))
+* **web:** MED-33 / page calendrier /zen-flex (Éco, Sobriété, Bonus, aujourd hui et demain, compteurs de saison) ([636b7a2](https://github.com/MyElectricalData/myelectricaldata_new/commit/636b7a293f539b5c3b96e2f1d2829d18542e0bf4))
+* **web:** MED-33 / Simulateur : Zen Flex détecté avant SEASONAL, vrai calendrier EDF, grille HC 13h-18h et 20h-8h ([30aba55](https://github.com/MyElectricalData/myelectricaldata_new/commit/30aba559681047c8a49a0802fc368392a59dbff4))
+* **web:** MED-33 / synchro Zen Flex du mode client sur la page calendrier ([c147e64](https://github.com/MyElectricalData/myelectricaldata_new/commit/c147e64fdd165a1dde737ea24e46117afe233aef))
+
+### Bug Fixes
+
+* **api:** MED-33 / scraper EDF Option Flex en SEASONAL, Éco en *_summer et Sobriété en *_winter ([956ecc0](https://github.com/MyElectricalData/myelectricaldata_new/commit/956ecc0e5a63bd2ea04fcc75cfb303df882b1e99))
+* **web:** MED-33 / formulaire et admin Zen Flex : Éco en *_summer, Sobriété en *_winter, HC 13h-18h et 20h-8h ([14d894d](https://github.com/MyElectricalData/myelectricaldata_new/commit/14d894d4164dc612d2f316c1df90aff488072463))
+* **web:** MED-33 / revue Zen Flex : calendrier entier, heure de Paris, libelles Admin ([c7dc068](https://github.com/MyElectricalData/myelectricaldata_new/commit/c7dc06890972bc31c31e93ba257ce93da6b495ff))
+* **web:** MED-33 / verify : PDF du Simulateur et filtre de reference Zen Flex ([5d7e187](https://github.com/MyElectricalData/myelectricaldata_new/commit/5d7e1874e78e5eba77cfe34cd450dfa3a969b596))
+
 ## [2.27.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.2...2.27.0) (2026-12-07)
 
 ### Features
