@@ -184,7 +184,9 @@ Sous les plages d'heures creuses, le bloc **« Heures creuses saisonnières »**
 - Enregistrées dans la clé `seasons` de `offpeak_hours` : `{"ranges": [...], "seasons": {"since": "2026-11-01", "winter": ["22:00-06:00"], "summer": ["02:00-06:00", "11:00-15:00"]}}`.
 - Conservées par la synchronisation (passerelle ou contrat Enedis) et par la modification des plages habituelles ; `"seasons": null` les retire.
 - Avant la date de début, et pour une saison sans plage, les plages habituelles s'appliquent : l'historique garde ses anciennes heures creuses.
-- Utilisées par les pages Consommation (kWh et €) et par les exports (`exporters/tariff.py`) pour les options heures pleines / heures creuses. Sans effet avec Tempo (22h-6h toute l'année, hors réforme) et avec la grille fournisseur Zen Flex.
+- Utilisées par les pages Consommation (kWh et €, dont la courbe détaillée), le simulateur et les exports (`exporters/tariff.py`, statistiques des capteurs Home Assistant comprises) pour les options heures pleines / heures creuses. Sans effet avec Tempo (22h-6h toute l'année, hors réforme), avec la grille fournisseur Zen Flex et avec une offre Base.
+- Saison et date de début lues au **jour de Paris** du relevé : jour de l'API côté web (`offpeakRangesResolver(offpeak_hours)("2026-04-01T00:00:00")`), date du relevé côté exports (`SeasonalRanges.for_day`), quel que soit le fuseau du navigateur ou du serveur.
+- Simulateur : `offpeakConfigResolver` lui donne la configuration brute du jour, son classement par heure entière ne change pas (un PDL sans `seasons` garde ses chiffres).
 
 ### Liaison Consommation-Production
 

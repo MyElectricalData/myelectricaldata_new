@@ -211,6 +211,13 @@ dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x 
 seule série. Les plages d'heures creuses sont celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
 
+Si vous avez saisi des **heures creuses saisonnières** sur la carte du PDL (plages d'hiver et d'été de
+la réforme des heures creuses, cf. [interface](../interface.md)), chaque relevé est ventilé avec les
+plages de sa saison, au jour de Paris : hiver du 1er novembre au 31 mars, été du 1er avril au
+31 octobre, à partir de la date saisie. Avant cette date, les heures creuses habituelles restent
+appliquées. Tempo et Zen Flex gardent leur propre grille. Après la saisie, lancez un import complet
+des statistiques pour recalculer l'historique déjà présent dans Home Assistant.
+
 L'option tarifaire du PDL est lue dans cet ordre :
 
 1. l'option fournisseur transmise par la passerelle ;
