@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.28.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.2...2.28.3) (2026-12-08)
+
+### Bug Fixes
+
+* **export:** MED-173 / garde has_consumption dans les exports MQTT et VictoriaMetrics ([f740a22](https://github.com/MyElectricalData/myelectricaldata_new/commit/f740a22c5e867f2471e98fcc58ce7fef9239d574)), closes [#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)
+* **export:** MED-173 / liste automatique du planificateur et vidage MQTT isolé (revue) ([85053f6](https://github.com/MyElectricalData/myelectricaldata_new/commit/85053f665253ad178cddb34fa50aba879b8abcd2)), closes [#234](https://github.com/MyElectricalData/myelectricaldata_new/issues/234)
+
+## [2.28.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.1...2.28.2) (2026-12-08)
+
+### Bug Fixes
+
+* **docs:** MED-152 / precise le cas 2.16.0 de la doc MQTT, format et typage du test ([f916b46](https://github.com/MyElectricalData/myelectricaldata_new/commit/f916b4635ec2aae7bc1b8d73eeb02b7f8199f248))
+
 ## [2.28.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.0...2.28.1) (2026-12-08)
 
 ### Bug Fixes

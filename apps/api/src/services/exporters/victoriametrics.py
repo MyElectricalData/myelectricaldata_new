@@ -358,11 +358,15 @@ class VictoriaMetricsExporter(BaseExporter):
                 logger.error(f"[VM] Tempo global export failed: {e}")
                 results["errors"].append(f"tempo_global: {str(e)}")
 
+        # PDL production seule : ni consommation brute, ni stats ni Tempo de consommation (#234, MED-173)
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
         # Per-PDL exports
         for pdl in usage_point_ids:
+            with_consumption = pdl not in no_consumption
             try:
                 # Consumption data
-                if self.export_consumption_enabled:
+                if self.export_consumption_enabled and with_consumption:
                     consumption_lines = await self._build_data_lines(db, pdl, "consumption", now_ns)
                     lines.extend(consumption_lines)
                     results["consumption"] += len(consumption_lines)
@@ -375,12 +379,13 @@ class VictoriaMetricsExporter(BaseExporter):
 
                 # Aggregated statistics
                 if self.export_stats_enabled:
-                    stats_lines = await self._build_stats_lines(stats, pdl, now_ns)
+                    directions = ("consumption", "production") if with_consumption else ("production",)
+                    stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions)
                     lines.extend(stats_lines)
                     results["stats"] += len(stats_lines)
 
                 # Tempo consumption by color
-                if self.export_tempo_enabled:
+                if self.export_tempo_enabled and with_consumption:
                     tempo_consumption_lines = await self._build_tempo_consumption_lines(stats, pdl, now_ns)
                     lines.extend(tempo_consumption_lines)
                     results["tempo"] += len(tempo_consumption_lines)
@@ -485,14 +490,15 @@ class VictoriaMetricsExporter(BaseExporter):
         stats: Any,
         usage_point_id: str,
         now_ns: int,
+        directions: tuple[str, ...] = ("consumption", "production"),
     ) -> list[str]:
-        """Build InfluxDB lines for aggregated statistics"""
+        """Build InfluxDB lines for aggregated statistics (directions : sans consumption pour un PDL production seule)"""
         lines = []
         today = date.today()
         current_year = today.year
         iso_year, iso_week, _ = today.isocalendar()
 
-        for direction in ["consumption", "production"]:
+        for direction in directions:
             # This Year
             year_total = await stats.get_year_total(usage_point_id, current_year, direction)
             lines.append(self._to_line_protocol(
