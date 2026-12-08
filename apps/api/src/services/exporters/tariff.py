@@ -266,14 +266,34 @@ def offpeak_fraction(
     if weekend_offpeak and day.weekday() >= 5:
         return 1.0
     end_minute = start_minute + duration
-    covered = 0
-    for start, end in ranges_for_day(ranges, day):
-        segments = [(start, 24 * 60), (0, end)] if start > end else [(start, end)]
-        for seg_start, seg_end in segments:
-            # le créneau peut déborder après minuit (23h30 + 60 min) : on compare aussi à la plage du lendemain
-            for shift in (0, 24 * 60):
-                covered += max(0, min(end_minute, seg_end + shift) - max(start_minute, seg_start + shift))
+    covered = _covered_minutes(ranges_for_day(ranges, day), start_minute, min(end_minute, 24 * 60))
+    if end_minute > 24 * 60:
+        # le créneau déborde après minuit (23h30 + 60 min) : la suite relève des plages du lendemain
+        # (saison ou date de début différentes), pas de celles du jour de début
+        next_day = day + timedelta(days=1)
+        if weekend_offpeak and next_day.weekday() >= 5:
+            covered += end_minute - 24 * 60
+        else:
+            covered += _covered_minutes(ranges_for_day(ranges, next_day), 0, end_minute - 24 * 60)
     return min(1.0, covered / duration)
+
+
+def _covered_minutes(ranges: list[tuple[int, int]], low: int, high: int) -> int:
+    """Minutes de [low, high[ (dans la journée, 0 à 1440) couvertes par les plages, chacune comptée une fois
+
+    Des plages qui se chevauchent (12h-14h et 13h-15h saisies côté client) ne doublent pas leurs minutes communes.
+    """
+    segments: list[tuple[int, int]] = []
+    for start, end in ranges:
+        segments += [(start, 24 * 60), (0, end)] if start > end else [(start, end)]
+    covered = 0
+    reached = low
+    for seg_start, seg_end in sorted(segments):
+        seg_start, seg_end = max(seg_start, reached), min(seg_end, high)
+        if seg_end > seg_start:
+            covered += seg_end - seg_start
+            reached = seg_end
+    return covered
 
 
 def declared_interval_minutes(raw_data: dict[str, Any] | None) -> int | None:

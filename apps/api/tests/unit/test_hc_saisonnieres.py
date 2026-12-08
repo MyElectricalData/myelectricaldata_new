@@ -10,6 +10,7 @@ from src.services.exporters.tariff import (
     DEFAULT_OFFPEAK_RANGES,
     SeasonalRanges,
     is_offpeak,
+    offpeak_fraction,
     offpeak_slot_fraction,
     parse_offpeak_ranges,
     ranges_for_day,
@@ -250,3 +251,21 @@ async def test_route_contrat_enregistre_et_retire_les_saisons():
     assert saved == RAW
     removed = await _patch_contract(dict(RAW), {"offpeak_hours": {"ranges": ["22:00-06:00"], "seasons": None}})
     assert removed == {"ranges": ["22:00-06:00"]}
+
+
+def test_plages_qui_se_chevauchent_comptent_chaque_minute_une_fois():
+    # plages qui se recouvrent : l'union compte, pas la somme (12h30-13h = 30 min creuses sur 60, pas 60)
+    assert offpeak_fraction(date(2026, 12, 1), 12 * 60 + 30, 60, [(12 * 60, 14 * 60), (13 * 60, 15 * 60)]) == 1.0
+    assert offpeak_fraction(date(2026, 12, 1), 12 * 60 + 30, 60, [(12 * 60 + 30, 13 * 60), (13 * 60, 15 * 60)]) == 1.0
+    chevauchement = [(12 * 60, 13 * 60), (12 * 60 + 30, 13 * 60)]
+    assert offpeak_fraction(date(2026, 12, 1), 12 * 60 + 30, 60, chevauchement) == 0.5
+
+
+def test_releve_a_cheval_sur_minuit_suit_les_plages_du_lendemain():
+    ranges = with_seasons(parse_offpeak_ranges(RAW), {"ranges": ["22:00-06:00"], "seasons": {**SEASONS, "since": None}})
+    # 31/03 (hiver) 23h30 + 60 min : 23h30-24h00 en hiver (HC), 0h00-0h30 le 1/04 en été (HP, l'été ne creuse que 2h-6h)
+    assert offpeak_fraction(date(2027, 3, 31), 23 * 60 + 30, 60, ranges) == pytest.approx(0.5)
+    # 31/10 (été) 23h30 + 60 min : 23h30-24h00 en été (HP), 0h00-0h30 le 1/11 en hiver (HC)
+    assert offpeak_fraction(date(2027, 10, 31), 23 * 60 + 30, 60, ranges) == pytest.approx(0.5)
+    # même saison des deux côtés : inchangé
+    assert offpeak_fraction(date(2027, 12, 10), 23 * 60 + 30, 60, ranges) == 1.0

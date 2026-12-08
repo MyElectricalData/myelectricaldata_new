@@ -67,6 +67,18 @@ function readSeasons(offpeakHours: unknown): { since: string; winter: Range[]; s
   return { since: typeof raw.since === 'string' ? raw.since.slice(0, 10) : '', winter, summer }
 }
 
+/**
+ * Plages affichées à l'ouverture : celles enregistrées, une saison laissée vide le restant (elle suit
+ * alors les plages habituelles, même modifiées plus tard) ; la copie des plages habituelles ne sert
+ * que de point de départ à une première saisie.
+ */
+function initialRanges(
+  saved: { winter: Range[]; summer: Range[] } | null,
+  base: Range[],
+): Record<OffpeakSeason, Range[]> {
+  return saved ? { winter: saved.winter, summer: saved.summer } : { winter: base, summer: base }
+}
+
 /** Frise 0h-24h des plages d'une saison */
 function Timeline({ ranges }: { ranges: Range[] }) {
   const blocks = ranges.flatMap((r) => {
@@ -93,19 +105,13 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const base = useMemo(() => baseRanges(offpeakHours), [savedKey])
   const [enabled, setEnabled] = useState(saved !== null)
   const [since, setSince] = useState(saved?.since || '')
-  const [ranges, setRanges] = useState<Record<OffpeakSeason, Range[]>>({
-    winter: saved?.winter.length ? saved.winter : base,
-    summer: saved?.summer.length ? saved.summer : base,
-  })
+  const [ranges, setRanges] = useState<Record<OffpeakSeason, Range[]>>(() => initialRanges(saved, base))
 
   // Nouvelles valeurs du PDL (enregistrement, synchronisation)
   useEffect(() => {
     setEnabled(saved !== null)
     setSince(saved?.since || '')
-    setRanges({
-      winter: saved?.winter.length ? saved.winter : base,
-      summer: saved?.summer.length ? saved.summer : base,
-    })
+    setRanges(initialRanges(saved, base))
   }, [saved, base])
 
   const mutation = useMutation({
