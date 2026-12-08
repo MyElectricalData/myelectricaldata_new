@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from src.services.exporters import home_assistant
 from src.services.exporters.home_assistant import HomeAssistantExporter
 from src.services.exporters.tariff import tariff_profile
 
@@ -19,6 +20,13 @@ PDL = "12345678901234"
 PRICES = {"blue_hc": 0.1, "blue_hp": 0.2, "white_hc": 0.3, "white_hp": 0.4, "red_hc": 0.5, "red_hp": 0.6}
 YESTERDAY = date.today() - timedelta(days=1)
 DAY_BEFORE = YESTERDAY - timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def _no_saved_analysis_period(monkeypatch):
+    """La base factice ne répond qu'aux deux requêtes scriptées (offre, jours Tempo) : pas de période
+    d'analyse enregistrée (MED-38), donc année civile, sans requête de plus."""
+    monkeypatch.setattr(home_assistant, "load_analysis_period", AsyncMock(return_value=None))
 
 
 class Stats:

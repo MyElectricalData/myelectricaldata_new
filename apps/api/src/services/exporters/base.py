@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .analysis_period import analysis_year_window, load_analysis_period
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
     ZEN_FLEX_OFFPEAK_RANGES,
@@ -209,6 +210,8 @@ class BaseExporter(ABC):
         profile, offpeak_ranges, _ = await self._get_pdl_contract_info(db, pdl)
         if profile.family == "BASE" or (not offpeak_ranges and not profile.weekend_offpeak):
             return None
+        # « Année » = période d'analyse enregistrée (MED-38), année civile sans préférence
+        year_start, _ = analysis_year_window(await load_analysis_period(db, pdl), today)
 
         result = await db.execute(
             select(
@@ -218,14 +221,14 @@ class BaseExporter(ABC):
                 ConsumptionData.raw_data,
             ).where(
                 ConsumptionData.usage_point_id == pdl,
-                ConsumptionData.date >= hp_hc_window_start(today),
+                ConsumptionData.date >= hp_hc_window_start(today, year_start),
                 ConsumptionData.granularity == DataGranularity.DETAILED,
             )
         )
         detailed = result.all()
         if not detailed:
             return None
-        return summarize_hp_hc_kwh(detailed, today, offpeak_ranges, profile.weekend_offpeak)
+        return summarize_hp_hc_kwh(detailed, today, offpeak_ranges, profile.weekend_offpeak, year_start)
 
     async def close(self) -> None:
         """Close any open connections"""

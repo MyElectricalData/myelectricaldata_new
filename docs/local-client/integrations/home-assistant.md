@@ -166,9 +166,19 @@ périmée). Elle expose en attributs `value_kva`, `subscribed_power_kva`, `is_ov
 capteur n'est créé.
 
 Les attributs annuels du capteur `consumption` suivent le vocabulaire de la carte content-card-linky :
-`current_year` (année civile en cours), `current_year_last_year` (même période l'an dernier),
-`yearly_evolution` (écart en %) et `last_year` (année civile précédente complète, du 1er janvier au
-31 décembre, en kWh).
+`current_year` (année en cours), `current_year_last_year` (même période l'an dernier),
+`yearly_evolution` (écart en %) et `last_year` (année précédente complète, en kWh).
+
+L'« année » suit la **période d'analyse** choisie dans **Préférences** (année Tempo, glissante, calendaire
+ou date personnalisée) : avec une date personnalisée au 13 octobre, `current_year` va du 13 octobre
+dernier à hier et `last_year` du 13 octobre au 12 octobre précédents. Tant qu'aucune période n'a été
+choisie dans Préférences, c'est l'année civile (du 1er janvier, et `last_year` du 1er janvier au
+31 décembre de l'an dernier). Les capteurs `this_year_hp` / `this_year_hc` et le pourcentage heures
+pleines de l'année suivent la même période ; les jours Tempo restants gardent la saison Tempo
+(1er septembre au 31 août).
+Préférences affiche la période que les exports appliquent réellement ; si elle diffère du choix affiché
+(par exemple un choix fait avant la version qui l'enregistre côté serveur), le bouton **Appliquer ce choix
+aux exports** l'enregistre.
 
 Les attributs mensuels et hebdomadaires comparent toujours des périodes de même longueur, arrêtées
 au dernier jour qui a des données :

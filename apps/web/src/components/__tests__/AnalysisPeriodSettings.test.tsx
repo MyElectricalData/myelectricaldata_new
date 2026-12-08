@@ -4,8 +4,16 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import AnalysisPeriodSettings from '../AnalysisPeriodSettings'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useAppMode } from '@/hooks/useAppMode'
+import { authApi } from '@/api/auth'
 
 vi.mock('@/hooks/useAppMode', () => ({ useAppMode: vi.fn() }))
+// Synchro vers le backend (exports HA/MQTT, MED-38) : simulée, pour compter les appels
+vi.mock('@/api/auth', () => ({
+  authApi: {
+    saveAnalysisPeriod: vi.fn((period) => Promise.resolve({ success: true, data: { analysis_period: period } })),
+    getAnalysisPeriod: vi.fn(() => Promise.resolve({ success: true, data: { analysis_period: null } })),
+  },
+}))
 
 // L'aperçu lit la dernière date du cache de consommation (MED-38) : cache vide = repli sur hier
 const renderSettings = () =>
@@ -30,6 +38,9 @@ describe('AnalysisPeriodSettings', () => {
     vi.setSystemTime(new Date(2026, 9, 6, 10, 0, 0))
     useDatePreferencesStore.setState({ preset: 'tempo', customDate: { day: 1, month: 1 } })
     setMode('client')
+    vi.mocked(authApi.saveAnalysisPeriod).mockClear()
+    vi.mocked(authApi.getAnalysisPeriod).mockClear()
+    vi.mocked(authApi.getAnalysisPeriod).mockResolvedValue({ success: true, data: { analysis_period: null } } as never)
   })
 
   afterEach(() => {
@@ -106,6 +117,73 @@ describe('AnalysisPeriodSettings', () => {
     expect((screen.getByLabelText(/Jour/) as HTMLSelectElement).options).toHaveLength(30)
     // Plus de période de 5 jours partant du « 31 septembre » (= 1er octobre)
     expect(screen.getByText('30 septembre 2026')).toBeInTheDocument()
+  })
+
+  describe('synchro pour les exports Home Assistant et MQTT (MED-38)', () => {
+    it('rien n’est envoyé au chargement : sans choix, les exports restent en année civile', () => {
+      renderSettings()
+
+      expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
+      expect(screen.getByText(/exports Home Assistant et MQTT/)).toBeInTheDocument()
+    })
+
+    it('mode client : un preset choisi est enregistré, sans date', () => {
+      useDatePreferencesStore.setState({ preset: 'tempo', customDate: { day: 13, month: 10 } })
+      renderSettings()
+
+      fireEvent.click(screen.getByRole('button', { name: /Année calendaire/ }))
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledWith({ preset: 'calendar', custom_date: null })
+    })
+
+    it('mode client : la date personnalisée est enregistrée normalisée', () => {
+      useDatePreferencesStore.setState({ preset: 'custom', customDate: { day: 31, month: 1 } })
+      renderSettings()
+
+      fireEvent.change(screen.getByLabelText(/Mois/), { target: { value: '9' } })
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenLastCalledWith({ preset: 'custom', custom_date: { day: 30, month: 9 } })
+    })
+
+    it('mode serveur : rien n’est envoyé, pas de mention des exports', () => {
+      setMode('server')
+      renderSettings()
+
+      fireEvent.click(screen.getByRole('button', { name: /Année calendaire/ }))
+
+      expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
+      expect(screen.queryByText(/exports Home Assistant et MQTT/)).not.toBeInTheDocument()
+    })
+
+    it('choix du navigateur jamais envoyé (ex. 13/10 d’avant MED-38) : les exports annoncent l’année civile, le bouton l’applique', async () => {
+      useDatePreferencesStore.setState({ preset: 'custom', customDate: { day: 13, month: 10 } })
+      renderSettings()
+
+      expect(await screen.findByText('année civile (aucun choix enregistré)')).toBeInTheDocument()
+      expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Appliquer ce choix aux exports' }))
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledWith({ preset: 'custom', custom_date: { day: 13, month: 10 } })
+      expect(await screen.findByText('date personnalisée, 13 octobre')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Appliquer ce choix aux exports' })).not.toBeInTheDocument()
+    })
+
+    it('choix déjà enregistré et identique : pas de bouton', async () => {
+      vi.mocked(authApi.getAnalysisPeriod).mockResolvedValue({ success: true, data: { analysis_period: { preset: 'tempo', custom_date: null } } } as never)
+      renderSettings()
+
+      expect(await screen.findByText('Année Tempo')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Appliquer ce choix aux exports' })).not.toBeInTheDocument()
+    })
+
+    it('mode serveur : aucune lecture de la préférence des exports', () => {
+      setMode('server')
+      renderSettings()
+
+      expect(authApi.getAnalysisPeriod).not.toHaveBeenCalled()
+      expect(screen.queryByTestId('exports-period-status')).not.toBeInTheDocument()
+    })
   })
 })
 
