@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """MED-176 : file Enedis bornée, refus immédiat et date de reprise avec gigue.
 
 Le refus précède la réservation du quota horaire et les routes le transmettent.
@@ -18,7 +19,7 @@ from src.routers import enedis as router
 from src.services import enedis_quota
 from src.services.enedis_quota import EnedisRateLimited
 from tests.unit import test_enedis_fin_exclue as harnais
-from tests.unit.test_med131_quota_horaire import QUOTIDIEN, adapter, horloge, http, stockage
+from tests.unit.test_med131_quota_horaire import QUOTIDIEN, adapter, horloge, http, stockage  # noqa: F401
 
 cache = harnais.cache
 enedis = harnais.enedis
@@ -136,3 +137,31 @@ async def test_detail_avec_cache_partiel_transmet_la_date_de_reprise(enedis, cac
     assert reponse.data
     assert reponse.error.code == "PARTIAL_DATA"
     assert reponse.error.retry_at == REPRISE
+
+
+async def test_place_rendue_quand_l_appel_est_annule_pendant_l_attente():
+    """Une réservation qui fuit réduirait la file pour toujours : queue_full permanent jusqu'au redémarrage."""
+    limiteur = RateLimiter(max_calls=1, time_frame=0.3, max_wait=0.5)
+    await limiteur.acquire()
+    en_attente = asyncio.create_task(limiteur.acquire())
+    await asyncio.sleep(0.05)
+    assert limiteur.waiting == 1
+    en_attente.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await en_attente
+    assert limiteur.waiting == 0
+    await asyncio.sleep(0.3)
+    await asyncio.wait_for(limiteur.acquire(), timeout=0.5)
+    assert limiteur.waiting == 0
+
+
+async def test_place_rendue_quand_le_quota_horaire_refuse(adapter, http, horloge, stockage, monkeypatch):
+    """Refus du plafond horaire (ou annulation) après la réservation dans la file : la place est rendue."""
+    adapter.rate_limiter = RateLimiter(max_calls=5, time_frame=1.0, max_wait=0.5)
+    monkeypatch.setattr(enedis_quota, "acquire", AsyncMock(side_effect=EnedisRateLimited(REPRISE)))
+    for _ in range(20):
+        with pytest.raises(EnedisRateLimited) as refus:
+            await adapter._make_request("GET", QUOTIDIEN)
+        assert refus.value.reason == "hourly_limit"
+    assert adapter.rate_limiter.waiting == 0
+    assert http.urls == []

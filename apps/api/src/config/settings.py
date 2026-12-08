@@ -89,6 +89,11 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     ENEDIS_RATE_LIMIT: int = 5  # requests per second
+    # Attente maximale dans la file du 5/s (MED-176) : au-delà, refus immédiat ENEDIS_RATE_LIMITED (queue_full)
+    # au lieu de faire attendre la requête jusqu'au timeout de l'ingress. 0 = file sans borne
+    ENEDIS_QUEUE_MAX_WAIT: float = 5.0
+    # Gigue ajoutée au retry_at d'un refus de file, pour étaler la reprise des clients (secondes)
+    ENEDIS_QUEUE_RETRY_JITTER: float = 30.0
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
     # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)

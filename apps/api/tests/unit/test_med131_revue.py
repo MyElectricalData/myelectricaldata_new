@@ -59,7 +59,14 @@ class LimiteurBloque:
     def __init__(self) -> None:
         self.porte = asyncio.Event()
 
-    async def acquire(self) -> None:
+    # Interface de RateLimiter depuis MED-176 (réservation synchrone, puis attente de son tour)
+    def reserve(self) -> None:
+        pass
+
+    def cancel(self) -> None:
+        pass
+
+    async def acquire(self, reserved: bool = False) -> None:
         await self.porte.wait()
 
 

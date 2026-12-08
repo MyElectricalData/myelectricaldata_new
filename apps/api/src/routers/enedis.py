@@ -2718,6 +2718,9 @@ async def get_contract(
 
         return APIResponse(success=True, data=data)
     except Exception as e:
+        if enedis_refusal_status(e) == 429:
+            # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : ENEDIS_RATE_LIMITED + retry_at, sans trace
+            return APIResponse(success=False, error=refusal_detail(e))
         log_with_pdl("error", usage_point_id, f"[ENEDIS CONTRACT ERROR] Error fetching contract: {type(e).__name__}: {str(e)}")
         import traceback
         traceback.print_exc()
@@ -2774,6 +2777,9 @@ async def get_address(
 
         return APIResponse(success=True, data=data)
     except Exception as e:
+        if enedis_refusal_status(e) == 429:
+            # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : ENEDIS_RATE_LIMITED + retry_at
+            return APIResponse(success=False, error=refusal_detail(e))
         return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
 
