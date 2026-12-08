@@ -215,8 +215,12 @@ Si vous avez saisi des **heures creuses saisonnières** sur la carte du PDL (pla
 la réforme des heures creuses, cf. [interface](../interface.md)), chaque relevé est ventilé avec les
 plages de sa saison, au jour de Paris : hiver du 1er novembre au 31 mars, été du 1er avril au
 31 octobre, à partir de la date saisie. Avant cette date, les heures creuses habituelles restent
-appliquées. Tempo et Zen Flex gardent leur propre grille. Après la saisie, lancez un import complet
-des statistiques pour recalculer l'historique déjà présent dans Home Assistant.
+appliquées. Tempo et Zen Flex gardent leur propre grille. Les capteurs et les nouvelles heures
+importées suivent les plages saisonnières dès la saisie ; les heures déjà importées dans le panneau
+Énergie gardent leur ancienne ventilation. Si la date de début est antérieure aux statistiques déjà
+importées, un import **complet** les recalcule, mais il réécrit tout depuis la base locale (cf.
+[Mode d'import](#mode-dimport)) : l'historique présent dans Home Assistant et absent de la base locale
+serait perdu.
 
 L'option tarifaire du PDL est lue dans cet ordre :
 
