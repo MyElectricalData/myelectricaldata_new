@@ -535,7 +535,7 @@ export function useConsumptionCalcs({
         const hour = apiDateTime.getHours()
         const minute = apiDateTime.getMinutes()
         // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(apiDateTime))
+        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
         allReadings.push({
           date: apiDateTime,
@@ -633,7 +633,7 @@ export function useConsumptionCalcs({
         const hour = apiDateTime.getHours()
         const minute = apiDateTime.getMinutes()
         // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(apiDateTime))
+        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
         allReadings.push({ date: apiDateTime, day: dateTimeStr.slice(0, 10), energyKwh, hcShare })
       })

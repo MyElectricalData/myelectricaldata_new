@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOffpeakTime, isTempoOption, offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
+import { isOffpeakTime, isTempoOption, offpeakConfigResolver, offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
 
 // Contrat dont les plages HC ne tombent pas sur la demi-heure (cas réel comparé au ZLinky)
 const DECALEES = parseOffpeakHours({ ranges: ['23:32-05:32', '14:32-16:32'] })
@@ -85,5 +85,46 @@ describe('heures creuses saisonnières', () => {
     expect(isTempoOption('HC_HP')).toBe(false)
     const at = offpeakRangesResolver(config, { ignoreSeasons: true })
     expect(at(new Date(2027, 6, 14))).toEqual(parseOffpeakHours(['22:00-06:00']))
+  })
+})
+
+// Jour de l'API (jour de Paris d'Enedis) : la bascule ne dépend pas du fuseau du navigateur (#218, MED-146).
+// Ce fichier est aussi joué sous TZ=Pacific/Auckland (cf. journal de MED-146).
+describe('heures creuses saisonnières au jour de l API', () => {
+  const raw = {
+    ranges: ['22:00-06:00'],
+    seasons: { since: '2026-11-01', winter: ['02:00-06:00', '14:00-16:00'], summer: ['11:00-15:00'] },
+  }
+
+  it('bascule le 1er avril et le 1er novembre, jour de Paris lu dans la chaîne', () => {
+    expect(seasonOf('2027-03-31T23:30:00')).toBe('winter')
+    expect(seasonOf('2027-04-01T00:00:00')).toBe('summer')
+    expect(seasonOf('2027-10-31 23:30:00')).toBe('summer')
+    expect(seasonOf('2027-11-01')).toBe('winter')
+  })
+
+  it('date de début comparée au jour de l API', () => {
+    const at = offpeakRangesResolver(raw)
+    expect(at('2026-10-31T23:30:00')).toEqual(parseOffpeakHours(['22:00-06:00']))
+    expect(at('2026-11-01T00:00:00')).toEqual(parseOffpeakHours(['02:00-06:00', '14:00-16:00']))
+    expect(at('2027-03-31T23:30:00')).toEqual(parseOffpeakHours(['02:00-06:00', '14:00-16:00']))
+    expect(at('2027-04-01T00:00:00')).toEqual(parseOffpeakHours(['11:00-15:00']))
+  })
+
+  it('simulateur : configuration brute du jour, inchangée sans saisons', () => {
+    const plain = { ranges: ['22:30-06:30'] }
+    expect(offpeakConfigResolver(plain)('2027-07-14')).toBe(plain)
+    expect(offpeakConfigResolver(['22:00-06:00'])('2027-07-14')).toEqual(['22:00-06:00'])
+    expect(offpeakConfigResolver(undefined)('2027-07-14')).toBeUndefined()
+
+    const at = offpeakConfigResolver(raw)
+    expect(at('2026-10-31')).toBe(raw) // avant la date de début
+    expect(at('2026-12-15')).toEqual(['02:00-06:00', '14:00-16:00'])
+    expect(at('2027-07-14')).toEqual(['11:00-15:00'])
+
+    // saison sans plage : configuration habituelle
+    const winterOnly = { ranges: ['22:00-06:00'], seasons: { winter: ['02:00-06:00'] } }
+    expect(offpeakConfigResolver(winterOnly)('2027-07-14')).toBe(winterOnly)
+    expect(offpeakConfigResolver(winterOnly)('2027-01-14')).toEqual(['02:00-06:00'])
   })
 })

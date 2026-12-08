@@ -26,6 +26,7 @@ import { DetailedCurve } from '@/components/DetailedCurve'
 import { MonthlyHcHp } from './components/MonthlyHcHp'
 import { PowerPeaks } from './components/PowerPeaks'
 import { useAllPdls } from '@/hooks/useAllPdls'
+import { isTempoOption } from '@/utils/offpeakHours'
 
 // Renamed from Consumption to ConsumptionKwh
 export default function ConsumptionKwh() {
@@ -731,6 +732,7 @@ export default function ConsumptionKwh() {
                 onWeekOffsetChange={setDetailWeekOffset}
                 detailWeekOffset={detailWeekOffset}
                 offpeakHours={selectedPDLDetails?.pricing_option === 'BASE' ? undefined : selectedPDLDetails?.offpeak_hours}
+                ignoreSeasons={isTempoOption(selectedPDLDetails?.pricing_option)}
               />
 
               {/* Monthly HC/HP */}

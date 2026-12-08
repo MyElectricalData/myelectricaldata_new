@@ -213,7 +213,7 @@ export function useConsumptionEuroCalcs({
         const { hour, minute } = isZenFlex
           ? zenFlexClock(reading.date)
           : { hour: apiDateTime.getHours(), minute: apiDateTime.getMinutes() }
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(apiDateTime))
+        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
         allReadings.push({
           date: apiDateTime,

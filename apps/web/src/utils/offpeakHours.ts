@@ -26,19 +26,28 @@ export interface OffpeakSeasons {
   winter: OffpeakRange[]
 }
 
-/**
- * Saison des heures creuses saisonnalisées (CRE, réforme TURPE 7) :
- * été du 1er avril au 31 octobre, hiver du 1er novembre au 31 mars.
- */
-export function seasonOf(date: Date): OffpeakSeason {
-  const month = date.getMonth() + 1
-  return month >= 4 && month <= 10 ? 'summer' : 'winter'
-}
-
 /** Date locale AAAA-MM-JJ (comparable à la date de début) */
 function localDateKey(date: Date): string {
   const pad = (n: number) => n.toString().padStart(2, '0')
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+/**
+ * Jour AAAA-MM-JJ d'un relevé. Une chaîne est le jour donné par l'API (« 2026-04-01 » ou
+ * « 2026-04-01T00:00:00 »), soit le jour de Paris d'Enedis, quel que soit le fuseau du navigateur ;
+ * une Date est lue dans le calendrier local.
+ */
+function dayKey(day: Date | string): string {
+  return typeof day === 'string' ? day.slice(0, 10) : localDateKey(day)
+}
+
+/**
+ * Saison des heures creuses saisonnalisées (CRE, réforme TURPE 7) :
+ * été du 1er avril au 31 octobre, hiver du 1er novembre au 31 mars.
+ */
+export function seasonOf(day: Date | string): OffpeakSeason {
+  const month = Number(dayKey(day).slice(5, 7))
+  return month >= 4 && month <= 10 ? 'summer' : 'winter'
 }
 
 /**
@@ -63,21 +72,48 @@ export function isTempoOption(option?: string | null): boolean {
 }
 
 /**
- * Plages HC à appliquer selon la date du relevé : plages de la saison à partir de la date de
+ * Plages HC à appliquer selon le jour du relevé : plages de la saison à partir de la date de
  * début, sinon (avant cette date, ou saison non saisie) les plages habituelles.
+ * Passer le jour de l'API (chaîne AAAA-MM-JJ…) pour que le 1er avril, le 1er novembre et la date
+ * de début tombent au jour de Paris, comme dans les exports (backend).
  * ignoreSeasons : offre Tempo, dont les heures creuses ne changent pas avec la saison.
  */
 export function offpeakRangesResolver(
   offpeakConfig?: unknown,
   options: { ignoreSeasons?: boolean } = {},
-): (date: Date) => OffpeakRange[] {
+): (day: Date | string) => OffpeakRange[] {
   const base = parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0])
   const seasons = options.ignoreSeasons ? null : parseOffpeakSeasons(offpeakConfig)
   if (!seasons) return () => base
-  return (date: Date) => {
-    if (seasons.since && localDateKey(date) < seasons.since) return base
-    const ranges = seasonOf(date) === 'summer' ? seasons.summer : seasons.winter
+  return (day: Date | string) => {
+    const key = dayKey(day)
+    if (seasons.since && key < seasons.since) return base
+    const ranges = seasonOf(key) === 'summer' ? seasons.summer : seasons.winter
     return ranges.length > 0 ? ranges : base
+  }
+}
+
+/** offpeak_hours d'un PDL, sous ses formats stockés (liste, objet hérité, {ranges, seasons}) */
+export type OffpeakConfig = Record<string, string | string[]> | string[] | { ranges?: string[] }
+
+/**
+ * Configuration HC du PDL à appliquer au jour donné (AAAA-MM-JJ de l'API, jour de Paris) : plages
+ * de la saison (clé « seasons ») à partir de leur date de début, sinon la configuration habituelle,
+ * rendue telle quelle (un PDL sans heures creuses saisonnières est donc inchangé). Sert au simulateur,
+ * dont le classement par heure entière lit la configuration brute, pas des OffpeakRange.
+ */
+export function offpeakConfigResolver(offpeakConfig?: OffpeakConfig): (day: string) => OffpeakConfig | undefined {
+  const seasons = parseOffpeakSeasons(offpeakConfig)
+  if (!seasons || !offpeakConfig || Array.isArray(offpeakConfig)) return () => offpeakConfig
+  const raw = (offpeakConfig as Record<string, unknown>)[SEASONS_KEY] as Record<string, unknown>
+  const seasonal = (['summer', 'winter'] as const).reduce<Record<string, string[] | null>>((acc, season) => {
+    const values = Array.isArray(raw[season]) ? (raw[season] as unknown[]).filter((v): v is string => typeof v === 'string') : []
+    acc[season] = parseOffpeakHours(values).length > 0 ? values : null
+    return acc
+  }, {})
+  return (day: string) => {
+    if (seasons.since && day < seasons.since) return offpeakConfig
+    return seasonal[seasonOf(day)] ?? offpeakConfig
   }
 }
 
