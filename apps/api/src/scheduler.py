@@ -389,6 +389,7 @@ class SyncScheduler:
             MQTTExporter,
             VictoriaMetricsExporter,
         )
+        from .services.exporters.base import pdls_without_consumption
 
         logger.info(f"[SCHEDULER] Running export: {config.name} ({config.export_type.value}) [mqtt={run_mqtt}, energy={run_energy}]")
 
@@ -434,10 +435,13 @@ class SyncScheduler:
         # VictoriaMetrics handling
         elif config.export_type == ExportType.VICTORIAMETRICS:
             vm_exporter = VictoriaMetricsExporter(config.config)
+            # PDL production seule : pas de consommation poussée, la production reste (#234, MED-173)
+            no_consumption = await pdls_without_consumption(db, usage_point_ids)
 
             for pdl in usage_point_ids:
+                with_consumption = pdl not in no_consumption
                 # Export consumption daily
-                if config.export_consumption:
+                if config.export_consumption and with_consumption:
                     cons_daily_stmt = select(ConsumptionData).where(
                         ConsumptionData.usage_point_id == pdl,
                         ConsumptionData.granularity == DataGranularity.DAILY,
@@ -452,7 +456,7 @@ class SyncScheduler:
                         total_exported += count
 
                 # Export consumption detailed (if enabled)
-                if config.export_consumption and config.export_detailed:
+                if config.export_consumption and config.export_detailed and with_consumption:
                     cons_detail_stmt = select(ConsumptionData).where(
                         ConsumptionData.usage_point_id == pdl,
                         ConsumptionData.granularity == DataGranularity.DETAILED,
