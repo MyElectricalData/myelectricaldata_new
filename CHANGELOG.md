@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.27.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.2...2.27.0) (2026-12-07)
+
+### Features
+
+* **api:** MED-171 / délai aléatoire au démarrage et liste des PDL relue au plus une fois par heure ([bd1f96c](https://github.com/MyElectricalData/myelectricaldata_new/commit/bd1f96c96fc783a4d49a5d0e721eb0238aaf85c8))
+
+### Bug Fixes
+
+* **api:** MED-171 / liste des PDL vide jamais mémorisée, doc du planificateur précisée ([0dc8f77](https://github.com/MyElectricalData/myelectricaldata_new/commit/0dc8f773ba39cdf960595551eb844166a4b3801f))
+
 ## [2.26.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.26.1...2.26.2) (2026-12-07)
 
 ### Bug Fixes

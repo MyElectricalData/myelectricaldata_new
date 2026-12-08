@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Home, LogOut, Sun, Heart, Shield, Calculator, Users, Menu, X, Calendar, ChevronLeft, ChevronRight, HelpCircle, UserCircle, Zap, TrendingUp, Trash2, Scale, ChevronDown, Euro, Activity, Database, Radio, ExternalLink, SlidersHorizontal } from 'lucide-react'
+import { Home, LogOut, Sun, Heart, Shield, Calculator, Users, Menu, X, Calendar, CalendarDays, ChevronLeft, ChevronRight, HelpCircle, UserCircle, Zap, TrendingUp, Trash2, Scale, ChevronDown, Euro, Activity, Database, Radio, ExternalLink, SlidersHorizontal } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { useAppMode } from '@/hooks/useAppMode'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -112,6 +112,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     { to: '/simulator', icon: Calculator, label: 'Simulateur', serverOnly: true },
     { to: '/contribute', icon: Users, label: 'Contribuer', serverOnly: true, hasBadge: true },
     { to: '/tempo', icon: Calendar, label: 'Tempo' },
+    { to: '/zen-flex', icon: CalendarDays, label: 'Zen Flex' },
     { to: '/ecowatt', icon: Zap, label: 'EcoWatt' },
     { to: '/france', icon: Activity, label: 'France' },
   ]

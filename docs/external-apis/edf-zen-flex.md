@@ -54,5 +54,11 @@ la première erreur arrête la passe de rattrapage en cours.
   `POST /zen-flex/refresh` (administrateur).
 - **Mode client** : synchronisation depuis la passerelle (`/zen-flex/days`), jamais d'appel direct à
   EDF. Synchro complète tant que l'historique local a des trous, puis seulement les 7 derniers jours.
+- **Web** (MED-33) : le Simulateur et la page Consommation en euros facturent une offre Zen Flex jour par
+  jour d'après ce calendrier : jour Sobriété au prix Sobriété, jours Éco et Bonus au prix Éco (remise
+  Bonus non modélisée), jour absent compté en Éco et signalé (« N jours sans calendrier »). Les heures
+  creuses sont celles d'EDF (13h-18h et 20h-8h), pas celles du contrat Enedis. La page `/zen-flex`
+  affiche le calendrier (Éco, Sobriété, Bonus), aujourd'hui et demain ; en mode client, un bouton la
+  synchronise (`POST /sync/zen-flex/now`, statut `GET /sync/zen-flex/status`).
 - **Exports** : capteurs Home Assistant et topics MQTT Zen Flex, coût du panneau Énergie au prix du
   jour (cf. [Home Assistant](../local-client/integrations/home-assistant.md)).

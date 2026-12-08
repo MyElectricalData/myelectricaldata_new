@@ -5,6 +5,7 @@ import { Zap, Edit2, Trash2, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, Ch
 import { energyApi, type EnergyProvider, type EnergyOffer, type RefreshPreview, type SyncStatus } from '@/api/energy'
 import { usePermissions } from '@/hooks/usePermissions'
 import { toast } from '@/stores/notificationStore'
+import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
 
 /** Jour de Paris (YYYY-MM-DD) d'une borne de grille : minuit Paris s'affiche bien le jour même. */
 function parisDay(value?: string | null): string {
@@ -1707,10 +1708,14 @@ export default function Offers() {
 
                 {/* Seasonal Pricing (Enercoop Flexi WATT 2 saisons) */}
                 <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-lg">
-                  <h3 className="text-sm font-semibold mb-3 text-blue-900 dark:text-blue-100">❄️☀️ Prix saisonniers (Enercoop Flexi WATT 2 saisons)</h3>
+                  <h3 className="text-sm font-semibold mb-3 text-blue-900 dark:text-blue-100">
+                    {isZenFlexOffer(editingOffer)
+                      ? '🌿 Prix Zen Flex (Option Flex : *_winter = Sobriété, *_summer = Éco)'
+                      : '❄️☀️ Prix saisonniers (Enercoop Flexi WATT 2 saisons)'}
+                  </h3>
                   <div className="grid grid-cols-2 gap-4">
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">Hiver HC (€/kWh) - Nov-Mars</label>
+                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">{isZenFlexOffer(editingOffer) ? 'Sobriété HC (€/kWh)' : 'Hiver HC (€/kWh) - Nov-Mars'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -1723,7 +1728,7 @@ export default function Offers() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">Hiver HP (€/kWh) - Nov-Mars</label>
+                      <label className="block text-xs font-medium mb-2 text-blue-700 dark:text-blue-300">{isZenFlexOffer(editingOffer) ? 'Sobriété HP (€/kWh)' : 'Hiver HP (€/kWh) - Nov-Mars'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -1736,7 +1741,7 @@ export default function Offers() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">Été HC (€/kWh) - Avr-Oct</label>
+                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">{isZenFlexOffer(editingOffer) ? 'Éco HC (€/kWh)' : 'Été HC (€/kWh) - Avr-Oct'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -1749,7 +1754,7 @@ export default function Offers() {
                       />
                     </div>
                     <div>
-                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">Été HP (€/kWh) - Avr-Oct</label>
+                      <label className="block text-xs font-medium mb-2 text-amber-700 dark:text-amber-300">{isZenFlexOffer(editingOffer) ? 'Éco HP (€/kWh)' : 'Été HP (€/kWh) - Avr-Oct'}</label>
                       <input
                         type="number"
                         step="0.00001"
@@ -2052,27 +2057,49 @@ export default function Offers() {
                                 </div>
                               )}
 
-                              {/* SEASONAL (Flex) */}
-                              {offer.hc_price_winter && offer.hp_price_winter && (
-                                <div className="text-xs space-y-1">
-                                  <div className="text-sm font-semibold text-green-600 dark:text-green-400">
-                                    HC Éco: {formatPrice(offer.hc_price_winter, 5)} €
-                                  </div>
-                                  <div className="text-sm font-semibold text-green-600 dark:text-green-400">
-                                    HP Éco: {formatPrice(offer.hp_price_winter, 5)} €
-                                  </div>
-                                  {offer.hc_price_summer && offer.hp_price_summer && (
-                                    <>
+                              {/* SEASONAL et Zen Flex : Éco = HP le moins cher (convention *_summer), Sobriété = HP le plus cher (MED-33) */}
+                              {offer.hc_price_winter && offer.hp_price_winter && (() => {
+                                if (isZenFlexOffer(offer)) {
+                                  const eco = getZenFlexDayPrices(offer, 'ECO')
+                                  const sobriete = getZenFlexDayPrices(offer, 'SOBRIETE')
+                                  return (
+                                    <div className="text-xs space-y-1">
+                                      <div className="text-sm font-semibold text-green-600 dark:text-green-400">
+                                        HC Éco: {formatPrice(eco.hcPrice, 5)} €
+                                      </div>
+                                      <div className="text-sm font-semibold text-green-600 dark:text-green-400">
+                                        HP Éco: {formatPrice(eco.hpPrice, 5)} €
+                                      </div>
                                       <div className="text-xs text-orange-600 dark:text-orange-400">
-                                        HC Sobriété: {formatPrice(offer.hc_price_summer, 5)} €
+                                        HC Sobriété: {formatPrice(sobriete.hcPrice, 5)} €
                                       </div>
                                       <div className="text-xs text-red-600 dark:text-red-400">
-                                        HP Sobriété: {formatPrice(offer.hp_price_summer, 5)} €
+                                        HP Sobriété: {formatPrice(sobriete.hpPrice, 5)} €
                                       </div>
-                                    </>
-                                  )}
-                                </div>
-                              )}
+                                    </div>
+                                  )
+                                }
+                                return (
+                                  <div className="text-xs space-y-1">
+                                    <div className="text-sm font-semibold text-blue-600 dark:text-blue-400">
+                                      HC Hiver: {formatPrice(offer.hc_price_winter, 5)} €
+                                    </div>
+                                    <div className="text-sm font-semibold text-blue-600 dark:text-blue-400">
+                                      HP Hiver: {formatPrice(offer.hp_price_winter, 5)} €
+                                    </div>
+                                    {offer.hc_price_summer && offer.hp_price_summer && (
+                                      <>
+                                        <div className="text-xs text-orange-600 dark:text-orange-400">
+                                          HC Été: {formatPrice(offer.hc_price_summer, 5)} €
+                                        </div>
+                                        <div className="text-xs text-orange-600 dark:text-orange-400">
+                                          HP Été: {formatPrice(offer.hp_price_summer, 5)} €
+                                        </div>
+                                      </>
+                                    )}
+                                  </div>
+                                )
+                              })()}
                             </div>
                           </div>
                         </div>

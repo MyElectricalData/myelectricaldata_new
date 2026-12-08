@@ -474,20 +474,22 @@ class EDFPriceScraper(BasePriceScraper):
                     )
                 )
 
-            # Create offers for Option Flex (ZEN_FLEX type)
-            # ZEN_FLEX has 345 "Eco" days and 20 "Sobriété" days (coldest weekdays)
-            # Weekends are always Eco days
+            # Option Flex : jours Éco, Sobriété (une vingtaine, publiés par EDF) et Bonus.
+            # Type SEASONAL comme les offres de la base (MED-33) : price_update_service rapproche par
+            # nom + type + puissance, un type ZEN_FLEX créerait des doublons des offres existantes.
+            # Zen Flex est reconnu par le nom « Option Flex » (tariff.is_zen_flex_offer, utils/zenFlex.ts).
             for power, prices in flex_prices.items():
                 offers.append(
                     OfferData(
                         name="Zen Week-End - Option Flex",
-                        offer_type="ZEN_FLEX",
-                        description=f"EDF Zen Week-End - 345 jours Éco + 20 jours Sobriété (les plus froids) - {power} kVA",
+                        offer_type="SEASONAL",
+                        description=f"EDF Zen Week-End - jours Éco, Sobriété (fixés par EDF) et Bonus - {power} kVA",
                         subscription_price=prices["subscription"],
-                        hc_price_winter=prices["hc_eco"],
-                        hp_price_winter=prices["hp_eco"],
-                        hc_price_summer=prices["hc_sobriete"],
-                        hp_price_summer=prices["hp_sobriete"],
+                        # Convention de la prod et du prompt IA (MED-33) : Éco dans *_summer, Sobriété dans *_winter
+                        hc_price_summer=prices["hc_eco"],
+                        hp_price_summer=prices["hp_eco"],
+                        hc_price_winter=prices["hc_sobriete"],
+                        hp_price_winter=prices["hp_sobriete"],
                         power_kva=power,
                         valid_from=valid_from,
                     )

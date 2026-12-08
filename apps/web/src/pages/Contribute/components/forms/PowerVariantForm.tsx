@@ -390,12 +390,12 @@ export default function PowerVariantForm({ offerType, onAddVariant, existingPowe
           </div>
         )}
 
-        {/* ZEN_FLEX */}
+        {/* ZEN_FLEX : Éco dans *_summer, Sobriété dans *_winter (convention de la prod et du prompt IA, MED-33) */}
         {offerType === 'ZEN_FLEX' && (
           <div className="space-y-3">
             <div className="p-3 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
               <p className="text-xs text-blue-800 dark:text-blue-200">
-                💡 <strong>Zen Flex</strong> : Jours Éco (345j/an) + Jours Sobriété (20j/an). HC de 22h à 6h.
+                💡 <strong>Zen Flex</strong> : Jours Éco (345j/an) + Jours Sobriété (20j/an). HC de 13h à 18h et de 20h à 8h (grille EDF, pas celle du contrat).
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -404,8 +404,8 @@ export default function PowerVariantForm({ offerType, onAddVariant, existingPowe
                 <input
                   type="number"
                   step="0.00001"
-                  value={hcPriceWinter}
-                  onChange={(e) => setHcPriceWinter(e.target.value)}
+                  value={hcPriceSummer}
+                  onChange={(e) => setHcPriceSummer(e.target.value)}
                   className="input text-sm"
                   placeholder="0.1546"
                 />
@@ -415,8 +415,8 @@ export default function PowerVariantForm({ offerType, onAddVariant, existingPowe
                 <input
                   type="number"
                   step="0.00001"
-                  value={hpPriceWinter}
-                  onChange={(e) => setHpPriceWinter(e.target.value)}
+                  value={hpPriceSummer}
+                  onChange={(e) => setHpPriceSummer(e.target.value)}
                   className="input text-sm"
                   placeholder="0.2068"
                 />
@@ -428,8 +428,8 @@ export default function PowerVariantForm({ offerType, onAddVariant, existingPowe
                 <input
                   type="number"
                   step="0.00001"
-                  value={hcPriceSummer}
-                  onChange={(e) => setHcPriceSummer(e.target.value)}
+                  value={hcPriceWinter}
+                  onChange={(e) => setHcPriceWinter(e.target.value)}
                   className="input text-sm"
                   placeholder="0.2068"
                 />
@@ -439,8 +439,8 @@ export default function PowerVariantForm({ offerType, onAddVariant, existingPowe
                 <input
                   type="number"
                   step="0.00001"
-                  value={hpPriceSummer}
-                  onChange={(e) => setHpPriceSummer(e.target.value)}
+                  value={hpPriceWinter}
+                  onChange={(e) => setHpPriceWinter(e.target.value)}
                   className="input text-sm"
                   placeholder="0.7562"
                 />
