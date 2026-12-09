@@ -58,8 +58,8 @@ export default function AnalysisPeriodSettings() {
   const showTheoreticalEnd = theoreticalEnd > end
   const { isServerMode, isClientMode } = useAppMode()
 
-  // Mode client : chaque choix EXPLICITE est aussi enregistré côté serveur, pour les exports Home Assistant et
-  // MQTT (MED-38). Rien n'est envoyé au chargement : sans choix, les exports restent en année civile.
+  // Mode client : chaque choix EXPLICITE est aussi enregistré côté serveur, pour les exports Home Assistant,
+  // MQTT (MED-38) et VictoriaMetrics (MED-177). Rien n'est envoyé au chargement : sans choix, les exports restent en année civile.
   // Ce que les exports appliquent réellement : le choix affiché vient du navigateur (défaut Tempo, ou un choix
   // antérieur à MED-38 jamais envoyé), le serveur peut n'avoir rien (NULL = année civile) ou un autre choix
   const queryClient = useQueryClient()
@@ -85,9 +85,9 @@ export default function AnalysisPeriodSettings() {
     authApi.saveAnalysisPeriod(displayedPeriod(nextPreset, nextCustomDate)).then(
       (response) => {
         if (response.success) queryClient.setQueryData(['analysisPeriod'], response)
-        else toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
+        else toast.error("Période non enregistrée pour les exports Home Assistant, MQTT et VictoriaMetrics")
       },
-      () => toast.error("Période non enregistrée pour les exports Home Assistant et MQTT"),
+      () => toast.error("Période non enregistrée pour les exports Home Assistant, MQTT et VictoriaMetrics"),
     )
   }
   const choosePreset = (nextPreset: DatePreset) => {
@@ -115,14 +115,15 @@ export default function AnalysisPeriodSettings() {
         </p>
         {isClientMode && (
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            Votre choix sert aussi aux exports Home Assistant et MQTT (année en cours, même période l'an dernier, période
-            précédente). Tant que vous n'avez rien choisi ici, ils restent en année civile.
+            Votre choix sert aussi aux exports Home Assistant, MQTT et VictoriaMetrics (année en cours ; pour Home
+            Assistant, aussi la même période l'an dernier et la période précédente). Tant que vous n'avez rien choisi
+            ici, ils restent en année civile.
           </p>
         )}
         {isClientMode && serverPeriod !== undefined && (
           <div className="flex flex-wrap items-center gap-3 text-sm" data-testid="exports-period-status">
             <span className="text-gray-700 dark:text-gray-300">
-              Exports Home Assistant et MQTT :{' '}
+              Exports Home Assistant, MQTT et VictoriaMetrics :{' '}
               <strong>{serverPeriod ? describePeriod(serverPeriod) : 'année civile (aucun choix enregistré)'}</strong>
             </span>
             {!exportsInSync && (

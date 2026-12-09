@@ -119,12 +119,12 @@ describe('AnalysisPeriodSettings', () => {
     expect(screen.getByText('30 septembre 2026')).toBeInTheDocument()
   })
 
-  describe('synchro pour les exports Home Assistant et MQTT (MED-38)', () => {
+  describe('synchro pour les exports Home Assistant, MQTT et VictoriaMetrics (MED-38, MED-177)', () => {
     it('rien n’est envoyé au chargement : sans choix, les exports restent en année civile', () => {
       renderSettings()
 
       expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
-      expect(screen.getByText(/exports Home Assistant et MQTT/)).toBeInTheDocument()
+      expect(screen.getByText(/exports Home Assistant, MQTT et VictoriaMetrics/)).toBeInTheDocument()
     })
 
     it('mode client : un preset choisi est enregistré, sans date', () => {
@@ -152,7 +152,7 @@ describe('AnalysisPeriodSettings', () => {
       fireEvent.click(screen.getByRole('button', { name: /Année calendaire/ }))
 
       expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
-      expect(screen.queryByText(/exports Home Assistant et MQTT/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/exports Home Assistant, MQTT et VictoriaMetrics/)).not.toBeInTheDocument()
     })
 
     it('choix du navigateur jamais envoyé (ex. 13/10 d’avant MED-38) : les exports annoncent l’année civile, le bouton l’applique', async () => {
