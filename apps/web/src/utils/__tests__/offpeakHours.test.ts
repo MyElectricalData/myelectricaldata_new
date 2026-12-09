@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOffpeakHourInConfig, isOffpeakTime, isTempoOption, offpeakConfigResolver, offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
+import { isFullOffpeakDay, isOffpeakHourInConfig, isOffpeakTime, isTempoOption, offpeakConfigResolver, offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
 
 // Contrat dont les plages HC ne tombent pas sur la demi-heure (cas réel comparé au ZLinky)
 const DECALEES = parseOffpeakHours({ ranges: ['23:32-05:32', '14:32-16:32'] })
@@ -154,5 +154,29 @@ describe('isOffpeakHourInConfig (simulateur, classement par heure entière)', ()
     expect(isOffpeakHourInConfig(2, { default: 'HC (2H30-6H30;13H00-15H00)' })).toBe(true)
     expect(isOffpeakHourInConfig(23, { default: 'HC (22H00-6H00)', seasons: { winter: ['13:00-15:00'] } } as never)).toBe(true)
     expect(isOffpeakHourInConfig(14, { ranges: ['22:00-06:00'], seasons: { winter: ['13:00-15:00'] } } as never)).toBe(false)
+  })
+})
+
+describe('jours entièrement HC (full_offpeak_weekdays, 0 = lundi)', () => {
+  it('ne garde que les entiers 0 à 6, sans doublon, triés', () => {
+    expect(parseFullOffpeakDays({ full_offpeak_weekdays: [6, 0, 9, -1, 2.5, 'x', 2, 2] })).toEqual([0, 2, 6])
+  })
+
+  it('sans champ ou liste invalide : aucun jour entier', () => {
+    expect(parseFullOffpeakDays({ ranges: ['22:00-06:00'] })).toEqual([])
+    expect(parseFullOffpeakDays({ full_offpeak_weekdays: 'lundi' })).toEqual([])
+    expect(parseFullOffpeakDays(undefined)).toEqual([])
+  })
+
+  it('lundi vaut 0 et dimanche vaut 6 (et non 0)', () => {
+    // 2026-12-07 est un lundi, 2026-12-06 un dimanche
+    expect(isFullOffpeakDay('2026-12-07', { full_offpeak_weekdays: [0] })).toBe(true)
+    expect(isFullOffpeakDay('2026-12-06', { full_offpeak_weekdays: [0] })).toBe(false)
+    expect(isFullOffpeakDay('2026-12-06', { full_offpeak_weekdays: [6] })).toBe(true)
+    expect(isFullOffpeakDay('2026-12-07', { full_offpeak_weekdays: [6] })).toBe(false)
+  })
+
+  it('une chaîne AAAA-MM-JJT00:30 garde le jour de Paris', () => {
+    expect(isFullOffpeakDay('2026-12-07T00:30:00', { full_offpeak_weekdays: [0] })).toBe(true)
   })
 })
