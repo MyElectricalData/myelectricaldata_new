@@ -365,6 +365,11 @@ class VictoriaMetricsExporter(BaseExporter):
         for pdl in usage_point_ids:
             with_consumption = pdl not in no_consumption
             try:
+                # Période d'analyse (MED-177) : lue une fois par PDL, partagée par les deux séries this_year
+                year_window = None
+                if self.export_stats_enabled or (self.export_tempo_enabled and with_consumption):
+                    year_window = await self._this_year_window(db, pdl)
+
                 # Consumption data
                 if self.export_consumption_enabled and with_consumption:
                     consumption_lines = await self._build_data_lines(db, pdl, "consumption", now_ns)
@@ -380,13 +385,15 @@ class VictoriaMetricsExporter(BaseExporter):
                 # Aggregated statistics
                 if self.export_stats_enabled:
                     directions = ("consumption", "production") if with_consumption else ("production",)
-                    stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions)
+                    stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions, year_window)
                     lines.extend(stats_lines)
                     results["stats"] += len(stats_lines)
 
                 # Tempo consumption by color
                 if self.export_tempo_enabled and with_consumption:
-                    tempo_consumption_lines = await self._build_tempo_consumption_lines(stats, pdl, now_ns)
+                    tempo_consumption_lines = await self._build_tempo_consumption_lines(
+                        stats, pdl, now_ns, year_window
+                    )
                     lines.extend(tempo_consumption_lines)
                     results["tempo"] += len(tempo_consumption_lines)
 
@@ -405,6 +412,20 @@ class VictoriaMetricsExporter(BaseExporter):
 
         logger.info(f"[VM] Full export completed: {results}")
         return results
+
+    async def _this_year_window(self, db: AsyncSession, usage_point_id: str) -> tuple[date, date] | None:
+        """Fenêtre `this_year` selon la période d'analyse du propriétaire du PDL (MED-177).
+
+        None = aucune préférence enregistrée : année civile, appels d'avant inchangés, pour ne pas changer le
+        sens de `period="this_year"` des tableaux Grafana existants. Sinon, du début de période à hier inclus
+        (même fenêtre que Home Assistant et MQTT, MED-38).
+        """
+        from .analysis_period import analysis_year_window, load_analysis_period
+
+        period = await load_analysis_period(db, usage_point_id)
+        if not period:
+            return None
+        return analysis_year_window(period, date.today())
 
     async def _send_lines(self, lines: list[str]) -> None:
         """Send lines to VictoriaMetrics in batches"""
@@ -491,8 +512,12 @@ class VictoriaMetricsExporter(BaseExporter):
         usage_point_id: str,
         now_ns: int,
         directions: tuple[str, ...] = ("consumption", "production"),
+        year_window: tuple[date, date] | None = None,
     ) -> list[str]:
-        """Build InfluxDB lines for aggregated statistics (directions : sans consumption pour un PDL production seule)"""
+        """Build InfluxDB lines for aggregated statistics (directions : sans consumption pour un PDL production seule)
+
+        year_window : fenêtre de la période d'analyse pour `this_year` (MED-177), None = année civile.
+        """
         lines = []
         today = date.today()
         current_year = today.year
@@ -500,7 +525,10 @@ class VictoriaMetricsExporter(BaseExporter):
 
         for direction in directions:
             # This Year
-            year_total = await stats.get_year_total(usage_point_id, current_year, direction)
+            if year_window is None:
+                year_total = await stats.get_year_total(usage_point_id, current_year, direction)
+            else:
+                year_total = await stats.get_daily_range_total(usage_point_id, *year_window, direction)
             lines.append(self._to_line_protocol(
                 measurement="electricity_stats",
                 tags={"usage_point_id": usage_point_id, "direction": direction, "period": "this_year"},
@@ -613,14 +641,21 @@ class VictoriaMetricsExporter(BaseExporter):
         stats: Any,
         usage_point_id: str,
         now_ns: int,
+        year_window: tuple[date, date] | None = None,
     ) -> list[str]:
-        """Build InfluxDB lines for consumption by Tempo color"""
+        """Build InfluxDB lines for consumption by Tempo color
+
+        year_window : fenêtre de la période d'analyse pour `this_year` (MED-177), None = année civile.
+        """
         lines = []
         today = date.today()
         current_year = today.year
 
         # This Year by Tempo color
-        year_totals = await stats.get_tempo_year_totals(usage_point_id, current_year, "consumption")
+        if year_window is None:
+            year_totals = await stats.get_tempo_year_totals(usage_point_id, current_year, "consumption")
+        else:
+            year_totals = await stats.get_tempo_range_totals(usage_point_id, *year_window, "consumption")
         for color, value in year_totals.items():
             lines.append(self._to_line_protocol(
                 measurement="electricity_tempo",
