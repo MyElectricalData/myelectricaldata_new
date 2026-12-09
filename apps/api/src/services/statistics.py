@@ -354,6 +354,7 @@ class StatisticsService:
         rows: Any,
         offpeak_ranges: list[tuple[int, int]],
         weekend_offpeak: bool = False,
+        full_days: frozenset[int] = frozenset(),
     ) -> tuple[int, int]:
         """Ventile des relevés détaillés (date, interval_start, value, raw_data) en (HP, HC)
 
@@ -365,7 +366,7 @@ class StatisticsService:
         hc_total = 0.0
         for row in rows:
             minutes = interval_minutes(row.raw_data)
-            fraction = offpeak_slot_fraction(row.date, row.interval_start, offpeak_ranges, weekend_offpeak, minutes) or 0.0
+            fraction = offpeak_slot_fraction(row.date, row.interval_start, offpeak_ranges, weekend_offpeak, minutes, full_days) or 0.0
             total += row.value
             hc_total += row.value * fraction
         hc = round(hc_total)
@@ -378,6 +379,7 @@ class StatisticsService:
         offpeak_ranges: list[tuple[int, int]],
         direction: str = "consumption",
         weekend_offpeak: bool = False,
+        full_days: frozenset[int] = frozenset(),
         start_date: date | None = None,
         end_date: date | None = None,
     ) -> tuple[int, int]:
@@ -405,7 +407,7 @@ class StatisticsService:
             .where(model.date <= end_date)
         )
 
-        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak)
+        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak, full_days)
 
     async def get_hp_hc_month_total(
         self,
@@ -415,6 +417,7 @@ class StatisticsService:
         offpeak_ranges: list[tuple[int, int]],
         direction: str = "consumption",
         weekend_offpeak: bool = False,
+        full_days: frozenset[int] = frozenset(),
     ) -> tuple[int, int]:
         """Get HP/HC totals for a specific month
 
@@ -445,7 +448,7 @@ class StatisticsService:
             .where(model.date <= end_date)
         )
 
-        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak)
+        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak, full_days)
 
     async def get_hp_hc_week_total(
         self,
@@ -455,6 +458,7 @@ class StatisticsService:
         offpeak_ranges: list[tuple[int, int]],
         direction: str = "consumption",
         weekend_offpeak: bool = False,
+        full_days: frozenset[int] = frozenset(),
     ) -> tuple[int, int]:
         """Get HP/HC totals for a specific ISO week
 
@@ -476,7 +480,7 @@ class StatisticsService:
             .where(model.date <= end_date)
         )
 
-        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak)
+        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak, full_days)
 
     async def get_hp_hc_current_week_by_day(
         self,
@@ -484,6 +488,7 @@ class StatisticsService:
         offpeak_ranges: list[tuple[int, int]],
         direction: str = "consumption",
         weekend_offpeak: bool = False,
+        full_days: frozenset[int] = frozenset(),
     ) -> dict[str, tuple[int, int]]:
         """Get HP/HC totals for each day of the current week
 
@@ -505,7 +510,7 @@ class StatisticsService:
                 .where(model.date == day_date)
             )
 
-            result[day_name] = self._split_hp_hc(query_result.all(), offpeak_ranges, weekend_offpeak)
+            result[day_name] = self._split_hp_hc(query_result.all(), offpeak_ranges, weekend_offpeak, full_days)
 
         return result
 
@@ -814,6 +819,7 @@ class StatisticsService:
         offpeak_ranges: list[tuple[int, int]],
         direction: str = "consumption",
         weekend_offpeak: bool = False,
+        full_days: frozenset[int] = frozenset(),
     ) -> tuple[int, int]:
         """HP/HC pour un jour spécifique (données DETAILED requises)
 
@@ -829,7 +835,7 @@ class StatisticsService:
             .where(model.date == target_date)
         )
 
-        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak)
+        return self._split_hp_hc(result.all(), offpeak_ranges, weekend_offpeak, full_days)
 
     async def get_max_power_day(
         self,
