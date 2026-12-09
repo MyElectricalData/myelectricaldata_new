@@ -76,8 +76,11 @@ Trois cases choisissent ce qui est publié **en plus** des statistiques, de Temp
 Une case décochée **vide** ses topics à chaque export : message vide retenu, même avec l'option Retain
 désactivée, pour effacer sur le broker la dernière valeur retenue.
 
-Une configuration MQTT créée avant cette version garde ces valeurs par défaut : elle publie le quotidien dès
-la mise à jour, et la courbe seulement une fois la case **Courbe de charge** cochée.
+Une configuration MQTT créée avant cette version garde les valeurs déjà enregistrées (par défaut : quotidien
+coché, courbe décochée) : elle publie le quotidien dès la mise à jour, et la courbe seulement si la case
+**Courbe de charge** est cochée. Une configuration enregistrée autrefois avec les données détaillées
+(case présente jusqu'à la version 2.22) publie donc la courbe dès la mise à jour : décocher la case si ce
+n'est pas voulu.
 
 ---
 

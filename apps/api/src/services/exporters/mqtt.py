@@ -451,8 +451,9 @@ class MQTTExporter(BaseExporter):
         """Courbe de charge du dernier jour disponible STRICTEMENT avant `today` (jour de Paris), en kWh par créneau
 
         Les valeurs de courbe en base sont des puissances moyennes (W) : énergie du créneau = W x pas / 60.
-        Pas lu dans raw_data (p, interval_length), sinon déduit des horaires ; jamais supposé. Un jour de changement
-        d'heure garde ses 46 (ou 50) créneaux. `start` = interval_start de la base (début du créneau, "HH:MM").
+        Pas lu dans raw_data (p, interval_length), sinon déduit des horaires ; jamais supposé. Le jour du passage à
+        l'heure d'été garde ses 46 créneaux (en octobre, la contrainte unique sur interval_start ne laisse pas plus de
+        48 horaires distincts). `start` = interval_start de la base (début du créneau, "HH:MM").
         """
         from ...models.client_mode import DataGranularity
 
