@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.31.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.30.1...2.31.0) (2026-12-09)
+
+### Features
+
+* **web:** heures creuses saisonnières été / hiver ([766f0ad](https://github.com/MyElectricalData/myelectricaldata_new/commit/766f0ad835b5ea9f365f233f013ccc5bd97a6bdd))
+* **web:** MED-146 / heures creuses saisonnières au jour de l'API, dans le simulateur et la courbe détaillée ([b3ef119](https://github.com/MyElectricalData/myelectricaldata_new/commit/b3ef119165e1587cea7c0e447deca178ae614921)), closes [#218](https://github.com/MyElectricalData/myelectricaldata_new/issues/218)
+
+### Bug Fixes
+
+* **export:** MED-146 / HC saisonnières, plages qui se chevauchent, relevé à cheval sur minuit, saison vide (revue) ([cd813b1](https://github.com/MyElectricalData/myelectricaldata_new/commit/cd813b179578a9193977a3f00a3bcf674833e3a5))
+* **export:** MED-146 / retire le doublon offer = None laissé par le report ([f4d286e](https://github.com/MyElectricalData/myelectricaldata_new/commit/f4d286e7c5f00230a96b0394e740989de0a83334))
+* **web:** heures creuses saisonnières sans effet avec une offre Tempo ([2037e16](https://github.com/MyElectricalData/myelectricaldata_new/commit/2037e16533265ef2a219d8582502ed4da4121df7))
+* **web:** MED-146 / simulateur, une heure hors des plages saisies est HP (verify) ([b9d2f7f](https://github.com/MyElectricalData/myelectricaldata_new/commit/b9d2f7f2c4d3b0a392d67cfc2a2170b366da1305))
+
 ## [2.30.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.30.0...2.30.1) (2026-12-09)
 
 ### Bug Fixes
