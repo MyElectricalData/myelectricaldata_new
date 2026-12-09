@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import AnalysisPeriodSettings from '../AnalysisPeriodSettings'
-import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
+import { useDatePreferencesStore, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
 import { useNotificationStore } from '@/stores/notificationStore'
 import { useAppMode } from '@/hooks/useAppMode'
 import { authApi } from '@/api/auth'
@@ -313,6 +313,9 @@ describe('AnalysisPeriodSettings', () => {
       expect(useNotificationStore.getState().toasts.filter((item) => item.type === 'error')).toMatchObject([
         { message: 'Période non enregistrée pour les exports Home Assistant et MQTT' },
       ])
+      // Le serveur a gardé le choix remplacé mais enregistré : la ligne des exports le montre
+      expect(server.getServerValue()).toEqual(calendar)
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent(DATE_PRESET_LABELS.calendar))
     })
 
     it('le bouton Appliquer ce choix aux exports passe par la même file', async () => {

@@ -86,7 +86,12 @@ export default function AnalysisPeriodSettings() {
   // nouveau choix. Envoyés en parallèle, deux PUT rapprochés pouvaient être traités dans le désordre par le
   // serveur, qui gardait alors l'avant-dernier choix. La chaîne continue sur succès comme sur échec ; seule la
   // réponse de la dernière valeur saisie (rien en attente derrière elle) met à jour le cache ou lève le toast.
-  const exportsQueue = useRef<{ inFlight: boolean; pending: AnalysisPeriod | null }>({ inFlight: false, pending: null })
+  // Une valeur remplacée mais enregistrée est gardée (`saved`) : si la dernière échoue, c'est elle que le
+  // serveur applique, et la ligne « Exports Home Assistant et MQTT » doit la montrer.
+  type SaveResponse = Awaited<ReturnType<typeof authApi.saveAnalysisPeriod>>
+  const exportsQueue = useRef<{ inFlight: boolean; pending: AnalysisPeriod | null; saved: SaveResponse | null }>(
+    { inFlight: false, pending: null, saved: null },
+  )
   const sendNextToExports = () => {
     const queue = exportsQueue.current
     const period = queue.pending
@@ -97,12 +102,19 @@ export default function AnalysisPeriodSettings() {
     queue.pending = null
     queue.inFlight = true
     const failed = () => {
-      if (queue.pending === null) toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
+      if (queue.pending !== null) return
+      if (queue.saved) queryClient.setQueryData(['analysisPeriod'], queue.saved)
+      queue.saved = null
+      toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
     }
     authApi.saveAnalysisPeriod(period).then(
       (response) => {
         if (!response.success) failed()
-        else if (queue.pending === null) queryClient.setQueryData(['analysisPeriod'], response)
+        else if (queue.pending !== null) queue.saved = response
+        else {
+          queue.saved = null
+          queryClient.setQueryData(['analysisPeriod'], response)
+        }
       },
       failed,
     ).finally(sendNextToExports)
