@@ -165,6 +165,8 @@ GLOBAL CLIENT CREDENTIALS FLOW
 
 RATE LIMITING
 ├─ 5 requests/second (adapter level)
+├─ queue of that 5/s bounded (ENEDIS_QUEUE_MAX_WAIT 5 s, request budget 6 s): beyond, immediate ENEDIS_RATE_LIMITED
+│  (reason queue_full, retry_at spread by jitter), no hourly quota consumed (MED-176)
 ├─ 1000 requests/hour per Enedis API, shared via Valkey (ENEDIS_HOURLY_LIMIT, MED-131)
 ├─ 30 % of that hour reserved to load curves (ENEDIS_LOAD_CURVE_HOURLY_SHARE)
 ├─ 50 requests/day uncached per user
