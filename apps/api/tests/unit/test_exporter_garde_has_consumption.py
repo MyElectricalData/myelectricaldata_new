@@ -221,7 +221,10 @@ async def test_mqtt_pdl_production_seule_vide_les_topics_deja_retenus(
 async def test_mqtt_pdl_avec_consommation_ou_absent_de_la_base_est_inchange(
     db: AsyncSession, mqtt_env: SimpleNamespace, pdl: str
 ) -> None:
-    """has_consumption=True ou PDL inconnu : consommation et puissance max publiées, rien n'est vidé"""
+    """has_consumption=True ou PDL inconnu : consommation et puissance max publiées, rien n'est vidé
+
+    Seule exception : la case Courbe de charge, décochée par défaut, vide */detailed (MED-168) ; jamais la conso.
+    """
     add_pdls(db)
     await db.commit()
 
@@ -230,7 +233,9 @@ async def test_mqtt_pdl_avec_consommation_ou_absent_de_la_base_est_inchange(
     client = mqtt_env.client
     assert len(client.payloads(f"myelectricaldata/{pdl}/consumption/stats")) == 1
     assert len(client.payloads(f"myelectricaldata/{pdl}/power/stats")) == 1
-    assert not any(is_empty(p["payload"]) for p in client.published if p["topic"].startswith(f"myelectricaldata/{pdl}/"))
+    cleared = {p["topic"] for p in client.published if p["topic"].startswith(f"myelectricaldata/{pdl}/") and is_empty(p["payload"])}
+    assert cleared == {f"myelectricaldata/{pdl}/consumption/detailed", f"myelectricaldata/{pdl}/production/detailed"}
+    assert results["errors"] == []
     assert results["consumption"] == 1
     assert results["production"] == 1
     assert results.get("max_power") == 1

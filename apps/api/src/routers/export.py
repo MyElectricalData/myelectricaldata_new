@@ -819,6 +819,7 @@ async def _run_mqtt_full_export(
 
     Uses the MQTTExporter.run_full_export() method which exports:
     - Consumption/Production statistics (daily, monthly, yearly)
+    - Quotidien et courbe de charge selon les cases de la configuration (MED-168)
     - Tempo information (colors, remaining days)
     - EcoWatt signals (current level, next hour, alert)
     """
@@ -828,7 +829,14 @@ async def _run_mqtt_full_export(
 
     try:
         exporter = MQTTExporter(config.config)
-        export_results = await exporter.run_full_export(db, usage_point_ids)
+        # Mêmes cases que l'export planifié (scheduler._run_export)
+        export_results = await exporter.run_full_export(
+            db,
+            usage_point_ids,
+            export_consumption=config.export_consumption,
+            export_production=config.export_production,
+            export_detailed=config.export_detailed,
+        )
 
         # Update export status
         config.last_export_at = datetime.now()
@@ -856,6 +864,10 @@ async def _run_mqtt_full_export(
                 "details": {
                     "consumption_messages": export_results.get("consumption", 0),
                     "production_messages": export_results.get("production", 0),
+                    "daily_messages": export_results.get("consumption_daily", 0)
+                    + export_results.get("production_daily", 0),
+                    "detailed_messages": export_results.get("consumption_detailed", 0)
+                    + export_results.get("production_detailed", 0),
                     "tempo_messages": export_results.get("tempo", 0),
                     "ecowatt_messages": export_results.get("ecowatt", 0),
                 },
