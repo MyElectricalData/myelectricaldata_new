@@ -334,6 +334,27 @@ describe('AnalysisPeriodSettings', () => {
       await act(async () => { server.requests[1].resolve() })
       await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent('date personnalisée, 13 octobre'))
     })
+
+    it('démontage puis remontage pendant un PUT : la file est partagée, un seul PUT reste en vol', async () => {
+      const server = mockServer()
+      const first = renderSettings()
+      await screen.findByText('année civile (aucun choix enregistré)')
+
+      choose(/Année calendaire/)
+      first.unmount()
+      await renderClient()
+      choose(/Année glissante/)
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(1)
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledWith(calendar)
+      await act(async () => { server.requests[0].resolve() })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      expect(authApi.saveAnalysisPeriod).toHaveBeenLastCalledWith(rolling)
+      await act(async () => { server.requests[1].resolve() })
+
+      expect(server.getServerValue()).toEqual(rolling)
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent('Année glissante'))
+    })
   })
 })
 

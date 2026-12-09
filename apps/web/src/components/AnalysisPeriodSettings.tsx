@@ -1,6 +1,6 @@
-import { useId, useRef } from 'react'
+import { useId } from 'react'
 import { Calendar } from 'lucide-react'
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
 import { authApi } from '@/api/auth'
 import { toast } from '@/stores/notificationStore'
@@ -20,6 +20,57 @@ import {
 } from '@/stores/datePreferencesStore'
 
 type AnalysisPeriod = Parameters<typeof authApi.saveAnalysisPeriod>[0]
+type SaveResponse = Awaited<ReturnType<typeof authApi.saveAnalysisPeriod>>
+
+// File « dernier gagnant » des PUT vers les exports (MED-183) : un seul PUT en vol, au plus une valeur en
+// attente, écrasée par chaque nouveau choix. Envoyés en parallèle, deux PUT rapprochés pouvaient être traités
+// dans le désordre par le serveur, qui gardait alors l'avant-dernier choix. La chaîne continue sur succès comme
+// sur échec ; seule la réponse de la dernière valeur saisie (rien en attente derrière elle) met à jour le cache
+// ou lève le toast. Une valeur remplacée mais enregistrée est gardée (`saved`) : si la dernière échoue, c'est
+// elle que le serveur applique, et la ligne « Exports Home Assistant et MQTT » doit la montrer.
+// État au niveau du module, pas du composant : un démontage (sortie de la page Préférences) pendant un PUT puis
+// un nouveau choix au retour ne doivent pas ouvrir une seconde file concurrente. `client` est celui du dernier
+// choix, c'est à son cache que la réponse s'applique.
+const exportsQueue: {
+  inFlight: boolean
+  pending: AnalysisPeriod | null
+  saved: SaveResponse | null
+  client: QueryClient | null
+} = { inFlight: false, pending: null, saved: null, client: null }
+
+const sendNextToExports = () => {
+  const queue = exportsQueue
+  const period = queue.pending
+  if (period === null) {
+    queue.inFlight = false
+    return
+  }
+  queue.pending = null
+  queue.inFlight = true
+  const failed = () => {
+    if (queue.pending !== null) return
+    if (queue.saved) queue.client?.setQueryData(['analysisPeriod'], queue.saved)
+    queue.saved = null
+    toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
+  }
+  authApi.saveAnalysisPeriod(period).then(
+    (response) => {
+      if (!response.success) failed()
+      else if (queue.pending !== null) queue.saved = response
+      else {
+        queue.saved = null
+        queue.client?.setQueryData(['analysisPeriod'], response)
+      }
+    },
+    failed,
+  ).finally(sendNextToExports)
+}
+
+const enqueueForExports = (period: AnalysisPeriod, client: QueryClient) => {
+  exportsQueue.pending = period
+  exportsQueue.client = client
+  if (!exportsQueue.inFlight) sendNextToExports()
+}
 
 const PRESETS: DatePreset[] = ['tempo', 'rolling', 'calendar', 'custom']
 
@@ -82,47 +133,9 @@ export default function AnalysisPeriodSettings() {
       ? `date personnalisée, ${period.custom_date.day} ${MONTH_LABELS[period.custom_date.month - 1].toLowerCase()}`
       : DATE_PRESET_LABELS[period.preset as DatePreset] ?? period.preset
 
-  // File « dernier gagnant » (MED-183) : un seul PUT en vol, au plus une valeur en attente, écrasée par chaque
-  // nouveau choix. Envoyés en parallèle, deux PUT rapprochés pouvaient être traités dans le désordre par le
-  // serveur, qui gardait alors l'avant-dernier choix. La chaîne continue sur succès comme sur échec ; seule la
-  // réponse de la dernière valeur saisie (rien en attente derrière elle) met à jour le cache ou lève le toast.
-  // Une valeur remplacée mais enregistrée est gardée (`saved`) : si la dernière échoue, c'est elle que le
-  // serveur applique, et la ligne « Exports Home Assistant et MQTT » doit la montrer.
-  type SaveResponse = Awaited<ReturnType<typeof authApi.saveAnalysisPeriod>>
-  const exportsQueue = useRef<{ inFlight: boolean; pending: AnalysisPeriod | null; saved: SaveResponse | null }>(
-    { inFlight: false, pending: null, saved: null },
-  )
-  const sendNextToExports = () => {
-    const queue = exportsQueue.current
-    const period = queue.pending
-    if (period === null) {
-      queue.inFlight = false
-      return
-    }
-    queue.pending = null
-    queue.inFlight = true
-    const failed = () => {
-      if (queue.pending !== null) return
-      if (queue.saved) queryClient.setQueryData(['analysisPeriod'], queue.saved)
-      queue.saved = null
-      toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
-    }
-    authApi.saveAnalysisPeriod(period).then(
-      (response) => {
-        if (!response.success) failed()
-        else if (queue.pending !== null) queue.saved = response
-        else {
-          queue.saved = null
-          queryClient.setQueryData(['analysisPeriod'], response)
-        }
-      },
-      failed,
-    ).finally(sendNextToExports)
-  }
   const persistForExports = (nextPreset: DatePreset, nextCustomDate: CustomDate) => {
     if (!isClientMode) return
-    exportsQueue.current.pending = displayedPeriod(nextPreset, nextCustomDate)
-    if (!exportsQueue.current.inFlight) sendNextToExports()
+    enqueueForExports(displayedPeriod(nextPreset, nextCustomDate), queryClient)
   }
   const choosePreset = (nextPreset: DatePreset) => {
     setPreset(nextPreset)
