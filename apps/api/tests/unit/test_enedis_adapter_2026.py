@@ -23,7 +23,7 @@ class FakeEnedis:
         self.routes = routes
         self.calls: list[dict[str, Any]] = []
 
-    async def __call__(self, method, url, headers=None, data=None, params=None, json=None):
+    async def __call__(self, method, url, headers=None, data=None, params=None, json=None, bounded=True):
         path = url.split("enedis.fr", 1)[1]
         self.calls.append({"method": method, "path": path, "params": params, "json": json})
         response = self.routes.get(path)

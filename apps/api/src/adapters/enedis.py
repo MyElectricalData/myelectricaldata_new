@@ -55,13 +55,14 @@ class RateLimiter:
         in_window = sum(1 for call in self.calls if now - call < self.time_frame)
         return ((in_window + self.waiting) // self.max_calls) * self.time_frame
 
-    def reserve(self) -> None:
+    def reserve(self, bounded: bool = True) -> None:
         """Prend une place dans la file, ou lève EnedisRateLimited(queue_full) si l'attente dépasse max_wait.
 
         Synchrone (aucun await) : la décision et l'inscription se font d'un seul geste, deux appels concurrents
-        ne peuvent pas voir la même file.
+        ne peuvent pas voir la même file. `bounded=False` prend sa place sans borne (geste humain unique, comme
+        le callback OAuth, qui ne doit pas échouer pour une rafale de clients).
         """
-        if self.max_wait:
+        if bounded and self.max_wait:
             now = datetime.now(UTC)
             wait = self.estimated_wait(now.timestamp())
             if wait > self.max_wait:
@@ -176,18 +177,20 @@ class EnedisAdapter:
         data: Optional[dict[str, Any]] = None,
         params: Optional[dict[str, Any]] = None,
         json: Optional[dict[str, Any]] = None,
+        bounded: bool = True,
     ) -> Any:
         """Make rate-limited request to Enedis API
 
         Plafond horaire commun (MED-131) contrôlé AVANT l'appel : au plafond, EnedisRateLimited est levé sans
         appeler Enedis. Chaque réponse est comptée ; un 429 arme une pause et porte son heure de reprise en
         attribut `retry_at` de l'HTTPStatusError (retrouvée par le routeur, même chaînée sous un ValueError).
+        `bounded=False` : attend son tour dans le 5/s sans refus de file pleine (MED-176).
         """
         from ..config import settings
         from ..services import enedis_quota
 
         # File pleine (MED-176) : refus immédiat, AVANT la réservation du quota horaire, qui reste intact
-        self.rate_limiter.reserve()
+        self.rate_limiter.reserve(bounded)
         try:
             api = await enedis_quota.acquire(url)
         except BaseException:
@@ -585,7 +588,10 @@ class EnedisAdapter:
         """
         url = f"{self.base_url}/subscribed_services/v1"
         body = {"autorisationId": autorisation_id, "comptage": False}
-        response = await self._make_request("POST", url, headers=self._get_headers(access_token), json=body)
+        # Consentement d'un usager, rare et non rejouable sans repasser par Enedis : jamais refusé pour file pleine
+        response = await self._make_request(
+            "POST", url, headers=self._get_headers(access_token), json=body, bounded=False
+        )
         prms: list[str] = []
         for service in response.get("serviceSouscrit", []):
             prm = service.get("pointId")
