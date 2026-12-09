@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { useQueryClient, useMutation } from '@tanstack/react-query'
 import { Euro, BarChart3, Database, ArrowRight, AlertCircle, Tag } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
@@ -13,10 +13,10 @@ import { useUnifiedDataFetch } from '@/hooks/useUnifiedDataFetch'
 import { logger } from '@/utils/logger'
 import { hasReadings } from '@/utils/enedisMeasure'
 import OfferSelector from '@/components/OfferSelector'
-import type { APIResponse, EnedisMeasure } from '@/types/api'
 
 // Import hooks and components
 import { useConsumptionEuroCalcs } from './hooks/useConsumptionEuroCalcs'
+import { useConsumptionDetailCache } from './hooks/useConsumptionDetailCache'
 import { useEuroOffers } from './hooks/useEuroOffers'
 import { EuroCostCards } from './components/EuroCostCards'
 import { EuroYearlyChart } from './components/EuroYearlyChart'
@@ -44,7 +44,6 @@ export default function ConsumptionEuro() {
   const [isInitialLoadingFromCache, setIsInitialLoadingFromCache] = useState(false)
   const [isLoadingExiting, setIsLoadingExiting] = useState(false)
   const [isInitializing, setIsInitializing] = useState(true)
-  const [hasDataInCache, setHasDataInCache] = useState(false)
   const [comparisonOfferId, setComparisonOfferId] = useState<string | null>(null)
 
   // Detect dark mode
@@ -95,27 +94,13 @@ export default function ConsumptionEuro() {
   // The offer used for calculations (comparison if selected, otherwise the PDL's main offer)
   const displayOffer = comparisonOfferWithProvider || selectedOfferWithProvider
 
-  // Check for cached detail data
-  useEffect(() => {
-    if (!selectedPDL) {
-      setHasDataInCache(false)
-      return
-    }
-
-    const detailQuery = queryClient.getQueryCache().find({
-      queryKey: ['consumptionDetail', selectedPDL],
-    })
-
-    if (detailQuery?.state.data) {
-      const data = detailQuery.state.data as APIResponse<EnedisMeasure>
-      if (hasReadings(data?.data)) {
-        setHasDataInCache(true)
-        return
-      }
-    }
-
-    setHasDataInCache(false)
-  }, [selectedPDL, queryClient])
+  // Relevés détaillés du cache, suivis par abonnement (MED-181) : un « Récupérer » lancé à tout moment
+  // affiche les coûts sans changer de page, un removeQueries les retire
+  const detailResponses = useConsumptionDetailCache(selectedPDL)
+  const hasDataInCache = useMemo(
+    () => detailResponses.some((response) => hasReadings(response?.data)),
+    [detailResponses]
+  )
 
   // Auto-load dateRange from cache
   useEffect(() => {
@@ -150,35 +135,6 @@ export default function ConsumptionEuro() {
   useEffect(() => {
     setIsInfoExpanded(!hasDataInCache)
   }, [hasDataInCache])
-
-  // Poll for cache updates
-  useEffect(() => {
-    let pollCount = 0
-    const maxPolls = 10
-
-    const interval = setInterval(() => {
-      pollCount++
-
-      const detailQuery = queryClient.getQueryCache().find({
-        queryKey: ['consumptionDetail', selectedPDL],
-      })
-
-      if (detailQuery?.state.data) {
-        const data = detailQuery.state.data as APIResponse<EnedisMeasure>
-        if (hasReadings(data?.data)) {
-          setHasDataInCache(true)
-          clearInterval(interval)
-          return
-        }
-      }
-
-      if (pollCount >= maxPolls) {
-        clearInterval(interval)
-      }
-    }, 500)
-
-    return () => clearInterval(interval)
-  }, [selectedPDL, queryClient])
 
   // Auto-fetch data for demo account
   useEffect(() => {
