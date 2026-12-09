@@ -89,6 +89,18 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     ENEDIS_RATE_LIMIT: int = 5  # requests per second
+    # Attente maximale dans la file du 5/s (MED-176) : au-delà, refus immédiat ENEDIS_RATE_LIMITED (queue_full)
+    # au lieu de faire attendre la requête jusqu'au timeout de l'ingress. 0 = file sans borne
+    ENEDIS_QUEUE_MAX_WAIT: float = 5.0
+    # Gigue ajoutée au retry_at d'un refus de file, pour étaler la reprise des clients (secondes)
+    ENEDIS_QUEUE_RETRY_JITTER: float = 30.0
+    # Budget de la requête HTTP entière devant la file (MED-176) : un appel est refusé (queue_full) si le temps
+    # déjà passé par la requête (auth, attente d'une connexion PG) + l'attente estimée dans la file + un bloc
+    # de la fenêtre du 5/s dépasse ce budget. Laisse la place à l'appel Enedis sous les 10 s. 0 = désactivé
+    ENEDIS_REQUEST_BUDGET: float = 6.0
+    # Callbacks OAuth par heure et par utilisateur (MED-176) : chacun fait 2 appels Enedis hors borne de file
+    # (jeton client + subscribed_services). 5/h = 10 appels Enedis par compte, 1 % du plafond horaire. 0 = sans limite
+    OAUTH_CALLBACK_HOURLY_LIMIT: int = 5
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
     # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)
