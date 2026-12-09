@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.31.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.0...2.31.1) (2026-12-09)
+
+### Bug Fixes
+
+* **api:** MED-176 / budget par requête devant la file Enedis (6 s, temps déjà écoulé compris) ([81400a6](https://github.com/MyElectricalData/myelectricaldata_new/commit/81400a64c3a7b333271297a7265a647dc62d12dd))
+* **api:** MED-176 / file Enedis bornee, refus immediat ENEDIS_RATE_LIMITED au-dela de 5 s ([df96691](https://github.com/MyElectricalData/myelectricaldata_new/commit/df96691e69c20973b2883aa6de0ef5921a36f1c2))
+* **api:** MED-176 / limite par utilisateur du callback OAuth (5/h, INCR Valkey atomique) ([0ac2d51](https://github.com/MyElectricalData/myelectricaldata_new/commit/0ac2d510d4d919f1a3947ea05bb9b39e53c7d188))
+* **api:** MED-176 / revue : sondes de type de PDL et callback OAuth face à la file bornée ([f8f0687](https://github.com/MyElectricalData/myelectricaldata_new/commit/f8f06879d620fce6569fa8f60605bf8bd207d5fd))
+* **api:** MED-176 / revue Codex : jeton client hors borne au callback OAuth, refus de file au renouvellement du jeton rendu en ENEDIS_RATE_LIMITED ([92896ae](https://github.com/MyElectricalData/myelectricaldata_new/commit/92896ae5f83d641b5e125e5f87e1793113e0cca0))
+* **api:** MED-176 / revue Codex : refus de file en ENEDIS_RATE_LIMITED sur customer et contact, limite du callback sur le seul chemin v2 ([b803736](https://github.com/MyElectricalData/myelectricaldata_new/commit/b8037369843b9644a6840c5b4dc593bc47473b13))
+
 ## [2.31.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.30.1...2.31.0) (2026-12-09)
 
 ### Features
