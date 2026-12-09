@@ -76,6 +76,12 @@ Trois cases choisissent ce qui est publié **en plus** des statistiques, de Temp
 Une case décochée **vide** ses topics à chaque export : message vide retenu, même avec l'option Retain
 désactivée, pour effacer sur le broker la dernière valeur retenue.
 
+Les trois cases sont **indépendantes** : **Courbe de charge** publie les courbes de consommation et de
+production même quand **Quotidien consommation** ou **Quotidien production** est décochée. C'est un écart
+assumé par rapport à l'export planifié [VictoriaMetrics / InfluxDB](victoriametrics.md), où la courbe détaillée d'une
+direction exige aussi la case de cette direction (consommation ou production). Ici, chaque case gouverne
+ses topics, et eux seuls : les statistiques (`stats`), Tempo, Zen Flex et EcoWatt ne dépendent d'aucune case.
+
 Une configuration MQTT créée avant cette version garde les valeurs déjà enregistrées (par défaut : quotidien
 coché, courbe décochée) : elle publie le quotidien dès la mise à jour, et la courbe seulement si la case
 **Courbe de charge** est cochée. Une configuration enregistrée autrefois avec les données détaillées
