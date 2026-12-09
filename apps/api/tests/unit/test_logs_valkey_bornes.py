@@ -81,7 +81,7 @@ class FakeValkey:
         return [k.encode("utf-8") for k in self.keys_matching(match)]
 
     # Version synchrone (handler) ----------------------------------------------------------------
-    def scan_iter(self, match: str = "*"):  # type: ignore[no-untyped-def]
+    def scan_iter(self, match: str = "*", count: int | None = None):  # type: ignore[no-untyped-def]
         return self.scan_iter_sync(match)
 
     def pipeline(self, transaction: bool = True) -> "_Pipeline":
@@ -129,7 +129,7 @@ class AsyncFakeValkey:
     async def delete(self, *keys: str) -> int:
         return self.base.delete(*keys)
 
-    async def scan_iter(self, match: str = "*"):  # type: ignore[no-untyped-def]
+    async def scan_iter(self, match: str = "*", count: int | None = None):  # type: ignore[no-untyped-def]
         for key in self.base.scan_iter_sync(match):
             yield key
 
