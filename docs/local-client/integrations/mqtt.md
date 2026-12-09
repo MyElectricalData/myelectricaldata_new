@@ -15,8 +15,8 @@ L'intégration MQTT permet de publier vos données vers n'importe quel broker MQ
 │  ┌─────────────┐                  ┌─────────────────────────┐               │
 │  │ PostgreSQL  │                  │  Topics                 │               │
 │  │             │                  │                         │               │
-│  │ consumption │───────────────▶  │  med/pdl/consumption    │               │
-│  │ production  │  PUBLISH         │  med/pdl/production     │               │
+│  │ consumption │───────────────▶  │  med/pdl/consumption/*  │               │
+│  │ production  │  PUBLISH         │  med/pdl/production/*   │               │
 │  │ tempo       │                  │  med/tempo/today        │               │
 │  │ ecowatt     │                  │  med/ecowatt/today      │               │
 │  └─────────────┘                  └─────────────────────────┘               │
@@ -62,6 +62,23 @@ L'export se lance à la main depuis cette page, ou automatiquement : la section 
 | `qos` | `0` | Niveau de QoS (0, 1 ou 2) |
 | `retain` | `true` | Messages retenus par le broker |
 
+### Données à exporter
+
+Trois cases choisissent ce qui est publié **en plus** des statistiques, de Tempo, de Zen Flex et d'EcoWatt
+(toujours publiés) :
+
+| Case | Défaut | Topics |
+|------|--------|--------|
+| **Quotidien consommation** | cochée | `{prefix}/{pdl}/consumption/daily` |
+| **Quotidien production** | cochée | `{prefix}/{pdl}/production/daily` |
+| **Courbe de charge** | décochée | `{prefix}/{pdl}/consumption/detailed` et `{prefix}/{pdl}/production/detailed` |
+
+Une case décochée **vide** ses topics à chaque export : message vide retenu, même avec l'option Retain
+désactivée, pour effacer sur le broker la dernière valeur retenue.
+
+Une configuration MQTT créée avant cette version garde ces valeurs par défaut : elle publie le quotidien dès
+la mise à jour, et la courbe seulement une fois la case **Courbe de charge** cochée.
+
 ---
 
 ## Topics publiés
@@ -70,7 +87,11 @@ L'export se lance à la main depuis cette page, ou automatiquement : la section 
 
 ```
 {prefix}/{pdl}/consumption/stats
+{prefix}/{pdl}/consumption/daily      (case Quotidien consommation)
+{prefix}/{pdl}/consumption/detailed   (case Courbe de charge)
 {prefix}/{pdl}/production/stats
+{prefix}/{pdl}/production/daily       (case Quotidien production)
+{prefix}/{pdl}/production/detailed    (case Courbe de charge)
 {prefix}/{pdl}/power/stats
 {prefix}/tempo/today
 {prefix}/tempo/tomorrow
@@ -107,11 +128,66 @@ Tempo, glissante, calendaire ou date personnalisée). Tant qu'aucune période n'
 `is_over_subscribed`, `load_ratio_percent`, ainsi que `history` (VA) et `history_kva` par jour.
 Rien n'est publié sans historique de puissance maximale.
 
+### Quotidien
+
+`{prefix}/{pdl}/consumption/daily` et `{prefix}/{pdl}/production/daily` publient les **31 derniers jours
+présents en base** (du plus ancien au plus récent, en kWh à 3 décimales) :
+
+```json
+{
+  "pdl": "12345678901234",
+  "unit": "kWh",
+  "last_date": "2026-10-04",
+  "last_value_kwh": 12.345,
+  "days": [
+    {"date": "2026-09-04", "value_kwh": 9.871},
+    {"date": "2026-10-04", "value_kwh": 12.345}
+  ]
+}
+```
+
+Ce n'est pas une fenêtre calendaire : un jour absent n'est pas comblé, et un PDL qui n'a que 3 jours de
+données en publie 3. Rien n'est publié tant qu'il n'y a aucun relevé quotidien.
+
+### Courbe de charge
+
+`{prefix}/{pdl}/consumption/detailed` et `{prefix}/{pdl}/production/detailed` publient la courbe du
+**dernier jour disponible avant aujourd'hui** (jour de Paris), créneau par créneau :
+
+```json
+{
+  "pdl": "12345678901234",
+  "unit": "kWh",
+  "date": "2026-10-04",
+  "interval_minutes": 30,
+  "points": [
+    {"start": "00:00", "value_kwh": 0.5},
+    {"start": "00:30", "value_kwh": 0.412},
+    {"start": "23:30", "value_kwh": 0.75}
+  ]
+}
+```
+
+- `start` est le **début** du créneau (`00:00` à `23:30` pour un pas de 30 minutes).
+- `value_kwh` est l'énergie du créneau : Enedis fournit une puissance moyenne (W), convertie avec le pas
+  (`W x interval_minutes / 60 / 1000`).
+- `interval_minutes` vient du relevé Enedis, ou à défaut de l'écart entre les horaires : il n'est pas supposé.
+- Un jour de changement d'heure compte 46 créneaux (passage à l'heure d'été) au lieu de 48.
+- La journée en cours n'est jamais publiée, même partielle.
+
+Enedis livre la courbe avant le relevé quotidien : `consumption/detailed` peut déjà porter la veille
+(J-1) quand `consumption/daily` s'arrête encore à l'avant-veille (J-2) : chaque topic publie ce que la base
+contient, sans combler l'un par l'autre.
+
+Chaque export republie ces messages (retenus par défaut) : avec un export toutes les 30 minutes, la courbe
+d'un jour est republiée telle quelle jusqu'au lendemain.
+
 ### PDL en production seule
 
 Un PDL sans consommation (`has_consumption` à faux, par exemple un point de production seule) ne publie
-que `{prefix}/{pdl}/production/stats` : rien sur `consumption/stats` ni sur `power/stats`. À chaque export,
-ces deux topics reçoivent un message vide **retenu**, même avec l'option Retain désactivée : c'est ce qui
+que la production (`production/stats`, `production/daily` et, case cochée, `production/detailed`) : rien sur
+`consumption/stats`, `consumption/daily`, `consumption/detailed` ni `power/stats`, quelles que soient les
+cases. À chaque export, ces quatre topics reçoivent un message vide **retenu**, même avec l'option Retain désactivée : c'est ce qui
 efface sur le broker la dernière valeur retenue par les versions précédentes (sans effet si rien n'était
 retenu). Un abonné qui se connecte ensuite ne reçoit donc plus de consommation pour ce PDL.
 
