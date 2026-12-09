@@ -98,6 +98,9 @@ class Settings(BaseSettings):
     # déjà passé par la requête (auth, attente d'une connexion PG) + l'attente estimée dans la file + un bloc
     # de la fenêtre du 5/s dépasse ce budget. Laisse la place à l'appel Enedis sous les 10 s. 0 = désactivé
     ENEDIS_REQUEST_BUDGET: float = 6.0
+    # Callbacks OAuth par heure et par utilisateur (MED-176) : chacun fait 2 appels Enedis hors borne de file
+    # (jeton client + subscribed_services). 5/h = 10 appels Enedis par compte, 1 % du plafond horaire. 0 = sans limite
+    OAUTH_CALLBACK_HOURLY_LIMIT: int = 5
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
     # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)

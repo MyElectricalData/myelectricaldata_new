@@ -1,6 +1,7 @@
 import logging
 import re
 import uuid
+from datetime import UTC, datetime
 from urllib.parse import quote, urlencode
 
 import httpx
@@ -81,6 +82,33 @@ async def verify_oauth_state(
     return APIResponse(success=False, error=ErrorDetail(code="STATE_NOT_FOUND", message="State not found or expired"))
 
 
+async def callback_allowed(user_id: str) -> bool:
+    """Limite par utilisateur du callback OAuth (MED-176) : OAUTH_CALLBACK_HOURLY_LIMIT callbacks par heure.
+
+    Chaque callback fait 2 appels Enedis hors borne de file : sans limite, un compte qui le rappelle en boucle
+    remplirait la file du 5/s et brûlerait le plafond horaire commun. INCR atomique sur une clé qui porte son
+    heure (un get puis setex laisserait passer une rafale concurrente ; une expiration ratée ne bloque jamais
+    l'heure suivante). Sans Valkey, ou Valkey en erreur : le callback passe, comme le quota journalier.
+    """
+    limit = settings.OAUTH_CALLBACK_HOURLY_LIMIT
+    client = cache_service.redis_client
+    if not limit or client is None:
+        return True
+    key = f"oauth_callback:{user_id}:{datetime.now(UTC):%Y%m%d%H}"
+    try:
+        count = await client.incr(key)
+        if count == 1:
+            await client.expire(key, 3600)
+    except Exception as e:
+        logger.warning(f"[OAUTH CALLBACK] Limite par utilisateur non vérifiée (Valkey) : {type(e).__name__}")
+        return True
+    if count > limit:
+        if count == limit + 1:
+            logger.warning(f"[OAUTH CALLBACK] Limite de {limit} callbacks/h atteinte pour l'utilisateur {user_id}")
+        return False
+    return True
+
+
 async def resolve_autorisation_id(autorisation_id: str) -> list[str]:
     """PRM actifs d'un consentement Data Connect v2 (POST /subscribed_services/v1).
 
@@ -137,6 +165,10 @@ async def oauth_callback(
 
         user_id = user.id
         logger.info(f"[OAUTH CALLBACK] Utilisateur authentifie: {user.email} (ID: {user_id})")
+
+        # Avant tout appel Enedis (MED-176) : les appels du callback échappent à la borne de file
+        if not await callback_allowed(user_id):
+            return RedirectResponse(url=f"{frontend_url}?consent_error=rate_limited")
 
         # Just create PDL - token will be managed globally via Client Credentials
         logger.debug("[OAUTH CALLBACK] ===== TRAITEMENT DU PDL =====")
