@@ -297,7 +297,12 @@ class MQTTExporter(BaseExporter):
                     for direction, granularity, enabled in series:
                         if direction == "consumption" and pdl in no_consumption:
                             continue
-                        await self._publish_series(client, db, pdl, direction, granularity, enabled, today, results)
+                        # Une série en échec ne bloque pas les suivantes du PDL (ni leurs vidages de case décochée)
+                        try:
+                            await self._publish_series(client, db, pdl, direction, granularity, enabled, today, results)
+                        except Exception as e:
+                            logger.error(f"[MQTT] Error exporting {direction}/{granularity} of PDL {pdl}: {e}")
+                            results["errors"].append(f"PDL {pdl} {direction}/{granularity}: {str(e)}")
 
                 except Exception as e:
                     logger.error(f"[MQTT] Error exporting PDL {pdl}: {e}")
@@ -479,7 +484,13 @@ class MQTTExporter(BaseExporter):
             "date": last_day.isoformat(),
             "interval_minutes": minutes,
             "points": [
-                {"start": row.interval_start, "value_kwh": round(slot_wh(row.value, minutes) / 1000, 3)}
+                {
+                    "start": row.interval_start,
+                    # Pas propre au créneau s'il est déclaré (import V1 : pas mêlés), sinon celui de la journée
+                    "value_kwh": round(
+                        slot_wh(row.value, declared_interval_minutes(row.raw_data) or minutes) / 1000, 3
+                    ),
+                }
                 for row in rows
             ],
         }

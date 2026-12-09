@@ -275,6 +275,27 @@ async def test_erreur_pdl_isolee_et_statut_publie(db, exporteur):
     assert any(m[0] == "maison/status" for m in exporteur[1].messages)
 
 
+async def test_echec_dune_serie_ne_bloque_pas_les_suivantes(db, exporteur):
+    donnees_completes(db)
+    exporteur[1].echec = f"maison/{PDL1}/consumption/daily"
+    resultat = await lancer(db, exporteur, export_detailed=False)
+    assert any(e.startswith(f"PDL {PDL1}") and "consumption/daily" in e for e in resultat["errors"])
+    assert exporteur[1].donnees(PDL1, "production/daily")
+    exporteur[1].vide(PDL1, "consumption/detailed")
+    exporteur[1].vide(PDL1, "production/detailed")
+
+
+async def test_courbe_pas_meles_dans_une_journee(db, exporteur):
+    jour = date(2026, 10, 4)
+    db.add(ConsumptionData(usage_point_id=PDL1, date=jour, granularity=DataGranularity.DETAILED,
+                           interval_start="00:00", value=1000, raw_data={"interval_length": "PT60M"}))
+    db.add(ConsumptionData(usage_point_id=PDL1, date=jour, granularity=DataGranularity.DETAILED,
+                           interval_start="01:00", value=1000, raw_data={"interval_length": "PT30M"}))
+    await lancer(db, exporteur, export_detailed=True)
+    points = exporteur[1].donnees(PDL1, "consumption/detailed")["points"]
+    assert [p["value_kwh"] for p in points] == [1.0, 0.5]
+
+
 async def test_payloads_json_stricts(db, exporteur):
     donnees_completes(db)
     await lancer(db, exporteur, export_detailed=True)

@@ -297,7 +297,9 @@ return msg;
 | 2 | Exactement une fois |
 
 Avec `retain` activé (défaut), le broker conserve le dernier message de chaque topic : un nouvel
-abonné reçoit immédiatement la dernière valeur connue.
+abonné reçoit immédiatement la dernière valeur connue. Désactiver `retain` n'efface pas les messages déjà
+retenus par un export précédent : les publier sans retain ne remplace pas la valeur conservée par le broker
+(à purger côté broker, par exemple `mosquitto_pub -t <topic> -n -r`).
 
 ---
 
