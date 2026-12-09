@@ -30,17 +30,25 @@ import {
   Settings,
   Wifi,
   Lock,
+  Tag,
   MessageSquare,
 } from 'lucide-react'
 import MetricsSection from '@/components/MetricsSection'
 import { getRuntimeDefaults } from '@/utils/runtimeDefaults'
 
+// Cases de donnees de la configuration (colonnes export_* de ExportConfig)
+type DataFlag = 'consumption' | 'production' | 'detailed'
+
 // Topics publies par l'export MQTT (run_full_export de l'API), meme liste que
-// docs/local-client/integrations/mqtt.md. Le quotidien et la courbe de charge
-// ne sont pas publies en MQTT.
-const MQTT_TOPICS: { path: string; note?: string }[] = [
+// docs/local-client/integrations/mqtt.md. Un topic avec `flag` n'est publie que si
+// sa case est cochee (decochee : vide sur le broker) ; les autres le sont toujours.
+const MQTT_TOPICS: { path: string; note?: string; flag?: DataFlag }[] = [
   { path: '<pdl>/consumption/stats', note: 'totaux, + HP/HC si contrat heures creuses' },
+  { path: '<pdl>/consumption/daily', note: '31 derniers jours', flag: 'consumption' },
+  { path: '<pdl>/consumption/detailed', note: 'courbe du dernier jour complet', flag: 'detailed' },
   { path: '<pdl>/production/stats' },
+  { path: '<pdl>/production/daily', note: '31 derniers jours', flag: 'production' },
+  { path: '<pdl>/production/detailed', note: 'courbe du dernier jour complet', flag: 'detailed' },
   { path: '<pdl>/power/stats' },
   { path: 'tempo/today' },
   { path: 'tempo/tomorrow' },
@@ -64,6 +72,15 @@ export default function MQTT() {
   // Form state
   const [formEnabled, setFormEnabled] = useState(true)
   const [formIntervalMinutes, setFormIntervalMinutes] = useState<number | null>(30)
+  // Memes defauts que les colonnes de la base (export_consumption, export_production, export_detailed)
+  const [formConsumption, setFormConsumption] = useState(true)
+  const [formProduction, setFormProduction] = useState(true)
+  const [formDetailed, setFormDetailed] = useState(false)
+  const dataFlags: Record<DataFlag, boolean> = {
+    consumption: formConsumption,
+    production: formProduction,
+    detailed: formDetailed,
+  }
 
   // MQTT config
   const [mqttBroker, setMqttBroker] = useState(runtimeDefaults.mqttBroker)
@@ -98,6 +115,9 @@ export default function MQTT() {
 
       setFormEnabled(fullConfig.is_enabled)
       setFormIntervalMinutes(fullConfig.export_interval_minutes ?? null)
+      setFormConsumption(fullConfig.export_consumption)
+      setFormProduction(fullConfig.export_production)
+      setFormDetailed(fullConfig.export_detailed)
 
       const cfg = fullConfig.config as MQTTConfig
       if (cfg) {
@@ -133,6 +153,9 @@ export default function MQTT() {
         return exportApi.updateConfig(existingConfig.id, {
           config,
           is_enabled: formEnabled,
+          export_consumption: formConsumption,
+          export_production: formProduction,
+          export_detailed: formDetailed,
           export_interval_minutes: formIntervalMinutes,
         })
       } else {
@@ -141,6 +164,9 @@ export default function MQTT() {
           export_type: 'mqtt',
           config,
           is_enabled: formEnabled,
+          export_consumption: formConsumption,
+          export_production: formProduction,
+          export_detailed: formDetailed,
           export_interval_minutes: formIntervalMinutes,
         }
         return exportApi.createConfig(createData)
@@ -249,7 +275,7 @@ export default function MQTT() {
       <div className="mb-6 p-4 bg-gray-50 dark:bg-gray-900/30 border border-gray-200 dark:border-gray-700 rounded-lg">
         <h3 className="text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">Structure des topics</h3>
         <div className="font-mono text-xs text-gray-600 dark:text-gray-400 space-y-1">
-          {MQTT_TOPICS.map(({ path, note }) => (
+          {MQTT_TOPICS.filter(({ flag }) => !flag || dataFlags[flag]).map(({ path, note }) => (
             <p key={path}>
               <span className="text-primary-600 dark:text-primary-400">{topicPrefix || 'myelectricaldata'}</span>/{path}
               {note && <span className="text-gray-500"> ({note})</span>}
@@ -469,6 +495,37 @@ export default function MQTT() {
                   </div>
                 </div>
               </div>
+            </div>
+
+            {/* Data Options : quotidien et courbe par PDL (les stats, Tempo, Zen Flex et EcoWatt sont toujours publies) */}
+            <div className="border-t border-gray-200 dark:border-gray-700 pt-6">
+              <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
+                <Tag size={20} className="text-primary-600 dark:text-primary-400" />
+                Données à exporter
+              </h3>
+              <div className="space-y-3">
+                {([
+                  { id: 'export-consumption', label: 'Quotidien consommation (31 derniers jours)', checked: formConsumption, onChange: setFormConsumption },
+                  { id: 'export-production', label: 'Quotidien production (31 derniers jours)', checked: formProduction, onChange: setFormProduction },
+                  { id: 'export-detailed', label: 'Courbe de charge (dernier jour complet, consommation et production)', checked: formDetailed, onChange: setFormDetailed },
+                ] as const).map(({ id, label, checked, onChange }) => (
+                  <div key={id} className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id={id}
+                      checked={checked}
+                      onChange={(e) => onChange(e.target.checked)}
+                      className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
+                    />
+                    <label htmlFor={id} className="text-sm text-gray-700 dark:text-gray-300">
+                      {label}
+                    </label>
+                  </div>
+                ))}
+              </div>
+              <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
+                Une case décochée vide son topic sur le broker. Les statistiques (stats), Tempo, Zen Flex et EcoWatt sont toujours publiés.
+              </p>
             </div>
 
             {/* Scheduling */}
