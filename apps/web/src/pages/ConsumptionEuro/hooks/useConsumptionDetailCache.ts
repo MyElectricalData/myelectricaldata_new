@@ -24,16 +24,25 @@ const sameResponses = (a: ConsumptionDetailResponse[], b: ConsumptionDetailRespo
  */
 export function useConsumptionDetailCache(pdl: string | null): ConsumptionDetailResponse[] {
   const queryClient = useQueryClient()
-  const [responses, setResponses] = useState<ConsumptionDetailResponse[]>(() => readDetailResponses(queryClient, pdl))
+  // L'instantané porte son PDL : au changement de PDL, aucun rendu ne doit exposer les relevés du précédent
+  const [snapshot, setSnapshot] = useState(() => ({ pdl, responses: readDetailResponses(queryClient, pdl) }))
 
   useEffect(() => {
     const refresh = () => {
       const next = readDetailResponses(queryClient, pdl)
-      setResponses((prev) => (sameResponses(prev, next) ? prev : next))
+      setSnapshot((prev) =>
+        prev.pdl === pdl && sameResponses(prev.responses, next) ? prev : { pdl, responses: next }
+      )
     }
     // S'abonner AVANT de lire : un lot écrit entre la lecture et l'abonnement serait perdu
     const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated' && event.type !== 'removed') return
+      // « added » : la restauration du cache persisté (hydrate) construit la requête avec ses données et
+      // n'émet rien d'autre. Sans données (observateur monté), l'ajout ne change rien : l'« updated » suivra.
+      const relevant =
+        event.type === 'updated' ||
+        event.type === 'removed' ||
+        (event.type === 'added' && event.query.state.data !== undefined)
+      if (!relevant) return
       const key = event.query.queryKey
       if (key[0] !== 'consumptionDetail' || key[1] !== pdl) return
       refresh()
@@ -42,5 +51,6 @@ export function useConsumptionDetailCache(pdl: string | null): ConsumptionDetail
     return unsubscribe
   }, [queryClient, pdl])
 
-  return responses
+  // PDL changé dans ce rendu, effet pas encore passé : relire le cache plutôt que rendre l'ancien instantané
+  return snapshot.pdl === pdl ? snapshot.responses : readDetailResponses(queryClient, pdl)
 }

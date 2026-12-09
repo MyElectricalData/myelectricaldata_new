@@ -172,7 +172,6 @@ export function useConsumptionEuroCalcs({
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
 
-
     const allReadings: Array<{
       date: Date
       dateKey: string // YYYY-MM-DD for tempo lookup
