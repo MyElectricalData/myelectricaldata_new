@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.30.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.30.0...2.30.1) (2026-12-09)
+
+### Bug Fixes
+
+* **export:** MED-169 / export HA sans broker MQTT : construction, test de connexion et lecture ([7e3b164](https://github.com/MyElectricalData/myelectricaldata_new/commit/7e3b1641a65ab35683ac8a0624b0188a067507b1))
+* **export:** MED-169 / test de connexion HA : poignée de main WebSocket bornée à 30 s (revue) ([3ca8245](https://github.com/MyElectricalData/myelectricaldata_new/commit/3ca824500fd6f03bf773bbf48b44658568bc46d1))
+* **web:** MED-169 / page Home Assistant : MQTT coché sans broker averti, métriques lues seulement avec MQTT effectif ([009aa5f](https://github.com/MyElectricalData/myelectricaldata_new/commit/009aa5f16362eac2b9f21cd02c23c911b43b0ca0))
+
 ## [2.30.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.29.0...2.30.0) (2026-12-08)
 
 ### Features
