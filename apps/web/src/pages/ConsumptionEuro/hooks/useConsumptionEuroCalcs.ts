@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { parseOffpeakHours, offpeakFraction } from '@/utils/offpeakHours'
+import { offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexDaysQueryOptions } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
@@ -160,11 +160,14 @@ export function useConsumptionEuroCalcs({
       return []
     }
 
-    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis
-    const offpeakRanges = isZenFlex ? ZEN_FLEX_OFFPEAK_RANGES : parseOffpeakHours(selectedPDLDetails?.offpeak_hours)
+    const isTempo = selectedOffer.offer_type === 'TEMPO'
+    // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
+    // Tempo : heures creuses fixes, les plages saisonnières ne s'appliquent pas
+    const offpeakRangesAt = isZenFlex
+      ? () => ZEN_FLEX_OFFPEAK_RANGES
+      : offpeakRangesResolver(selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
-    const isTempo = selectedOffer.offer_type === 'TEMPO'
 
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
@@ -210,7 +213,7 @@ export function useConsumptionEuroCalcs({
         const { hour, minute } = isZenFlex
           ? zenFlexClock(reading.date)
           : { hour: apiDateTime.getHours(), minute: apiDateTime.getMinutes() }
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRanges)
+        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
         allReadings.push({
           date: apiDateTime,

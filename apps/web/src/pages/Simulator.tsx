@@ -10,7 +10,7 @@ import { offersWithHistoryQueryOptions, providersQueryOptions } from '@/api/ener
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexApi } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, type ZenFlexDayType } from '@/utils/zenFlex'
-import { isOffpeakTime } from '@/utils/offpeakHours'
+import { isOffpeakHourInConfig as isOffpeakHour, isOffpeakTime, offpeakConfigResolver } from '@/utils/offpeakHours'
 import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
@@ -64,66 +64,6 @@ function getEnerocoopOffpeakHours(offerName: string, hour: number, isWeekendOrHo
   }
 
   return false // Not an Enercoop special offer
-}
-
-// Helper function to check if an hour is in offpeak hours
-function isOffpeakHour(hour: number, offpeakConfig?: Record<string, string | string[]> | string[] | { ranges?: string[] }): boolean {
-  if (!offpeakConfig) {
-    // Default: 22h-6h if no config
-    return hour >= 22 || hour < 6
-  }
-
-  // Parse offpeak hours from config
-  // Format can be: {"default": "22h30-06h30"} or {"HC": "22:00-06:00"} or "HC (22H00-6H00)" or array of strings
-  // Or: {ranges: ["22h30-06h30"]} (new format from PDL config)
-  let values: string[] = []
-
-  if (Array.isArray(offpeakConfig)) {
-    values = offpeakConfig
-  } else if (typeof offpeakConfig === 'object' && offpeakConfig !== null) {
-    // Check for {ranges: [...]} format first
-    if ('ranges' in offpeakConfig && Array.isArray(offpeakConfig.ranges)) {
-      values = offpeakConfig.ranges
-    } else {
-      // Flatten all values from the object
-      values = Object.values(offpeakConfig).flat().filter((v): v is string => typeof v === 'string')
-    }
-  }
-
-  for (const range of values) {
-    // Skip non-string values
-    if (typeof range !== 'string') continue
-
-    // Extract hours from various formats: "22h30-06h30", "22:00-06:00", "HC (22H00-6H00)", etc.
-    // Match: optional text, then first hour (1-2 digits), separator, then second hour
-    const match = range.match(/(\d{1,2})[hH:]\d{0,2}\s*-\s*(\d{1,2})[hH:]?\d{0,2}/)
-    if (match) {
-      const startHour = parseInt(match[1])
-      const endHour = parseInt(match[2])
-
-      // Log the parsed range (only once)
-      if (!(isOffpeakHour as any)._logged) {
-        logger.log(`[isOffpeakHour] Parsed "${range}" as ${startHour}h-${endHour}h (regex matched: "${match[0]}")`)
-        ;(isOffpeakHour as any)._logged = true
-      }
-
-      // Handle ranges that cross midnight
-      if (startHour > endHour) {
-        // e.g., 22-6 means 22:00-23:59 and 0:00-5:59
-        if (hour >= startHour || hour < endHour) {
-          return true
-        }
-      } else {
-        // Normal range (shouldn't happen for offpeak but handle it)
-        if (hour >= startHour && hour < endHour) {
-          return true
-        }
-      }
-    }
-  }
-
-  // Fallback to default
-  return hour >= 22 || hour < 6
 }
 
 // Helper function to safely format prices (handles both strings and numbers)
@@ -783,6 +723,10 @@ export default function Simulator() {
     const periodDays = uniqueDays.size
     const periodMonths = periodDays / 30.44 // Nombre moyen de jours par mois
 
+    // Heures creuses du PDL au jour du relevé (heures creuses saisonnières, #218). Les offres Tempo et
+    // Zen Flex gardent leur propre grille et n'appellent pas isOffpeakHour.
+    const offpeakConfigAt = offpeakConfigResolver(pdl?.offpeak_hours)
+
     // Simulate each offer
     const results = offers.map((offer) => {
       const provider = providers.find((p) => p.id === offer.provider_id)
@@ -880,7 +824,7 @@ export default function Simulator() {
               isOffpeak = getEnerocoopOffpeakHours(offer.name, hour, itemIsWeekend, itemIsWinter)
             } else {
               // Use standard PDL offpeak configuration
-              isOffpeak = isOffpeakHour(hour, pdl?.offpeak_hours)
+              isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
             }
 
             if (isOffpeak) {
@@ -957,7 +901,7 @@ export default function Simulator() {
               hcWeekendKwh += kwh  // All weekend is HC
             } else {
               // Weekday follows PDL config
-              isOffpeak = isOffpeakHour(hour, pdl?.offpeak_hours)
+              isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
               if (isOffpeak) {
                 hcKwh += kwh
               } else {
@@ -966,7 +910,7 @@ export default function Simulator() {
             }
           } else {
             // Standard HC/HP
-            isOffpeak = isOffpeakHour(hour, pdl?.offpeak_hours)
+            isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
 
             if (isOffpeak) {
               if (hasWeekendPricing && itemIsWeekend) {

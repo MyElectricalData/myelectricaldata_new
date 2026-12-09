@@ -110,6 +110,15 @@ comme pour les pages de l'interface, qui ne demandent à la passerelle que les p
 
 Si votre contrat n'est pas dans la liste (grille tarifaire souscrite avant la grille actuelle, offre locale…), utilisez, sur la carte du PDL du tableau de bord, le lien **« Mon offre n'est pas dans la liste : saisir mes prix »** : option Base ou Heures Creuses / Pleines, puissance, abonnement en €/mois et prix du kWh TTC, tels qu'ils figurent sur votre facture. L'offre est enregistrée localement, sélectionnée sur le PDL et conservée lors des synchronisations avec la passerelle. Elle sert à la page Consommation (€), au simulateur et aux exports (dont les coûts envoyés à Home Assistant).
 
+#### Heures creuses saisonnières
+
+Avec la réforme des heures creuses, les plages peuvent changer entre l'hiver (du 1er novembre au 31 mars) et l'été (du 1er avril au 31 octobre). Sur la carte du PDL, sous les heures creuses habituelles, le bloc **« Heures creuses saisonnières »** permet de saisir les plages d'hiver et d'été indiquées par votre fournisseur, et la date à partir de laquelle elles s'appliquent.
+
+- Avant cette date, et pour une saison laissée vide, les heures creuses habituelles s'appliquent : l'historique garde ses anciennes plages.
+- Les plages saisonnières sont conservées lors des synchronisations avec la passerelle, du rafraîchissement du contrat Enedis et de la modification des heures creuses habituelles. Désactiver le bloc les retire.
+- Elles servent aux pages Consommation (kWh et €), à la courbe détaillée, au simulateur et aux exports Home Assistant et MQTT pour les offres heures pleines / heures creuses.
+- Sans effet avec une offre Tempo (heures creuses de 22h à 6h toute l'année), avec l'offre EDF Zen Flex (grille du fournisseur) et avec une offre Base.
+
 ### Production
 
 Comportement identique à la consommation, avec stockage local indéfini.
