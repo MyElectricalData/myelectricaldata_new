@@ -122,3 +122,58 @@ async def test_requete_hors_borne_attend_son_tour_file_pleine(adapter, http, hor
         assert adapter.rate_limiter.waiting == 50
     finally:
         enedis_quota.reset()
+
+
+# Revue croisée Codex (rv-qnmy83oz) : le jeton client credentials passe aussi par la file bornée
+
+
+async def test_jeton_client_hors_borne_sur_demande():
+    adaptateur = EnedisAdapter()
+    adaptateur._make_request = AsyncMock(return_value={"access_token": "j"})  # type: ignore[method-assign]
+    await adaptateur.get_client_credentials_token()
+    assert adaptateur._make_request.await_args.kwargs.get("bounded", True) is True
+    await adaptateur.get_client_credentials_token(bounded=False)
+    assert adaptateur._make_request.await_args.kwargs["bounded"] is False
+
+
+async def test_callback_oauth_jeton_client_hors_borne(monkeypatch):
+    """Le consentement d'un usager ne doit pas échouer sur le jeton, avant même l'appel exempté (trouvaille 3)."""
+    from src.routers import oauth
+
+    jeton = AsyncMock(return_value={"access_token": "j"})
+    monkeypatch.setattr(oauth.enedis_adapter, "get_client_credentials_token", jeton)
+    monkeypatch.setattr(oauth.enedis_adapter, "get_usage_points_from_authorization", AsyncMock(return_value=["1"]))
+    assert await oauth.resolve_autorisation_id("42") == ["1"]
+    assert jeton.await_args.kwargs.get("bounded") is False
+
+
+async def test_jeton_refuse_par_la_file_rend_enedis_rate_limited(monkeypatch):
+    """Renouvellement du jeton global refusé (file pleine) : ENEDIS_RATE_LIMITED + retry_at, pas
+    ENEDIS_UNAVAILABLE sans date de reprise (trouvaille 4)."""
+    from src.routers import enedis as enedis_router
+
+    monkeypatch.setattr(enedis_router.demo_adapter, "is_demo_user", AsyncMock(return_value=False))
+    monkeypatch.setattr(enedis_router, "verify_pdl_ownership", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        enedis_router.enedis_adapter, "get_client_credentials_token", AsyncMock(side_effect=refus_de_file())
+    )
+    base = fausse_base(None)  # aucun jeton global en base : renouvellement
+    resultat = await enedis_router._resolve_valid_token("99999999999991", SimpleNamespace(email="a@b"), base)
+    assert not isinstance(resultat, str)
+    assert resultat == enedis_router.TokenError.ENEDIS_UNAVAILABLE  # type d'erreur inchangé pour les appelants
+    erreur = enedis_router.make_token_error_response(resultat).error
+    assert erreur.code == "ENEDIS_RATE_LIMITED"
+    assert erreur.retry_at == REPRISE
+    assert erreur.reason == "queue_full"
+
+
+async def test_jeton_en_panne_reste_enedis_unavailable(monkeypatch):
+    from src.routers import enedis as enedis_router
+
+    monkeypatch.setattr(enedis_router.demo_adapter, "is_demo_user", AsyncMock(return_value=False))
+    monkeypatch.setattr(enedis_router, "verify_pdl_ownership", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        enedis_router.enedis_adapter, "get_client_credentials_token", AsyncMock(side_effect=ValueError("500"))
+    )
+    resultat = await enedis_router._resolve_valid_token("99999999999991", SimpleNamespace(email="a@b"), fausse_base(None))
+    assert enedis_router.make_token_error_response(resultat).error.code == "ENEDIS_UNAVAILABLE"

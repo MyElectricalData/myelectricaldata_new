@@ -696,8 +696,10 @@ class TokenError:
     PDL_NOT_FOUND = "PDL_NOT_FOUND"
     ENEDIS_UNAVAILABLE = "ENEDIS_UNAVAILABLE"
 
-    def __init__(self, error_type: str) -> None:
+    def __init__(self, error_type: str, refusal: BaseException | None = None) -> None:
         self.error_type = error_type
+        # Refus de quota ou de file (MED-176) au renouvellement du jeton : rendu en ENEDIS_RATE_LIMITED + retry_at
+        self.refusal = refusal
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, str):
@@ -709,6 +711,8 @@ class TokenError:
 
 def make_token_error_response(error: TokenError) -> APIResponse:
     """Génère une réponse d'erreur appropriée selon le type d'erreur de token"""
+    if error.refusal is not None:
+        return APIResponse(success=False, error=refusal_detail(error.refusal))
     if error.error_type == TokenError.ENEDIS_UNAVAILABLE:
         return APIResponse(
             success=False,
@@ -824,6 +828,10 @@ async def _resolve_valid_token(usage_point_id: str, user: User, db: AsyncSession
                         logger.error("[TOKEN ERROR] Failed to fetch token after race condition")
                         return TokenError(TokenError.ENEDIS_UNAVAILABLE)
         except Exception as e:
+            if enedis_refusal_status(e) == 429:
+                # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : le client reçoit retry_at, sans trace
+                logger.warning(f"[TOKEN] Renouvellement du jeton global refusé : {e}")
+                return TokenError(TokenError.ENEDIS_UNAVAILABLE, refusal=e)
             logger.error(f"[TOKEN ERROR] Failed to get client credentials token: {str(e)}")
             import traceback
             traceback.print_exc()

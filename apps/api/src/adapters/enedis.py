@@ -330,8 +330,11 @@ class EnedisAdapter:
 
         return await self._make_request("POST", url, headers=headers, data=data)
 
-    async def get_client_credentials_token(self) -> dict[str, Any]:
-        """Get access token using client credentials flow (machine-to-machine)"""
+    async def get_client_credentials_token(self, bounded: bool = True) -> dict[str, Any]:
+        """Get access token using client credentials flow (machine-to-machine)
+
+        `bounded=False` (MED-176) : attend son tour dans le 5/s sans refus de file pleine (callback OAuth).
+        """
         import base64
 
         url = f"{self.base_url}/oauth2/v3/token"
@@ -353,7 +356,7 @@ class EnedisAdapter:
         data = {"grant_type": "client_credentials"}
 
         logger.info(f"[ENEDIS] Getting client credentials token from {url}")
-        return await self._make_request("POST", url, headers=headers, data=data)
+        return await self._make_request("POST", url, headers=headers, data=data, bounded=bounded)
 
     async def refresh_access_token(self, refresh_token: str) -> dict[str, Any]:
         """Refresh access token"""

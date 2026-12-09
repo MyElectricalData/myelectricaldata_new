@@ -89,7 +89,8 @@ async def resolve_autorisation_id(autorisation_id: str) -> list[str]:
     if not autorisation_id.isdigit():
         logger.error(f"[OAUTH CALLBACK] autorisation_id invalide: {autorisation_id}")
         return []
-    token_data = await enedis_adapter.get_client_credentials_token()
+    # Consentement d'un usager (MED-176) : le jeton non plus n'est jamais refusé pour file pleine
+    token_data = await enedis_adapter.get_client_credentials_token(bounded=False)
     prms = await enedis_adapter.get_usage_points_from_authorization(int(autorisation_id), token_data["access_token"])
     logger.info(f"[OAUTH CALLBACK] Autorisation {autorisation_id} -> {len(prms)} PRM")
     return prms
