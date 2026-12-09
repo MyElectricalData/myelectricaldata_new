@@ -177,3 +177,25 @@ async def test_jeton_en_panne_reste_enedis_unavailable(monkeypatch):
     )
     resultat = await enedis_router._resolve_valid_token("99999999999991", SimpleNamespace(email="a@b"), fausse_base(None))
     assert enedis_router.make_token_error_response(resultat).error.code == "ENEDIS_UNAVAILABLE"
+
+
+# Revue Codex rv-bd2ndzkn, trouvaille 3 : /customer et /contact rendent aussi ENEDIS_RATE_LIMITED + retry_at
+
+
+@pytest.mark.parametrize("route", ["get_customer", "get_contact"])
+async def test_customer_et_contact_refus_de_file_rend_rate_limited(monkeypatch, route):
+    from src.routers import enedis as enedis_router
+
+    monkeypatch.setattr(enedis_router, "get_valid_token", AsyncMock(return_value="jeton"))
+    monkeypatch.setattr(enedis_router, "check_rate_limit", AsyncMock(return_value=(True, None)))
+    adaptateur = SimpleNamespace(**{route: AsyncMock(side_effect=refus_de_file())})
+    monkeypatch.setattr(enedis_router, "get_adapter_for_user", AsyncMock(return_value=(adaptateur, False)))
+    utilisateur = SimpleNamespace(id="u1", is_admin=False)
+    monkeypatch.setattr(enedis_router, "get_encryption_key", lambda *a: "cle")
+    reponse = await getattr(enedis_router, route)(
+        request=SimpleNamespace(scope={}, url=SimpleNamespace(path="/x")), usage_point_id="99999999999991",
+        use_cache=False, current_user=utilisateur, impersonated_user=None, db=AsyncMock(),
+    )
+    assert not reponse.success
+    assert reponse.error.code == "ENEDIS_RATE_LIMITED"
+    assert reponse.error.retry_at == REPRISE

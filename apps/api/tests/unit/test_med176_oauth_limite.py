@@ -124,3 +124,26 @@ async def test_limite_a_zero_desactivee(monkeypatch, callback):
     for _ in range(LIMITE + 2):
         assert "rate_limited" not in await appel()
     assert not valkey.valeurs
+
+
+# Revue Codex rv-bd2ndzkn, trouvaille 4 : seuls les callbacks qui font les 2 appels hors borne consomment la limite
+
+
+async def test_callbacks_sans_appel_hors_borne_ne_consomment_pas(monkeypatch, callback):
+    appel, resolution = callback
+    valkey = FauxValkey()
+    monkeypatch.setattr(oauth.cache_service, "redis_client", valkey)
+    oauth.get_current_user_optional.return_value = SimpleNamespace(id="u1", email="a@b")
+    for _ in range(LIMITE + 2):
+        # autorisation_id invalide : aucun appel Enedis
+        reponse = await oauth.oauth_callback(
+            request=SimpleNamespace(), code=None, state=None, usage_point_id=None, autorisation_id="abc", db=AsyncMock()
+        )
+        assert "rate_limited" not in reponse.headers["location"]
+        # ni autorisation ni PRM : rechargement d'une page de retour
+        reponse = await oauth.oauth_callback(
+            request=SimpleNamespace(), code=None, state=None, usage_point_id=None, autorisation_id=None, db=AsyncMock()
+        )
+        assert "consent_error=no_usage_point_id" in reponse.headers["location"]
+    assert not valkey.valeurs
+    assert "no_usage_point_for_authorization" in await appel()  # un consentement v2 valide passe encore

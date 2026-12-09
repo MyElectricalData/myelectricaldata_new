@@ -2840,6 +2840,9 @@ async def get_customer(
 
         return APIResponse(success=True, data=data)
     except Exception as e:
+        if enedis_refusal_status(e) == 429:
+            # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : ENEDIS_RATE_LIMITED + retry_at
+            return APIResponse(success=False, error=refusal_detail(e))
         return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
 
@@ -2892,6 +2895,9 @@ async def get_contact(
 
         return APIResponse(success=True, data=data)
     except Exception as e:
+        if enedis_refusal_status(e) == 429:
+            # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : ENEDIS_RATE_LIMITED + retry_at
+            return APIResponse(success=False, error=refusal_detail(e))
         return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message=str(e)))
 
 

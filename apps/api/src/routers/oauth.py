@@ -166,16 +166,16 @@ async def oauth_callback(
         user_id = user.id
         logger.info(f"[OAUTH CALLBACK] Utilisateur authentifie: {user.email} (ID: {user_id})")
 
-        # Avant tout appel Enedis (MED-176) : les appels du callback échappent à la borne de file
-        if not await callback_allowed(user_id):
-            return RedirectResponse(url=f"{frontend_url}?consent_error=rate_limited")
-
         # Just create PDL - token will be managed globally via Client Credentials
         logger.debug("[OAUTH CALLBACK] ===== TRAITEMENT DU PDL =====")
         logger.debug("[OAUTH CALLBACK] Code ignore (token gere globalement via Client Credentials)")
 
         if not usage_point_id and autorisation_id:
             # Data Connect v2 : le callback porte un autorisation_id, pas le PRM
+            # Seul chemin aux 2 appels Enedis hors borne de file (MED-176) : lui seul consomme la limite.
+            # Un autorisation_id invalide n'appelle pas Enedis et ne la consomme pas
+            if autorisation_id.isdigit() and not await callback_allowed(user_id):
+                return RedirectResponse(url=f"{frontend_url}?consent_error=rate_limited")
             pdl_from_authorization = await resolve_autorisation_id(autorisation_id)
             if not pdl_from_authorization:
                 logger.error(f"[OAUTH CALLBACK] Aucun PRM actif pour l'autorisation {autorisation_id}")
