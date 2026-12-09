@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select, and_, delete, func, text, tuple_, update
+from sqlalchemy import null as sql_null,select, and_, delete, func, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..adapters.myelectricaldata import GatewayResponseError, RateLimitExceededError, get_med_adapter
@@ -23,7 +23,6 @@ from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from .edf_zen_flex import OFFER_START, paris_today
-from .exporters.tariff import SEASONS_KEY
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import ENERGY_KEY, conflict_target, daily_index_target, dialect_insert, index_exists, is_sqlite
 from ..models.client_mode import (
@@ -37,7 +36,7 @@ from ..models.client_mode import (
     SyncStatusType,
 )
 from ..adapters.enedis_format import address_v5_to_2026, contract_v5_to_2026, extract_points
-from ..services.enedis_contract import parse_address, parse_contract
+from ..services.enedis_contract import merge_offpeak_hours, parse_address, parse_contract
 from ..services.local_data import LocalDataService, _missing_ranges, _unwrap, parse_max_power_points
 
 logger = logging.getLogger(__name__)
@@ -202,6 +201,17 @@ _daily_upsert_effective: bool | str | None = None
 DAILY_REPLACE_LOCK = "myelectricaldata:daily-replace:{table}"
 
 
+def _strip_nul(obj: Any) -> Any:
+    """Retire \x00 (et surrogates isolés) : PostgreSQL les refuse dans JSON/TEXT."""
+    if isinstance(obj, str):
+        return obj.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
+    if isinstance(obj, dict):
+        return {_strip_nul(k): _strip_nul(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_nul(v) for v in obj]
+    return obj
+
+
 async def get_activation_date(db: AsyncSession, usage_point_id: str, data_type: str) -> date | None:
     """Date de mise en service (consommation ou production) : Enedis n'a aucune donnée avant (#188).
 
@@ -228,6 +238,15 @@ class SharedPdlNotFoundError(LookupError):
 class SharedPdlAlreadyOwnedError(ValueError):
     """Le PDL est déjà un PDL du compte : il ne doit jamais devenir purgeable."""
 
+def _strip_nul(obj: Any) -> Any:
+    """Retire les caractères NUL (\x00) que PostgreSQL refuse dans les colonnes JSON."""
+    if isinstance(obj, str):
+        return obj.replace("\x00", "").replace("\\u0000", "")
+    if isinstance(obj, dict):
+        return {k: _strip_nul(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_nul(v) for v in obj]
+    return obj
 
 class SyncService:
     """Service to sync data from MyElectricalData API to the local database (PostgreSQL or SQLite)"""
@@ -261,13 +280,10 @@ class SyncService:
         activation_date = _parse_iso_date(remote.get("activation_date"))
         if activation_date is not None:
             pdl.activation_date = activation_date
-        # Parse offpeak_hours
+        # Parse offpeak_hours (en conservant les jours HC complets saisis localement)
         offpeak = remote.get("offpeak_hours")
-        new_offpeak = {"ranges": offpeak} if isinstance(offpeak, list) else offpeak
-        if isinstance(new_offpeak, dict):
-            # Heures creuses saisonnières saisies dans le client : la passerelle ne les connaît pas
-            seasons = pdl.offpeak_hours.get(SEASONS_KEY) if isinstance(pdl.offpeak_hours, dict) else None
-            pdl.offpeak_hours = {**new_offpeak, SEASONS_KEY: seasons} if seasons else new_offpeak
+        if offpeak is not None:
+            pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, offpeak)
 
     async def sync_pdl_list(self, user_id: str) -> list[dict[str, Any]]:
         """Sync PDL list from remote API to local database
@@ -902,11 +918,16 @@ class SyncService:
         """Sync contract data for a PDL"""
         response = await self.adapter.get_contract(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; contrat Data Connect 2026 (ou v5 converti)
-        contract = contract_v5_to_2026(_unwrap(response))
+        contract = _strip_nul(contract_v5_to_2026(_unwrap(response)))
+
         if not isinstance(contract, dict) or "situation_contrat" not in contract:
             logger.warning(f"[SYNC] Contrat illisible pour {usage_point_id}, valeurs en base conservées")
             return
         parsed = parse_contract(contract)
+
+        import json as _json
+        logger.warning(f"[DEBUG] raw={_json.dumps(contract, ensure_ascii=True)}")
+        logger.warning(f"[DEBUG] parsed={parsed!r}")
 
         # Check if contract already exists
         result = await self.db.execute(
@@ -916,9 +937,11 @@ class SyncService:
 
         if existing:
             # Update existing contract : un champ absent (comptage indisponible…) ne remplace pas la valeur en base
-            for field in ("subscribed_power", "offpeak_hours", "segment"):
+            for field in ("subscribed_power", "segment"):
                 if parsed.get(field) is not None:
                     setattr(existing, field, parsed[field])
+            if parsed.get("offpeak_hours"):
+                existing.offpeak_hours = merge_offpeak_hours(existing.offpeak_hours, parsed["offpeak_hours"])
             existing.raw_data = contract
             existing.last_sync_at = datetime.now(UTC)
         else:
@@ -926,21 +949,25 @@ class SyncService:
             new_contract = ContractData(
                 usage_point_id=usage_point_id,
                 subscribed_power=parsed.get("subscribed_power"),
-                offpeak_hours=parsed.get("offpeak_hours"),
+                offpeak_hours=parsed.get("offpeak_hours") if parsed.get("offpeak_hours") else sql_null(),
                 segment=parsed.get("segment"),
                 raw_data=contract,
                 last_sync_at=datetime.now(UTC),
             )
             self.db.add(new_contract)
 
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
         logger.debug(f"[SYNC] Contract synced for {usage_point_id}")
 
     async def _sync_address(self, usage_point_id: str) -> None:
         """Sync address data for a PDL"""
         response = await self.adapter.get_address(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; adresse donnees_generales_auto (ou v5 convertie)
-        address_data = address_v5_to_2026(_unwrap(response))
+        address_data = _strip_nul(address_v5_to_2026(_unwrap(response)))
         if not isinstance(address_data, dict) or "address" not in address_data:
             logger.warning(f"[SYNC] Adresse illisible pour {usage_point_id}, valeurs en base conservées")
             return
@@ -975,7 +1002,11 @@ class SyncService:
             )
             self.db.add(address)
 
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
         logger.debug(f"[SYNC] Address synced for {usage_point_id}")
 
     async def _sync_consumption_daily(self, usage_point_id: str) -> int:
