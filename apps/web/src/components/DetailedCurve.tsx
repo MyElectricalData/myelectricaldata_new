@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger'
 import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
 import { getIntervalLength, getReadings, getUnit, hasReadings, resamplePowerKw } from '@/utils/enedisMeasure'
 import { detailCalendarStart } from '@/utils/historyRange'
-import { offpeakFraction, parseOffpeakHours } from '@/utils/offpeakHours'
+import { offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons } from '@/utils/offpeakHours'
 
 /**
  * Composant de bouton moderne réutilisable
@@ -88,9 +88,11 @@ export interface DetailedCurveProps {
   detailWeekOffset: number
   /** Plages HC du contrat (ex. ['22:00-06:00']) : absentes (BASE, production) = ni zone ombrée ni répartition HC/HP */
   offpeakHours?: string[] | Record<string, string> | Record<string, any>
+  /** Offre Tempo : heures creuses fixes, les plages saisonnières (clé « seasons ») ne s'appliquent pas */
+  ignoreSeasons?: boolean
 }
 
-type CurvePoint = { time: string; energyKwh: number; durationMinutes?: number }
+type CurvePoint = { time: string; energyKwh: number; durationMinutes?: number; apiDatetime?: string }
 
 /** Durée d'un point en minutes : celle du relevé, sinon l'écart au point suivant (≤ 1 h), sinon 30 min */
 function pointMinutes(points: CurvePoint[], index: number): number {
@@ -119,23 +121,36 @@ export function DetailedCurve({
   detailDateRange,
   onWeekOffsetChange,
   detailWeekOffset,
-  offpeakHours
+  offpeakHours,
+  ignoreSeasons = false
 }: DetailedCurveProps) {
   const queryClient = useQueryClient()
 
   // Heures creuses du contrat. Liste vide = rien : isOffpeakTime retomberait sur un 22h-6h par défaut
-  const offpeakRanges = useMemo(() => parseOffpeakHours(offpeakHours), [offpeakHours])
-  const hasOffpeak = offpeakRanges.length > 0
+  // Plages du jour : heures creuses saisonnières (clé « seasons ») à partir de leur date de début, hors Tempo
+  const offpeakRangesAt = useMemo(
+    () => offpeakRangesResolver(offpeakHours, { ignoreSeasons }),
+    [offpeakHours, ignoreSeasons]
+  )
+  const hasOffpeak = useMemo(
+    () => parseOffpeakHours(offpeakHours).length > 0 || (!ignoreSeasons && parseOffpeakSeasons(offpeakHours) !== null),
+    [offpeakHours, ignoreSeasons]
+  )
 
-  /** Part HC de chaque point (au prorata des minutes, comme le graphe mensuel et l'export HA) */
-  const hcShares = (points: CurvePoint[]) => points.map((point, index) => {
+  /**
+   * Part HC de chaque point (au prorata des minutes, comme le graphe mensuel et l'export HA), avec les
+   * plages du jour du point : jour de l'API (jour de Paris) s'il est connu, sinon celui de la journée.
+   */
+  const hcShares = (points: CurvePoint[], day: string) => points.map((point, index) => {
+    const ranges = offpeakRangesAt(point.apiDatetime ?? day)
+    if (ranges.length === 0) return 0
     const [hour, minute] = point.time.split(':').map(Number)
-    return offpeakFraction(hour, minute, pointMinutes(points, index), offpeakRanges)
+    return offpeakFraction(hour, minute, pointMinutes(points, index), ranges)
   })
 
   /** kWh HC et HP d'une journée */
-  const splitHcHp = (points: CurvePoint[]) => {
-    const shares = hcShares(points)
+  const splitHcHp = (points: CurvePoint[], day: string) => {
+    const shares = hcShares(points, day)
     return points.reduce((acc, point, index) => ({
       hc: acc.hc + point.energyKwh * shares[index],
       hp: acc.hp + point.energyKwh * (1 - shares[index]),
@@ -143,8 +158,8 @@ export function DetailedCurve({
   }
 
   /** Plages HC du jour sur l'axe des temps : une zone par suite contiguë de créneaux majoritairement HC */
-  const offpeakAreas = (points: CurvePoint[]) => {
-    const shares = hcShares(points)
+  const offpeakAreas = (points: CurvePoint[], day: string) => {
+    const shares = hcShares(points, day)
     const areas: Array<{ x1: string; x2: string }> = []
     let runStart = -1
     points.forEach((_, index) => {
@@ -827,7 +842,7 @@ export function DetailedCurve({
                         {dayData.totalEnergyKwh.toFixed(2)} kWh
                       </span>
                       {hasOffpeak && (() => {
-                        const { hc, hp } = splitHcHp(dayData.data)
+                        const { hc, hp } = splitHcHp(dayData.data, dayData.date)
                         return (
                           <span className="flex flex-wrap justify-center gap-x-1.5 text-[10px] leading-tight whitespace-nowrap">
                             <span className="text-indigo-600 dark:text-indigo-300">HC {hc.toFixed(2)} kWh</span>
@@ -988,7 +1003,7 @@ export function DetailedCurve({
                   />
                   <Legend />
                   {/* Plages d'heures creuses du contrat, derrière la courbe */}
-                  {hasOffpeak && offpeakAreas(detailByDayData[selectedDetailDay]?.data ?? []).map(area => (
+                  {hasOffpeak && offpeakAreas(detailByDayData[selectedDetailDay]?.data ?? [], detailByDayData[selectedDetailDay]?.date ?? '').map(area => (
                     <ReferenceArea
                       key={`hc-${area.x1}`}
                       x1={area.x1}

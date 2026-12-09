@@ -1,6 +1,7 @@
 import { Download, TrendingUp, TrendingDown, Zap } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { getIntervalLength, getReadings, getUnit, readingEnergyWh } from '@/utils/enedisMeasure'
+import { isDayInRange } from '@/utils/historyRange'
 
 interface YearlyProductionCardsProps {
   chartData: {
@@ -62,7 +63,8 @@ export function YearlyProductionCards({ chartData, productionData }: YearlyProdu
     // Relevés de l'année, chacun converti en Wh à son propre pas (MED-24)
     const yearReadings = getReadings(productionData).filter((reading) => {
       const date = reading.date?.split('T')[0] || reading.date
-      return date && date.startsWith(yearData.year)
+      // Relevés de la PÉRIODE (glissante ou selon le preset, MED-38), pas de l'année civile du libellé
+      return date && isDayInRange(date, yearData.startDate, yearData.endDate)
     }).map((reading) => ({
       date: reading.date?.split('T')[0] || reading.date,
       value_raw: reading.value,
@@ -128,12 +130,12 @@ export function YearlyProductionCards({ chartData, productionData }: YearlyProdu
               year: 'numeric'
             })
 
-            // Calculate year-over-year change
-            const previousYearData = chartData.byYear.find((y: any) =>
-              parseInt(y.year) === parseInt(yearData.year) - 1
-            )
-            const yoyChange = previousYearData
-              ? ((yearData.production - previousYearData.production) / previousYearData.production) * 100
+            // Évolution face à la même plage un an avant (MED-38) : une période entamée se compare à durée égale.
+            // Rien pour la période la plus ancienne, dont la plage N-1 précède l'historique.
+            const isOldest = index === chartData.byYear.length - 1
+            const previousProduction = isOldest ? 0 : (yearData.previousProduction ?? 0)
+            const yoyChange = previousProduction > 0
+              ? ((yearData.production - previousProduction) / previousProduction) * 100
               : null
 
             return (

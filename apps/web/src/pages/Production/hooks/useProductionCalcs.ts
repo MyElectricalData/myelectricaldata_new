@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import type { ProductionAPIResponse, DetailAPIResponse } from '../types/production.types'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
-import { rollingYearPeriods } from '@/utils/historyRange'
+import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
+import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 
 interface UseProductionCalcsProps {
   productionData: ProductionAPIResponse | null
@@ -12,6 +13,7 @@ export function useProductionCalcs({
   productionData,
   detailData,
 }: UseProductionCalcsProps) {
+  const { preset, customDate } = useDatePreferencesStore()
 
   // Process production data for charts
   const chartData = useMemo(() => {
@@ -41,11 +43,13 @@ export function useProductionCalcs({
       }
     })
 
-    // Rolling one-year periods (sliding windows), as many as the history holds (MED-64)
-    const periods = rollingYearPeriods(mostRecentDate, oldestDate).map(({ start, end }) => ({
-      label: String(end.getFullYear()),
+    // Périodes d'analyse (preset des réglages, MED-38), autant que l'historique en contient (MED-64)
+    const periods = analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(({ label, start, end, previousStart, previousEnd }) => ({
+      label,
       startDate: start,
-      endDate: end
+      endDate: end,
+      previousStartDate: previousStart,
+      previousEndDate: previousEnd
     }))
 
     const periodData: Record<string, { value: number, startDate: Date, endDate: Date }> = {}
@@ -59,13 +63,12 @@ export function useProductionCalcs({
 
       // Énergie (Wh) du relevé, au pas qui lui est propre (MED-24)
       const value = readingEnergyWh(reading, unit, intervalLength)
-      const readingDate = new Date(dateStr)
       const year = dateStr.substring(0, 4)
       const month = dateStr.substring(0, 7)
       const monthOnly = dateStr.substring(5, 7)
 
       periods.forEach(period => {
-        if (readingDate >= period.startDate && readingDate <= period.endDate) {
+        if (isDayInRange(dateStr, period.startDate, period.endDate)) {
           if (!periodData[period.label]) {
             periodData[period.label] = {
               value: 0,
@@ -92,13 +95,24 @@ export function useProductionCalcs({
       totalProduction += value
     })
 
+    // Production de la même plage un an avant (comparaison N-1 d'une période entamée à durée égale, MED-38)
+    const previousTotal = (start: Date, end: Date) => readings.reduce((sum, reading) => {
+      const dateStr = reading.date?.split('T')[0] || reading.date
+      if (!dateStr || isNaN(reading.value) || !isDayInRange(dateStr, start, end)) return sum
+      return sum + readingEnergyWh(reading, unit, intervalLength)
+    }, 0)
+
     const byYear = Object.entries(periodData)
-      .map(([label, data]) => ({
-        year: label,
-        production: Math.round(data.value),
-        startDate: data.startDate,
-        endDate: data.endDate
-      }))
+      .map(([label, data]) => {
+        const period = periods.find(p => p.label === label)
+        return {
+          year: label,
+          production: Math.round(data.value),
+          startDate: data.startDate,
+          endDate: data.endDate,
+          previousProduction: period ? Math.round(previousTotal(period.previousStartDate, period.previousEndDate)) : 0
+        }
+      })
       .reverse()
 
     const years = Object.keys(monthYearData).length > 0
@@ -159,7 +173,7 @@ export function useProductionCalcs({
       yearsByPeriod,
       unit,
     }
-  }, [productionData])
+  }, [productionData, preset, customDate])
 
   // Process detailed production data by day
   const detailByDayData = useMemo(() => {

@@ -57,7 +57,7 @@ export function InfoBlock({ isExpanded, onToggle }: InfoBlockProps) {
               <ul className="list-disc list-inside space-y-1 ml-2">
                 <li>Les coûts sont calculés à partir de vos données de consommation <strong>HC/HP</strong> et des tarifs de l'offre sélectionnée</li>
                 <li>L'abonnement est calculé au <strong>prorata du nombre de jours</strong> de chaque mois</li>
-                <li>Les calculs utilisent des <strong>périodes glissantes de 365 jours</strong>, non des années calendaires</li>
+                <li>Les calculs suivent la <strong>période d'analyse</strong> choisie dans les réglages (année Tempo, glissante, calendaire ou date personnalisée) : période en cours et période précédente</li>
                 <li>Les prix affichés sont <strong>TTC</strong> (toutes taxes comprises)</li>
                 <li>Le détail de chaque période montre la part de l'<strong>accise</strong> et de la <strong>TVA</strong> comprises dans ce total</li>
               </ul>

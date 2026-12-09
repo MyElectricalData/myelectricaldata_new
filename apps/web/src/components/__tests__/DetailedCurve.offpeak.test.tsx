@@ -44,7 +44,7 @@ const day = {
   totalEnergyKwh: 11.2,
 }
 
-function renderCurve(offpeakHours?: string[]) {
+function renderCurve(offpeakHours?: string[] | Record<string, unknown>, extra: Record<string, unknown> = {}) {
   const props: any = {
     cacheKeyPrefix: 'consumptionDetail',
     curveName: 'Consommation',
@@ -55,6 +55,7 @@ function renderCurve(offpeakHours?: string[]) {
     detailDateRange: { start: '2026-10-28', end: '2026-11-04' },
     onWeekOffsetChange: () => {},
     detailWeekOffset: 0,
+    ...extra,
   }
   if (offpeakHours) props.offpeakHours = offpeakHours
   return render(
@@ -119,5 +120,50 @@ describe('DetailedCurve : heures creuses (issue #216)', () => {
     expect(chart.areas).toHaveLength(0)
     expect(screen.queryByText(/HC\s*\d/)).not.toBeInTheDocument()
     expect(screen.getByText(/11[.,]20\s*kWh/)).toBeInTheDocument()
+  })
+})
+
+// Heures creuses saisonnières (#218, MED-146) : plages de la saison du jour affiché (le 03/11 est en hiver)
+describe('DetailedCurve : heures creuses saisonnières', () => {
+  // hiver 00:00-06:00 + 22:00-24:00 réécrit en 02:00-06:00 + 14:00-16:00 : 8 + 4 = 12 créneaux HC
+  const seasonal = {
+    ranges: ['22:00-06:00'],
+    seasons: { since: '2026-11-01', winter: ['02:00-06:00', '14:00-16:00'], summer: ['11:00-15:00'] },
+  }
+
+  beforeEach(() => {
+    chart.data = []
+    chart.areas = []
+  })
+
+  it('ombre les plages d hiver du jour, pas les plages habituelles', () => {
+    renderCurve(seasonal)
+
+    expect(chart.areas).toEqual([
+      { x1: '02:00', x2: '06:00' },
+      { x1: '14:00', x2: '16:00' },
+    ])
+    // 02:00-05:30 : 8 créneaux à 0,1 kWh ; 14:00-15:30 : 4 créneaux à 0,3 kWh = 2,00 kWh HC
+    expect(screen.getByText(/HC\s*2[.,]00\s*kWh/)).toBeInTheDocument()
+    expect(screen.getByText(/HP\s*9[.,]20\s*kWh/)).toBeInTheDocument()
+  })
+
+  it('jour avant la date de début : plages habituelles', () => {
+    renderCurve({ ...seasonal, seasons: { ...seasonal.seasons, since: '2026-11-04' } })
+
+    expect(chart.areas).toEqual([
+      { x1: '00:00', x2: '06:00' },
+      { x1: '22:00', x2: '23:30' },
+    ])
+  })
+
+  it('offre Tempo (ignoreSeasons) : plages habituelles toute l année', () => {
+    renderCurve(seasonal, { ignoreSeasons: true })
+
+    expect(chart.areas).toEqual([
+      { x1: '00:00', x2: '06:00' },
+      { x1: '22:00', x2: '23:30' },
+    ])
+    expect(screen.getByText(/HC\s*1[.,]60\s*kWh/)).toBeInTheDocument()
   })
 })
