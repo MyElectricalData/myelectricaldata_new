@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from src.models.base import Base
 from src.models.client_mode import ConsumptionData, ContractData, DataGranularity
 from src.models.energy_provider import EnergyOffer, EnergyProvider
+from src.models.user import User
 from src.models.pdl import PDL
 from src.services.exporters import mqtt
 from src.services.exporters.mqtt import MQTTExporter
@@ -54,7 +55,8 @@ def frozen_clock(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def db() -> AsyncIterator[AsyncSession]:
-    tables = [PDL, ContractData, ConsumptionData, EnergyOffer, EnergyProvider]
+    # User : l'export lit la période d'analyse (users.analysis_period, MED-38)
+    tables = [User, PDL, ContractData, ConsumptionData, EnergyOffer, EnergyProvider]
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[t.__table__ for t in tables]))  # type: ignore[misc]

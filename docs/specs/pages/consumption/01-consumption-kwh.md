@@ -162,7 +162,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 
 #### 2.2 Répartition HC/HP par année ✅
 
-- ✅ **Camemberts** du ratio HC/HP par année glissante via des onglets (ex. : 2025, 2024, ...)
+- ✅ **Camemberts** du ratio HC/HP par période d'analyse via des onglets (réglage « Période d'analyse », MED-38)
 - ✅ Affichage des **totaux HC/HP** et pourcentages
 - ✅ Message d'information complet :
   > _Le total HC/HP peut différer légèrement de la "Consommation par année". Cette différence provient d'une simulation basée sur les plages horaires HC/HP, car Enedis ne fournit pas ces données détaillées. Enedis transmet les données par paliers de 30 minutes : quand le passage heures creuses/heures pleines intervient au milieu d'un intervalle (plages en 23h32-5h32 par exemple), l'intervalle est réparti au prorata des minutes passées en heures creuses, comme dans les exports Home Assistant. La section "Consommation par année" est la plus précise et correspond à la base de facturation de votre fournisseur._
@@ -198,7 +198,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 
 - ✅ **Graphique en barres** présentant les HC/HP par mois et par année
 - ✅ **Fenêtre glissante** (MED-136, #216) : chaque onglet est une fenêtre de 12 mois qui peut être à cheval sur deux années civiles (ex. 4 nov. 2025 → 4 nov. 2026) ; l'axe est chronologique, libellé avec l'année (« nov. 2025 », « nov. 2026 »), et les deux mois de novembre restent deux barres distinctes. La comparaison aligne les fenêtres par rang de mois (clé `monthKey` YYYY-MM) et l'infobulle indique le vrai mois de chaque fenêtre comparée
-- ✅ **Onglets** dédiés pour chaque année
+- ✅ **Onglets** dédiés pour chaque période d'analyse (MED-38) ; la période en cours d'un preset à date de début est gardée (« En cours »), l'onglet sélectionné par défaut est la dernière fenêtre complète
 - ✅ Comparaison avec l'année précédente si disponible
 - ✅ Détection automatique des heures creuses et heures pleines
 - ✅ Export JSON disponible
@@ -324,11 +324,12 @@ Les conteneurs de graphiques utilisent des gradients subtils :
 - **Detail data** : 1 clé cache par jour (`consumption:detail:daily:{pdl}:{date}`), partagée par `/consumption/detail` et `/consumption/detail/batch`, nombre de points attendus selon le pas du compteur (PT10M, PT15M, PT30M)
 - **Reading type** : Stocké séparément (`consumption:reading_type:{pdl}`)
 
-### Calculs par année glissante ✅
+### Calculs par période ✅
 
-- Tous les calculs se font par année glissante (365 jours)
-- Du jour J-1 au jour J-1 de l'année N-1
-- Exemple : si nous sommes le 24/10/2025, l'année 2025 couvre du 23/10/2025 au 23/10/2024
+- « Consommation par année » reste en année glissante, à partir de la dernière date disponible
+- Cartes et courbe annuelles, HC/HP annuel et mensuel suivent le réglage « Période d'analyse » (MED-29, MED-38),
+  helper `analysisPeriodBlocks` (voir `../22-settings.md`)
+- Exemple glissant : dernière donnée au 23/10/2025, la période 2025 couvre du 24/10/2024 au 23/10/2025
 - La plage de dates est affichée dans l'UI
 
 ### Gestion des intervalles Enedis ✅

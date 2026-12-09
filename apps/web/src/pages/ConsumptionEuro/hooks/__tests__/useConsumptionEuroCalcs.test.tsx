@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react'
-import { describe, it, expect } from 'vitest'
+import { afterEach, beforeEach, describe, it, expect } from 'vitest'
 import { renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { EnergyOffer } from '@/api/energy'
 import type { APIResponse, EnedisMeasure } from '@/types/api'
 import { buildMeasure } from '@/utils/enedisMeasure'
 import { useConsumptionEuroCalcs } from '../useConsumptionEuroCalcs'
+import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 
 // PR #221 (MED-127) : le coût moyen mensuel se calcule sur les JOURS COUVERTS par les données.
 // Une période glissante de 365 jours touche 13 mois du calendrier (deux mois partiels), mais ne
@@ -68,6 +69,11 @@ function renderCalcs(isoDays: string[][], toReadings: (isoDay: string) => Return
 }
 
 describe('useConsumptionEuroCalcs : moyennes sur les jours couverts (MED-127)', () => {
+  // Périodes de 365 jours = année glissante : depuis MED-38 elles suivent la période d'analyse (Tempo par défaut)
+  const originalPreset = useDatePreferencesStore.getState().preset
+  beforeEach(() => useDatePreferencesStore.setState({ preset: 'rolling' }))
+  afterEach(() => useDatePreferencesStore.setState({ preset: originalPreset }))
+
   it("une période de 365 jours sur 13 mois du calendrier vaut 12 mois, pas 13", () => {
     // 14/11/2025 au 13/11/2026 : novembre 2025 et novembre 2026 sont deux mois partiels
     const [period] = renderCalcs([days('2025-11-14', 365)])

@@ -9,6 +9,7 @@
 import { useState, useEffect } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from '@/stores/notificationStore'
+import { checkHaSubmit, isMqttEffective } from '@/utils/homeAssistantExport'
 import {
   exportApi,
   ExportConfig,
@@ -428,12 +429,14 @@ export default function HomeAssistant() {
     }
   }, [existingConfig?.id])
 
-  // Auto-load metrics when config is enabled (to detect PDLs)
+  // Auto-load metrics when config is enabled (to detect PDLs), seulement avec MQTT effectif dans la
+  // config enregistrée : sans broker, la lecture échouerait à chaque visite (MED-169)
+  const savedMqttEffective = isMqttEffective(existingConfig?.config as HomeAssistantConfig | undefined)
   useEffect(() => {
-    if (existingConfig?.is_enabled && !metricsLoading && Object.keys(entityValues).length === 0) {
+    if (existingConfig?.is_enabled && savedMqttEffective && !metricsLoading && Object.keys(entityValues).length === 0) {
       loadMetrics()
     }
-  }, [existingConfig?.is_enabled])
+  }, [existingConfig?.is_enabled, savedMqttEffective])
 
   const loadConfigIntoForm = async (config: ExportConfig) => {
     try {
@@ -676,13 +679,20 @@ export default function HomeAssistant() {
   }
 
   const handleSubmit = () => {
-    // Validation : au moins une des deux configurations doit être remplie
-    const hasMqttConfig = mqttBroker.trim() !== ''
-    const hasWsConfig = haUrl.trim() !== '' && haToken.trim() !== ''
-
-    if (!hasMqttConfig && !hasWsConfig) {
-      toast.error('Veuillez configurer au moins MQTT Discovery ou l\'API Statistiques')
+    // Validation : au moins MQTT (coché, broker) ou l'Energy Dashboard (coché, URL et jeton), MED-169
+    const check = checkHaSubmit({
+      mqtt_enabled: mqttExportEnabled,
+      mqtt_broker: mqttBroker,
+      energy_enabled: energyExportEnabled,
+      ha_url: haUrl,
+      ha_token: haToken,
+    })
+    if (!check.ok) {
+      toast.error(check.error)
       return
+    }
+    if (check.warning) {
+      toast.warning(check.warning)
     }
 
     saveMutation.mutate()

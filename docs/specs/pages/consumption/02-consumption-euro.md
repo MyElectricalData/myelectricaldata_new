@@ -58,8 +58,9 @@ La page est entièrement fonctionnelle avec toutes les fonctionnalités principa
 
 Calcul (`useConsumptionEuroCalcs`) :
 
-- Deux périodes glissantes de 365 jours calendaires entiers : la plus récente va de minuit, 364 jours avant le
-  jour du dernier relevé, jusqu'à ce relevé ; la précédente couvre les 365 jours d'avant, jusqu'à la veille incluse.
+- Deux périodes selon le réglage « Période d'analyse » (MED-38, `analysisPeriodBlocks`) : la période en cours,
+  jusqu'au jour du dernier relevé, et la période précédente, en jours calendaires entiers. En année glissante, ce
+  sont deux périodes de 365 jours (MED-127). L'évolution affichée compare le coût moyen par jour couvert.
 - Les moyennes se calculent sur les **jours couverts** par des données (`days`, somme des jours avec au moins un
   relevé), pas sur le nombre de mois du calendrier : une période du 14 novembre au 13 novembre touche 13 mois mais
   n'en représente que 12. `avgDailyCost = totalCost / days`, `avgMonthlyCost = avgDailyCost × 365,25 / 12`

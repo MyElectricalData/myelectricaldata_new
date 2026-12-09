@@ -1,8 +1,8 @@
 from __future__ import annotations
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
-from sqlalchemy import String, Boolean, ForeignKey
+from typing import TYPE_CHECKING, Any
+from sqlalchemy import JSON, String, Boolean, ForeignKey
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from .base import Base, TimestampMixin, TZDateTime
 
@@ -29,6 +29,9 @@ class User(Base, TimestampMixin):
     admin_data_sharing_enabled_at: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)
     enedis_customer_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     role_id: Mapped[str | None] = mapped_column(String(36), ForeignKey("roles.id"), nullable=True)
+    # Période d'analyse du client local (MED-38) : {"preset": ..., "custom_date": {"day", "month"} | None}.
+    # NULL = rien d'enregistré : les exports HA et MQTT restent en année civile (compatibilité)
+    analysis_period: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True, default=None)
 
     # Relations
     role: Mapped["Role"] = relationship("Role", back_populates="users")

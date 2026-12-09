@@ -1,5 +1,41 @@
 # Changelog
 
+## [2.30.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.29.0...2.30.0) (2026-12-08)
+
+### Features
+
+* **api:** MED-38 / colonne users.analysis_period et migration idempotente ([7b220a0](https://github.com/MyElectricalData/myelectricaldata_new/commit/7b220a0d4e54c720959264fb5c9709da85eb6f25))
+* **api:** MED-38 / exports HA et MQTT sur la période d'analyse enregistrée ([84657db](https://github.com/MyElectricalData/myelectricaldata_new/commit/84657db400af342f0bb9141cf40a16fab5cd02e5))
+* **api:** MED-38 / routes GET, PUT et DELETE /accounts/analysis-period du mode client ([4e730a7](https://github.com/MyElectricalData/myelectricaldata_new/commit/4e730a7311c038fcd2e4e8a58f2de121cf111be0))
+* **codex:** MED-38 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Tâche MED-38, phase TEST : écris UNIQUEMENT des tests Python qui doivent ([09e6401](https://github.com/MyElectricalData/myelectricaldata_new/commit/09e64015e36e8bbf4949e132ed1e2d1b43ea71d7))
+* **web:** MED-38 / choix de la période enregistré pour les exports en mode client ([86f33d8](https://github.com/MyElectricalData/myelectricaldata_new/commit/86f33d89bf8a597a34b3e71b4a839a1a4c440575))
+* **web:** MED-38 / période réellement appliquée aux exports et bouton pour l'appliquer ([de9cb92](https://github.com/MyElectricalData/myelectricaldata_new/commit/de9cb92372274206b98eccf624d4283722a8f796))
+
+### Bug Fixes
+
+* **api:** MED-38 / migration analysis_period re-parentée sur c4e8a1f6d2b9 (tête de main), une seule tête Alembic ([48e975c](https://github.com/MyElectricalData/myelectricaldata_new/commit/48e975cd25f8f2e80e14d76999b6bab0cceb920e))
+
+## [2.29.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.3...2.29.0) (2026-12-08)
+
+### Features
+
+* **codex:** MED-38 / job [#2](https://github.com/MyElectricalData/myelectricaldata_new/issues/2) : Tâche MED-38, phase TEST : écris UNIQUEMENT des tests vitest qui doivent ([57f76a2](https://github.com/MyElectricalData/myelectricaldata_new/commit/57f76a23f9a5bb5a8829e7d7afd228a99d31760c))
+* **web:** MED-38 / aperçu de la période sur la dernière date disponible ([3fb282e](https://github.com/MyElectricalData/myelectricaldata_new/commit/3fb282e46f0e70a386abc9e594432b05c696402c))
+* **web:** MED-38 / Bilan regroupé par période d'analyse ([fb9cf44](https://github.com/MyElectricalData/myelectricaldata_new/commit/fb9cf44cdc1d823d78fc20657a11f2403bf59e1f))
+* **web:** MED-38 / Consommation en euros sur la période d'analyse ([9ab9adc](https://github.com/MyElectricalData/myelectricaldata_new/commit/9ab9adcec1c52e511df5eb619c758af030d1f2d0))
+* **web:** MED-38 / helper partagé des périodes d'analyse selon le preset ([cbe3470](https://github.com/MyElectricalData/myelectricaldata_new/commit/cbe3470060b8f1c62f912ab7fcaa90c41466f9ea))
+* **web:** MED-38 / Production sur la période d'analyse, évolution N-1 à durée égale ([12b78be](https://github.com/MyElectricalData/myelectricaldata_new/commit/12b78beae9038e20296273ca38ff7fc313639fa8))
+* **web:** MED-38 / répartition HC/HP annuelle et mensuelle sur la période d'analyse ([4d4d82a](https://github.com/MyElectricalData/myelectricaldata_new/commit/4d4d82ae57812a0165184d884833f2ea81ec4267))
+
+### Bug Fixes
+
+* **web:** MED-38 / aperçu abonné au cache et calculé par le helper des pages ([7854544](https://github.com/MyElectricalData/myelectricaldata_new/commit/78545444c3eb180539169dd254fac8c2c7efb5ee))
+* **web:** MED-38 / courbes annuelles : les deux moitiés d'un mois coupé en deux s'additionnent ([c1a7c27](https://github.com/MyElectricalData/myelectricaldata_new/commit/c1a7c27949185ae0d2611e8206240cb270434596))
+
+### Refactoring
+
+* **web:** MED-38 / Consommation (kWh) sur le helper de périodes d'analyse ([8ae4241](https://github.com/MyElectricalData/myelectricaldata_new/commit/8ae4241b87019c2cc12958df5b927c4f216f3d05))
+
 ## [2.28.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.28.2...2.28.3) (2026-12-08)
 
 ### Bug Fixes
