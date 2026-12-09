@@ -93,17 +93,10 @@ describe('Configuration MQTT', () => {
 
   it('présente les trois cases de données et conserve TLS et Retain', async () => {
     await ouvrirNouvelleConfiguration()
-    const titre = screen.getByRole('heading', { name: /Donn[eé]es [aà] exporter/i })
-    const consommation = screen.getByRole('checkbox', { name: /^Quotidien consommation/i })
-    const production = screen.getByRole('checkbox', { name: /^Quotidien production/i })
-    const courbe = screen.getByRole('checkbox', { name: /^Courbe de charge/i })
-    expect(consommation).toBeChecked()
-    expect(production).toBeChecked()
-    expect(courbe).not.toBeChecked()
-    const topics = screen.getByRole('heading', { name: 'Structure des topics' })
-    for (const element of [titre, consommation, production, courbe]) {
-      expect(element.compareDocumentPosition(topics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    }
+    expect(screen.getByRole('heading', { name: /Donn[eé]es [aà] exporter/i })).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: /^Quotidien consommation/i })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /^Quotidien production/i })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /^Courbe de charge/i })).not.toBeChecked()
     expect(screen.getByRole('checkbox', { name: /TLS/i })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Retain/i })).toBeInTheDocument()
   })

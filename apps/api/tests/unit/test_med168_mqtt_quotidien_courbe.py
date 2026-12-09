@@ -317,3 +317,23 @@ async def test_courbe_jour_de_paris_et_non_jour_utc(db, exporteur, monkeypatch):
     courbe(db, raw={"interval_length": "PT30M"})
     await lancer(db, exporteur, export_detailed=True)
     assert exporteur[1].donnees(PDL1, "consumption/detailed")["date"] == "2026-10-04"
+
+
+async def test_export_manuel_transmet_les_cases(monkeypatch):
+    """Bouton « Lancer l'export » (routers/export.py) : mêmes drapeaux que le planificateur, sinon une case
+    décochée serait ignorée par l'export manuel"""
+    from types import SimpleNamespace
+
+    from src.routers import export as export_router
+
+    run = AsyncMock(return_value={"consumption": 0, "tempo": 0, "errors": []})
+    monkeypatch.setattr(MQTTExporter, "run_full_export", run)
+    config = SimpleNamespace(
+        name="MQTT", config={"broker": "x"}, export_consumption=False, export_production=True,
+        export_detailed=True, export_count=0, last_export_at=None, last_export_status=None, last_export_error=None,
+    )
+    db = SimpleNamespace(commit=AsyncMock())
+
+    await export_router._run_mqtt_full_export(config, db, [PDL1])
+
+    run.assert_awaited_once_with(db, [PDL1], export_consumption=False, export_production=True, export_detailed=True)
