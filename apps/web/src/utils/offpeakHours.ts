@@ -192,6 +192,38 @@ export function isOffpeakTime(hour: number, minute: number, ranges: OffpeakRange
 }
 
 /**
+ * HC d'une heure entière d'après la configuration brute du PDL ({ranges}, liste, objet Enedis, « HC (22H00-6H00) »),
+ * lue à l'heure près (minutes ignorées). Sert au simulateur, qui classe par heure entière.
+ * Sans plage lisible : 22h-6h. Avec au moins une plage lisible, une heure hors de toutes les plages est
+ * HP (heures creuses saisonnières : un hiver en 13h-15h n'a pas de HC la nuit).
+ */
+export function isOffpeakHourInConfig(hour: number, offpeakConfig?: OffpeakConfig): boolean {
+  const defaultOffpeak = hour >= 22 || hour < 6
+  if (!offpeakConfig) return defaultOffpeak
+
+  let values: unknown[] = []
+  if (Array.isArray(offpeakConfig)) {
+    values = offpeakConfig
+  } else if (typeof offpeakConfig === 'object') {
+    const config = offpeakConfig as Record<string, unknown>
+    values = Array.isArray(config.ranges) ? config.ranges : Object.values(config).flat()
+  }
+
+  let parsedAny = false
+  for (const range of values) {
+    if (typeof range !== 'string') continue
+    const match = range.match(/(\d{1,2})[hH:]\d{0,2}\s*-\s*(\d{1,2})[hH:]?\d{0,2}/)
+    if (!match) continue
+    parsedAny = true
+    const startHour = parseInt(match[1])
+    const endHour = parseInt(match[2])
+    // Une plage qui passe minuit (22-6) couvre 22h-23h59 et 0h-5h59
+    if (startHour > endHour ? hour >= startHour || hour < endHour : hour >= startHour && hour < endHour) return true
+  }
+  return parsedAny ? false : defaultOffpeak
+}
+
+/**
  * Part du créneau [hour:minute, +durationMinutes[ passée en heures creuses, entre 0 et 1.
  *
  * Une plage HC peut commencer ou finir au milieu d'un créneau de la courbe de charge (contrat en
