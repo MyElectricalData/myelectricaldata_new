@@ -47,12 +47,6 @@ function apercuTopics() {
   return titre.parentElement!
 }
 
-function verifierOptionsAbsentes(corps: object) {
-  expect(corps).not.toHaveProperty('export_consumption')
-  expect(corps).not.toHaveProperty('export_production')
-  expect(corps).not.toHaveProperty('export_detailed')
-}
-
 beforeEach(() => {
   vi.resetAllMocks()
   vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [], count: 0 }))
@@ -66,37 +60,52 @@ function avecConfigurationExistante() {
 }
 
 describe('Configuration MQTT', () => {
-  it('présente exactement les dix topics publiés et aucun ancien topic', async () => {
+  it('présente les topics selon les cases de données', async () => {
     await ouvrirNouvelleConfiguration()
     const chemins = [
-      '<pdl>/consumption/stats', '<pdl>/production/stats', '<pdl>/power/stats',
+      '<pdl>/consumption/daily', '<pdl>/consumption/stats', '<pdl>/production/daily', '<pdl>/production/stats', '<pdl>/power/stats',
       'tempo/today', 'tempo/tomorrow', 'tempo/remaining',
       'zen_flex/today', 'zen_flex/tomorrow', 'ecowatt/today', 'status',
     ]
-    const lignes = Array.from(apercuTopics().querySelectorAll('p'), p => p.textContent?.trim().split(/\s/)[0])
-    expect(lignes.sort()).toEqual(chemins.map(chemin => `myelectricaldata/${chemin}`).sort())
-    for (const ancien of ['consumption/daily', 'consumption/detailed', 'production/daily']) {
-      expect(document.body).not.toHaveTextContent(ancien)
-    }
+    const lignes = () => Array.from(apercuTopics().querySelectorAll('p'), p => p.textContent?.trim().split(/\s/)[0]).sort()
+    const attendus = (paths: string[]) => paths.map(chemin => `myelectricaldata/${chemin}`).sort()
+    expect(lignes()).toEqual(attendus(chemins))
+    expect(apercuTopics()).not.toHaveTextContent('/detailed')
+    fireEvent.click(screen.getByRole('checkbox', { name: /Courbe de charge/i }))
+    const courbes = ['<pdl>/consumption/detailed', '<pdl>/production/detailed']
+    expect(lignes()).toEqual(attendus([...chemins, ...courbes]))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Quotidien consommation/i }))
+    expect(lignes()).toEqual(attendus([...chemins.filter(chemin => chemin !== '<pdl>/consumption/daily'), ...courbes]))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Quotidien production/i }))
+    expect(lignes()).toEqual(attendus([...chemins.filter(chemin => !chemin.endsWith('/daily')), ...courbes]))
+    fireEvent.click(screen.getByRole('checkbox', { name: /Courbe de charge/i }))
+    expect(lignes()).toEqual(attendus(chemins.filter(chemin => !chemin.endsWith('/daily'))))
   })
 
   it('actualise le préfixe dans tous les topics et dans l’exemple', async () => {
     await ouvrirNouvelleConfiguration()
     fireEvent.change(screen.getByPlaceholderText('myelectricaldata'), { target: { value: 'maison' } })
     const lignes = Array.from(apercuTopics().querySelectorAll('p'))
-    expect(lignes.length).toBe(10)
+    expect(lignes.length).toBe(12)
     for (const ligne of lignes) expect(ligne.textContent).toMatch(/^maison\//)
     expect(screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === 'Exemple: maison/12345678901234/consumption/stats')).toBeInTheDocument()
   })
 
-  it('retire les options de données et conserve les cases TLS et Retain', async () => {
+  it('présente les trois cases de données et conserve TLS et Retain', async () => {
     await ouvrirNouvelleConfiguration()
+    const titre = screen.getByRole('heading', { name: /Donn[eé]es [aà] exporter/i })
+    const consommation = screen.getByRole('checkbox', { name: /^Quotidien consommation/i })
+    const production = screen.getByRole('checkbox', { name: /^Quotidien production/i })
+    const courbe = screen.getByRole('checkbox', { name: /^Courbe de charge/i })
+    expect(consommation).toBeChecked()
+    expect(production).toBeChecked()
+    expect(courbe).not.toBeChecked()
+    const topics = screen.getByRole('heading', { name: 'Structure des topics' })
+    for (const element of [titre, consommation, production, courbe]) {
+      expect(element.compareDocumentPosition(topics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
     expect(screen.getByRole('checkbox', { name: /TLS/i })).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: /Retain/i })).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: /Donn[eé]es [aà] exporter/i })).not.toBeInTheDocument()
-    for (const nom of [/Consommation/i, /Production/i, /Donn[eé]es d[eé]taill[eé]es/i]) {
-      expect(screen.queryByRole('checkbox', { name: nom })).not.toBeInTheDocument()
-    }
   })
 
   it('conserve les badges TLS, Retain et exports sans badges de données', async () => {
@@ -111,26 +120,56 @@ describe('Configuration MQTT', () => {
     }
   })
 
-  it('met à jour la configuration sans les options de données', async () => {
+  it('met à jour la configuration avec les options de données choisies', async () => {
     avecConfigurationExistante()
     afficherPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Configurer' }))
     await waitFor(() => expect(screen.getByPlaceholderText('mqtt.example.com')).toHaveValue('mqtt.example.com'))
+    expect(screen.getByRole('checkbox', { name: /Quotidien consommation/i })).toBeChecked()
+    const production = screen.getByRole('checkbox', { name: /Quotidien production/i })
+    expect(production).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Courbe de charge/i })).toBeChecked()
+    fireEvent.click(production)
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(exportApi.updateConfig).toHaveBeenCalledTimes(1))
     const [id, corps] = vi.mocked(exportApi.updateConfig).mock.calls[0]
     expect(id).toBe(config.id)
-    expect(corps).toEqual(expect.objectContaining({ config: mqttConfig, is_enabled: true, export_interval_minutes: 30 }))
-    verifierOptionsAbsentes(corps)
+    expect(corps).toEqual(expect.objectContaining({ config: mqttConfig, is_enabled: true, export_interval_minutes: 30, export_consumption: true, export_production: false, export_detailed: true }))
   })
 
-  it('crée la configuration sans les options de données', async () => {
+  it('crée la configuration avec la courbe de charge activée', async () => {
+    await ouvrirNouvelleConfiguration()
+    fireEvent.change(screen.getByPlaceholderText('mqtt.example.com'), { target: { value: 'broker.local' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Courbe de charge/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(exportApi.createConfig).toHaveBeenCalledTimes(1))
+    const [corps] = vi.mocked(exportApi.createConfig).mock.calls[0]
+    expect(corps).toEqual(expect.objectContaining({ name: 'MQTT', export_type: 'mqtt', config: expect.objectContaining({ broker: 'broker.local' }), is_enabled: true, export_interval_minutes: 30, export_consumption: true, export_production: true, export_detailed: true }))
+  })
+
+  it('crée la configuration avec les options de données par défaut', async () => {
     await ouvrirNouvelleConfiguration()
     fireEvent.change(screen.getByPlaceholderText('mqtt.example.com'), { target: { value: 'broker.local' } })
     fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
     await waitFor(() => expect(exportApi.createConfig).toHaveBeenCalledTimes(1))
-    const [corps] = vi.mocked(exportApi.createConfig).mock.calls[0]
-    expect(corps).toEqual(expect.objectContaining({ name: 'MQTT', export_type: 'mqtt', config: expect.objectContaining({ broker: 'broker.local' }) }))
-    verifierOptionsAbsentes(corps)
+    expect(vi.mocked(exportApi.createConfig).mock.calls[0][0]).toEqual(expect.objectContaining({ name: 'MQTT', export_type: 'mqtt', config: expect.objectContaining({ broker: 'broker.local' }), is_enabled: true, export_interval_minutes: 30, export_consumption: true, export_production: true, export_detailed: false }))
+  })
+
+  it('affiche les cases décochées et dix topics pour une configuration sans données', async () => {
+    const sansDonnees = { ...config, export_consumption: false, export_production: false, export_detailed: false }
+    vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [sansDonnees], count: 1 }))
+    vi.mocked(exportApi.getConfig).mockResolvedValue(ok(sansDonnees))
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Configurer' }))
+    await waitFor(() => expect(screen.getByPlaceholderText('mqtt.example.com')).toHaveValue('mqtt.example.com'))
+    expect(screen.getByRole('checkbox', { name: /Quotidien consommation/i })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Quotidien production/i })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: /Courbe de charge/i })).not.toBeChecked()
+    const lignes = Array.from(apercuTopics().querySelectorAll('p'), p => p.textContent?.trim().split(/\s/)[0])
+    expect(lignes.sort()).toEqual([
+      '<pdl>/consumption/stats', '<pdl>/production/stats', '<pdl>/power/stats',
+      'tempo/today', 'tempo/tomorrow', 'tempo/remaining',
+      'zen_flex/today', 'zen_flex/tomorrow', 'ecowatt/today', 'status',
+    ].map(chemin => `maison/${chemin}`).sort())
   })
 })
