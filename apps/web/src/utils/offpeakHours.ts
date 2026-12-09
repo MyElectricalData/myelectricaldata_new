@@ -10,6 +10,29 @@ export interface OffpeakRange {
 /** Clé des heures creuses saisonnières dans offpeak_hours */
 export const SEASONS_KEY = 'seasons'
 
+/** Clé des jours entièrement en heures creuses (0 = lundi … 6 = dimanche), lue par le backend */
+export const FULL_OFFPEAK_KEY = 'full_offpeak_weekdays'
+
+/** Jours de semaine entièrement HC, filtrés comme le backend (entiers 0 à 6 uniquement) */
+export function parseFullOffpeakDays(offpeakConfig?: unknown): number[] {
+  if (!offpeakConfig || typeof offpeakConfig !== 'object' || Array.isArray(offpeakConfig)) return []
+  const raw = (offpeakConfig as Record<string, unknown>)[FULL_OFFPEAK_KEY]
+  if (!Array.isArray(raw)) return []
+  const days = raw.filter((d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6)
+  return [...new Set(days)].sort((a, b) => a - b)
+}
+
+/**
+ * Jour entièrement HC ? Date.getDay() compte dimanche = 0 : on convertit en 0 = lundi, comme le backend.
+ * Une chaîne AAAA-MM-JJ est lue à midi pour ne pas changer de jour selon le fuseau.
+ */
+export function isFullOffpeakDay(day: Date | string, offpeakConfig?: unknown): boolean {
+  const days = parseFullOffpeakDays(offpeakConfig)
+  if (days.length === 0) return false
+  const date = typeof day === 'string' ? new Date(`${day.slice(0, 10)}T12:00:00`) : day
+  return days.includes((date.getDay() + 6) % 7)
+}
+
 export type OffpeakSeason = 'summer' | 'winter'
 
 /** Plages saisies pour chaque saison (format « HH:MM-HH:MM ») et date de début (AAAA-MM-JJ) */
