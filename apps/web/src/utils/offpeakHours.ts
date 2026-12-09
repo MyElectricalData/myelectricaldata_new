@@ -64,6 +64,13 @@ function dayKey(day: Date | string): string {
   return typeof day === 'string' ? day.slice(0, 10) : localDateKey(day)
 }
 
+/** Jour de la semaine d'un jour AAAA-MM-JJ, 0 = lundi, 6 = dimanche (indépendant du fuseau) */
+function weekdayIndex(key: string): number {
+  const [y, m, d] = key.split('-').map(Number)
+  const sunday0 = new Date(Date.UTC(y, m - 1, d)).getUTCDay() // 0 = dimanche
+  return (sunday0 + 6) % 7
+}
+
 /**
  * Saison des heures creuses saisonnalisées (CRE, réforme TURPE 7) :
  * été du 1er avril au 31 octobre, hiver du 1er novembre au 31 mars.
@@ -107,9 +114,13 @@ export function offpeakRangesResolver(
 ): (day: Date | string) => OffpeakRange[] {
   const base = parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0])
   const seasons = options.ignoreSeasons ? null : parseOffpeakSeasons(offpeakConfig)
-  if (!seasons) return () => base
+  const fullDays = parseFullOffpeakDays(offpeakConfig)
+  const allDay: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 24, endMin: 0 }]
   return (day: Date | string) => {
     const key = dayKey(day)
+    // Jour coché entièrement HC : toute la journée est HC, quelle que soit la saison
+    if (fullDays.includes(weekdayIndex(key))) return allDay
+    if (!seasons) return base
     if (seasons.since && key < seasons.since) return base
     const ranges = seasonOf(key) === 'summer' ? seasons.summer : seasons.winter
     return ranges.length > 0 ? ranges : base
