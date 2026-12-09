@@ -9,6 +9,7 @@ from typing import Any, Optional, cast
 import httpx
 
 from ..config import settings
+from ..services import request_budget
 from ..services.enedis_quota import EnedisRateLimited
 from .enedis_format import (
     address_v5_to_2026,
@@ -62,14 +63,27 @@ class RateLimiter:
         ne peuvent pas voir la même file. `bounded=False` prend sa place sans borne (geste humain unique, comme
         le callback OAuth, qui ne doit pas échouer pour une rafale de clients).
         """
-        if bounded and self.max_wait:
+        if bounded:
             now = datetime.now(UTC)
             wait = self.estimated_wait(now.timestamp())
-            if wait > self.max_wait:
+            if self._over_budget(wait):
                 self._log_refusal(now.timestamp(), wait)
                 jitter = random.uniform(0, max(settings.ENEDIS_QUEUE_RETRY_JITTER, 0.0))
                 raise EnedisRateLimited(now + timedelta(seconds=wait + jitter), reason="queue_full")
         self.waiting += 1
+
+    def _over_budget(self, wait: float) -> bool:
+        """Borne de la file (max_wait), puis budget de la requête HTTP entière (ENEDIS_REQUEST_BUDGET).
+
+        Le budget compte le temps déjà passé par la requête (auth, attente d'une connexion PG), l'attente
+        estimée et un bloc de time_frame, erreur maximale de l'estimation par blocs. Hors requête HTTP
+        (planificateur, jobs), request_elapsed() vaut None : seule la borne de file s'applique.
+        """
+        if self.max_wait and wait > self.max_wait:
+            return True
+        budget = settings.ENEDIS_REQUEST_BUDGET
+        elapsed = request_budget.request_elapsed()
+        return bool(budget) and elapsed is not None and elapsed + wait + self.time_frame > budget
 
     def cancel(self) -> None:
         """Rend une place réservée qui ne sera pas consommée (refus du quota horaire, annulation)."""
@@ -105,8 +119,9 @@ class RateLimiter:
         self._refused_since_log += 1
         if now - self._last_refusal_log >= self.REFUSAL_LOG_INTERVAL:
             logger.warning(
-                f"[ENEDIS QUEUE] {self._refused_since_log} appel(s) refusé(s) (file pleine, attente estimée "
-                f"{wait:.1f} s > {self.max_wait} s, {self.waiting} en attente)"
+                f"[ENEDIS QUEUE] {self._refused_since_log} appel(s) refusé(s) (file pleine ou budget de requête "
+                f"{settings.ENEDIS_REQUEST_BUDGET} s dépassé : attente estimée {wait:.1f} s, borne {self.max_wait} s, "
+                f"{self.waiting} en attente)"
             )
             self._refused_since_log = 0
             self._last_refusal_log = now

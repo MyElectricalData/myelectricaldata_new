@@ -94,6 +94,10 @@ class Settings(BaseSettings):
     ENEDIS_QUEUE_MAX_WAIT: float = 5.0
     # Gigue ajoutée au retry_at d'un refus de file, pour étaler la reprise des clients (secondes)
     ENEDIS_QUEUE_RETRY_JITTER: float = 30.0
+    # Budget de la requête HTTP entière devant la file (MED-176) : un appel est refusé (queue_full) si le temps
+    # déjà passé par la requête (auth, attente d'une connexion PG) + l'attente estimée dans la file + un bloc
+    # de la fenêtre du 5/s dépasse ce budget. Laisse la place à l'appel Enedis sous les 10 s. 0 = désactivé
+    ENEDIS_REQUEST_BUDGET: float = 6.0
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
     # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)

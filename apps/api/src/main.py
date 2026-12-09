@@ -31,6 +31,7 @@ from .routers import (
 from .routers.admin_rte import router as admin_rte_router
 from .schemas import APIResponse, ErrorDetail, HealthCheckResponse
 from .services import cache_service
+from .services.request_budget import RequestStartMiddleware
 from .services.scheduler import start_background_tasks
 from .services.openapi_filter import filtered_openapi, resolve_principal
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -270,6 +271,11 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
             response.headers["location"] = location
 
     return response
+
+
+# Heure d'arrivée de chaque requête, pour le budget de la file Enedis (MED-176). Ajouté EN DERNIER : le dernier
+# middleware ajouté est le plus externe, l'horodatage précède donc tous les autres et l'attente du pool PG
+app.add_middleware(RequestStartMiddleware)
 
 
 # Exception handlers
