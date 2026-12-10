@@ -111,7 +111,9 @@ class Settings(BaseSettings):
     # Callbacks OAuth par heure et par utilisateur (MED-176) : chacun fait 2 appels Enedis hors borne de file
     # (jeton client + subscribed_services). 5/h = 10 appels Enedis par compte, 1 % du plafond horaire. 0 = sans limite
     OAUTH_CALLBACK_HOURLY_LIMIT: int = 5
-    # Repli si Valkey est en panne : débit PAR PROCESSUS, à garder sous ENEDIS_RATE_LIMIT / nombre de pods (MED-174)
+    # Repli si Valkey est en panne : débit PAR PROCESSUS, à garder sous ENEDIS_RATE_LIMIT / nombre de pods (MED-174).
+    # Limite connue : à la bascule, les créneaux déjà réservés dans le seau partagé partent encore pendant que les
+    # pods accordent leur repli (jusqu'à 8 appels reçus en 1,0 s pendant une fenêtre, mesuré à 2 pods)
     ENEDIS_FALLBACK_RATE: int = 2
     # Appels Enedis en vol par utilisateur et par processus (MED-174, 0 = sans plafond)
     ENEDIS_USER_MAX_INFLIGHT: int = 4

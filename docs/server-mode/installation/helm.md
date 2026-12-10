@@ -444,6 +444,15 @@ valkey:
     enabled: true
 ```
 
+### Plusieurs pods backend (MED-174)
+
+Le backend supporte plusieurs pods : le débit vers Enedis (5 appels par 1,25 s) est un seau partagé dans Valkey, alembic et les tâches de fond tournent sous verrou PostgreSQL. À prévoir avant d'augmenter `backend.replicaCount` ou `autoscaling.maxReplicas` :
+
+- Connexions PostgreSQL : N pods x (`DB_POOL_SIZE` 10 + `DB_MAX_OVERFLOW` 20) = N x 30 connexions au plus, à garder sous `max_connections` (100 par défaut) avec les autres clients. 10 pods saturent la base : réduire le pool ou monter `max_connections`.
+- Mise à jour : le défaut de Kubernetes (surge de 25 %) ferait vivre un pod de plus pendant le déploiement ; sur 2 pods, une stratégie `RollingUpdate` avec `maxSurge: 0` et `maxUnavailable: 1` garde 2 pods au plus.
+- Ingress : avec plusieurs pods, `nginx.ingress.kubernetes.io/proxy-next-upstream: "error"` et `proxy-next-upstream-tries: "2"` contournent un pod qui s'arrête, sans rejouer une requête sur `timeout` ni un POST.
+- Détail et limites (mode dégradé si Valkey tombe) : [cache](../features/cache.md#plusieurs-pods--seau-partagé-verrous-repli-med-174).
+
 ---
 
 ## Désinstallation

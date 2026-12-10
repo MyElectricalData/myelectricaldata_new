@@ -164,7 +164,7 @@ GLOBAL CLIENT CREDENTIALS FLOW
    séparés, un 5xx non. Le premier refus 401, 403 ou 429 arrête aussi ces routes (MED-131).
 
 RATE LIMITING
-├─ 5 requests/second (adapter level)
+├─ 5 calls per 1.25 s (ENEDIS_RATE_LIMIT / ENEDIS_RATE_WINDOW), ONE shared token bucket in Valkey for all pods (MED-174)
 ├─ queue of that 5/s bounded (ENEDIS_QUEUE_MAX_WAIT 5 s, request budget 6 s): beyond, immediate ENEDIS_RATE_LIMITED
 │  (reason queue_full, retry_at spread by jitter), no hourly quota consumed (MED-176)
 ├─ 1000 requests/hour per Enedis API, shared via Valkey (ENEDIS_HOURLY_LIMIT, MED-131)
