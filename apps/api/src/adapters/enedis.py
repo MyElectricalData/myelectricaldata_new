@@ -268,7 +268,6 @@ class EnedisAdapter:
 
         # File pleine (MED-176) : refus immédiat, AVANT la réservation du quota horaire, qui reste intact
         self.rate_limiter.reserve(bounded)
-        reserved_local = time.monotonic()
         try:
             # Refus horaire ou pause SANS rien consommer (lecture seule), avant de prendre un créneau partagé :
             # une API dont l'heure est pleine ne mange pas les créneaux du 5/s des autres (MED-174)
@@ -278,6 +277,9 @@ class EnedisAdapter:
                 getattr(self.rate_limiter, "max_calls", None),
                 getattr(self.rate_limiter, "time_frame", 1.0),
             )
+            # L'attente rendue court depuis l'horloge du script, donc depuis CET instant : le precheck et l'aller-retour
+            # Valkey qui précèdent (longs quand la boucle est chargée) n'en font pas partie (revue MED-174)
+            slot_reserved_at = time.monotonic()
             api = await enedis_quota.acquire(url)
         except BaseException:
             # Refus horaire, pause, file pleine ou annulation (499) : la place réservée dans la file est rendue
@@ -286,8 +288,8 @@ class EnedisAdapter:
         reserved_at = enedis_quota.now()
         try:
             await self.rate_limiter.acquire(reserved=True)
-            # Le reste de l'attente du créneau partagé (le temps passé dans la file locale est déjà écoulé)
-            remaining = shared_wait - (time.monotonic() - reserved_local)
+            # Le reste de l'attente du créneau partagé (le temps écoulé depuis la réservation est déjà passé)
+            remaining = shared_wait - (time.monotonic() - slot_reserved_at)
             if remaining > 0:
                 await asyncio.sleep(remaining)
         finally:

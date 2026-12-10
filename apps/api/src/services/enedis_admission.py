@@ -115,6 +115,7 @@ class _Shared:
     def __init__(self, task: "asyncio.Task[Any]") -> None:
         self.task = task
         self.waiters = 0
+        self.abandoned = False  # le dernier demandeur est parti et a annulé l'appel : plus personne ne peut le rejoindre
 
 
 _pending: dict[str, _Shared] = {}
@@ -238,7 +239,9 @@ async def coalesce(key: str, operation: Callable[[], Awaitable[T]]) -> T:
     file (MED-176). La clé est oubliée dès la fin de l'appel : rien n'est gardé, ce n'est pas un cache.
     """
     entry = _pending.get(key)
-    if entry is None:
+    # Un appel annulé par le départ de son dernier demandeur reste dans _pending jusqu'au callback de fin : un
+    # arrivant ne le rejoint pas (il recevrait un CancelledError alors qu'il n'est pas annulé), il fait le sien
+    if entry is None or entry.abandoned:
         task = asyncio.ensure_future(operation())
         entry = _Shared(task)
         _pending[key] = entry
@@ -255,6 +258,7 @@ async def coalesce(key: str, operation: Callable[[], Awaitable[T]]) -> T:
         return await asyncio.shield(entry.task)  # type: ignore[no-any-return]
     except asyncio.CancelledError:
         if entry.waiters == 1 and not entry.task.done():
+            entry.abandoned = True
             entry.task.cancel()
         raise
     finally:

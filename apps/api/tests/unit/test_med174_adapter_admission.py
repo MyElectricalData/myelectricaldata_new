@@ -114,6 +114,62 @@ async def test_get_identiques_dedupliques_et_post_distincts(monkeypatch):
         current_user.reset(token)
 
 
+async def test_attente_du_creneau_comptee_depuis_la_reservation(monkeypatch):
+    """Le temps passé AVANT la réservation (precheck lent, boucle chargée) ne raccourcit pas l'attente du créneau."""
+    monkeypatch.setattr(cache_service, "redis_client", None)
+    monkeypatch.setattr(settings, "ENEDIS_RATE_LIMIT", 100)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_FALLBACK_RATE", 100)
+
+    async def precheck_lent(url):
+        await asyncio.sleep(0.3)
+
+    async def reserve(*args, **kwargs):
+        return 0.5  # attente rendue par le script, comptée depuis SON horloge, à l'instant de la réponse
+
+    monkeypatch.setattr(enedis_quota, "precheck", precheck_lent)
+    monkeypatch.setattr("src.adapters.enedis.enedis_admission.reserve_slot", reserve)
+    http = HttpRetenu()
+    http.libere.set()
+    debut = time.monotonic()
+    await adaptateur(http)._make_request("GET", QUOTIDIEN)
+    assert http.instants[0] - debut >= 0.3 + 0.5 - 0.05  # precheck PUIS attente entière, pas 0,5 s au total
+
+
+async def test_requete_authentifiee_transmet_son_utilisateur_au_plafond(monkeypatch):
+    """check_rate_limit pose l'utilisateur de la requête, l'adaptateur le lit : le plafond en vol est celui du compte."""
+    monkeypatch.setattr(cache_service, "redis_client", None)
+    monkeypatch.setattr(settings, "ENEDIS_RATE_LIMIT", 100)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_FALLBACK_RATE", 100)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_USER_MAX_INFLIGHT", 2)
+    http = HttpRetenu()
+    adapter = adaptateur(http)
+
+    async def requete(utilisateur, appels):
+        # Une tâche par requête, comme le serveur : la variable de contexte posée par check_rate_limit vaut pour
+        # les appels Enedis de CETTE requête seulement
+        autorise, _ = await router.check_rate_limit(utilisateur, True)
+        assert autorise
+        return await asyncio.gather(
+            *(adapter._make_request("GET", QUOTIDIEN, params={"pointId": f"{utilisateur}-{i}"}) for i in range(appels)),
+            return_exceptions=True,
+        )
+
+    u1 = asyncio.create_task(requete("u1", 3))
+    u2 = asyncio.create_task(requete("u2", 1))
+    try:
+        await http.entree.wait()
+        for _ in range(5):
+            await asyncio.sleep(0)  # les appels admis arrivent au HTTP retenu, le troisième de u1 est déjà refusé
+        http.libere.set()
+        resultats_u1, resultats_u2 = await asyncio.gather(u1, u2)
+    finally:
+        http.libere.set()
+    refus = [r for r in resultats_u1 if isinstance(r, EnedisRateLimited)]
+    assert [r.reason for r in refus] == ["user_inflight"]  # le troisième appel de u1 seulement
+    assert len(http.instants) == 3  # deux appels de u1 et celui de u2 : le refus n'a pas touché Enedis
+    assert not any(isinstance(r, BaseException) for r in resultats_u2)  # u2 n'est pas gêné par u1
+
+
 @pytest.mark.parametrize("raison", ["queue_full", "user_inflight"])
 async def test_route_conserve_le_contrat_du_refus_horaire(raison, enedis, cache, monkeypatch):
     """Les nouveaux refus ont le même corps et statut que le refus horaire."""

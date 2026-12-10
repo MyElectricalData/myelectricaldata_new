@@ -27,9 +27,13 @@ from src.services.cache import cache_service
 from src.services.enedis_quota import EnedisRateLimited
 from tests.unit.valkey_reel import valkey_url  # noqa: F401
 
+# Fenêtre des tests mesurés (asyncio.sleep, plusieurs processus) : 0,9 s au lieu de 1 s pour absorber la gigue
+# d'ordonnancement (un réveil en retard rapproche deux instants). La borne exacte d'une seconde est prouvée sans
+# dormir par test_creneaux_reserves_a_une_seconde_pres, sur les créneaux rendus par le script Lua lui-même.
 FENETRE = 0.9
 DUREE_MIN = 6.9
 REFUS_MAX = 0.2
+TOLERANCE_ALLER_RETOUR_MS = 50
 
 
 def verifier_fenetres(instants, limite):
@@ -86,6 +90,36 @@ asyncio.run(main())'''
     assert len(instants) == 40
     verifier_fenetres(instants, 5)
     assert max(instants) - debut >= DUREE_MIN
+
+
+async def test_creneaux_reserves_a_une_seconde_pres(valkey_url):
+    """Sans dormir : le script Lua espace d'une seconde le créneau n et le créneau n+5 (horloge de Valkey)."""
+    from src.services.enedis_admission import ADMISSION_LUA, KEY
+
+    client = redis.from_url(valkey_url)
+    await client.flushdb()
+    try:
+        creneaux = []
+        for _ in range(21):
+            secondes, microsecondes = await client.time()
+            avant = int(secondes) * 1000 + int(microsecondes) // 1000
+            attente = int(await client.eval(ADMISSION_LUA, 1, KEY, 5, 1000, 60_000))
+            assert attente >= 0  # budget de 60 s : jamais de refus ici
+            creneaux.append(avant + attente)  # <= créneau réel, de l'aller-retour TIME puis eval au plus
+        # tolérance = l'aller-retour local, pas la gigue d'un réveil : la borne est celle de la seconde
+        assert all(creneaux[i + 5] - creneaux[i] >= 1000 - TOLERANCE_ALLER_RETOUR_MS for i in range(len(creneaux) - 5))
+        assert creneaux[-1] - creneaux[0] >= 4000 - TOLERANCE_ALLER_RETOUR_MS  # 21 appels : 4 secondes pleines au moins
+    finally:
+        await client.aclose()
+
+
+def test_repli_par_defaut_tient_deux_pods_sous_le_plafond():
+    """Le repli est par processus (pas de partage sans Valkey) : le défaut est réglé pour replicaCount = 2."""
+    from src.config.settings import Settings
+
+    repli = Settings.model_fields["ENEDIS_FALLBACK_RATE"].default
+    plafond = Settings.model_fields["ENEDIS_RATE_LIMIT"].default
+    assert 2 * repli <= plafond
 
 
 @pytest.mark.parametrize("panne", ["absent", "connexion", "delai"])
@@ -212,6 +246,29 @@ async def test_coalescence_resultats_cles_et_duree_de_vie():
     assert len(appels) == 2
     assert await coalesce("a", operation) is not resultats[0]
     assert len(appels) == 3
+
+
+async def test_coalescence_arrivant_pendant_l_annulation_du_dernier_demandeur():
+    """Un nouvel arrivant ne rejoint pas un appel que le départ du dernier demandeur vient d'annuler."""
+    from src.services.enedis_admission import coalesce
+
+    debut = asyncio.Event()
+
+    async def lente():
+        debut.set()
+        await asyncio.sleep(30)
+        return "lente"
+
+    async def neuve():
+        return "neuve"
+
+    premier = asyncio.create_task(coalesce("cle", lente))
+    await debut.wait()
+    premier.cancel()
+    # Le demandeur annulé annule l'appel commun ; l'entrée n'est oubliée qu'au callback de fin, un tour plus tard
+    await asyncio.sleep(0)
+    assert await asyncio.wait_for(coalesce("cle", neuve), 1) == "neuve"
+    await asyncio.gather(premier, return_exceptions=True)
 
 
 async def test_coalescence_erreur_et_annulation():
