@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useAllPdls } from '@/hooks/useAllPdls'
 import type { APIResponse, EnedisMeasure } from '@/types/api'
 import { hasReadings } from '@/utils/enedisMeasure'
+import { resolveProductionPdl } from '@/utils/productionPdl'
 import type { DateRange } from '../types/balance.types'
 
 type EnedisApiResponse = APIResponse<EnedisMeasure>
@@ -39,13 +40,11 @@ export function useBalanceData(selectedPDL: string, dateRange: DateRange | null)
     return null
   }, [selectedPDLDetails, pdls])
 
-  const productionPDL = useMemo(() => {
-    if (!selectedPDLDetails) return selectedPDL
-    if (productionPDLDetails) {
-      return productionPDLDetails.usage_point_id
-    }
-    return selectedPDL
-  }, [selectedPDLDetails, selectedPDL, productionPDLDetails])
+  // Clé de production : même résolution que l'écrivain (useUnifiedDataFetch), repli sur le PDL sélectionné (MED-198)
+  const productionPDL = useMemo(
+    () => resolveProductionPdl(selectedPDLDetails, pdls) ?? selectedPDL,
+    [selectedPDLDetails, pdls, selectedPDL],
+  )
 
   // Read consumption data from cache (already fetched by ConsumptionKwh page)
   const consumptionResponse = useQuery<EnedisApiResponse | null>({

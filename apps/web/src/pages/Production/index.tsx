@@ -22,7 +22,7 @@ import { YearlyProduction } from './components/YearlyProduction'
 import { AnnualProductionCurve } from './components/AnnualProductionCurve'
 import { DetailedCurve } from '@/components/DetailedCurve'
 import { useAllPdls } from '@/hooks/useAllPdls'
-import { resolveProductionPdl } from '@/utils/productionPdl'
+import { resolveProductionPdl, productionPagePdls } from '@/utils/productionPdl'
 
 export default function Production() {
   const { selectedPdl: selectedPDL, setSelectedPdl: setSelectedPDL } = usePdlStore()
@@ -124,7 +124,6 @@ export default function Production() {
   // PDL du compte + PDL partagés (admin, MED-112) : en impersonation, les détails du PDL
   // partagé (offre, liaison conso/production) doivent être trouvés comme ceux d'un PDL propre
   const { allPdls: pdls } = useAllPdls()
-  const activePdls = pdls.filter(p => p.is_active !== false && p.has_production === true)
   const selectedPDLDetails = pdls.find(p => p.usage_point_id === selectedPDL)
 
   // STEP 2: Calculate actualProductionPDL BEFORE calling useProductionData
@@ -164,32 +163,9 @@ export default function Production() {
     isLoadingDetail,
   } = useProductionData(actualProductionPDL || '', dateRange, detailDateRange)
 
-  // On the Production page, show consumption PDLs that have linked production
-  // and standalone production PDLs (not linked to any consumption)
-  const availableProductionPdls = useMemo(() => {
-    if (!pdls.length) return []
-
-    // 1. Get consumption PDLs that have a linked production PDL
-    const consumptionWithProduction = pdls.filter(pdl =>
-      pdl.has_consumption &&
-      pdl.is_active &&
-      pdl.linked_production_pdl_id
-    )
-
-    // 2. Get production PDLs that are NOT linked to any consumption PDL
-    const linkedProductionIds = new Set(
-      pdls
-        .filter(pdl => pdl.has_consumption && pdl.linked_production_pdl_id)
-        .map(pdl => pdl.linked_production_pdl_id)
-    )
-    const standaloneProductionPdls = activePdls.filter(pdl =>
-      pdl.has_production &&
-      !linkedProductionIds.has(pdl.usage_point_id)
-    )
-
-    // Combine both: consumption PDLs with production + standalone production PDLs
-    return [...consumptionWithProduction, ...standaloneProductionPdls]
-  }, [activePdls, pdls])
+  // PDL proposés : consommations liées à une production, puis productions autonomes (non liées), sans doublon.
+  // Comparaison par UUID dans productionPagePdls (MED-198)
+  const availableProductionPdls = useMemo(() => productionPagePdls(pdls), [pdls])
 
   const {
     chartData,
