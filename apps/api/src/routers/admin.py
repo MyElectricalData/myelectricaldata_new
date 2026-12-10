@@ -12,6 +12,7 @@ from ..models.database import get_db
 from ..middleware import require_admin, require_admin_flag, require_permission
 from ..schemas import APIResponse, ErrorDetail
 from ..services import rate_limiter, cache_service
+from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import PriceUpdateService
 from ..config import settings
 from ..logging_config import LOG_LEVELS, log_list_key
@@ -190,9 +191,11 @@ async def clear_user_cache(
 
     deleted_count = 0
     if cache_service.redis_client:
-        for pdl in pdls:
-            # Clear ALL cache types for each PDL
-            patterns = [
+        # ALL cache types of every PDL, in ONE pass over the keyspace (MED-182)
+        patterns = [
+            pattern
+            for pdl in pdls
+            for pattern in (
                 f"consumption:detail:{pdl.usage_point_id}:*",
                 f"consumption:detail:daily:{pdl.usage_point_id}:*",
                 f"consumption:daily:{pdl.usage_point_id}:*",
@@ -203,10 +206,9 @@ async def clear_user_cache(
                 f"production:detail:daily:{pdl.usage_point_id}:*",
                 f"production:daily:{pdl.usage_point_id}:*",
                 f"production:reading_type:{pdl.usage_point_id}",
-            ]
-            for pattern in patterns:
-                count = await cache_service.delete_pattern(pattern)
-                deleted_count += count
+            )
+        ]
+        deleted_count = await cache_service.delete_patterns(patterns)
 
     return APIResponse(
         success=True,
@@ -240,16 +242,13 @@ async def clear_user_blacklist(
 
     deleted_count = 0
     if cache_service.redis_client:
-        for pdl in pdls:
-            # Clear blacklist and fail counters for each PDL
-            # Pattern: enedis:blacklist:{usage_point_id}:* and enedis:fail:{usage_point_id}:*
-            patterns = [
-                f"enedis:blacklist:{pdl.usage_point_id}:*",
-                f"enedis:fail:{pdl.usage_point_id}:*",
-            ]
-            for pattern in patterns:
-                count = await cache_service.delete_pattern(pattern)
-                deleted_count += count
+        # Blacklist and fail counters of every PDL, in ONE pass over the keyspace (MED-182)
+        patterns = [
+            f"enedis:{kind}:{pdl.usage_point_id}:*"
+            for pdl in pdls
+            for kind in ("blacklist", "fail")
+        ]
+        deleted_count = await cache_service.delete_patterns(patterns)
 
     return APIResponse(
         success=True,
@@ -284,10 +283,9 @@ async def clear_all_consumption_cache(
             "consumption:max_power_unit:*"
         ]
 
-        for pattern in patterns:
-            count = await cache_service.delete_pattern(pattern)
-            deleted_count += count
-            logger.info(f"[CACHE] Deleted {count} keys matching pattern {pattern}")
+        # ONE pass over the keyspace for all patterns (MED-182)
+        deleted_count = await cache_service.delete_patterns(patterns)
+        logger.info(f"[CACHE] Deleted {deleted_count} keys matching {len(patterns)} patterns")
 
     return APIResponse(
         success=True,
@@ -319,10 +317,9 @@ async def clear_all_production_cache(
             "production:yearly:*"
         ]
 
-        for pattern in patterns:
-            count = await cache_service.delete_pattern(pattern)
-            deleted_count += count
-            logger.info(f"[CACHE] Deleted {count} keys matching pattern {pattern}")
+        # ONE pass over the keyspace for all patterns (MED-182)
+        deleted_count = await cache_service.delete_patterns(patterns)
+        logger.info(f"[CACHE] Deleted {deleted_count} keys matching {len(patterns)} patterns")
 
     return APIResponse(
         success=True,
@@ -359,10 +356,9 @@ async def clear_all_cache(
             "production:yearly:*"
         ]
 
-        for pattern in patterns:
-            count = await cache_service.delete_pattern(pattern)
-            deleted_count += count
-            logger.info(f"[CACHE] Deleted {count} keys matching pattern {pattern}")
+        # ONE pass over the keyspace for all patterns (MED-182)
+        deleted_count = await cache_service.delete_patterns(patterns)
+        logger.info(f"[CACHE] Deleted {deleted_count} keys matching {len(patterns)} patterns")
 
     return APIResponse(
         success=True,
@@ -678,8 +674,14 @@ async def get_global_stats(
     if cache_service.redis_client:
         # Get all rate limit keys for today
         pattern = f"rate_limit:*:*:*:{today}"
-        async for key in cache_service.redis_client.scan_iter(match=pattern):
-            value = await cache_service.redis_client.get(key)
+        # Pages of SCAN_COUNT keys and one MGET per page, not one GET per key (MED-182)
+        rate_keys: list[Any] = []
+        async for key in cache_service.redis_client.scan_iter(match=pattern, count=SCAN_COUNT):
+            rate_keys.append(key)
+        values: list[Any] = []
+        for start in range(0, len(rate_keys), SCAN_COUNT):
+            values.extend(await cache_service.redis_client.mget(rate_keys[start:start + SCAN_COUNT]))
+        for key, value in zip(rate_keys, values):
             if value:
                 count = int(value)
                 # Extract from key: rate_limit:user_id:endpoint:cache_type:date
@@ -881,11 +883,9 @@ async def clear_logs(
     try:
         levels = [level.lower()] if level else list(LOG_LEVELS)
 
-        # Level lists, plus the one-key-per-line entries written before MED-89 (expire within 24h)
+        # Level lists only: no SCAN. The one-key-per-line entries written before MED-89 expired
+        # within 24 h and a read-only count on prod (2026-12-10) found none left (MED-182).
         keys = [log_list_key(lvl) for lvl in levels]
-        for lvl in levels:
-            async for key in cache_service.redis_client.scan_iter(match=f"{log_list_key(lvl)}:*"):
-                keys.append(key.decode("utf-8") if isinstance(key, bytes) else key)
 
         deleted_count = int(await cache_service.redis_client.delete(*keys))
 
@@ -1760,32 +1760,31 @@ async def get_user_cache_stats(
     pdl_result = await db.execute(select(PDL).where(PDL.user_id == user_id))
     pdls = pdl_result.scalars().all()
 
+    # Count cache entries of every PDL in ONE pass over the keyspace (MED-182)
+    counts: dict[tuple[str, str], int] = {}
+    if cache_service.redis_client and pdls:
+        counts = await cache_service.count_patterns({
+            (pdl.usage_point_id, key_type): f"{genre}:{type_}:{pdl.usage_point_id}:*"
+            for pdl in pdls
+            for key_type, genre, type_ in (
+                ("consumption_daily", "consumption", "daily"),
+                ("consumption_detail", "consumption", "detail"),
+                ("production_daily", "production", "daily"),
+                ("production_detail", "production", "detail"),
+            )
+        })
+
     stats = []
     for pdl in pdls:
         pdl_stats = {
             "pdl_id": pdl.id,
             "usage_point_id": pdl.usage_point_id,
             "name": pdl.name,
-            "consumption_daily": 0,
-            "consumption_detail": 0,
-            "production_daily": 0,
-            "production_detail": 0,
+            **{
+                key_type: counts.get((pdl.usage_point_id, key_type), 0)
+                for key_type in ("consumption_daily", "consumption_detail", "production_daily", "production_detail")
+            },
         }
-
-        # Count cache entries
-        if cache_service.redis_client:
-            patterns = {
-                "consumption_daily": f"consumption:daily:{pdl.usage_point_id}:*",
-                "consumption_detail": f"consumption:detail:{pdl.usage_point_id}:*",
-                "production_daily": f"production:daily:{pdl.usage_point_id}:*",
-                "production_detail": f"production:detail:{pdl.usage_point_id}:*",
-            }
-
-            for key_type, pattern in patterns.items():
-                count = 0
-                async for _ in cache_service.redis_client.scan_iter(match=pattern):
-                    count += 1
-                pdl_stats[key_type] = count
 
         stats.append(pdl_stats)
 

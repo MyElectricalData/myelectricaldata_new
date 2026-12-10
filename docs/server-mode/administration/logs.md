@@ -128,7 +128,7 @@ Une liste dont le niveau n'a plus rien écrit depuis 24 heures expire. L'histori
 Admin → Logs → Vider les logs
 ```
 
-`DELETE /api/admin/logs/clear` (option `level`) supprime les listes, et les clés `logs:<niveau>:<horodatage>` d'avant ce format (une clé par ligne). ⚠️ Cette action est irréversible.
+`DELETE /api/admin/logs/clear` (option `level`) supprime les listes par niveau, sans parcourir le keyspace Valkey. Les clés `logs:<niveau>:<horodatage>` d'avant ce format (une clé par ligne) expiraient sous 24 h et ne sont plus supprimées (aucune en production). ⚠️ Cette action est irréversible.
 
 ---
 

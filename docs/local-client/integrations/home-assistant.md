@@ -489,6 +489,26 @@ touchées gardent ces valeurs : lancer **une fois** un import en mode **Complet 
 supprime et les reconstruit, puis revenir au mode différentiel. Seules les heures encore présentes
 dans la base locale sont réimportées.
 
+### Consommation ou production divisée par deux (client sans courbe de charge)
+
+Quand le client ne dispose que des relevés **journaliers** (pas de courbe de charge, par exemple parce que
+Enedis refuse la courbe), l'ancien export divisait ces relevés par deux avant de les répartir sur les
+24 heures : le panneau Énergie affichait la moitié de la consommation (ou de la production) Enedis,
+sur les séries `base`, `hc`, `hp` et sur la production. Les relevés journaliers sont déjà en Wh : ils
+sont désormais pris tels quels. La courbe de charge (30 min, 15 min…) n'est pas concernée.
+
+Les heures déjà importées gardent l'ancienne valeur :
+
+- **Complet (réinitialise)** : supprime les séries et les reconstruit depuis la base locale, tout
+  l'historique est corrigé. Les journaliers étant synchronisés sur 3 ans, la base locale couvre en général
+  tout l'historique d'un client sans courbe. L'historique présent dans Home Assistant et absent de la base
+  locale serait en revanche perdu ;
+- **Différentiel** : les nouvelles heures sont justes et le cumul reste continu, mais l'historique déjà
+  importé reste divisé par deux.
+
+Choisissez selon que vous préférez un historique entièrement corrigé ou conserver ce qui précède la
+base locale.
+
 ---
 
 ## Code source
