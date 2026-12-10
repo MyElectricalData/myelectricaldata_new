@@ -47,7 +47,7 @@ def zen_offers(monkeypatch):
 
 
 def test_zen_weekend_trois_options(zen_offers):
-    assert sorted(o.offer_type for o in zen_offers) == ["BASE_WEEKEND", "HC_WEEKEND", "ZEN_FLEX"]
+    assert sorted(o.offer_type for o in zen_offers) == ["BASE_WEEKEND", "HC_WEEKEND", "SEASONAL"]
 
 
 def test_zen_weekend_nom_commercial_seul(zen_offers):
@@ -56,7 +56,7 @@ def test_zen_weekend_nom_commercial_seul(zen_offers):
         "BASE_WEEKEND": "Zen Week-End",
         "HC_WEEKEND": "Zen Week-End",
         # "Option Flex" fait partie du nom : l'export Home Assistant (MED-21) s'en sert
-        "ZEN_FLEX": "Zen Week-End - Option Flex",
+        "SEASONAL": "Zen Week-End - Option Flex",
     }
 
 
