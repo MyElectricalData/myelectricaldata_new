@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.32.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.2...2.32.0) (2026-12-10)
+
+### Features
+
+* **api:** MED-168 / export MQTT du quotidien et de la courbe de charge par PDL ([#224](https://github.com/MyElectricalData/myelectricaldata_new/issues/224)) ([3b68b26](https://github.com/MyElectricalData/myelectricaldata_new/commit/3b68b264321b3dc28afd08415971e445408c5c0f))
+* **web:** MED-168 / cases Quotidien et Courbe de charge de la page MQTT ([#224](https://github.com/MyElectricalData/myelectricaldata_new/issues/224)) ([073b77f](https://github.com/MyElectricalData/myelectricaldata_new/commit/073b77fdfc4d312ec9daf28219152db10b85b7aa))
+
+### Bug Fixes
+
+* **api:** MED-168 / revue Codex : pas par créneau et série MQTT en échec isolée ([a238b80](https://github.com/MyElectricalData/myelectricaldata_new/commit/a238b806ef5e436e5d8aa2d67f4dde5a15efd0d5))
+
 ## [2.31.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.1...2.31.2) (2026-12-10)
 
 ### Bug Fixes
