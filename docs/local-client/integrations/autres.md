@@ -176,22 +176,15 @@ for reading in data["data"]:
 
 ## Intégration CSV/Excel
 
-Pour une export ponctuel vers CSV ou Excel :
+Le client n'a pas d'export CSV ni Excel intégré : ni paramètre `format=csv` sur l'API, ni bouton
+d'export dans l'interface (demande suivie dans l'[issue #258](https://github.com/MyElectricalData/myelectricaldata_new/issues/258)).
 
-### Export CSV
+Pour un fichier ponctuel :
 
-```bash
-# Via API
-curl "http://localhost:8100/api/consumption/daily/12345678901234?start=2024-01-01&end=2024-12-31&format=csv" \
-  -o consumption_2024.csv
-```
-
-### Export via interface
-
-1. Aller dans **Consommation** ou **Production**
-2. Sélectionner la période
-3. Cliquer sur le bouton **Exporter** (icône téléchargement)
-4. Choisir le format (CSV ou Excel)
+- télécharger la consommation depuis l'espace client Enedis, qui propose un export CSV (quotidien,
+  horaire ou courbe de charge) ;
+- ou interroger l'API du client (réponses JSON, voir l'exemple Python ci-dessus) et convertir le
+  résultat soi-même.
 
 ---
 
