@@ -162,7 +162,6 @@ export default function Production() {
     detailData,
     isLoadingProduction,
     isLoadingDetail,
-    queryClient
   } = useProductionData(actualProductionPDL || '', dateRange, detailDateRange)
 
   // On the Production page, show consumption PDLs that have linked production
