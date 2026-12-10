@@ -196,3 +196,57 @@ async def test_stats_without_pricing_option_nor_offer_stay_base(db: AsyncSession
     assert stats is not None
     assert stats["yesterday_kwh"] == 1.5
     assert not HP_HC_KEYS & stats.keys()
+
+
+async def test_stats_publish_this_week_hp_hc_mid_week(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """La semaine courante inclut les relevés depuis lundi, mais pas ceux du dimanche précédent."""
+
+    class DecemberDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return date(2026, 12, 10)
+
+    class DecemberDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            return datetime(2026, 12, 10, 14, 30)
+
+    monkeypatch.setattr(mqtt, "date", DecemberDate)
+    monkeypatch.setattr(mqtt, "datetime", DecemberDatetime)
+    add_pdl(db, "HC_HP", None, offpeak_hours={"ranges": ["22:00-06:00"]})
+
+    for day, daily_wh, hc_w, hp_w in (
+        (6, 1500, 1000, 2000),
+        (7, 3000, 2000, 4000),
+        (8, 4500, 3000, 6000),
+        (9, 6000, 4000, 8000),
+    ):
+        db.add(
+            ConsumptionData(
+                usage_point_id=USAGE_POINT, date=date(2026, 12, day), granularity=DataGranularity.DAILY, value=daily_wh
+            )
+        )
+        for interval_start, watts in (("23:00", hc_w), ("12:00", hp_w)):
+            db.add(
+                ConsumptionData(
+                    usage_point_id=USAGE_POINT,
+                    date=date(2026, 12, day),
+                    granularity=DataGranularity.DETAILED,
+                    interval_start=interval_start,
+                    value=watts,
+                    raw_data={"interval_length": "PT30M"},
+                )
+            )
+    await db.commit()
+
+    stats = await make_exporter()._get_consumption_stats(db, USAGE_POINT)
+
+    assert stats is not None
+    assert HP_HC_KEYS <= stats.keys()
+    assert stats["this_week_hc_kwh"] == pytest.approx(4.5)
+    assert stats["this_week_hp_kwh"] == pytest.approx(9.0)
+    assert stats["this_week_hc_kwh"] + stats["this_week_hp_kwh"] == pytest.approx(stats["this_week_kwh"])
+    assert stats["this_month_hc_kwh"] == pytest.approx(5.0)
+    assert stats["this_month_hp_kwh"] == pytest.approx(10.0)
+    assert stats["yesterday_hc_kwh"] == pytest.approx(2.0)
+    assert stats["yesterday_hp_kwh"] == pytest.approx(4.0)
