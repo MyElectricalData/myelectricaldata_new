@@ -1,6 +1,6 @@
 // MED-198 : prouve que la récupération de consommation ne lance pas de récupération de production.
 import { it, expect, vi } from 'vitest'
-import { renderHook, waitFor, act } from '@testing-library/react'
+import { renderHook, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { PDL } from '@/types/api'
@@ -24,6 +24,8 @@ it('ne récupère pas la production du PDL lié', async () => {
   vi.mocked(enedisApi.getProductionDaily).mockResolvedValue({ success: false } as never)
   vi.mocked(enedisApi.getProductionDetailBatch).mockResolvedValue({ success: false } as never)
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  // Liste des PDL déjà en cache, comme après la page d'accueil : l'ancienne branche production y trouvait le PDL lié
+  client.setQueryData(['pdls'], [PROD_ONLY, CONSO_LINKED])
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   const { result } = renderHook(() => useConsumptionFetch({
     selectedPDL: CONSO, selectedPDLDetails: CONSO_LINKED,
@@ -32,7 +34,6 @@ it('ne récupère pas la production du PDL lié', async () => {
     setDailyLoadingComplete: vi.fn(), setPowerLoadingComplete: vi.fn(), setAllLoadingComplete: vi.fn(),
     setIsLoadingDetailed: vi.fn(), setLoadingProgress: vi.fn(), setHcHpCalculationTrigger: vi.fn(),
   }), { wrapper })
-  await waitFor(() => expect(client.getQueryData(['pdls'])).toEqual([PROD_ONLY, CONSO_LINKED]))
   await act(async () => { await result.current.fetchConsumptionData() })
   expect.soft(enedisApi.getProductionDaily).not.toHaveBeenCalled()
   expect.soft(enedisApi.getProductionDetailBatch).not.toHaveBeenCalled()

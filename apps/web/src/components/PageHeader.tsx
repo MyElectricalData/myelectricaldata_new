@@ -11,6 +11,7 @@ import { useIsDemo } from '@/hooks/useIsDemo'
 import { useUnifiedDataFetch } from '@/hooks/useUnifiedDataFetch'
 import { useClientAutoRefresh } from '@/hooks/useClientAutoRefresh'
 import { getReadings } from '@/utils/enedisMeasure'
+import { linkedProductionPdlIds, resolveProductionPdl } from '@/utils/productionPdl'
 import { usePermissions } from '@/hooks/usePermissions'
 import { LoadingStatusBadge } from './LoadingStatusBadge'
 import type { PDL } from '@/types/api'
@@ -176,19 +177,23 @@ export default function PageHeader({ actions }: PageHeaderProps = {}) {
     ? pdls.find(p => p.id === selectedPDLDetails.linked_production_pdl_id)?.usage_point_id
     : undefined
 
+  // Clé de production : même résolution que l'écrivain (useUnifiedDataFetch), repli sur le PDL sélectionné (MED-198).
+  // Une chaîne, pour garder hasCachedData stable d'un rendu à l'autre
+  const productionPdl = resolveProductionPdl(selectedPDLDetails, pdls) ?? selectedPdl
+
   const hasCachedData = useCallback(() => {
     if (!selectedPdl) return false
     const keys = [
       ['consumptionDaily', selectedPdl],
       ['consumptionDetail', selectedPdl],
-      ['productionDaily', linkedProductionUsagePointId ?? selectedPdl],
-      ['productionDetail', linkedProductionUsagePointId ?? selectedPdl],
+      ['productionDaily', productionPdl],
+      ['productionDetail', productionPdl],
     ]
     return keys.some((queryKey) => {
       const cached = queryClient.getQueryData(queryKey) as { data?: unknown } | undefined
       return getReadings(cached?.data).length > 0
     })
-  }, [queryClient, selectedPdl, linkedProductionUsagePointId])
+  }, [queryClient, selectedPdl, productionPdl])
 
   const autoRefresh = useCallback(async () => {
     // Indicateur de chargement seulement quand la page est vide ; relecture de fond invisible sinon
@@ -211,11 +216,7 @@ export default function PageHeader({ actions }: PageHeaderProps = {}) {
 
   // Get the set of production PDL IDs that are linked to consumption PDLs
   // These should be hidden from the selector (the consumption PDL will show instead)
-  const linkedProductionIds = new Set(
-    pdls
-      .filter((pdl: PDL) => pdl.has_consumption && pdl.linked_production_pdl_id)
-      .map((pdl: PDL) => pdl.linked_production_pdl_id)
-  )
+  const linkedProductionIds = linkedProductionPdlIds(pdls)
 
   // Show all active PDLs, hiding only linked production PDLs (they appear via their consumption PDL)
   const displayedPdls = pdls.filter((p: PDL) => p.is_active && !linkedProductionIds.has(p.id))
