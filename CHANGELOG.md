@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.33.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.1...2.33.2) (2026-12-10)
+
+### Performance
+
+* **api:** MED-182 / logs/clear sans parcours des anciennes cles de logs (0 en prod) ([9b40a13](https://github.com/MyElectricalData/myelectricaldata_new/commit/9b40a13a95bdf7dfce9a866ac3618eb34e73132b))
+* **api:** MED-182 / purges et stats admin en un seul SCAN a count=1000 ([9a065ca](https://github.com/MyElectricalData/myelectricaldata_new/commit/9a065ca102490e52d3ce11206f57430b4092be36))
+
 ## [2.33.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.0...2.33.1) (2026-12-10)
 
 ### Bug Fixes
