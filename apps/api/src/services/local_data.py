@@ -17,13 +17,14 @@ from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, and_
+from sqlalchemy import Select, select, and_, union
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..adapters.enedis_format import address_v5_to_2026, build_measure, contract_v5_to_2026, extract_points
 from ..services.enedis_contract import offpeak_hours_to_text, parse_address, parse_contract
 from ..services.upsert import conflict_target, dialect_insert
 from ..models.client_mode import (
+    ConfirmedEmptyDay,
     ConsumptionData,
     ProductionData,
     ContractData,
@@ -34,6 +35,27 @@ from ..models.client_mode import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Trou Enedis (issue #253, MED-191) : jour quotidien confirmé sans mesure, revérifié après EMPTY_DAY_RETRY.
+# Partagé avec la synchro (sync.py importe ce module, jamais l'inverse) : la synchro pose les marqueurs
+# (jamais plus récents que J-3), les routes d'affichage les lisent seulement (MED-202).
+EMPTY_DAY_RETRY = timedelta(days=7)
+
+
+def confirmed_empty_days_query(usage_point_id: str, data_type: str, start: date, end: date) -> Select[tuple[date]]:
+    """Jours de [start, end[ confirmés sans mesure depuis moins de EMPTY_DAY_RETRY (quotidien seulement).
+
+    Requête à unir à celle des jours présents : une seule lecture de la base. `data_type` vaut
+    consumption, production ou max_power ; la courbe n'a pas de marqueurs (ADAM-ERR0191 à part).
+    """
+    return select(ConfirmedEmptyDay.day).where(
+        ConfirmedEmptyDay.usage_point_id == usage_point_id,
+        ConfirmedEmptyDay.data_type == data_type,
+        ConfirmedEmptyDay.granularity == DataGranularity.DAILY.value,
+        ConfirmedEmptyDay.day >= start,
+        ConfirmedEmptyDay.day < end,
+        ConfirmedEmptyDay.checked_at > datetime.now(UTC) - EMPTY_DAY_RETRY,
+    )
 
 
 def _latest_per_key(records: Iterable[Any]) -> list[Any]:
@@ -350,16 +372,19 @@ class LocalDataService:
         Returns list of (start, end) tuples representing missing ranges.
         """
         # Get distinct dates that have data
-        result = await self.db.execute(
-            select(model.date).distinct().where(
-                and_(
-                    model.usage_point_id == usage_point_id,
-                    model.granularity == granularity,
-                    model.date >= start_date,
-                    model.date < end_date,
-                )
+        query: Select[tuple[date]] = select(model.date).distinct().where(
+            and_(
+                model.usage_point_id == usage_point_id,
+                model.granularity == granularity,
+                model.date >= start_date,
+                model.date < end_date,
             )
         )
+        if granularity == DataGranularity.DAILY:
+            # Trous Enedis confirmés par la synchro (MED-202) : ne pas les redemander à la passerelle
+            data_type = "production" if model is ProductionData else "consumption"
+            query = union(query, confirmed_empty_days_query(usage_point_id, data_type, start_date, end_date))
+        result = await self.db.execute(query)
         existing_dates = {row[0] for row in result.fetchall()}
 
         # Generate all dates in range
@@ -419,7 +444,10 @@ class LocalDataService:
             {"v": str(row.value), "d": f"{row.date.isoformat()} {row.interval_start or '00:00'}:00"}
             for row in rows
         ]
-        return points, _missing_ranges(start_date, end_date, {row.date for row in rows})
+        # Trous Enedis confirmés par la synchro (MED-202), marqueurs propres à la puissance max
+        empty = await self.db.execute(confirmed_empty_days_query(usage_point_id, "max_power", start_date, end_date))
+        covered = {row.date for row in rows} | set(empty.scalars())
+        return points, _missing_ranges(start_date, end_date, covered)
 
     async def save_max_power(self, records: list[dict[str, Any]]) -> None:
         """Upsert de la puissance max sur (usage_point_id, date)"""
