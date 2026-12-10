@@ -39,7 +39,14 @@ from ..models.client_mode import (
 )
 from ..adapters.enedis_format import address_v5_to_2026, contract_v5_to_2026, extract_points
 from ..services.enedis_contract import parse_address, parse_contract
-from ..services.local_data import LocalDataService, _missing_ranges, _unwrap, parse_max_power_points
+from ..services.local_data import (
+    EMPTY_DAY_RETRY,
+    LocalDataService,
+    _missing_ranges,
+    _unwrap,
+    confirmed_empty_days_query,
+    parse_max_power_points,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +71,7 @@ NO_SERVICE_RETRY = timedelta(days=7)
 # erreur est mémorisée jour par jour (confirmed_empty_days) et n'est revérifiée qu'après EMPTY_DAY_RETRY.
 # Les jours plus récents que J-EMPTY_DAY_MIN_AGE ne le sont jamais : Enedis peut encore les publier, et
 # date.today() suit le fuseau du client (souvent UTC) quand la passerelle compte J-2 à Paris.
-EMPTY_DAY_RETRY = timedelta(days=7)
+# EMPTY_DAY_RETRY et la requête des marqueurs vivent dans local_data (lus aussi par l'affichage, MED-202).
 EMPTY_DAY_MIN_AGE = 3
 
 
@@ -1173,18 +1180,8 @@ class SyncService:
 
     @staticmethod
     def _confirmed_empty_days(usage_point_id: str, data_type: str, start: date, end: date) -> Select[tuple[date]]:
-        """Jours de [start, end[ confirmés sans mesure depuis moins de EMPTY_DAY_RETRY (quotidien seulement).
-
-        Requête à unir à celle des jours présents : une seule lecture de la base, comme avant MED-191.
-        """
-        return select(ConfirmedEmptyDay.day).where(
-            ConfirmedEmptyDay.usage_point_id == usage_point_id,
-            ConfirmedEmptyDay.data_type == data_type,
-            ConfirmedEmptyDay.granularity == DataGranularity.DAILY.value,
-            ConfirmedEmptyDay.day >= start,
-            ConfirmedEmptyDay.day < end,
-            ConfirmedEmptyDay.checked_at > datetime.now(UTC) - EMPTY_DAY_RETRY,
-        )
+        """Jours de [start, end[ confirmés sans mesure (règle commune avec l'affichage, MED-202)."""
+        return confirmed_empty_days_query(usage_point_id, data_type, start, end)
 
     async def _remember_empty_days(self, usage_point_id: str, data_type: str, start: date, end: date) -> None:
         """Mémorise les jours de [start, end[ plus vieux que J-EMPTY_DAY_MIN_AGE, rendus vides par la passerelle.
