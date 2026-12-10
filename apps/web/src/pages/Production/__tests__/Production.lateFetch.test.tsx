@@ -4,6 +4,7 @@ import { act, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { APIResponse, EnedisMeasure, PDL } from '@/types/api'
 import { buildMeasure, getReadings } from '@/utils/enedisMeasure'
+import { resolveProductionPdl } from '@/utils/productionPdl'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import Production from '../index'
@@ -198,8 +199,9 @@ describe('Production : récupération lancée après l\'ouverture de la page (ME
     })
   })
 
-  // PDL à la fois consommation et production, lié à un PDL de production : la page lit le PDL lié
-  // (index.tsx) alors que useUnifiedDataFetch écrit sous le PDL sélectionné dès qu'il a la production
+  // PDL à la fois consommation et production, lié à un PDL de production : avant MED-185, la page lisait le PDL
+  // lié alors que useUnifiedDataFetch écrivait sous le PDL sélectionné. Les deux passent désormais par
+  // resolveProductionPdl (lien d'abord) ; l'écrivain est prouvé par useUnifiedDataFetch.productionPdl.test.tsx.
   describe('PDL de consommation avec production propre ET lien vers un PDL de production', () => {
     const scenario = { pdls: [CONSO_PROD_LINKED, PROD_ONLY], selected: CONSO }
 
@@ -213,11 +215,13 @@ describe('Production : récupération lancée après l\'ouverture de la page (ME
       expectDataDisplayed()
     })
 
-    it('relevés écrits sous le PDL sélectionné (clé de useUnifiedDataFetch), 3 s après l\'ouverture', async () => {
+    it('relevés écrits sous la clé résolue par useUnifiedDataFetch, 12 s après l\'ouverture', async () => {
+      const writerKey = resolveProductionPdl(CONSO_PROD_LINKED, scenario.pdls)
+      expect(writerKey).toBe(PROD)
       open(scenario)
-      await advance(3000)
+      await advance(12_000)
 
-      await writeCache(queryClient, CONSO, dailyResponse())
+      await writeCache(queryClient, writerKey as string, dailyResponse())
       await advance(2000)
 
       expectDataDisplayed()

@@ -22,6 +22,7 @@ import { YearlyProduction } from './components/YearlyProduction'
 import { AnnualProductionCurve } from './components/AnnualProductionCurve'
 import { DetailedCurve } from '@/components/DetailedCurve'
 import { useAllPdls } from '@/hooks/useAllPdls'
+import { resolveProductionPdl } from '@/utils/productionPdl'
 
 export default function Production() {
   const { selectedPdl: selectedPDL, setSelectedPdl: setSelectedPDL } = usePdlStore()
@@ -133,21 +134,10 @@ export default function Production() {
   const actualProductionPDL = useMemo(() => {
     if (!selectedPDL) return null
 
+    // Même résolution que useUnifiedDataFetch, qui écrit les clés lues ici (MED-185) ; sans production, le PDL
+    // sélectionné (la page affiche alors l'avertissement « option production non activée »)
     const pdlDetails = pdls.find(p => p.usage_point_id === selectedPDL)
-    if (!pdlDetails) return selectedPDL
-
-    // If it's a consumption PDL with linked production
-    if (pdlDetails.has_consumption && pdlDetails.linked_production_pdl_id) {
-      // linked_production_pdl_id is the UUID (id), need to find the usage_point_id
-      const linkedPdl = pdls.find(p => p.id === pdlDetails.linked_production_pdl_id)
-      if (linkedPdl) {
-        logger.log('[Production] Using linked production PDL:', linkedPdl.usage_point_id, 'for consumption PDL:', selectedPDL)
-        return linkedPdl.usage_point_id
-      }
-    }
-
-    // Otherwise, use the selected PDL as-is (it's already a production PDL)
-    return selectedPDL
+    return resolveProductionPdl(pdlDetails, pdls) ?? selectedPDL
   }, [selectedPDL, pdls])
 
   // Check if we're viewing a consumption PDL with linked production
