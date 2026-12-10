@@ -49,6 +49,11 @@ MAX_DAILY_DAYS = 1095  # 3 years
 
 # Contrat et adresse changent rarement : un rafraîchissement par jour suffit
 METADATA_REFRESH_HOURS = 24
+# Types de données du bilan de sync_pdl, dans l'ordre des appels
+RESULT_KEYS = (
+    "contract", "address", "consumption_daily", "consumption_detail", "max_power", "production_daily",
+    "production_detail",
+)
 # Enedis peut publier ou corriger J-1 et J-2 avec retard : on les redemande toutes les 6 h
 DAILY_REFRESH_WINDOW_DAYS = 2
 DAILY_REFRESH_INTERVAL = timedelta(hours=6)
@@ -860,6 +865,8 @@ class SyncService:
 
         rate_limited = False
         rate_limit_retry_at: datetime | None = None
+        # Identifiants refusés par la passerelle (401) : tous les appels suivants le seraient aussi (MED-200)
+        auth_refused = False
 
         # Sync contract and address first (they're small), at most once a day to spare the API quota
         try:
@@ -874,10 +881,11 @@ class SyncService:
             logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
             result["contract"] = f"rate_limited: {e}"
         except Exception as e:
+            auth_refused = auth_refused or _is_gateway_auth_refused(e)
             logger.warning(f"[SYNC] Failed to sync contract for {usage_point_id}: {e}")
             result["contract"] = f"error: {e}"
 
-        if not rate_limited:
+        if not (rate_limited or auth_refused):
             try:
                 if await self._should_refresh_metadata(AddressData, usage_point_id):
                     await self._sync_address(usage_point_id)
@@ -890,6 +898,7 @@ class SyncService:
                 logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
                 result["address"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync address for {usage_point_id}: {e}")
                 result["address"] = f"error: {e}"
 
@@ -901,7 +910,7 @@ class SyncService:
             for key in ("consumption_daily", "consumption_detail", "max_power"):
                 result[key] = "skipped (no consumption)"
 
-        if has_consumption and not rate_limited:
+        if has_consumption and not (rate_limited or auth_refused):
             try:
                 daily_count = await self._sync_consumption_daily(usage_point_id)
                 result["consumption_daily"] = f"synced {daily_count} days"
@@ -910,10 +919,11 @@ class SyncService:
                 rate_limit_retry_at = e.retry_at
                 result["consumption_daily"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
                 result["consumption_daily"] = f"error: {e}"
 
-        if has_consumption and not rate_limited:
+        if has_consumption and not (rate_limited or auth_refused):
             try:
                 detail_count = await self._sync_consumption_detail(usage_point_id)
                 result["consumption_detail"] = f"synced {detail_count} intervals"
@@ -927,10 +937,11 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["consumption_detail"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
                 result["consumption_detail"] = f"error: {e}"
 
-        if has_consumption and not rate_limited:
+        if has_consumption and not (rate_limited or auth_refused):
             try:
                 max_power_count = await self._sync_consumption_max_power(usage_point_id)
                 result["max_power"] = f"synced {max_power_count} days"
@@ -939,6 +950,7 @@ class SyncService:
                 rate_limit_retry_at = e.retry_at
                 result["max_power"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync max power for {usage_point_id}: {e}")
                 result["max_power"] = f"error: {e}"
 
@@ -949,7 +961,7 @@ class SyncService:
         pdl = pdl_result.scalar_one_or_none()
 
         if pdl and pdl.has_production:
-            if not rate_limited:
+            if not (rate_limited or auth_refused):
                 try:
                     daily_count = await self._sync_production_daily(usage_point_id)
                     result["production_daily"] = f"synced {daily_count} days"
@@ -958,10 +970,11 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["production_daily"] = f"rate_limited: {e}"
                 except Exception as e:
+                    auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production daily for {usage_point_id}: {e}")
                     result["production_daily"] = f"error: {e}"
 
-            if not rate_limited:
+            if not (rate_limited or auth_refused):
                 try:
                     detail_count = await self._sync_production_detail(usage_point_id)
                     result["production_detail"] = f"synced {detail_count} intervals"
@@ -975,18 +988,27 @@ class SyncService:
                         rate_limit_retry_at = e.retry_at
                         result["production_detail"] = f"rate_limited: {e}"
                 except Exception as e:
+                    auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production detail for {usage_point_id}: {e}")
                     result["production_detail"] = f"error: {e}"
             else:
+                skipped = "skipped (auth refused)" if auth_refused else "skipped (rate limited)"
                 if result["production_daily"] is None:
-                    result["production_daily"] = "skipped (rate limited)"
-                result["production_detail"] = "skipped (rate limited)"
+                    result["production_daily"] = skipped
+                result["production_detail"] = skipped
         else:
             logger.debug(f"[SYNC] Skipping production sync for {usage_point_id} (has_production=False)")
             result["production_daily"] = "skipped (no production)"
             result["production_detail"] = "skipped (no production)"
 
-        if rate_limited:
+        if auth_refused:
+            # Lu par _sync_one : plus aucun PDL ni volet partagé dans ce passage (MED-200). Sans blocage dans le
+            # temps : le secret peut être corrigé à tout moment, le passage suivant ne coûte qu'un appel
+            for key in RESULT_KEYS:
+                if result[key] is None:
+                    result[key] = "skipped (auth refused)"
+            result["auth_refused"] = True
+        elif rate_limited:
             # Remplir les champs non exécutés pour clarté
             for key in ("consumption_daily", "consumption_detail", "max_power", "contract", "address"):
                 if result[key] is None:
