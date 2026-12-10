@@ -69,6 +69,7 @@ def test_zen_weekend_puissance_dans_power_kva(zen_offers):
 async def test_contribution_multi_puissances_sans_kva_dans_le_nom(monkeypatch):
     monkeypatch.setattr(energy_offers, "deactivate_previous_offers", AsyncMock(return_value=0))
     monkeypatch.setattr(energy_offers, "find_same_day_offer", AsyncMock(return_value=None))
+    monkeypatch.setattr(energy_offers, "check_weekend_family", AsyncMock(return_value=None))
     db = MagicMock()
     db.flush = AsyncMock()
     db.execute = AsyncMock()
@@ -124,6 +125,7 @@ def test_clean_offer_name_laisse_les_marqueurs(marqueur):
 async def test_contribution_une_seule_offre_nom_normalise(monkeypatch):
     monkeypatch.setattr(energy_offers, "deactivate_previous_offers", AsyncMock(return_value=0))
     monkeypatch.setattr(energy_offers, "find_same_day_offer", AsyncMock(return_value=None))
+    monkeypatch.setattr(energy_offers, "check_weekend_family", AsyncMock(return_value=None))
     db = MagicMock()
     db.flush = AsyncMock()
     db.execute = AsyncMock()
