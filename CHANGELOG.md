@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.33.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.5...2.33.6) (2026-12-10)
+
+### Bug Fixes
+
+* **api:** MED-192 / /detail/batch écrit en base la courbe lue à la passerelle ([#265](https://github.com/MyElectricalData/myelectricaldata_new/issues/265)) ([1b4db1a](https://github.com/MyElectricalData/myelectricaldata_new/commit/1b4db1aa4b4a70a76a90cbff410457d061d64ea9))
+
 ## [2.33.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.4...2.33.5) (2026-12-10)
 
 ### Bug Fixes
