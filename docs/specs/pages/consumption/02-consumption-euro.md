@@ -118,6 +118,7 @@ apps/web/src/pages/ConsumptionEuro/
 │   ├── OfferPricingCard.tsx           # Détail de l'offre + comparaison
 │   └── InfoBlock.tsx                  # Bloc informatif
 ├── hooks/
+│   ├── useConsumptionDetailCache.ts   # Relevés détaillés du cache, suivis par abonnement (MED-181)
 │   ├── useConsumptionEuroCalcs.ts     # Calculs des coûts (HC/HP, TEMPO, BASE)
 │   └── useEuroOffers.ts               # Offres, fournisseurs, offre du PDL (même close), comparateur
 └── types/
@@ -229,7 +230,7 @@ La CTA est calculée sur la part fixe du TURPE, absente des données d'offre : e
 
 1. **Initialisation** : Écran vide pendant 100ms
 2. **Chargement depuis cache** : `LoadingOverlay` avec `LoadingPlaceholder`
-3. **Polling du cache** : Vérification toutes les 500ms pendant 5s max
+3. **Suivi du cache par abonnement** (MED-181, remplace l'ancien sondage de 5 s) : `useConsumptionDetailCache(pdl)` s'abonne au `QueryCache` et renvoie les relevés `['consumptionDetail', pdl, ...]` (préfixe de clé). Événements pris en compte : `updated`, `removed`, et `added` si la requête porte déjà des données (cache persisté restauré par `hydrate`). La page en tire `hasDataInCache`, le calcul des coûts en dépend : un « Récupérer » lancé à tout moment, et chaque lot d'une récupération progressive, actualisent l'écran sans changer de page. L'instantané est lié à son PDL (aucun rendu n'expose les relevés du PDL précédent)
 
 ### Dark mode
 

@@ -1,9 +1,10 @@
 """Période d'analyse du client local (MED-38) : préférence persistée et fenêtres annuelles des exports.
 
 La préférence est choisie dans l'interface (« Période d'analyse » : année Tempo, glissante, calendaire ou date
-personnalisée) et enregistrée sur l'utilisateur local (`users.analysis_period`). Les exports Home Assistant et
-MQTT en tirent leur fenêtre « année en cours ». NULL = rien d'enregistré : année civile, comportement d'avant,
-pour ne pas changer le sens de `current_year`, `this_year_*` des installations existantes.
+personnalisée) et enregistrée sur l'utilisateur local (`users.analysis_period`). Les exports Home Assistant,
+MQTT (MED-38) et VictoriaMetrics (MED-177, `period="this_year"`) en tirent leur fenêtre « année en cours ».
+NULL = rien d'enregistré : année civile, comportement d'avant, pour ne pas changer le sens de `current_year`,
+`this_year_*` des installations existantes.
 
 La saison Tempo réglementaire (1er septembre au 31 août, jours rouges et blancs restants) n'en dépend pas.
 """

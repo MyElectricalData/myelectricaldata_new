@@ -125,7 +125,7 @@ class StatisticsService:
     async def get_year_total(
         self, usage_point_id: str, year: int, direction: str = "consumption"
     ) -> int:
-        """Get total Wh for a calendar year
+        """Get total Wh for a calendar year (DAILY only)
 
         Args:
             usage_point_id: PDL number
@@ -135,10 +135,17 @@ class StatisticsService:
         Returns:
             Total Wh for the year
         """
-        model = self._get_model(direction)
-        start_date = date(year, 1, 1)
-        end_date = date(year, 12, 31)
+        return await self.get_daily_range_total(usage_point_id, date(year, 1, 1), date(year, 12, 31), direction)
 
+    async def get_daily_range_total(
+        self, usage_point_id: str, start_date: date, end_date: date, direction: str = "consumption"
+    ) -> int:
+        """Total Wh des relevés DAILY de start_date à end_date inclus, sans repli sur la courbe.
+
+        Différent de get_date_range_total (repli courbe #238) : c'est le chiffre `this_year` historique des
+        exports VictoriaMetrics, que la période d'analyse ne fait que déplacer (MED-177).
+        """
+        model = self._get_model(direction)
         result = await self.db.execute(
             select(func.coalesce(func.sum(model.value), 0))
             .where(model.usage_point_id == usage_point_id)
@@ -516,48 +523,12 @@ class StatisticsService:
     async def get_tempo_year_totals(
         self, usage_point_id: str, year: int, direction: str = "consumption"
     ) -> dict[str, int]:
-        """Get consumption totals by Tempo color for a year
-
-        Args:
-            usage_point_id: PDL number
-            year: Calendar year
-            direction: 'consumption' or 'production'
+        """Get consumption totals by Tempo color for a calendar year
 
         Returns:
             Dict mapping color (BLUE, WHITE, RED) to Wh total
         """
-        model = self._get_model(direction)
-        start_date = date(year, 1, 1)
-        end_date = date(year, 12, 31)
-
-        # Get all Tempo days for the year (use ID for comparison - YYYY-MM-DD format)
-        tempo_result = await self.db.execute(
-            select(TempoDay.id, TempoDay.color)
-            .where(TempoDay.id >= start_date.isoformat())
-            .where(TempoDay.id <= end_date.isoformat())
-        )
-        # Map date string (YYYY-MM-DD) to color
-        tempo_days = {row.id: row.color.value if hasattr(row.color, 'value') else row.color for row in tempo_result.all()}
-
-        # Get all consumption for the year
-        consumption_result = await self.db.execute(
-            select(model.date, model.value)
-            .where(model.usage_point_id == usage_point_id)
-            .where(model.granularity == DataGranularity.DAILY)
-            .where(model.date >= start_date)
-            .where(model.date <= end_date)
-        )
-
-        totals = {"BLUE": 0, "WHITE": 0, "RED": 0}
-
-        for row in consumption_result.all():
-            # Convert date to ISO format to match tempo_days keys
-            date_str = row.date.isoformat() if hasattr(row.date, 'isoformat') else str(row.date)
-            color = tempo_days.get(date_str)
-            if color and color in totals:
-                totals[color] += row.value
-
-        return totals
+        return await self.get_tempo_range_totals(usage_point_id, date(year, 1, 1), date(year, 12, 31), direction)
 
     async def get_tempo_month_totals(
         self, usage_point_id: str, year: int, month: int, direction: str = "consumption"
@@ -567,12 +538,24 @@ class StatisticsService:
         Returns:
             Dict mapping color (BLUE, WHITE, RED) to Wh total
         """
-        model = self._get_model(direction)
         start_date = date(year, month, 1)
         if month == 12:
             end_date = date(year + 1, 1, 1) - timedelta(days=1)
         else:
             end_date = date(year, month + 1, 1) - timedelta(days=1)
+        return await self.get_tempo_range_totals(usage_point_id, start_date, end_date, direction)
+
+    async def get_tempo_range_totals(
+        self, usage_point_id: str, start_date: date, end_date: date, direction: str = "consumption"
+    ) -> dict[str, int]:
+        """Totaux Wh par couleur Tempo des relevés DAILY de start_date à end_date inclus.
+
+        La plage peut enjamber le 1er janvier (période d'analyse, MED-177) : rien n'y suppose une seule année.
+
+        Returns:
+            Dict mapping color (BLUE, WHITE, RED) to Wh total
+        """
+        model = self._get_model(direction)
 
         # Get Tempo days (use ID for comparison - YYYY-MM-DD format)
         tempo_result = await self.db.execute(
@@ -583,7 +566,6 @@ class StatisticsService:
         # Map date string (YYYY-MM-DD) to color
         tempo_days = {row.id: row.color.value if hasattr(row.color, 'value') else row.color for row in tempo_result.all()}
 
-        # Get consumption
         consumption_result = await self.db.execute(
             select(model.date, model.value)
             .where(model.usage_point_id == usage_point_id)

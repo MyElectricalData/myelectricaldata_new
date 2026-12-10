@@ -1,15 +1,16 @@
 import { useMemo } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexDaysQueryOptions } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import type { EnergyOffer } from '@/api/energy'
 import type { YearlyCost, MonthlyCost, SelectedOfferWithProvider } from '../types/euro.types'
-import type { APIResponse, EnedisMeasure, MeasureReading, PDL } from '@/types/api'
+import type { MeasureReading, PDL } from '@/types/api'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
+import { useConsumptionDetailCache } from './useConsumptionDetailCache'
 
 interface UseConsumptionEuroCalcsProps {
   selectedPDL: string | null
@@ -106,9 +107,11 @@ export function useConsumptionEuroCalcs({
   selectedPDL,
   selectedPDLDetails,
   selectedOffer,
+  // Ignoré : le calcul suit le cache par abonnement (MED-181), plus un compteur posé par la page
   hcHpCalculationTrigger: _hcHpCalculationTrigger
 }: UseConsumptionEuroCalcsProps) {
-  const queryClient = useQueryClient()
+  // Relevés du cache suivis par abonnement (MED-181) : le calcul suit chaque lot d'un « Récupérer », même tardif
+  const detailResponses = useConsumptionDetailCache(selectedPDL)
   const { preset, customDate } = useDatePreferencesStore()
 
   // Determine date range for Tempo data (last 2 years)
@@ -169,12 +172,6 @@ export function useConsumptionEuroCalcs({
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
 
-    const queryCache = queryClient.getQueryCache()
-    const allDetailQueries = queryCache.findAll({
-      queryKey: ['consumptionDetail', selectedPDL],
-      exact: false,
-    })
-
     const allReadings: Array<{
       date: Date
       dateKey: string // YYYY-MM-DD for tempo lookup
@@ -184,8 +181,7 @@ export function useConsumptionEuroCalcs({
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
     }> = []
 
-    allDetailQueries.forEach((query) => {
-      const response = query.state.data as APIResponse<EnedisMeasure> | null
+    detailResponses.forEach((response) => {
       const data = response?.data
 
       if (!hasReadings(data)) return
@@ -400,7 +396,7 @@ export function useConsumptionEuroCalcs({
     }).filter(p => p.months.length >= 1) // Include periods with at least 1 month of data
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, queryClient, tempoColorMap, preset, customDate, isZenFlex, zenFlexCalendar])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, detailResponses, tempoColorMap, preset, customDate, isZenFlex, zenFlexCalendar])
 
   return {
     yearlyCosts
