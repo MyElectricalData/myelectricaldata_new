@@ -184,14 +184,16 @@ def configured_max_wait() -> float:
     return configured if configured > 0 else UNBOUNDED_WAIT_SECONDS
 
 
-async def reserve_slot(max_wait: float | None = None, limit: int | None = None, period: float = 1.0) -> float:
+async def reserve_slot(max_wait: float | None = None, limit: int | None = None, period: float | None = None) -> float:
     """Réserve un créneau du seau global et rend l'attente en secondes (à dormir par l'appelant).
 
     Refus (`queue_full`, retry_at avec la gigue de MED-176) si l'attente dépasse `max_wait`, sans rien réserver.
     `max_wait=None` lit ENEDIS_QUEUE_MAX_WAIT ; 0 est une vraie valeur (refus dès qu'il faut attendre).
+    `period=None` lit ENEDIS_RATE_WINDOW : tous les appelants partagent la même fenêtre sur la clé Valkey.
     """
     bound = configured_max_wait() if max_wait is None else max_wait
-    wait = await _reserve(bound, limit, int(period * 1000))
+    window = settings.ENEDIS_RATE_WINDOW if period is None else period
+    wait = await _reserve(bound, limit, int(window * 1000))
     if wait < 0:
         raise _refusal(-wait, "queue_full", settings.ENEDIS_QUEUE_RETRY_JITTER)
     return wait
