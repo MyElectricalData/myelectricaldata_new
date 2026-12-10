@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select, and_, delete, func, text, tuple_, update
+from sqlalchemy import Select, select, and_, delete, func, text, tuple_, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..adapters.myelectricaldata import GatewayResponseError, RateLimitExceededError, get_med_adapter
@@ -28,6 +28,7 @@ from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import ENERGY_KEY, conflict_target, daily_index_target, dialect_insert, index_exists, is_sqlite
 from ..models.client_mode import (
     AddressData,
+    ConfirmedEmptyDay,
     ConsumptionData,
     ContractData,
     DataGranularity,
@@ -58,6 +59,13 @@ DAILY_REFRESH_INTERVAL = timedelta(hours=6)
 NO_SERVICE_CODE = "ADAM-ERR0191"
 NO_SERVICE_MARKER = "Courbe de charge non souscrite chez Enedis avant le "
 NO_SERVICE_RETRY = timedelta(days=7)
+
+# Trou Enedis (issue #253) : une plage quotidienne ancienne que la passerelle rend en succès sans point ni
+# erreur est mémorisée jour par jour (confirmed_empty_days) et n'est revérifiée qu'après EMPTY_DAY_RETRY.
+# Les jours plus récents que J-EMPTY_DAY_MIN_AGE ne le sont jamais : Enedis peut encore les publier, et
+# date.today() suit le fuseau du client (souvent UTC) quand la passerelle compte J-2 à Paris.
+EMPTY_DAY_RETRY = timedelta(days=7)
+EMPTY_DAY_MIN_AGE = 3
 
 
 def parse_energy_points(
@@ -193,6 +201,21 @@ def _no_service_before(sync_status: Any, now: datetime) -> date | None:
     if seen is None or now - seen >= NO_SERVICE_RETRY:
         return None
     return _parse_iso_date(message[len(NO_SERVICE_MARKER):])
+
+
+def _confirmed_empty(response: Any) -> bool:
+    """Succès de la passerelle, sans erreur et sans aucun point : la plage demandée n'a pas de mesure.
+
+    Jamais vrai pour une réponse partielle (un point suffit, la passerelle tait alors ses erreurs d'appel),
+    un échec, ni un succès qui porte une erreur (PARTIAL_DATA, refus après des mesures en cache).
+    """
+    return (
+        isinstance(response, dict)
+        and response.get("success") is True
+        and response.get("data") is not None
+        and not response.get("error")
+        and not extract_points(_unwrap(response))
+    )
 
 
 def _next_midnight_utc() -> datetime:
@@ -512,7 +535,9 @@ class SyncService:
 
     async def purge_pdl(self, usage_point_id: str) -> None:
         """Supprime un PDL partagé et toutes ses données locales (mesures, statut, contrat, adresse)."""
-        for model in (ConsumptionData, ProductionData, MaxPowerData, SyncStatus, ContractData, AddressData):
+        for model in (
+            ConsumptionData, ProductionData, MaxPowerData, SyncStatus, ContractData, AddressData, ConfirmedEmptyDay
+        ):
             await self.db.execute(delete(model).where(model.usage_point_id == usage_point_id))
         pdl = (await self.db.execute(select(PDL).where(PDL.usage_point_id == usage_point_id))).scalar_one_or_none()
         if pdl is not None:
@@ -1146,6 +1171,57 @@ class SyncService:
             return window_start
         return min(activation, end_date)
 
+    @staticmethod
+    def _confirmed_empty_days(usage_point_id: str, data_type: str, start: date, end: date) -> Select[tuple[date]]:
+        """Jours de [start, end[ confirmés sans mesure depuis moins de EMPTY_DAY_RETRY (quotidien seulement).
+
+        Requête à unir à celle des jours présents : une seule lecture de la base, comme avant MED-191.
+        """
+        return select(ConfirmedEmptyDay.day).where(
+            ConfirmedEmptyDay.usage_point_id == usage_point_id,
+            ConfirmedEmptyDay.data_type == data_type,
+            ConfirmedEmptyDay.granularity == DataGranularity.DAILY.value,
+            ConfirmedEmptyDay.day >= start,
+            ConfirmedEmptyDay.day < end,
+            ConfirmedEmptyDay.checked_at > datetime.now(UTC) - EMPTY_DAY_RETRY,
+        )
+
+    async def _remember_empty_days(self, usage_point_id: str, data_type: str, start: date, end: date) -> None:
+        """Mémorise les jours de [start, end[ plus vieux que J-EMPTY_DAY_MIN_AGE, rendus vides par la passerelle.
+
+        Un marqueur expiré de la plage est remplacé (revalidation sans doublon). Committé tout de suite : un
+        quota atteint au chunk suivant fait un rollback, qui ne doit pas effacer les trous déjà confirmés.
+        """
+        last = min(end, date.today() - timedelta(days=EMPTY_DAY_MIN_AGE))
+        if start >= last:
+            return
+        days = [start + timedelta(days=n) for n in range((last - start).days)]
+        await self.db.execute(
+            delete(ConfirmedEmptyDay).where(
+                ConfirmedEmptyDay.usage_point_id == usage_point_id,
+                ConfirmedEmptyDay.data_type == data_type,
+                ConfirmedEmptyDay.granularity == DataGranularity.DAILY.value,
+                ConfirmedEmptyDay.day >= start,
+                ConfirmedEmptyDay.day < last,
+            )
+        )
+        checked_at = datetime.now(UTC)
+        self.db.add_all(
+            ConfirmedEmptyDay(
+                usage_point_id=usage_point_id,
+                data_type=data_type,
+                granularity=DataGranularity.DAILY.value,
+                day=day,
+                checked_at=checked_at,
+            )
+            for day in days
+        )
+        await self.db.commit()
+        logger.info(
+            f"[SYNC] {data_type}/daily pour {usage_point_id} : {len(days)} jour(s) sans mesure chez Enedis "
+            f"({start} - {last}), non redemandés pendant {EMPTY_DAY_RETRY.days} jours"
+        )
+
     async def _find_missing_ranges(
         self,
         model_class: type[ConsumptionData | ProductionData],
@@ -1157,19 +1233,23 @@ class SyncService:
     ) -> list[tuple[date, date]]:
         """Détecte les dates manquantes dans la base locale et les regroupe en plages.
 
-        Interroge les dates distinctes existantes, puis identifie les trous.
+        Interroge les dates distinctes existantes, puis identifie les trous. En quotidien, les jours confirmés
+        sans mesure depuis moins de EMPTY_DAY_RETRY (trous Enedis, MED-191) comptent comme présents.
         Retourne des tuples (start, end) avec end exclusif.
         """
-        result = await self.db.execute(
-            select(model_class.date).distinct().where(
-                and_(
-                    model_class.usage_point_id == usage_point_id,
-                    model_class.granularity == granularity,
-                    model_class.date >= start_date,
-                    model_class.date < end_date,
-                )
+        query: Select[tuple[date]] = select(model_class.date).distinct().where(
+            and_(
+                model_class.usage_point_id == usage_point_id,
+                model_class.granularity == granularity,
+                model_class.date >= start_date,
+                model_class.date < end_date,
             )
         )
+        if granularity == DataGranularity.DAILY:
+            # Trous Enedis confirmés : la courbe a sa propre mémoire (ADAM-ERR0191)
+            data_type = "production" if model_class is ProductionData else "consumption"
+            query = union(query, self._confirmed_empty_days(usage_point_id, data_type, start_date, end_date))
+        result = await self.db.execute(query)
         existing_dates = {row[0] for row in result.fetchall()}
         return _missing_ranges(start_date, end_date, existing_dates, force_refresh_from)
 
@@ -1186,12 +1266,16 @@ class SyncService:
         )
 
         result = await self.db.execute(
-            select(MaxPowerData.date).distinct().where(
-                and_(
-                    MaxPowerData.usage_point_id == usage_point_id,
-                    MaxPowerData.date >= start_date,
-                    MaxPowerData.date < end_date,
-                )
+            union(
+                select(MaxPowerData.date).where(
+                    and_(
+                        MaxPowerData.usage_point_id == usage_point_id,
+                        MaxPowerData.date >= start_date,
+                        MaxPowerData.date < end_date,
+                    )
+                ),
+                # Trous Enedis confirmés (MED-191)
+                self._confirmed_empty_days(usage_point_id, "max_power", start_date, end_date),
             )
         )
         existing_dates = {row[0] for row in result.fetchall()}
@@ -1230,6 +1314,8 @@ class SyncService:
                     if records:
                         await LocalDataService(self.db).save_max_power(records)
                         total_synced += len(records)
+                    elif _confirmed_empty(response):
+                        await self._remember_empty_days(usage_point_id, "max_power", current_start, current_end)
                 except RateLimitExceededError as e:
                     await self.db.rollback()
                     await self.db.refresh(sync_status)
@@ -1417,6 +1503,8 @@ class SyncService:
                     if records:
                         await self._upsert_energy_records(records, model_class)
                         total_synced += len(records)
+                    elif granularity == DataGranularity.DAILY and _confirmed_empty(response):
+                        await self._remember_empty_days(usage_point_id, data_type, current_start, current_end)
 
                 except RateLimitExceededError as e:
                     await self.db.rollback()

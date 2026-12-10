@@ -21,6 +21,7 @@ from .client_mode import (
     ContractData,
     AddressData,
     DataGranularity,
+    ConfirmedEmptyDay,
 )
 from .consumption_france import ConsumptionFrance
 from .generation_forecast import GenerationForecast
@@ -56,6 +57,7 @@ __all__ = [
     "ContractData",
     "AddressData",
     "DataGranularity",
+    "ConfirmedEmptyDay",
     # RTE national data models
     "ConsumptionFrance",
     "GenerationForecast",
