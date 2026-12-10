@@ -222,13 +222,14 @@ async def test_liste_fraiche_401_sans_repli_ni_blocage(service, caplog, chaine):
 
 async def test_liste_fraiche_403_utilise_les_pdl_actifs(service):
     """Un 403 sur la liste conserve le repli sur les PDL locaux actifs."""
-    actifs = [PDL(usage_point_id=prm, user_id="u", is_active=True) for prm in (PRM, AUTRE_PRM)]
+    # Le repli lit des ids et non des instances (MissingGreenlet après rollback, cf. main 2.34.1)
+    actifs = [PRM, AUTRE_PRM]
     service.db.execute.return_value.scalars.return_value.all.return_value = actifs
     service.adapter.get_usage_points = AsyncMock(side_effect=erreur_http(403))
     service.sync_pdl = AsyncMock(return_value={"usage_point_id": PRM})
     service._sync_all_shared = AsyncMock()
     resultat = await service.sync_all()
-    assert service.sync_pdl.await_args_list == [call(p.usage_point_id) for p in actifs]
+    assert service.sync_pdl.await_args_list == [call(prm) for prm in actifs]
     assert resultat["success"] is False
     assert any(e["pdl"] is None for e in resultat["errors"])
 

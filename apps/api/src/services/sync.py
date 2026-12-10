@@ -719,8 +719,13 @@ class SyncService:
                 for dtype, res in result.items()
                 if dtype != "usage_point_id" and isinstance(res, str) and res.startswith(("error:", "rate_limited:"))
             ]
+            if result.get("auth_refused"):
+                # Seul ERROR du passage : la boucle des PDL et le volet partagé s'arrêtent (MED-200)
+                logger.error(f"[SYNC] {GATEWAY_AUTH_REFUSED_MESSAGE} (PDL {usage_point_id})")
+                results["auth_refused"] = True
             if pdl_errors:
-                results["errors"].append({"pdl": usage_point_id, "error": "; ".join(pdl_errors)})
+                prefix = [GATEWAY_AUTH_REFUSED_MESSAGE] if result.get("auth_refused") else []
+                results["errors"].append({"pdl": usage_point_id, "error": "; ".join(prefix + pdl_errors)})
             if any(e.split(": ", 1)[1].startswith("rate_limited:") for e in pdl_errors):
                 _block_until(_retry_at_from(result.get("retry_at")))
         except Exception as e:
@@ -741,6 +746,14 @@ class SyncService:
             _block_until(e.retry_at)
             return
         except Exception as e:
+            if _is_gateway_auth_refused(e):
+                # Les PDL partagés passent par le même secret : aucun appel de plus (MED-200)
+                logger.error(f"[SYNC] PDL partagés : {GATEWAY_AUTH_REFUSED_MESSAGE}")
+                results["errors"].append({"pdl": None, "error": f"PDL partagés : {GATEWAY_AUTH_REFUSED_MESSAGE}"})
+                results["auth_refused"] = True
+                await self.db.rollback()
+                results["shared_purged"] = []
+                return
             # liste illisible : rien n'est purgé, les PDL choisis gardent leur propriétaire connu
             logger.error(f"[SYNC] Failed to get shared PDLs: {e}")
             results["errors"].append({"pdl": None, "error": f"PDL partagés : {e}"})
@@ -749,6 +762,8 @@ class SyncService:
         results["shared_purged"] = shared["purged"]
         for usage_point_id in shared["synced"]:
             await self._sync_one(usage_point_id, results)
+            if results.get("auth_refused"):
+                break
 
     async def sync_all(self, max_pdl_list_age: timedelta | None = None) -> dict[str, Any]:
         """Sync all data for all PDLs
@@ -788,6 +803,8 @@ class SyncService:
                 if not usage_point_id:
                     continue
                 await self._sync_one(usage_point_id, results)
+                if results.get("auth_refused"):
+                    break
 
         except RateLimitExceededError as e:
             # Pas de repli : chaque PDL local essuierait le même refus
@@ -795,32 +812,43 @@ class SyncService:
             results["errors"].append({"pdl": None, "error": f"rate_limited: {e}"})
             _block_until(e.retry_at)
         except Exception as e:
-            # Liste illisible (timeout, 5xx du matin) : les PDL connus localement restent à synchroniser.
-            # Rien n'est purgé ni désactivé sur une liste qu'on n'a pas pu lire (MED-153, cf. MED-112)
-            # Des ids et non des instances : un rollback pendant la synchro d'un PDL expire toute la
-            # session, relire pdl.usage_point_id ensuite levait MissingGreenlet (relevé du 10/12/2026)
-            local = (
-                await self.db.execute(
-                    select(PDL.usage_point_id).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
-                )
-            ).scalars().all()
-            logger.error(
-                f"[SYNC] Failed to get usage points ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs"
-            )
-            results["errors"].append({
-                "pdl": None,
-                "error": f"Liste des PDL illisible ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs",
-            })
-            for usage_point_id in local:
-                await self._sync_one(usage_point_id, results)
+            if not _is_gateway_auth_refused(e):
+                await self._sync_local_fallback(e, results)
+            else:
+                # Identifiants refusés : chaque PDL local essuierait le même 401, ni repli ni blocage (MED-200)
+                logger.error(f"[SYNC] {GATEWAY_AUTH_REFUSED_MESSAGE}")
+                results["errors"].append({"pdl": None, "error": GATEWAY_AUTH_REFUSED_MESSAGE})
+                results["auth_refused"] = True
 
-        await self._sync_all_shared(results, own_usage_points)
+        if not results.get("auth_refused"):
+            await self._sync_all_shared(results, own_usage_points)
 
         results["completed_at"] = datetime.now(UTC).isoformat()
         results["success"] = len(results["errors"]) == 0
 
         logger.info(f"[SYNC] Sync completed. Success: {results['success']}")
         return results
+
+    async def _sync_local_fallback(self, e: Exception, results: dict[str, Any]) -> None:
+        """Repli de sync_all sur les PDL locaux actifs quand la liste de la passerelle est illisible."""
+        # Liste illisible (timeout, 5xx du matin) : les PDL connus localement restent à synchroniser.
+        # Rien n'est purgé ni désactivé sur une liste qu'on n'a pas pu lire (MED-153, cf. MED-112)
+        # Des ids et non des instances : un rollback pendant la synchro d'un PDL expire toute la
+        # session, relire pdl.usage_point_id ensuite levait MissingGreenlet (relevé du 10/12/2026)
+        local = (
+            await self.db.execute(
+                select(PDL.usage_point_id).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
+            )
+        ).scalars().all()
+        logger.error(
+            f"[SYNC] Failed to get usage points ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs"
+        )
+        results["errors"].append({
+            "pdl": None,
+            "error": f"Liste des PDL illisible ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs",
+        })
+        for usage_point_id in local:
+            await self._sync_one(usage_point_id, results)
 
     async def sync_pdl(self, usage_point_id: str) -> dict[str, Any]:
         """Sync all data for a specific PDL
