@@ -29,6 +29,9 @@ def mqtt_config(**overrides):
         "last_export_status": None,
         "last_export_error": None,
         "export_count": 0,
+        "export_consumption": True,
+        "export_production": True,
+        "export_detailed": False,
     }
     values.update(overrides)
     return SimpleNamespace(**values)
@@ -73,7 +76,9 @@ async def test_export_mqtt_planifie_appelle_run_full_export(monkeypatch):
 
     await run_scheduled_exports()
 
-    run.assert_awaited_once_with(db, [PRM])
+    run.assert_awaited_once_with(
+        db, [PRM], export_consumption=True, export_production=True, export_detailed=False
+    )
     assert config.last_export_status == "success"
     assert config.last_export_error is None
     assert config.export_count == 1
@@ -127,3 +132,28 @@ async def test_export_mqtt_pas_encore_du_n_est_pas_lance(monkeypatch):
 
     run.assert_not_awaited()
     assert config.last_export_status is None
+
+
+async def test_export_mqtt_planifie_transmet_les_cases(monkeypatch):
+    config = mqtt_config(export_consumption=False, export_production=True, export_detailed=True)
+    db = patch_session(monkeypatch, [config])
+    run = patch_run_full_export(monkeypatch)
+
+    await run_scheduled_exports()
+
+    run.assert_awaited_once_with(
+        db, [PRM], export_consumption=False, export_production=True, export_detailed=True
+    )
+
+
+async def test_export_mqtt_planifie_compte_les_nouveaux_topics(monkeypatch, caplog):
+    patch_session(monkeypatch, [mqtt_config()])
+    patch_run_full_export(
+        monkeypatch, consumption=1, production=1, tempo=1, zen_flex=1, ecowatt=1,
+        consumption_daily=1, production_daily=1, consumption_detailed=1, production_detailed=1,
+    )
+
+    with caplog.at_level(logging.INFO, logger="src.scheduler"):
+        await run_scheduled_exports()
+
+    assert "Export MQTT completed: 9 records" in caplog.text
