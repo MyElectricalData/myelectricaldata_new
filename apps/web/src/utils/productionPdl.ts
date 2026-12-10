@@ -14,8 +14,8 @@ import type { PDL } from '@/types/api'
 export function resolveProductionPdl(selected: PDL | null | undefined, allPdls: PDL[]): string | null {
   if (!selected) return null
 
-  // Lien d'abord (choix MED-185) : c'est l'ordre de tous les lecteurs (page Production, PageHeader, Bilan,
-  // ConsumptionKwh). Un PDL à la fois producteur et lié lit donc la production du PDL lié.
+  // Lien d'abord (choix MED-185) : c'est l'ordre de tous les lecteurs (page Production, PageHeader, Bilan), qui
+  // passent tous par cette fonction (MED-198). Un PDL à la fois producteur et lié lit donc la production du PDL lié.
   if (selected.linked_production_pdl_id) {
     const linked = allPdls.find((p) => p.id === selected.linked_production_pdl_id)
     if (linked) return linked.usage_point_id
