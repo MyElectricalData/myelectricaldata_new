@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.35.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.2...2.35.0) (2026-12-10)
+
+### Features
+
+* **api:** MED-202 / routes d'affichage du client sans redemander les trous confirmés ([555f236](https://github.com/MyElectricalData/myelectricaldata_new/commit/555f23625b3c303f967913f4ecbe9d3e1c365816)), closes [#253](https://github.com/MyElectricalData/myelectricaldata_new/issues/253)
+
 ## [2.34.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.1...2.34.2) (2026-12-10)
 
 ### Bug Fixes
