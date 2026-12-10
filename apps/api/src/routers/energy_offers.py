@@ -228,6 +228,51 @@ async def find_same_day_offer(
     return result.scalars().first()
 
 
+async def propagate_offer_type(db: AsyncSession, offer_id: str, old_type: str | None, new_type: str | None) -> None:
+    """Recale sur le nouveau type les PDL qui ont choisi l'offre et portent encore l'ancien (issue #256).
+
+    Le choix d'une offre recopie son type dans pdls.pricing_option, que l'export lit avant le type de
+    l'offre : sans cette propagation, corriger le type au catalogue laisse les PDL abonnés sur l'ancien.
+    Un PDL passé à la main sur une autre option (ou sans option) n'est pas touché.
+    """
+    if new_type == old_type or old_type is None:
+        return
+    await db.execute(
+        update(PDL)
+        .where(PDL.selected_offer_id == offer_id, PDL.pricing_option == old_type)
+        .values(pricing_option=new_type)
+    )
+
+
+# Options qui donnent au week-end un traitement propre (heures creuses ou prix week-end)
+WEEKEND_OFFER_TYPES = frozenset({"HC_NUIT_WEEKEND", "HC_WEEKEND", "BASE_WEEKEND", "WEEKEND"})
+
+
+async def check_weekend_family(db: AsyncSession, provider_id: str, name: str, offer_type: str | None) -> None:
+    """Refuse une offre hors famille week-end sous un nom qui porte déjà une option week-end (issue #256).
+
+    La clôture d'une grille (deactivate_previous_offers) filtre sur le type : une FlexiWatt Nuit & Week-end
+    recontribuée en HC_HP ouvrirait une seconde grille courante, week-end en heures pleines, sans jamais
+    clore celle en HC_NUIT_WEEKEND. BASE et HC_HP d'un même nom restent permis (norme du catalogue), comme
+    deux options de la famille week-end (EDF Zen Week-End en HC_WEEKEND et BASE_WEEKEND).
+    """
+    if offer_type in WEEKEND_OFFER_TYPES:
+        return
+    result = await db.execute(
+        select(EnergyOffer.offer_type).distinct().where(
+            EnergyOffer.provider_id == provider_id,
+            EnergyOffer.name == name,
+            EnergyOffer.offer_type.in_(WEEKEND_OFFER_TYPES),
+        )
+    )
+    existing = sorted(result.scalars().all())
+    if existing:
+        raise ValueError(
+            f"L'offre « {name} » existe déjà en {', '.join(existing)} (option week-end) : "
+            f"une contribution en {offer_type} la dédoublerait. Corriger le type de la contribution."
+        )
+
+
 async def apply_new_offer_contribution(
     contribution: OfferContribution, db: AsyncSession, provider_id: str, log_prefix: str
 ) -> None:
@@ -252,6 +297,8 @@ async def apply_new_offer_contribution(
     historical = valid_to_date is not None
     valid_from = contribution.valid_from or datetime.now(UTC)
     name = clean_offer_name(contribution.offer_name)
+    # Avant toute écriture : le lot attrape l'erreur sans rollback
+    await check_weekend_family(db, provider_id, name, contribution.offer_type)
     grids = contribution_grids(contribution)
     offer_url = contribution_offer_url(contribution, log_prefix)
 
@@ -484,6 +531,7 @@ async def apply_contribution_changes(
             if offer_maybe:
                 pricing = contribution.pricing_data or {}
                 offer = offer_maybe
+                await propagate_offer_type(db, offer.id, offer.offer_type, contribution.offer_type)
                 offer.name = clean_offer_name(contribution.offer_name)
                 offer.offer_type = contribution.offer_type
                 offer.description = contribution.description
@@ -1854,10 +1902,13 @@ async def update_offer(
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offer not found"))
 
     try:
+        old_type = offer.offer_type
         # Métadonnées : jamais une modification tarifaire
         for field in ("name", "offer_type", "description", "is_active", "hc_schedules"):
             if field in offer_data:
                 setattr(offer, field, offer_data[field])
+        # Les PDL qui ont choisi l'offre suivent son type (l'export lit pdl.pricing_option en premier)
+        await propagate_offer_type(db, offer.id, old_type, offer.offer_type)
         if "offer_url" in offer_data:
             offer.offer_url = safe_offer_url(offer_data["offer_url"])
 

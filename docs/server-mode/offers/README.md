@@ -45,6 +45,24 @@ Structure de donnees pour une offre:
 | `HC_WEEKEND` | HC/HP + tarif reduit week-end |
 | `ZEN_FLEX` | EDF Zen Flex (jours Eco/Sobriete) |
 
+### Corriger le type d'une offre au catalogue (issue #256, MED-193)
+
+Le type d'une offre ne change pas que le catalogue : choisir une offre recopie son type dans
+`pdls.pricing_option`, et l'export (Home Assistant, MQTT, VictoriaMetrics) lit `pdl.pricing_option`
+AVANT `offer.offer_type`. Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche en heures creuses.
+
+- `PUT /energy/offers/{id}` et une contribution `UPDATE_OFFER` qui changent `offer_type` recalent aussi
+  les PDL qui ont choisi l'offre ET portent encore l'ancien type. Un PDL passe a la main sur une autre
+  option, ou sans option, n'est pas touche. Le client auto-heberge suit au prochain `sync_pdl_list`
+  (l'option du PDL vient de la passerelle).
+- Une contribution de nouvelle offre est refusee (`INVALID_DATA`, avant toute ecriture, aussi en lot)
+  quand son nom existe deja chez le meme fournisseur sous une option week-end (`HC_NUIT_WEEKEND`,
+  `HC_WEEKEND`, `BASE_WEEKEND`, `WEEKEND`) et qu'elle n'en est pas une : la cloture d'une grille filtre
+  sur le type, une grille en `HC_HP` ouvrirait une seconde grille courante sans jamais clore l'autre.
+  `BASE` et `HC_HP` d'un meme nom restent permis.
+- Les prix week-end d'une offre `HC_NUIT_WEEKEND` n'influencent pas l'export (le week-end passe par le
+  prix HC) ; on les aligne sur `hc_price` pour la coherence du catalogue et du simulateur.
+
 ## Fournisseurs supportes
 
 | Fournisseur | Fichier | Source | Type |
