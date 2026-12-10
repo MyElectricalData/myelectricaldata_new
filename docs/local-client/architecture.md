@@ -422,9 +422,15 @@ consommait le quota du compte.
 - La courbe de charge n'est pas concernée (elle a son propre mécanisme, ADAM-ERR0191 ci-dessus). Les données
   d'un PDL supprimé sont purgées avec ses jours confirmés vides.
 
-**Limite connue** : les pages d'affichage du mode client (`routers/enedis_client.py`) ne lisent pas encore cette
-table. Elles redemandent les trous à la passerelle, qui répond depuis son cache (aucun appel Enedis) mais décompte
-le quota du compte (suite : MED-202).
+**Pages d'affichage** (MED-202) : les routes du mode client (`routers/enedis_client.py`) lisent la même table,
+en **lecture seule**, par `LocalDataService` (`services/local_data.py`, qui porte la requête commune
+`confirmed_empty_days_query` et la durée `EMPTY_DAY_RETRY`, importées par `services/sync.py`). Un jour marqué
+depuis moins de 7 jours n'est plus demandé à la passerelle pour la consommation et la production quotidiennes
+(`/consumption/daily`, `/production/daily`), ni pour la puissance max (`/consumption/max_power`, `/power`, marqueurs
+`max_power`). Une plage entièrement marquée est servie depuis la base locale (`_from_local_cache` vrai, aucun appel,
+donc aucun quota décompté). Seule la synchronisation écrit les marqueurs : une route d'affichage concurrente d'une
+synchro ne peut pas lever d'erreur d'unicité. La courbe de charge (`detail`, batch) est inchangée, tout comme
+`use_cache=False` (rafraîchissement forcé). Les jours J-1 à J-3 ne sont jamais marqués, donc toujours redemandés.
 
 ### Export des données
 
