@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.31.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.1...2.31.2) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-183 / exports : sur échec du dernier choix, la ligne montre la valeur remplacée mais enregistrée ([cb31833](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb31833a0ee82676d6c938ab4b93381d992e178d))
+* **web:** MED-183 / période d'analyse : PUT vers les exports enchaînés, le dernier choix saisi est le dernier enregistré ([21248d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/21248d46890294f1332b53077bc47f359d68a838))
+* **web:** MED-183 / revue Codex : file des PUT au niveau du module, partagée entre démontages du composant ([5ed218e](https://github.com/MyElectricalData/myelectricaldata_new/commit/5ed218e0342fb63201a3730b987b0336d9d4db2e))
+
 ## [2.31.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.0...2.31.1) (2026-12-09)
 
 ### Bug Fixes
