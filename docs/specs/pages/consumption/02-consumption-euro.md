@@ -118,7 +118,7 @@ apps/web/src/pages/ConsumptionEuro/
 │   ├── OfferPricingCard.tsx           # Détail de l'offre + comparaison
 │   └── InfoBlock.tsx                  # Bloc informatif
 ├── hooks/
-│   ├── useConsumptionDetailCache.ts   # Relevés détaillés du cache, suivis par abonnement (MED-181)
+│   ├── useConsumptionDetailCache.ts   # Relevés détaillés du cache, suivis par abonnement (MED-181) ; s'appuie sur hooks/useDetailCache.ts, partagé avec la page Production (MED-185)
 │   ├── useConsumptionEuroCalcs.ts     # Calculs des coûts (HC/HP, TEMPO, BASE)
 │   └── useEuroOffers.ts               # Offres, fournisseurs, offre du PDL (même close), comparateur
 └── types/

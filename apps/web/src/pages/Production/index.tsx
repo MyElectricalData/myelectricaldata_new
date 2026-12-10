@@ -3,7 +3,7 @@ import { Zap, BarChart3, Database, ArrowRight, Info, LineChart } from 'lucide-re
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
 import { logger } from '@/utils/logger'
-import { getReadings, hasReadings } from '@/utils/enedisMeasure'
+import { hasReadings } from '@/utils/enedisMeasure'
 import { LoadingOverlay } from '@/components/LoadingOverlay'
 import { LoadingPlaceholder } from '@/components/LoadingPlaceholder'
 import { AnimatedSection } from '@/components/AnimatedSection'
@@ -22,6 +22,7 @@ import { YearlyProduction } from './components/YearlyProduction'
 import { AnnualProductionCurve } from './components/AnnualProductionCurve'
 import { DetailedCurve } from '@/components/DetailedCurve'
 import { useAllPdls } from '@/hooks/useAllPdls'
+import { resolveProductionPdl, productionPagePdls } from '@/utils/productionPdl'
 
 export default function Production() {
   const { selectedPdl: selectedPDL, setSelectedPdl: setSelectedPDL } = usePdlStore()
@@ -65,7 +66,6 @@ export default function Production() {
     setIsInfoSectionExpanded(true)
     setIsInitializing(true)
     setDataLimitWarning(null) // Reset warning while loading new PDL
-    setHasDataInCache(false) // Reset cache state for new PDL
   }, [selectedPDL])
 
   // End initialization after cache has time to hydrate
@@ -124,7 +124,6 @@ export default function Production() {
   // PDL du compte + PDL partagés (admin, MED-112) : en impersonation, les détails du PDL
   // partagé (offre, liaison conso/production) doivent être trouvés comme ceux d'un PDL propre
   const { allPdls: pdls } = useAllPdls()
-  const activePdls = pdls.filter(p => p.is_active !== false && p.has_production === true)
   const selectedPDLDetails = pdls.find(p => p.usage_point_id === selectedPDL)
 
   // STEP 2: Calculate actualProductionPDL BEFORE calling useProductionData
@@ -134,21 +133,10 @@ export default function Production() {
   const actualProductionPDL = useMemo(() => {
     if (!selectedPDL) return null
 
+    // Même résolution que useUnifiedDataFetch, qui écrit les clés lues ici (MED-185) ; sans production, le PDL
+    // sélectionné (la page affiche alors l'avertissement « option production non activée »)
     const pdlDetails = pdls.find(p => p.usage_point_id === selectedPDL)
-    if (!pdlDetails) return selectedPDL
-
-    // If it's a consumption PDL with linked production
-    if (pdlDetails.has_consumption && pdlDetails.linked_production_pdl_id) {
-      // linked_production_pdl_id is the UUID (id), need to find the usage_point_id
-      const linkedPdl = pdls.find(p => p.id === pdlDetails.linked_production_pdl_id)
-      if (linkedPdl) {
-        logger.log('[Production] Using linked production PDL:', linkedPdl.usage_point_id, 'for consumption PDL:', selectedPDL)
-        return linkedPdl.usage_point_id
-      }
-    }
-
-    // Otherwise, use the selected PDL as-is (it's already a production PDL)
-    return selectedPDL
+    return resolveProductionPdl(pdlDetails, pdls) ?? selectedPDL
   }, [selectedPDL, pdls])
 
   // Check if we're viewing a consumption PDL with linked production
@@ -173,35 +161,11 @@ export default function Production() {
     detailData,
     isLoadingProduction,
     isLoadingDetail,
-    queryClient
   } = useProductionData(actualProductionPDL || '', dateRange, detailDateRange)
 
-  // On the Production page, show consumption PDLs that have linked production
-  // and standalone production PDLs (not linked to any consumption)
-  const availableProductionPdls = useMemo(() => {
-    if (!pdls.length) return []
-
-    // 1. Get consumption PDLs that have a linked production PDL
-    const consumptionWithProduction = pdls.filter(pdl =>
-      pdl.has_consumption &&
-      pdl.is_active &&
-      pdl.linked_production_pdl_id
-    )
-
-    // 2. Get production PDLs that are NOT linked to any consumption PDL
-    const linkedProductionIds = new Set(
-      pdls
-        .filter(pdl => pdl.has_consumption && pdl.linked_production_pdl_id)
-        .map(pdl => pdl.linked_production_pdl_id)
-    )
-    const standaloneProductionPdls = activePdls.filter(pdl =>
-      pdl.has_production &&
-      !linkedProductionIds.has(pdl.usage_point_id)
-    )
-
-    // Combine both: consumption PDLs with production + standalone production PDLs
-    return [...consumptionWithProduction, ...standaloneProductionPdls]
-  }, [activePdls, pdls])
+  // PDL proposés : consommations liées à une production, puis productions autonomes (non liées), sans doublon.
+  // Comparaison par UUID dans productionPagePdls (MED-198)
+  const availableProductionPdls = useMemo(() => productionPagePdls(pdls), [pdls])
 
   const {
     chartData,
@@ -235,78 +199,10 @@ export default function Production() {
     pageContext: 'production',
   })
 
-  // Check if ANY production data is in cache
-  // Use state instead of useMemo for proper reactivity to cache updates
-  const [hasDataInCache, setHasDataInCache] = useState(false)
-
-  // Check cache on mount and when PDL changes
-  // IMPORTANT: Wait for pdls to be loaded so actualProductionPDL is correct
-  useEffect(() => {
-    // Don't check cache until PDLs are loaded
-    if (!pdls.length) {
-      logger.log('[Cache Detection] Waiting for PDLs to load...')
-      return
-    }
-
-    const pdlToCheck = actualProductionPDL || selectedPDL
-    if (!pdlToCheck) {
-      setHasDataInCache(false)
-      return
-    }
-
-    logger.log('[Cache Detection] Checking cache for PDL:', pdlToCheck, '(actualProductionPDL:', actualProductionPDL, ', selectedPDL:', selectedPDL, ')')
-
-    const checkCache = () => {
-      const cachedData = queryClient.getQueryData(['productionDetail', pdlToCheck]) as any
-      if (hasReadings(cachedData?.data)) {
-        const readings = getReadings(cachedData.data)
-        logger.log('[Cache Detection] ✓ Production cache found!', readings.length, 'points')
-        setHasDataInCache(true)
-        return true
-      }
-      return false
-    }
-
-    // Initial check
-    if (!checkCache()) {
-      logger.log('[Cache Detection] ✗ No production cache found for PDL:', pdlToCheck)
-      setHasDataInCache(false)
-    }
-  }, [actualProductionPDL, selectedPDL, queryClient, pdls.length])
-
-  // Poll for cache updates (catches data fetched by header or demo auto-fetch)
-  // IMPORTANT: Wait for pdls to be loaded so actualProductionPDL is correct
-  useEffect(() => {
-    // Don't poll until PDLs are loaded
-    if (!pdls.length) return
-
-    const pdlToCheck = actualProductionPDL || selectedPDL
-    if (!pdlToCheck || hasDataInCache) return
-
-    logger.log('[Cache Poll] Starting poll for PDL:', pdlToCheck)
-
-    let pollCount = 0
-    const maxPolls = 20 // 10 seconds total
-
-    const interval = setInterval(() => {
-      pollCount++
-
-      const cachedData = queryClient.getQueryData(['productionDetail', pdlToCheck]) as any
-      if (hasReadings(cachedData?.data)) {
-        logger.log('[Cache Poll] ✓ Production cache now available!')
-        setHasDataInCache(true)
-        clearInterval(interval)
-        return
-      }
-
-      if (pollCount >= maxPolls) {
-        logger.log('[Cache Poll] Max polls reached, stopping')
-        clearInterval(interval)
-      }
-    }, 500)
-
-    return () => clearInterval(interval)
-  }, [actualProductionPDL, selectedPDL, queryClient, hasDataInCache, pdls.length])
+  // Relevés détaillés du PDL de production présents dans le cache, suivis par abonnement (useDetailCache) : une
+  // récupération lancée n'importe quand après l'ouverture actualise l'écran (MED-185, plus de sondage de 10 s).
+  // Attendre la liste des PDL : avant, actualProductionPDL vaut le PDL sélectionné, pas encore le PDL lié.
+  const hasDataInCache = pdls.length > 0 && !!actualProductionPDL && hasReadings(detailData)
 
   // Auto-fetch data for demo account
   useEffect(() => {

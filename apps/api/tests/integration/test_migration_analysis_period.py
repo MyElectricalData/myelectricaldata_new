@@ -1,7 +1,8 @@
 """Migration MED-38 : colonne users.analysis_period (période d'analyse du client local).
 
-Tête de la chaîne alembic = la migration qui ajoute la colonne ; sa révision parente est calculée au lieu
-d'être codée en dur, pour survivre au recalage de down_revision exigé avant la fusion (jamais deux têtes).
+La migration qui ajoute la colonne est retrouvée par son contenu (elle n'est plus la tête depuis MED-191) ;
+sa révision parente est calculée au lieu d'être codée en dur, pour survivre au recalage de down_revision
+exigé avant la fusion (jamais deux têtes).
 Une base SQLite neuve est amorcée par create_all puis stamp : seule une base déjà en service rejoue la
 révision, d'où le retrait de la colonne puis la repose de la révision parente.
 """
@@ -23,14 +24,16 @@ def _alembic(url: str, *args: str) -> subprocess.CompletedProcess:
     )
 
 
-def _previous_of_head() -> str:
+def _parent_of_migration() -> str:
     from alembic.config import Config
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(Config(str(API_DIR / "alembic.ini")))
-    head = script.get_current_head()
-    parent = script.get_revision(head).down_revision
-    assert isinstance(parent, str), "la tête doit avoir UNE révision parente (jamais deux têtes)"
+    assert len(script.get_heads()) == 1, "jamais deux têtes"
+    matches = [rev for rev in script.walk_revisions() if COLUMN in Path(rev.path).read_text(encoding="utf-8")]
+    assert len(matches) == 1, "une seule migration doit porter users.analysis_period"
+    parent = matches[0].down_revision
+    assert isinstance(parent, str), "la migration doit avoir UNE révision parente"
     return parent
 
 
@@ -48,7 +51,7 @@ def _base_avant_migration(tmp_path: Path) -> tuple[str, Path]:
             conn.execute(f"ALTER TABLE users DROP COLUMN {COLUMN}")
         conn.execute("INSERT INTO users (id, email, hashed_password, client_id, client_secret, is_active, is_admin, email_verified, debug_mode, admin_data_sharing) "
                      "VALUES ('u1', 'a@b.c', 'x', 'cid', 'cs', 1, 1, 1, 0, 0)")
-        conn.execute("UPDATE alembic_version SET version_num = ?", (_previous_of_head(),))
+        conn.execute("UPDATE alembic_version SET version_num = ?", (_parent_of_migration(),))
     assert COLUMN not in _user_columns(path)
     return url, path
 
@@ -73,7 +76,7 @@ def test_upgrade_idempotent_quand_la_colonne_existe_deja(tmp_path):
 
     # base amorcée par create_all (colonne déjà là) puis stampée à la révision parente : la migration ne doit pas planter
     with sqlite3.connect(path) as conn:
-        conn.execute("UPDATE alembic_version SET version_num = ?", (_previous_of_head(),))
+        conn.execute("UPDATE alembic_version SET version_num = ?", (_parent_of_migration(),))
     result = _alembic(url, "upgrade", "head")
 
     assert result.returncode == 0, result.stderr[-2000:]
@@ -86,7 +89,7 @@ def test_downgrade_retire_la_colonne_et_garde_les_comptes(tmp_path):
     with sqlite3.connect(path) as conn:
         conn.execute(f"UPDATE users SET {COLUMN} = '{{\"preset\": \"calendar\", \"custom_date\": null}}'")
 
-    result = _alembic(url, "downgrade", _previous_of_head())
+    result = _alembic(url, "downgrade", _parent_of_migration())
 
     assert result.returncode == 0, result.stderr[-2000:]
     assert COLUMN not in _user_columns(path)

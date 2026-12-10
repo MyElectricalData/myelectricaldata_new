@@ -1,5 +1,56 @@
 # Changelog
 
+## [2.34.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.0...2.34.1) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-198 / lecteurs de la cle de production sur resolveProductionPdl et filtre des PDL de production par UUID ([6560bcf](https://github.com/MyElectricalData/myelectricaldata_new/commit/6560bcf9f43838e83815b642006bd0dad493a766))
+
+## [2.34.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.6...2.34.0) (2026-12-10)
+
+### Features
+
+* **client:** MED-191 / la synchro ne redemande plus les trous Enedis confirmes pendant 7 jours ([94031aa](https://github.com/MyElectricalData/myelectricaldata_new/commit/94031aa6cdf52dd18aa2d26574b66a29edcd56ae))
+* **client:** MED-191 / table confirmed_empty_days des jours anciens confirmes sans mesure ([5bfd6d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/5bfd6d4ffb5aede9673fa1ab90c802454bdb16e0))
+
+### Bug Fixes
+
+* **api:** MED-191 / 404 Enedis ancien = succes vide memorise 7 jours, /consumption/daily sur le cache jour par jour ([42b9618](https://github.com/MyElectricalData/myelectricaldata_new/commit/42b96184cd236cac0c5e9aff72c98247a1df6804)), closes [#253](https://github.com/MyElectricalData/myelectricaldata_new/issues/253)
+
+## [2.33.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.5...2.33.6) (2026-12-10)
+
+### Bug Fixes
+
+* **api:** MED-192 / /detail/batch écrit en base la courbe lue à la passerelle ([#265](https://github.com/MyElectricalData/myelectricaldata_new/issues/265)) ([1b4db1a](https://github.com/MyElectricalData/myelectricaldata_new/commit/1b4db1aa4b4a70a76a90cbff410457d061d64ea9))
+
+## [2.33.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.4...2.33.5) (2026-12-10)
+
+### Bug Fixes
+
+* **sync:** MED-153 / repli sur les PDL locaux sans MissingGreenlet après un rollback ([a82d35b](https://github.com/MyElectricalData/myelectricaldata_new/commit/a82d35b88a9c138804e80802614b6548f8ddef10))
+
+## [2.33.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.3...2.33.4) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-185 / la page Production ne lit que la cle exacte productionDetail (revue) ([5705045](https://github.com/MyElectricalData/myelectricaldata_new/commit/5705045695354b24304f9e413988736cfd8bb6b3))
+* **web:** MED-185 / Production suit le cache par abonnement, une recuperation tardive actualise l'ecran ([3562c30](https://github.com/MyElectricalData/myelectricaldata_new/commit/3562c301728a234f465094d99880ac22479b1e3b))
+* **web:** MED-185 / retire queryClient inutilise de la page Production (tsc) ([8dfa515](https://github.com/MyElectricalData/myelectricaldata_new/commit/8dfa515e6d2eae45078d25218c087b5f934e371c))
+* **web:** MED-185 / une seule resolution du PDL de production pour useUnifiedDataFetch et la page ([1be4ee2](https://github.com/MyElectricalData/myelectricaldata_new/commit/1be4ee27d5e5a891dfff35fae42ebfa4bcf7d2ea))
+
+## [2.33.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.2...2.33.3) (2026-12-10)
+
+### Bug Fixes
+
+* **api:** MED-189 / export HA, repli journalier plus divise par 2 ([#251](https://github.com/MyElectricalData/myelectricaldata_new/issues/251), [#262](https://github.com/MyElectricalData/myelectricaldata_new/issues/262)) ([0ced827](https://github.com/MyElectricalData/myelectricaldata_new/commit/0ced827f8ae0a266a3e3cb7ce5deb44529e384e2))
+
+## [2.33.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.1...2.33.2) (2026-12-10)
+
+### Performance
+
+* **api:** MED-182 / logs/clear sans parcours des anciennes cles de logs (0 en prod) ([9b40a13](https://github.com/MyElectricalData/myelectricaldata_new/commit/9b40a13a95bdf7dfce9a866ac3618eb34e73132b))
+* **api:** MED-182 / purges et stats admin en un seul SCAN a count=1000 ([9a065ca](https://github.com/MyElectricalData/myelectricaldata_new/commit/9a065ca102490e52d3ce11206f57430b4092be36))
+
 ## [2.33.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.0...2.33.1) (2026-12-10)
 
 ### Bug Fixes

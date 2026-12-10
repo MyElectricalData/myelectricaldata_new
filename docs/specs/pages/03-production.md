@@ -70,6 +70,7 @@ Visualisation et analyse de la production d'énergie solaire avec graphiques dé
 | Hook                | Rôle                              |
 | ------------------- | --------------------------------- |
 | useProductionData   | Gestion données production        |
+| useDetailCache      | Courbe de charge du cache, suivie par abonnement (MED-185) |
 | useProductionFetch  | Récupération données API          |
 | useProductionCalcs  | Calculs statistiques              |
 
@@ -170,6 +171,20 @@ const linkedPdl = pdls.find(p => p.id === pdlDetails.linked_production_pdl_id)
 const actualProductionPDL = linkedPdl.usage_point_id
 ```
 
+### Une seule résolution du PDL de production (MED-185)
+
+`resolveProductionPdl(selected, allPdls)` (`apps/web/src/utils/productionPdl.ts`) donne le `usage_point_id` sous lequel vivent les clés `['productionDaily', pdl]` et `['productionDetail', pdl]`. L'écrivain (`useUnifiedDataFetch`) et tous les lecteurs la partagent (page Production, `PageHeader.hasCachedData`, `useBalanceData` ; MED-198) : avant MED-185, un PDL à la fois consommation, producteur et lié à un PDL de production était lu par la page sous le PDL lié mais récupéré et écrit sous le PDL sélectionné, et l'écran restait vide.
+
+| PDL sélectionné                                  | PDL de production résolu |
+| ------------------------------------------------ | ------------------------ |
+| Avec `linked_production_pdl_id` résolu dans la liste | Le PDL lié (passe avant la production propre) |
+| Sans lien, `has_production`                      | Lui-même                 |
+| Sans production                                  | Aucun (la page garde le PDL sélectionné et affiche l'avertissement) |
+
+`useConsumptionFetch` ne lit plus la production : sa branche production (jamais appelée, elle écrivait `['production', pdl, …]`) a été retirée (MED-198).
+
+Le filtre des PDL de production autonomes passe aussi par un helper pur, `linkedProductionPdlIds(pdls)` : `linked_production_pdl_id` porte l'`id` (UUID) du PDL lié, jamais son `usage_point_id`, donc la comparaison se fait sur `p.id`. Avant MED-198, la page Production comparait à `usage_point_id` et ne masquait jamais un PDL de production lié (« Production liée à une consommation : ❌ » du tableau ci-dessus).
+
 ---
 
 ## Design
@@ -196,6 +211,7 @@ const actualProductionPDL = linkedPdl.usage_point_id
 ## Notes techniques
 
 - Cache : Granulaire par jour avec TTL 24h
+- Suivi du cache React Query (MED-185, remplace l'ancien sondage de 10 s) : `useProductionData` s'abonne au `QueryCache` (`useDetailCache('productionDetail', pdl, { exact: true })`, clé exacte `['productionDetail', pdl]`) ; événements `updated`, `removed` et `added` (cache persisté restauré). Un « Récupérer » lancé à tout moment actualise l'écran sans changer de page ; la courbe détaillée s'affiche même quand la quotidienne est refusée. Le hook est partagé avec la page Consommation €, qui lit toutes les clés `['consumptionDetail', pdl, ...]` (MED-181)
 - Chiffrement : Fernet avec `client_secret` utilisateur
 - Rate limiting : 5 req/s niveau adapter, 50 req/jour non-caché
 - Auto-load démo : Déclenché si `isDemo` et pas de cache

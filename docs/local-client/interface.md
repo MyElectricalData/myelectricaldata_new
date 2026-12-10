@@ -97,6 +97,8 @@ plafond. Enedis n'est sollicité que dans sa fenêtre (3 ans de journalier, 2 an
 charge), pour combler les trous récents, et jamais avant la date de mise en service du contrat
 (consommation ou production), où il n'a aucune donnée. Cette borne vaut pour la synchronisation
 comme pour les pages de l'interface, qui ne demandent à la passerelle que les plages manquantes.
+Les trous confirmés vides par Enedis ne sont mémorisés que par la synchronisation (7 jours,
+voir [Architecture](./architecture.md)) : les pages les redemandent encore à la passerelle.
 
 ### Consommation (Euro)
 

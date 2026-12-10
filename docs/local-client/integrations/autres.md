@@ -126,10 +126,10 @@ Si aucune intégration ne correspond à votre besoin, vous pouvez utiliser l'API
 
 ```bash
 # Consommation
-GET /api/consumption/daily/{pdl}?start=2024-01-01&end=2024-01-31
+GET /api/enedis/consumption/daily/{pdl}?start=2024-01-01&end=2024-01-31
 
 # Production
-GET /api/production/daily/{pdl}?start=2024-01-01&end=2024-01-31
+GET /api/enedis/production/daily/{pdl}?start=2024-01-01&end=2024-01-31
 
 # Tempo
 GET /api/tempo?start=2024-01-01&end=2024-01-31
@@ -145,7 +145,7 @@ L'API répond sous `/api` sur le port de l'interface (8100). En deux conteneurs
 
 ```bash
 # Récupérer la consommation
-curl "http://localhost:8100/api/consumption/daily/12345678901234?start=2024-01-01&end=2024-01-31"
+curl "http://localhost:8100/api/enedis/consumption/daily/12345678901234?start=2024-01-01&end=2024-01-31"
 ```
 
 ### Exemple avec Python
@@ -163,35 +163,30 @@ end = date.today()
 start = end - timedelta(days=30)
 
 response = requests.get(
-    f"{API_URL}/consumption/daily/{PDL}",
+    f"{API_URL}/enedis/consumption/daily/{PDL}",
     params={"start": start.isoformat(), "end": end.isoformat()}
 )
 
-data = response.json()
-for reading in data["data"]:
-    print(f"{reading['date']}: {reading['value_wh'] / 1000:.2f} kWh")
+payload = response.json()
+# Format Data Connect : les mesures sont dans data.grandeur[0].points,
+# chaque point porte sa date (d) et sa valeur en Wh (v)
+for point in payload["data"]["grandeur"][0]["points"]:
+    print(f"{point['d']}: {point['v'] / 1000:.2f} kWh")
 ```
 
 ---
 
 ## Intégration CSV/Excel
 
-Pour une export ponctuel vers CSV ou Excel :
+Le client n'a pas d'export CSV ni Excel intégré : ni paramètre `format=csv` sur l'API, ni bouton
+d'export dans l'interface (demande suivie dans l'[issue #258](https://github.com/MyElectricalData/myelectricaldata_new/issues/258)).
 
-### Export CSV
+Pour un fichier ponctuel :
 
-```bash
-# Via API
-curl "http://localhost:8100/api/consumption/daily/12345678901234?start=2024-01-01&end=2024-12-31&format=csv" \
-  -o consumption_2024.csv
-```
-
-### Export via interface
-
-1. Aller dans **Consommation** ou **Production**
-2. Sélectionner la période
-3. Cliquer sur le bouton **Exporter** (icône téléchargement)
-4. Choisir le format (CSV ou Excel)
+- télécharger la consommation depuis l'espace client Enedis, qui propose un export CSV (quotidien,
+  horaire ou courbe de charge) ;
+- ou interroger l'API du client (réponses JSON, voir l'exemple Python ci-dessus) et convertir le
+  résultat soi-même.
 
 ---
 

@@ -1,8 +1,7 @@
 import { useCallback } from 'react'
-import { useQueryClient, useQuery } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { enedisApi } from '@/api/enedis'
 import { adminApi } from '@/api/admin'
-import { pdlApi } from '@/api/pdl'
 import { logger } from '@/utils/logger'
 import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
 import { toast } from '@/stores/notificationStore'
@@ -43,13 +42,6 @@ export function useConsumptionFetch({
   setHcHpCalculationTrigger,
 }: UseConsumptionFetchParams) {
   const queryClient = useQueryClient()
-
-  // Get the list of PDLs to find production PDL details
-  const { data: pdlsResponse } = useQuery({
-    queryKey: ['pdls'],
-    queryFn: pdlApi.list,
-  })
-  const allPDLs: PDL[] = Array.isArray(pdlsResponse) ? pdlsResponse : []
 
   const fetchConsumptionData = useCallback(async () => {
     if (!selectedPDL) {
@@ -243,131 +235,9 @@ export function useConsumptionFetch({
         // Don't reset loadingProgress here - keep the final state (1/1 for success)
       }
     }
-
-    // If this consumption PDL is linked to a production PDL, fetch production data too
-    if (selectedPDLDetails?.linked_production_pdl_id) {
-      const productionPDL = allPDLs.find(p => p.id === selectedPDLDetails.linked_production_pdl_id)
-
-      if (!productionPDL) {
-        logger.log(`Production PDL not found in list: ${selectedPDLDetails.linked_production_pdl_id}`)
-        return
-      }
-
-      const productionPdlUsagePointId = productionPDL.usage_point_id
-      logger.log(`Linked production PDL detected: ${productionPdlUsagePointId}, fetching production data...`)
-
-      try {
-        // Invalidate production queries to force refetch
-        queryClient.invalidateQueries({ queryKey: ['production', productionPdlUsagePointId] })
-
-        // Fetch production daily data (3 years)
-        // Use LOCAL time for user's perspective
-        const nowLocal = new Date()
-        const yesterdayLocal = new Date(
-          nowLocal.getFullYear(),
-          nowLocal.getMonth(),
-          nowLocal.getDate() - 1,
-          12, 0, 0, 0  // Use noon to avoid DST edge cases
-        )
-
-        const threeYearsAgo = new Date(
-          yesterdayLocal.getFullYear(),
-          yesterdayLocal.getMonth(),
-          yesterdayLocal.getDate() - 1095,
-          12, 0, 0, 0
-        )
-
-        const startDate3y = threeYearsAgo.getFullYear() + '-' +
-                           String(threeYearsAgo.getMonth() + 1).padStart(2, '0') + '-' +
-                           String(threeYearsAgo.getDate()).padStart(2, '0')
-        const endDate = yesterdayLocal.getFullYear() + '-' +
-                       String(yesterdayLocal.getMonth() + 1).padStart(2, '0') + '-' +
-                       String(yesterdayLocal.getDate()).padStart(2, '0')
-
-        logger.log(`Fetching production daily data: ${startDate3y} → ${endDate}`)
-
-        // Note: We don't await these - they will be fetched and cached in background
-        // The production page will use the cached data when the user navigates to it
-        enedisApi.getProductionDaily(productionPdlUsagePointId, {
-          start: startDate3y,
-          end: endDate,
-          use_cache: true,
-        }).then(dailyData => {
-          if (dailyData?.success) {
-            queryClient.setQueryData(
-              ['production', productionPdlUsagePointId, startDate3y, endDate],
-              dailyData
-            )
-            logger.log('Production daily data cached successfully')
-          }
-        }).catch(err => {
-          logger.log('Error fetching production daily data:', err)
-        })
-
-        // Fetch production detailed data (2 years) via batch endpoint
-        // Use LOCAL time for user's perspective
-        const todayLocal = new Date(
-          nowLocal.getFullYear(),
-          nowLocal.getMonth(),
-          nowLocal.getDate(),
-          12, 0, 0, 0
-        )
-
-        const twoYearsAgo = new Date(
-          todayLocal.getFullYear() - 2,
-          todayLocal.getMonth(),
-          todayLocal.getDate(),
-          12, 0, 0, 0
-        )
-
-        const startDate2y = twoYearsAgo.getFullYear() + '-' +
-                           String(twoYearsAgo.getMonth() + 1).padStart(2, '0') + '-' +
-                           String(twoYearsAgo.getDate()).padStart(2, '0')
-
-        logger.log(`Fetching production detail batch: ${startDate2y} → ${endDate}`)
-
-        enedisApi.getProductionDetailBatch(productionPdlUsagePointId, {
-          start: startDate2y,
-          end: endDate,
-          use_cache: true,
-        }).then(batchData => {
-          if (batchData?.success && hasReadings(batchData.data)) {
-            const readings = getReadings(batchData.data)
-
-            // Deduplicate readings using a Map with timestamp as key
-            const uniqueReadingsMap = new Map<string, MeasureReading>()
-            readings.forEach((point) => {
-              uniqueReadingsMap.set(point.date, point)
-            })
-            const uniqueReadings = Array.from(uniqueReadingsMap.values())
-
-            // Store ALL detail data in a SINGLE cache key (not per day!)
-            // This avoids creating 730+ cache entries that overload IndexedDB
-            queryClient.setQueryData(['productionDetail', productionPdlUsagePointId], {
-              success: true,
-              data: buildMeasure(uniqueReadings, { grandeurMetier: 'PROD', unite: getUnit(batchData.data) || 'W' })
-            })
-
-            const dates = new Set(uniqueReadings.map((p: any) => p.date.split(' ')[0].split('T')[0]))
-            logger.log(`Production detail data cached successfully: ${dates.size} days, ${uniqueReadings.length} points`)
-
-            // Invalidate the detail query to make it available
-            queryClient.invalidateQueries({ queryKey: ['productionDetail'] })
-          }
-        }).catch(err => {
-          logger.log('Error fetching production detail batch:', err)
-        })
-
-        logger.log('Production data fetch initiated in background')
-      } catch (error: any) {
-        logger.log('Error initiating production data fetch:', error)
-        // Don't show error to user - this is a background operation
-      }
-    }
   }, [
     selectedPDL,
     selectedPDLDetails,
-    allPDLs,
     setDateRange,
     setIsChartSectionExpanded,
     setIsDetailSectionExpanded,
