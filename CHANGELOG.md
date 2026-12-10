@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.33.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.0...2.33.1) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-181 / ConsumptionEuro suit le cache par abonnement, un Récupérer tardif actualise l'écran ([2968a38](https://github.com/MyElectricalData/myelectricaldata_new/commit/2968a3833f1bc6a064aca5a22d0521e33016a0f7))
+* **web:** MED-181 / revue Codex, cache restauré par hydrate et changement de PDL dans useConsumptionDetailCache ([2d7c503](https://github.com/MyElectricalData/myelectricaldata_new/commit/2d7c5033a6835ee4905ef34e2e14fc6a518012eb))
+
 ## [2.33.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.32.0...2.33.0) (2026-12-10)
 
 ### Features
