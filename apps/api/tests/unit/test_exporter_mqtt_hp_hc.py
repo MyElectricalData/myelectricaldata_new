@@ -203,12 +203,12 @@ async def test_stats_publish_this_week_hp_hc_mid_week(db: AsyncSession, monkeypa
 
     class DecemberDate(date):
         @classmethod
-        def today(cls) -> date:
+        def today(cls) -> date:  # type: ignore[override]
             return date(2026, 12, 10)
 
     class DecemberDatetime(datetime):
         @classmethod
-        def now(cls, tz=None) -> datetime:
+        def now(cls, tz=None) -> datetime:  # type: ignore[override]
             return datetime(2026, 12, 10, 14, 30)
 
     monkeypatch.setattr(mqtt, "date", DecemberDate)
