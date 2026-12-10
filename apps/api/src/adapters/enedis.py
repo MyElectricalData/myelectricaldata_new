@@ -176,7 +176,10 @@ class EnedisAdapter:
         self.client_id = settings.ENEDIS_CLIENT_ID
         self.client_secret = settings.ENEDIS_CLIENT_SECRET
         self.rate_limiter = RateLimiter(
-            max_calls=settings.ENEDIS_RATE_LIMIT, max_wait=settings.ENEDIS_QUEUE_MAX_WAIT, shared=True
+            max_calls=settings.ENEDIS_RATE_LIMIT,
+            time_frame=settings.ENEDIS_RATE_WINDOW,
+            max_wait=settings.ENEDIS_QUEUE_MAX_WAIT,
+            shared=True,
         )
         self.api_mode = settings.ENEDIS_API_MODE
         self._client: Optional[httpx.AsyncClient] = None

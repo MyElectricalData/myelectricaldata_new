@@ -94,6 +94,11 @@ class Settings(BaseSettings):
     # Rate Limiting
     # Appels Enedis par seconde pour TOUTE la passerelle : créneaux partagés dans Valkey (MED-174)
     ENEDIS_RATE_LIMIT: int = 5
+    # Fenêtre de ce plafond (MED-174) : ENEDIS_RATE_LIMIT appels par ENEDIS_RATE_WINDOW secondes. Au-delà de 1 s,
+    # marge contre la gigue d'émission : les appels d'un créneau partent ensemble et la boucle chargée les retarde
+    # de 40 à 130 ms. Sonde multi-process (3 pods, réception horodatée) : 1,0 s = jusqu'à 8 appels reçus en une
+    # seconde ; 1,25 s = jamais plus de 5, même sous charge CPU, pour 4 appels/s en moyenne. 1,0 = sans marge
+    ENEDIS_RATE_WINDOW: float = 1.25
     # Attente maximale dans la file du 5/s (MED-176) : au-delà, refus immédiat ENEDIS_RATE_LIMITED (queue_full)
     # au lieu de faire attendre la requête jusqu'au timeout de l'ingress. 0 = file sans borne
     ENEDIS_QUEUE_MAX_WAIT: float = 5.0

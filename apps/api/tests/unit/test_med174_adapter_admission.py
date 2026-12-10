@@ -200,3 +200,31 @@ async def test_route_conserve_le_contrat_du_refus_horaire(raison, enedis, cache,
     assert nouveau.error.code == "ENEDIS_RATE_LIMITED"
     assert datetime.fromisoformat(nouveau.model_dump(mode="json")["error"]["retry_at"]) == reprise
     assert router.enedis_refusal_status(EnedisRateLimited(reprise, reason=raison)) == router.enedis_refusal_status(EnedisRateLimited(reprise))
+
+
+async def test_fenetre_du_seau_avec_marge_transmise_au_creneau_partage(monkeypatch):
+    """Marge contre la gigue d'émission (verify MED-174) : ENEDIS_RATE_LIMIT appels par ENEDIS_RATE_WINDOW secondes.
+
+    Sonde multi-process (3 pods, faux Enedis qui horodate la réception) : avec une fenêtre de 1,0 s, les appels
+    partent par groupes de 5 et la gigue d'émission (40 à 130 ms) en fait recevoir 7 à 8 en une seconde ; avec
+    1,25 s, jamais plus de 5, même sous charge CPU. La fenêtre doit donc dépasser 1 s par défaut, et c'est elle
+    que reçoit le script Lua partagé, pas une seconde en dur.
+    """
+    from src.config.settings import Settings
+
+    assert Settings.model_fields["ENEDIS_RATE_WINDOW"].default > 1.0
+    monkeypatch.setattr(cache_service, "redis_client", None)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_RATE_WINDOW", 1.4)
+    recus = []
+
+    async def reserve(max_wait, limit, period):
+        recus.append((limit, period))
+        return 0.0
+
+    monkeypatch.setattr("src.adapters.enedis.enedis_admission.reserve_slot", reserve)
+    http = HttpRetenu()
+    http.libere.set()
+    adapter = adaptateur(http)
+    assert adapter.rate_limiter.time_frame == 1.4
+    await adapter._make_request("GET", QUOTIDIEN)
+    assert recus == [(settings.ENEDIS_RATE_LIMIT, 1.4)]
