@@ -883,11 +883,9 @@ async def clear_logs(
     try:
         levels = [level.lower()] if level else list(LOG_LEVELS)
 
-        # Level lists, plus the one-key-per-line entries written before MED-89 (expire within 24h),
-        # found in ONE pass over the keyspace (MED-182). scan_matching raises: LOG_CLEAR_ERROR below.
+        # Level lists only: no SCAN. The one-key-per-line entries written before MED-89 expired
+        # within 24 h and a read-only count on prod (2026-12-10) found none left (MED-182).
         keys = [log_list_key(lvl) for lvl in levels]
-        async for key in cache_service.scan_matching([f"{log_list_key(lvl)}:*" for lvl in levels]):
-            keys.append(key)
 
         deleted_count = int(await cache_service.redis_client.delete(*keys))
 

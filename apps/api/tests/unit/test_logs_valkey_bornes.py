@@ -429,11 +429,9 @@ async def _clear_logs(**kwargs: Any) -> Any:
     return await admin.clear_logs(**{"level": None, "current_user": None, **kwargs})
 
 
-async def test_clear_logs_vide_les_listes_et_les_anciennes_cles(admin_valkey: FakeValkey) -> None:
+async def test_clear_logs_vide_les_listes(admin_valkey: FakeValkey) -> None:
+    # Plus de parcours des clés d'avant MED-89 (expirées sous 24 h, aucune en prod le 2026-12-10, MED-182).
     _seed(admin_valkey)
-    # Reliquats d'avant MED-89 (une clé par ligne), qui n'expirent que sous 24 h.
-    admin_valkey.setex("logs:info:1793000000000", 86400, _entry("info", -10, "ancien"))
-    admin_valkey.setex("logs:error:1793000000001", 86400, _entry("error", -9, "ancien"))
     admin_valkey.setex("autre:cle", 60, "intacte")
 
     response = await _clear_logs()
@@ -446,7 +444,6 @@ async def test_clear_logs_vide_les_listes_et_les_anciennes_cles(admin_valkey: Fa
 
 async def test_clear_logs_d_un_niveau_laisse_les_autres(admin_valkey: FakeValkey) -> None:
     _seed(admin_valkey)
-    admin_valkey.setex("logs:info:1793000000000", 86400, _entry("info", -10, "ancien"))
 
     response = await _clear_logs(level="info")
 
