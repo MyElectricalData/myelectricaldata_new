@@ -246,7 +246,7 @@ async def test_liste_cachee_arrete_apres_bilan_auth_refuse(service, monkeypatch,
     service._sync_all_shared.assert_not_awaited()
     assert resultat["success"] is False
     assert any("MED_CLIENT_ID" in e["error"] and "MED_CLIENT_SECRET" in e["error"] for e in resultat["errors"])
-    assert len([r for r in caplog.records if r.name == module_sync.logger.name and r.levelno == logging.ERROR]) <= 1
+    assert len([r for r in caplog.records if r.name == module_sync.logger.name and r.levelno == logging.ERROR]) == 1
 
 
 async def test_liste_cachee_401_contrat_arrete_toute_la_synchronisation(service, monkeypatch):
