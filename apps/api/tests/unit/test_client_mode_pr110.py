@@ -7,6 +7,7 @@ La PR passait `local_data` en borne incluse alors que le front envoie `today` : 
 from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.schema import CreateTable
@@ -530,7 +531,7 @@ class TempoResult:
         return SimpleNamespace(all=lambda: list(self._rows), first=lambda: self._rows[0] if self._rows else None)
 
 
-async def _export_tempo_publications(offer=None, catalogue=None):
+async def _export_tempo_publications(offer=None, catalogue=None, now=None):
     """Bleu : 10 jours passés, 2 déjà connus (aujourd'hui, demain) ; blanc : 43 passés ; rouge : rien."""
     exporter = HomeAssistantExporter({"mqtt_broker": "mqtt.local"})
     published: dict[str, dict] = {}
@@ -550,7 +551,7 @@ async def _export_tempo_publications(offer=None, catalogue=None):
         TempoResult(rows=[catalogue] if catalogue else []),          # offre EDF Tempo du catalogue
     ])
 
-    await exporter._export_tempo(MagicMock(), db, [PRM])
+    await exporter._export_tempo(MagicMock(), db, [PRM], now=now or datetime(2026, 10, 5, 12, tzinfo=ZoneInfo("Europe/Paris")))
     return published
 
 
@@ -579,6 +580,7 @@ async def test_tempo_prix_de_l_offre_selectionnee():
     prix = published["myelectricaldata_edf/tempo_price_red_hp"]
     assert prix["state"] == 0.6
     assert prix["attributes"]["source"] == "selected_offer"
+    assert published["myelectricaldata_edf/tempo_info"]["state"] == 0.2
 
 
 async def test_tempo_prix_par_defaut_sans_offre_tempo():
@@ -627,17 +629,9 @@ def test_ping_repond_quel_que_soit_l_hote():
     assert TestClient(app, base_url="http://med.maison.lan").get("/api/x").status_code == 200
 
 
-async def test_tempo_quota_bleu_saison_bissextile(monkeypatch):
+async def test_tempo_quota_bleu_saison_bissextile():
     """Saison 2027-2028 (29 février 2028) : 366 jours, donc 301 bleus."""
-    import src.services.exporters.home_assistant as ha
-
-    class FakeDate(date):
-        @classmethod
-        def today(cls):
-            return cls(2027, 10, 5)
-
-    monkeypatch.setattr(ha, "date", FakeDate)
-    published = await _export_tempo_publications()
+    published = await _export_tempo_publications(now=datetime(2027, 10, 5, 12, tzinfo=ZoneInfo("Europe/Paris")))
 
     bleu = published["myelectricaldata_edf/tempo_days_blue"]["attributes"]
     assert bleu["quota"] == 301
