@@ -22,7 +22,9 @@ from tests.unit.valkey_reel import valkey_url  # noqa: F401
 
 cache = harnais.cache
 enedis = harnais.enedis
-FENETRE = 0.9
+# 0,5 s et non 1 s : la gigue d'un réveil sous charge rapproche deux instants (cf. test_med174_admission.py, où la
+# borne exacte d'une seconde est prouvée sur les créneaux du script Lua)
+FENETRE = 0.5
 
 
 class HttpRetenu(FauxHttp):
@@ -60,6 +62,9 @@ async def test_vingt_appels_http_respectent_le_seau(valkey_url, monkeypatch):
         await asyncio.gather(*(adapter._make_request("GET", QUOTIDIEN, params={"pointId": str(i)}) for i in range(20)))
         assert len(http.instants) == 20
         assert all(sum(0 <= b - a < FENETRE for b in http.instants) <= 5 for a in http.instants)
+        # 20 appels à 5 par seconde : quatre groupes de créneaux, trois secondes entre le premier et le dernier ; la
+        # marge couvre le retard d'émission d'un groupe sous charge (mesuré : 0,14 s, groupes espacés de 0,86 s)
+        assert max(http.instants) - min(http.instants) >= 2.5
     finally:
         current_user.reset(token)
         await client.aclose()

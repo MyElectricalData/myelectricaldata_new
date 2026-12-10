@@ -27,10 +27,11 @@ from src.services.cache import cache_service
 from src.services.enedis_quota import EnedisRateLimited
 from tests.unit.valkey_reel import valkey_url  # noqa: F401
 
-# Fenêtre des tests mesurés (asyncio.sleep, plusieurs processus) : 0,9 s au lieu de 1 s pour absorber la gigue
-# d'ordonnancement (un réveil en retard rapproche deux instants). La borne exacte d'une seconde est prouvée sans
-# dormir par test_creneaux_reserves_a_une_seconde_pres, sur les créneaux rendus par le script Lua lui-même.
-FENETRE = 0.9
+# Fenêtre des tests mesurés (asyncio.sleep, plusieurs processus) : 0,5 s et non 1 s, car un réveil en retard sous
+# charge rapproche deux instants (mesuré : 0,9 s cassait sous 8 boucles CPU). Ces tests prouvent le débit moyen
+# (DUREE_MIN) et l'absence de rafale ; la borne exacte d'une seconde est prouvée sans dormir par
+# test_creneaux_reserves_a_une_seconde_pres, sur les créneaux rendus par le script Lua lui-même.
+FENETRE = 0.5
 DUREE_MIN = 6.9
 REFUS_MAX = 0.2
 TOLERANCE_ALLER_RETOUR_MS = 50
