@@ -60,6 +60,105 @@ NO_SERVICE_MARKER = "Courbe de charge non souscrite chez Enedis avant le "
 NO_SERVICE_RETRY = timedelta(days=7)
 
 
+def parse_energy_points(
+    points: list[dict[str, Any]],
+    usage_point_id: str,
+    granularity: DataGranularity,
+) -> list[dict[str, Any]]:
+    """Lignes `ConsumptionData` / `ProductionData` tirées de points Data Connect 2026 ({v, d, p?}).
+
+    Seul parseur des relevés : la synchro et `/detail/batch` (MED-192) écrivent ainsi la même clé
+    (PDL, jour, granularité, début d'intervalle), donc un upsert, jamais deux lignes pour un créneau.
+    Un point sans date ou sans valeur lisible est ignoré.
+    """
+    records = []
+    for reading in points:
+        date_str = reading.get("d", "")
+        value = reading.get("v")
+
+        if not date_str or value is None:
+            continue
+
+        try:
+            if "T" in date_str or " " in date_str:
+                if "T" in date_str:
+                    dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
+                else:
+                    dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
+
+                record_date = dt.date()
+                interval_start = dt.strftime("%H:%M") if granularity == DataGranularity.DETAILED else None
+            else:
+                record_date = date.fromisoformat(date_str)
+                interval_start = None
+        except ValueError as e:
+            logger.warning(f"[SYNC] Failed to parse date '{date_str}': {e}")
+            continue
+
+        try:
+            value_int = int(float(value))
+        except (TypeError, ValueError):
+            logger.warning(f"[SYNC] Failed to parse value '{value}' for date '{date_str}'")
+            continue
+
+        records.append({
+            "usage_point_id": usage_point_id,
+            "date": record_date,
+            "granularity": granularity,
+            "interval_start": interval_start,
+            "value": value_int,
+            "source": "myelectricaldata",
+            "raw_data": reading,
+        })
+
+    return records
+
+
+def _dedupe_energy_records(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Une ligne par clé naturelle, la dernière gagne.
+
+    L'API peut renvoyer des doublons (passage à l'heure d'hiver : 01:30 existe deux fois ce jour-là) et
+    PostgreSQL refuse un ON CONFLICT DO UPDATE si le même lot contient deux lignes en conflit.
+    """
+    seen: dict[tuple, int] = {}
+    for idx, record in enumerate(records):
+        seen[(record["usage_point_id"], record["date"], record["granularity"], record.get("interval_start"))] = idx
+    if len(seen) < len(records):
+        logger.debug(f"[SYNC] Dédupliqué {len(records) - len(seen)} enregistrements en double dans le batch")
+        records = [records[i] for i in sorted(seen.values())]
+    return records
+
+
+async def upsert_detailed_energy(
+    db: AsyncSession,
+    model_class: type[ConsumptionData | ProductionData],
+    points: list[dict[str, Any]],
+    usage_point_id: str,
+) -> int:
+    """Upsert des points de courbe (granularité DETAILED) lus hors synchro, commit compris (MED-192).
+
+    Les lignes détaillées ont toujours un début d'intervalle : quel que soit le mode des quotidiennes
+    (PostgreSQL 15+, index partiel, SQLite), elles visent la contrainte uq_<table>, comme dans
+    `SyncService._upsert_energy_records`. `SyncStatus` n'est pas touché : la synchro reste la source.
+    Renvoie le nombre de lignes écrites.
+    """
+    records = _dedupe_energy_records(parse_energy_points(points, usage_point_id, DataGranularity.DETAILED))
+    if not records:
+        return 0
+    stmt = dialect_insert(db, model_class).values(records)
+    stmt = stmt.on_conflict_do_update(
+        **conflict_target(db, f"uq_{model_class.__tablename__}", ENERGY_KEY),
+        set_={
+            "value": stmt.excluded.value,
+            "raw_data": stmt.excluded.raw_data,
+            "updated_at": datetime.now(UTC),
+        },
+    )
+    await db.execute(stmt)
+    await db.commit()
+    return len(records)
+
+
 def _parse_iso_date(value: Any) -> date | None:
     """Date ISO de la passerelle ("2026-01-10" ou "2026-01-10T00:00:00+01:00"), None si illisible"""
     if isinstance(value, date):
@@ -1414,62 +1513,8 @@ class SyncService:
         usage_point_id: str,
         granularity: DataGranularity,
     ) -> list[dict[str, Any]]:
-        """Parse meter reading response into records
-
-        Args:
-            response: API response, Data Connect 2026 or v5 (may be wrapped in APIResponse format)
-            usage_point_id: PDL number
-            granularity: DAILY or DETAILED
-
-        Returns:
-            List of record dicts ready for insert
-        """
-        records = []
-
-        # Points Data Connect 2026 (une passerelle encore en v5 est convertie), enveloppe {success, data} ou non
-        for reading in extract_points(_unwrap(response)):
-            date_str = reading.get("d", "")
-            value = reading.get("v")
-
-            if not date_str or value is None:
-                continue
-
-            # Parse date (handle various formats)
-            try:
-                if "T" in date_str or " " in date_str:
-                    # Datetime format
-                    if "T" in date_str:
-                        dt = datetime.fromisoformat(date_str.replace("Z", "+00:00"))
-                    else:
-                        dt = datetime.strptime(date_str, "%Y-%m-%d %H:%M:%S")
-
-                    record_date = dt.date()
-                    interval_start = dt.strftime("%H:%M") if granularity == DataGranularity.DETAILED else None
-                else:
-                    # Date only
-                    record_date = date.fromisoformat(date_str)
-                    interval_start = None
-            except ValueError as e:
-                logger.warning(f"[SYNC] Failed to parse date '{date_str}': {e}")
-                continue
-
-            try:
-                value_int = int(float(value))
-            except (TypeError, ValueError):
-                logger.warning(f"[SYNC] Failed to parse value '{value}' for date '{date_str}'")
-                continue
-
-            records.append({
-                "usage_point_id": usage_point_id,
-                "date": record_date,
-                "granularity": granularity,
-                "interval_start": interval_start,
-                "value": value_int,
-                "source": "myelectricaldata",
-                "raw_data": reading,
-            })
-
-        return records
+        """Parse meter reading response into records (Data Connect 2026 or v5, APIResponse wrapper or not)"""
+        return parse_energy_points(extract_points(_unwrap(response)), usage_point_id, granularity)
 
     async def _upsert_energy_records(
         self,
@@ -1485,24 +1530,7 @@ class SyncService:
         if not records:
             return
 
-        # Dédupliquer les records par clé naturelle avant l'INSERT.
-        # Nécessaire car l'API peut renvoyer des doublons (ex: changement d'heure d'hiver,
-        # l'heure 01:30 existe deux fois le jour du passage). PostgreSQL refuse un
-        # ON CONFLICT DO UPDATE si le même batch contient deux lignes en conflit.
-        seen: dict[tuple, int] = {}
-        for idx, record in enumerate(records):
-            key = (
-                record["usage_point_id"],
-                record["date"],
-                record["granularity"],
-                record.get("interval_start"),
-            )
-            seen[key] = idx  # Le dernier doublon gagne
-        if len(seen) < len(records):
-            logger.debug(
-                f"[SYNC] Dédupliqué {len(records) - len(seen)} enregistrements en double dans le batch"
-            )
-            records = [records[i] for i in sorted(seen.values())]
+        records = _dedupe_energy_records(records)
 
         # INSERT ... ON CONFLICT UPDATE. PostgreSQL 15+ vise la contrainte uq_<table> (NULLS NOT DISTINCT) ;
         # l'index partiel uq_<table>_daily (SQLite, PostgreSQL < 15 migré) ne couvre que les lignes

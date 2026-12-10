@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.33.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.4...2.33.5) (2026-12-10)
+
+### Bug Fixes
+
+* **sync:** MED-153 / repli sur les PDL locaux sans MissingGreenlet après un rollback ([a82d35b](https://github.com/MyElectricalData/myelectricaldata_new/commit/a82d35b88a9c138804e80802614b6548f8ddef10))
+
 ## [2.33.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.3...2.33.4) (2026-12-10)
 
 ### Bug Fixes
