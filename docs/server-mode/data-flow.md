@@ -209,11 +209,17 @@ GRANULAR DAILY CACHING
 
 4. Return combined cached + fresh data
 
+   With use_cache=true (MED-191) this route shares the per-day logic of /power below (empty
+   marker, Enedis 404, refused ranges, unit in consumption:reading_type:{pdl}) ; J-1 and J-2
+   keep the default 24 hours (no 3 hours : it would only add Enedis calls at the morning peak).
+   use_cache=false and the demo account (secret = encryption key) keep the previous behaviour.
+
 MAX POWER (/power), same per-day logic:
    cache_key = f"consumption:max_power:{pdl}:{date}"
    J-1 and J-2 cached 3 hours (Enedis may still correct them), older days 24 hours
    a recent day without a point (not yet published) is never cached ;
-   an older day without a point (meter off) is cached as an empty marker
+   an older day without a point (meter off) is cached as an empty marker for 7 days
+   (EMPTY_DAY_TTL_SECONDS), so that a hole in the Enedis data is asked once a week, not at every sync
    unit cached in consumption:max_power_unit:{pdl}
 
 PRODUCTION (/production/daily, /production/detail), same per-day logic as /power:
@@ -224,7 +230,14 @@ PRODUCTION (/production/daily, /production/detail), same per-day logic as /power
            (same rule and empty marker honoured by the batch) ; a recent incomplete day is
            refetched, and served as cached if Enedis fails
    J-1 and J-2 cached 3 hours, older days 24 hours, recent missing day never cached,
-   older missing day cached as an empty marker
+   older missing day cached as an empty marker for 7 days
+   an Enedis 404 on /consumption/daily, /power and /production/daily (cache on) is read as a
+   range without any measure (issue #253, Enedis answers 404 "La sous-ressource demandée n
+   existe pas" for a hole of several days) : a success with no point and no error, log INFO
+   "[NO DATA]" instead of ENEDIS_ERROR, and the missing days older than J-2 are marked as
+   empty for 7 days. A recent day (J-1, J-2) is never marked. Caveat : a systemic 404 (resource
+   renamed or removed by Enedis) would also be remembered empty for 7 days without any error ;
+   the safety net is the 404 per hour counters of the [ENEDIS STATS] log
    an Enedis business error returned as a dict (ADAM-ERR0123, before meter activation)
    is an error for the whole range : its days are never marked empty, but the exact
    range is remembered 24 hours ({prefix}:{pdl}:error:{start}:{end}) so that a client
@@ -240,8 +253,8 @@ PRODUCTION (/production/daily, /production/detail), same per-day logic as /power
    calling Enedis ; accepted (range across the meter activation), another error, or
    another 400 code (ADAM-ERR0061 unauthorized requester, fixed by a new consent), only
    the exact range is remembered 24 hours, so that no valid day is hidden.
-   404 (J-1 not yet published), 429 and server errors are never remembered
-   (/power, /production/daily, /production/detail)
+   403, 429 and server errors are never remembered ; a 404 is never remembered on /production/detail,
+   nor for J-1 and J-2 (not yet published) on the other routes (see the 404 rule above)
 
 CONSUMPTION DETAIL (/consumption/detail), per-day cache shared with /consumption/detail/batch:
    cache_key = f"consumption:detail:daily:{pdl}:{date}"

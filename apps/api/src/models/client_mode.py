@@ -167,6 +167,31 @@ class MaxPowerData(Base, TimestampMixin):
         return f"<MaxPowerData({self.usage_point_id}, {self.date}, {self.value}VA)>"
 
 
+class ConfirmedEmptyDay(Base):
+    """Jour ancien confirmé sans mesure par la passerelle (trou Enedis, issue #253, MED-191).
+
+    Une plage manquante rendue en succès sans point (ni erreur) est mémorisée jour par jour : la synchro ne
+    la redemande plus avant EMPTY_DAY_RETRY (sync.py), au lieu de consommer le quota à chaque passage.
+    `data_type` : consumption, production ou max_power ; `granularity` en texte (daily), pas en enum natif :
+    la base PostgreSQL de la passerelle joue aussi la migration, et son type datagranularity existe déjà.
+    """
+
+    __tablename__ = "confirmed_empty_days"
+    __table_args__ = (
+        UniqueConstraint("usage_point_id", "data_type", "granularity", "day", name="uq_confirmed_empty_days"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    usage_point_id: Mapped[str] = mapped_column(String(14), nullable=False)
+    data_type: Mapped[str] = mapped_column(String(20), nullable=False)
+    granularity: Mapped[str] = mapped_column(String(10), nullable=False)
+    day: Mapped[date] = mapped_column(Date, nullable=False)
+    checked_at: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<ConfirmedEmptyDay({self.usage_point_id}, {self.data_type}, {self.day})>"
+
+
 class SyncStatusType(str, enum.Enum):
     """Sync operation status"""
 

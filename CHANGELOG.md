@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.34.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.6...2.34.0) (2026-12-10)
+
+### Features
+
+* **client:** MED-191 / la synchro ne redemande plus les trous Enedis confirmes pendant 7 jours ([94031aa](https://github.com/MyElectricalData/myelectricaldata_new/commit/94031aa6cdf52dd18aa2d26574b66a29edcd56ae))
+* **client:** MED-191 / table confirmed_empty_days des jours anciens confirmes sans mesure ([5bfd6d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/5bfd6d4ffb5aede9673fa1ab90c802454bdb16e0))
+
+### Bug Fixes
+
+* **api:** MED-191 / 404 Enedis ancien = succes vide memorise 7 jours, /consumption/daily sur le cache jour par jour ([42b9618](https://github.com/MyElectricalData/myelectricaldata_new/commit/42b96184cd236cac0c5e9aff72c98247a1df6804)), closes [#253](https://github.com/MyElectricalData/myelectricaldata_new/issues/253)
+
+## [2.33.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.5...2.33.6) (2026-12-10)
+
+### Bug Fixes
+
+* **api:** MED-192 / /detail/batch écrit en base la courbe lue à la passerelle ([#265](https://github.com/MyElectricalData/myelectricaldata_new/issues/265)) ([1b4db1a](https://github.com/MyElectricalData/myelectricaldata_new/commit/1b4db1aa4b4a70a76a90cbff410457d061d64ea9))
+
 ## [2.33.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.4...2.33.5) (2026-12-10)
 
 ### Bug Fixes
