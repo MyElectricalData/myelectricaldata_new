@@ -2282,22 +2282,26 @@ class SyncService:
     # =========================================================================
 
     async def sync_tempo(self) -> dict[str, Any]:
-        """Sync Tempo calendar data from remote MyElectricalData gateway
+        """Synchronise le calendrier Tempo depuis la passerelle
 
-        Fetches Tempo calendar days and stores them in the local PostgreSQL database.
+        La passerelle renvoie tout l'historique (plus de 4000 jours) : on précharge la table en un
+        seul SELECT et on n'écrit que les jours nouveaux ou changés. Aucune requête dans la boucle,
+        donc aucun autoflush : la transaction d'écriture SQLite ne s'ouvre qu'au commit final et ne
+        bloque plus les autres jobs (issue #263, « database is locked »).
 
         Returns:
-            Dict with sync results (created, updated counts)
+            Dict with sync results (created, updated, unchanged counts)
         """
         logger.info("[SYNC] Syncing Tempo data from remote gateway...")
         result: dict[str, Any] = {
             "created": 0,
             "updated": 0,
+            "unchanged": 0,
             "errors": [],
         }
 
         try:
-            # Update sync tracker
+            # Update sync tracker (commite seul : aucun verrou tenu pendant l'appel réseau)
             await self._update_sync_tracker("tempo_client")
 
             # Fetch Tempo calendar (current season)
@@ -2317,6 +2321,10 @@ class SyncService:
                 return result
 
             logger.info(f"[SYNC] Received {len(calendar_data)} Tempo days from remote gateway")
+
+            # Un seul SELECT : la boucle ne fait plus aucune requête (pas d'autoflush jour par jour)
+            rows = (await self.db.execute(select(TempoDay))).scalars().all()
+            known: dict[str, TempoDay] = {str(row.id): row for row in rows}
 
             for day_data in calendar_data:
                 try:
@@ -2345,27 +2353,16 @@ class SyncService:
                     color = TempoColor(color_str)
                     day_id = day_date.strftime("%Y-%m-%d")
 
-                    # Check if day exists
-                    existing_result = await self.db.execute(
-                        select(TempoDay).where(TempoDay.id == day_id)
-                    )
-                    existing = existing_result.scalar_one_or_none()
-
-                    # Parse RTE update date if present
+                    # Parse RTE update date if present (une date naïve est de l'UTC, comme TZDateTime)
                     rte_updated = day_data.get("rte_updated_date") or day_data.get("updated_date")
                     rte_updated_date = None
                     if rte_updated and isinstance(rte_updated, str):
                         rte_updated_date = datetime.fromisoformat(rte_updated.replace("Z", "+00:00"))
+                        if rte_updated_date.tzinfo is None:
+                            rte_updated_date = rte_updated_date.replace(tzinfo=UTC)
 
-                    if existing:
-                        # Update existing day
-                        existing.color = color
-                        existing.updated_at = datetime.now(UTC)
-                        if rte_updated_date:
-                            existing.rte_updated_date = rte_updated_date
-                        result["updated"] += 1
-                    else:
-                        # Create new day
+                    existing = known.get(day_id)
+                    if existing is None:
                         new_day = TempoDay(
                             id=day_id,
                             date=day_date,
@@ -2373,7 +2370,21 @@ class SyncService:
                             rte_updated_date=rte_updated_date,
                         )
                         self.db.add(new_day)
+                        # Un jour répété dans la réponse devient une mise à jour, pas un 2e INSERT
+                        known[day_id] = new_day
                         result["created"] += 1
+                        continue
+
+                    # Comparaison à l'instant près (fuseaux différents, même instant = inchangé) ;
+                    # updated_at suit seul par son onupdate quand une colonne change vraiment
+                    changed = False
+                    if existing.color != color:
+                        existing.color = color
+                        changed = True
+                    if rte_updated_date is not None and existing.rte_updated_date != rte_updated_date:
+                        existing.rte_updated_date = rte_updated_date  # type: ignore[assignment]
+                        changed = True
+                    result["updated" if changed else "unchanged"] += 1
 
                 except Exception as e:
                     logger.error(f"[SYNC] Error processing Tempo day: {e}")
@@ -2382,7 +2393,8 @@ class SyncService:
             await self.db.commit()
             logger.info(
                 f"[SYNC] Tempo sync complete: "
-                f"{result['created']} created, {result['updated']} updated"
+                f"{result['created']} created, {result['updated']} updated, "
+                f"{result['unchanged']} unchanged"
             )
 
         except Exception as e:
