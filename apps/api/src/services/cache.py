@@ -1,10 +1,11 @@
 import json
 import logging
+import re
 import time
 import redis.asyncio as redis
-from fnmatch import fnmatchcase
+from fnmatch import translate
 from redis.exceptions import RedisError
-from typing import Any, Optional, cast
+from typing import Any, AsyncIterator, Hashable, Mapping, Optional, TypeVar, cast
 from cryptography.fernet import Fernet
 from ..config import settings
 
@@ -38,6 +39,38 @@ def build_redis_client(url: str) -> redis.Redis:
 SCAN_COUNT = 1000
 # Clés par commande DEL, pour ne pas accumuler tout le résultat en mémoire.
 DELETE_BATCH = 1000
+
+_GLOB_CHARS = "*?[\\"
+K = TypeVar("K", bound=Hashable)
+
+
+def _literal_prefix(pattern: str) -> str:
+    """Partie littérale d'un motif glob, jusqu'au premier caractère spécial."""
+    for i, char in enumerate(pattern):
+        if char in _GLOB_CHARS:
+            return pattern[:i]
+    return pattern
+
+
+def _server_match(patterns: list[str]) -> str:
+    """MATCH envoyé à Valkey pour un parcours qui sert plusieurs motifs.
+
+    Valkey lit tout le keyspace quel que soit MATCH ; un préfixe commun réduit seulement les clés
+    renvoyées au client (ex. `consumption:*`, `logs:*`). Sans préfixe commun : `*`.
+    """
+    if len(patterns) == 1:
+        return patterns[0]
+    prefixes = [_literal_prefix(p) for p in patterns]
+    common = prefixes[0]
+    for prefix in prefixes[1:]:
+        while not prefix.startswith(common):
+            common = common[:-1]
+    return f"{common}*"
+
+
+def _compile(patterns: list[str]) -> re.Pattern[str]:
+    """Une regex pour tous les motifs (sémantique de fnmatchcase), au lieu de P appels par clé."""
+    return re.compile("|".join(f"(?:{translate(p)})" for p in patterns))
 
 
 class CacheService:
@@ -186,37 +219,59 @@ class CacheService:
 
     async def delete_pattern(self, pattern: str) -> int:
         """Delete all keys matching pattern (un parcours du keyspace, MATCH côté Valkey)."""
-        return await self._scan_and_delete(pattern, [pattern])
+        return await self._scan_and_delete([pattern])
 
     async def delete_patterns(self, patterns: list[str]) -> int:
         """Delete all keys matching any of the patterns, in ONE pass over the keyspace.
 
         Un SCAN par motif reparcourt tout le keyspace à chaque fois (MATCH filtre après lecture
-        de la page) : avec ~317 000 clés, trois motifs coûtaient trois parcours (MED-141).
-        Ici un seul SCAN, filtré côté client (glob Valkey ~ fnmatch pour `*` et `?`).
+        de la page) : avec ~317 000 clés, trois motifs coûtaient trois parcours (MED-141), et une
+        purge admin d'un compte à 4 PDL en coûtait 40 (MED-182). Ici un seul SCAN, filtré côté
+        client par une regex compilée (glob Valkey ~ fnmatch pour `*`, `?` et `[...]`).
         """
         uniques = list(dict.fromkeys(patterns))
         if not uniques:
             return 0
-        if len(uniques) == 1:
-            return await self.delete_pattern(uniques[0])
-        return await self._scan_and_delete("*", uniques)
+        return await self._scan_and_delete(uniques)
 
-    async def _scan_and_delete(self, match: str, patterns: list[str]) -> int:
+    async def scan_matching(self, patterns: list[str]) -> AsyncIterator[str]:
+        """Clés (décodées) qui répondent à l'un des motifs, en UN parcours SCAN par pages de SCAN_COUNT.
+
+        Lève RedisError : à l'appelant de choisir entre avaler (purges) et signaler (logs/clear).
+        """
+        uniques = list(dict.fromkeys(patterns))
+        if not self.redis_client or not uniques:
+            return
+        match = _server_match(uniques)
+        regex = None if uniques == [match] else _compile(uniques)
+        async for key in self.redis_client.scan_iter(match=match, count=SCAN_COUNT):
+            name = key.decode() if isinstance(key, bytes) else key
+            if regex is None or regex.match(name):
+                yield name
+
+    async def count_patterns(self, patterns: Mapping[K, str]) -> dict[K, int]:
+        """Nombre de clés par motif, en UN parcours (chaque motif compté indépendamment).
+
+        Lève RedisError, comme les SCAN qu'elle remplace dans les routes admin.
+        """
+        counts: dict[K, int] = {label: 0 for label in patterns}
+        compiled = [(label, re.compile(translate(p))) for label, p in patterns.items()]
+        async for name in self.scan_matching(list(patterns.values())):
+            for label, regex in compiled:
+                if regex.match(name):
+                    counts[label] += 1
+        return counts
+
+    async def _scan_and_delete(self, patterns: list[str]) -> int:
         """SCAN par pages de SCAN_COUNT clés, DEL par lots, une seule fois par clé."""
         if not self.redis_client:
             return 0
 
-        filtre_client = patterns != [match]
         deleted = 0
-        batch: list[bytes | str] = []
+        batch: list[str] = []
         try:
-            async for key in self.redis_client.scan_iter(match=match, count=SCAN_COUNT):
-                if filtre_client:
-                    name = key.decode() if isinstance(key, bytes) else key
-                    if not any(fnmatchcase(name, p) for p in patterns):
-                        continue
-                batch.append(key)
+            async for name in self.scan_matching(patterns):
+                batch.append(name)
                 if len(batch) >= DELETE_BATCH:
                     deleted += cast(int, await self.redis_client.delete(*batch))
                     batch = []
