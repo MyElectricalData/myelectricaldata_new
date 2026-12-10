@@ -229,12 +229,37 @@ def _error_text(error: BaseException) -> str:
     return str(error) or type(error).__name__
 
 
+# Seul get_current_user (middleware/auth.py) de la passerelle répond 401 : jeton absent ou identifiants refusés.
+# Les refus Enedis relayés (ENEDIS_ACCESS_DENIED, ENEDIS_ERROR, ADAM-ERR0191) arrivent dans un 200 (MED-200)
+GATEWAY_AUTH_REFUSED_MESSAGE = (
+    "Passerelle MyElectricalData : identifiants refusés (HTTP 401), vérifier MED_CLIENT_ID et MED_CLIENT_SECRET ; "
+    "synchro arrêtée pour ce passage"
+)
+
+
+def _is_gateway_auth_refused(error: BaseException) -> bool:
+    """La passerelle refuse les identifiants du client (HTTP 401), directement ou en cause chaînée (corps
+    `{"error": …}` converti en ValueError par l'adaptateur) : tous les appels suivants le seraient aussi (MED-200).
+    """
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        if isinstance(current, httpx.HTTPStatusError) and current.response.status_code == 401:
+            return True
+        seen.add(id(current))
+        current = current.__cause__
+    return False
+
+
 def _is_gateway_unavailable(error: BaseException) -> bool:
     """Passerelle indisponible (5xx, erreur réseau ou timeout, page de proxy en 200) : les chunks suivants
     échoueraient pareil, on s'arrête et le passage suivant du planificateur reprend (MED-153).
+    Un refus d'identifiants (401, MED-200) arrête aussi les chunks.
 
     Une erreur métier (ValueError de parsing, ADAM-ERR0191 en 200, PARTIAL_DATA) n'en est pas une.
     """
+    if _is_gateway_auth_refused(error):
+        return True
     cause = error.__cause__
     if isinstance(cause, httpx.HTTPStatusError):
         # L'adaptateur transforme un corps d'erreur JSON en ValueError chaînée à l'erreur HTTP d'origine
