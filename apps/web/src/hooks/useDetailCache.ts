@@ -7,16 +7,22 @@ export type DetailCacheResponse = APIResponse<EnedisMeasure> | null | undefined
 /** Préfixes des clés de courbe de charge : [prefix, pdl, ...] */
 export type DetailCachePrefix = 'consumptionDetail' | 'productionDetail'
 
-// Toutes les requêtes [prefix, pdl, ...] du cache (préfixe, comme le calcul des coûts)
+/** `exact` : ne lire que la clé [prefix, pdl] (production : une seule clé écrite) ; sinon toutes les [prefix, pdl, ...] */
+export interface DetailCacheOptions {
+  exact?: boolean
+}
+
+// Requêtes du cache du PDL : par préfixe (consommation, comme le calcul des coûts) ou la clé exacte
 const readDetailResponses = (
   queryClient: QueryClient,
   prefix: DetailCachePrefix,
   pdl: string | null,
+  exact: boolean,
 ): DetailCacheResponse[] => {
   if (!pdl) return []
   return queryClient
     .getQueryCache()
-    .findAll({ queryKey: [prefix, pdl], exact: false })
+    .findAll({ queryKey: [prefix, pdl], exact })
     .map((query) => query.state.data as DetailCacheResponse)
 }
 
@@ -30,18 +36,22 @@ const sameResponses = (a: DetailCacheResponse[], b: DetailCacheResponse[]) =>
  * « Récupérer » lancé n'importe quand, et chaque lot d'une récupération progressive, renvoient un nouvel
  * instantané ; un removeQueries le vide.
  */
-export function useDetailCache(prefix: DetailCachePrefix, pdl: string | null): DetailCacheResponse[] {
+export function useDetailCache(
+  prefix: DetailCachePrefix,
+  pdl: string | null,
+  { exact = false }: DetailCacheOptions = {},
+): DetailCacheResponse[] {
   const queryClient = useQueryClient()
   // L'instantané porte sa clé : au changement de PDL, aucun rendu ne doit exposer les relevés du précédent
   const [snapshot, setSnapshot] = useState(() => ({
     prefix,
     pdl,
-    responses: readDetailResponses(queryClient, prefix, pdl),
+    responses: readDetailResponses(queryClient, prefix, pdl, exact),
   }))
 
   useEffect(() => {
     const refresh = () => {
-      const next = readDetailResponses(queryClient, prefix, pdl)
+      const next = readDetailResponses(queryClient, prefix, pdl, exact)
       setSnapshot((prev) =>
         prev.prefix === prefix && prev.pdl === pdl && sameResponses(prev.responses, next)
           ? prev
@@ -58,15 +68,15 @@ export function useDetailCache(prefix: DetailCachePrefix, pdl: string | null): D
         (event.type === 'added' && event.query.state.data !== undefined)
       if (!relevant) return
       const key = event.query.queryKey
-      if (key[0] !== prefix || key[1] !== pdl) return
+      if (key[0] !== prefix || key[1] !== pdl || (exact && key.length !== 2)) return
       refresh()
     })
     refresh()
     return unsubscribe
-  }, [queryClient, prefix, pdl])
+  }, [queryClient, prefix, pdl, exact])
 
   // Clé changée dans ce rendu, effet pas encore passé : relire le cache plutôt que rendre l'ancien instantané
   return snapshot.prefix === prefix && snapshot.pdl === pdl
     ? snapshot.responses
-    : readDetailResponses(queryClient, prefix, pdl)
+    : readDetailResponses(queryClient, prefix, pdl, exact)
 }

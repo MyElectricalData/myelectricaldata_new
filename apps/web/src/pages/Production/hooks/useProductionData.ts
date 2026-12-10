@@ -120,7 +120,7 @@ export function useProductionData(selectedPDL: string, dateRange: DateRange | nu
 
   // 2. Lire la courbe par abonnement au cache (updated, added à l'hydratation, removed) : une récupération lancée
   // n'importe quand après l'ouverture actualise l'écran, sans sondage borné (MED-185, sur le modèle de MED-181)
-  const detailResponses = useDetailCache('productionDetail', selectedPDL || null)
+  const detailResponses = useDetailCache('productionDetail', selectedPDL || null, { exact: true })
   const detailResponse = detailResponses.find((response) => response?.success) ?? null
   const isLoadingDetail = false
 

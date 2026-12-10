@@ -199,6 +199,27 @@ describe('Production : récupération lancée après l\'ouverture de la page (ME
     })
   })
 
+  // Revue MED-185 : l'abonnement lit par préfixe, une entrée ['productionDetail', pdl, <suffixe>] (cache persisté
+  // d'une ancienne version) ne doit pas masquer la clé exacte écrite par la récupération. Avant MED-185 la page
+  // ne lisait que la clé exacte.
+  it('une entrée de cache à clé suffixée ne masque pas la clé exacte récupérée plus tard', async () => {
+    const oneDay: APIResponse<EnedisMeasure> = {
+      ...detailResponse(),
+      data: buildMeasure(
+        getReadings(detailResponse().data).slice(0, 48),
+        { grandeurMetier: 'PROD', unite: 'W' },
+      ),
+    }
+    queryClient.setQueryData(['productionDetail', PROD, '2026-11-20'], oneDay)
+    open({ pdls: [PROD_ONLY], selected: PROD })
+    await advance(12_000)
+
+    await writeCache(queryClient, PROD, dailyResponse())
+    await advance(2000)
+
+    expectDataDisplayed()
+  })
+
   // PDL à la fois consommation et production, lié à un PDL de production : avant MED-185, la page lisait le PDL
   // lié alors que useUnifiedDataFetch écrivait sous le PDL sélectionné. Les deux passent désormais par
   // resolveProductionPdl (lien d'abord) ; l'écrivain est prouvé par useUnifiedDataFetch.productionPdl.test.tsx.
