@@ -95,6 +95,18 @@ async def test_trou_quotidien_memorise(db, data_type, model):
     assert gap_calls(fetch) == []
 
 
+@pytest.mark.parametrize("data_type,model", [("consumption", ConsumptionData), ("production", ProductionData)])
+async def test_deuxieme_synchro_ne_redemande_pas_le_trou(db, data_type, model):
+    """Preuve par les appels seuls (sans lire la table) : le quota n'est plus consommé pour un trou connu."""
+    await seed_gap(db, model)
+    service, fetch = service_for(db), AsyncMock(return_value=response())
+    await run(service, fetch, data_type, model)
+    assert gap_calls(fetch) == [(window(20), window(8))]
+    fetch.reset_mock()
+    await run(service, fetch, data_type, model)
+    assert gap_calls(fetch) == [], "le trou confirmé vide est redemandé à la passerelle à chaque synchro"
+
+
 @pytest.mark.parametrize("target_pdl,target_type,target_model", [(PDL, "production", ProductionData), (OTHER, "consumption", ConsumptionData)])
 async def test_marqueur_isole_par_pdl_et_type(db, target_pdl, target_type, target_model):
     await seed_gap(db)
