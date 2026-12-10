@@ -134,6 +134,7 @@ Elle fixe la période de référence des cartes, courbes et comparaisons annuell
 Le choix est stocké dans le navigateur (`date-preferences-storage`). En mode client, chaque choix EXPLICITE
 (clic sur un preset, changement de jour ou de mois) est aussi envoyé à `PUT /accounts/analysis-period` et rangé
 dans `users.analysis_period` (JSON, NULL par défaut) : les exports Home Assistant (attributs annuels de la carte
-Linky, `this_year_hp/hc`) et MQTT (`this_year_*`) en tirent leur « année » (`services/exporters/analysis_period.py`).
-NULL = rien choisi : année civile, comportement d'avant. `GET` lit, `DELETE` remet NULL. L'exporteur
-VictoriaMetrics reste en année civile.
+Linky, `this_year_hp/hc`), MQTT (`this_year_*`) et VictoriaMetrics / InfluxDB (`period="this_year"` de
+`electricity_stats` et `electricity_tempo`, MED-177) en tirent leur « année » (`services/exporters/analysis_period.py`).
+NULL = rien choisi : année civile, comportement d'avant. `GET` lit, `DELETE` remet NULL. Le mois, la semaine, les
+fenêtres de 12 mois (`electricity_linear`) et la saison Tempo (`tempo_days`, 01/09 au 31/08) restent hors préférence.
