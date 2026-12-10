@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.33.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.32.0...2.33.0) (2026-12-10)
+
+### Features
+
+* **api:** MED-177 / this_year de l'exporteur VictoriaMetrics suit la période d'analyse ([8128397](https://github.com/MyElectricalData/myelectricaldata_new/commit/8128397328023350a40b7111e3cba1d5622dd7d9))
+
 ## [2.32.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.2...2.32.0) (2026-12-10)
 
 ### Features
