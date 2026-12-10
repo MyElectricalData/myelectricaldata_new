@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.33.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.2...2.33.3) (2026-12-10)
+
+### Bug Fixes
+
+* **api:** MED-189 / export HA, repli journalier plus divise par 2 ([#251](https://github.com/MyElectricalData/myelectricaldata_new/issues/251), [#262](https://github.com/MyElectricalData/myelectricaldata_new/issues/262)) ([0ced827](https://github.com/MyElectricalData/myelectricaldata_new/commit/0ced827f8ae0a266a3e3cb7ce5deb44529e384e2))
+
 ## [2.33.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.1...2.33.2) (2026-12-10)
 
 ### Performance
