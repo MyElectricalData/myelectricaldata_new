@@ -1,5 +1,4 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, useEffect } from 'react'
 import { enedisApi } from '@/api/enedis'
 import { resolveHistoryStart } from '@/utils/localSyncStatus'
 import { splitYearlyChunks } from '@/utils/historyRange'
@@ -7,6 +6,7 @@ import type { EnedisMeasure, MeasureReading } from '@/types/api'
 import { buildMeasure, getReadings, getUnit } from '@/utils/enedisMeasure'
 import type { DateRange } from '../types/production.types'
 import { useAllPdls } from '@/hooks/useAllPdls'
+import { useDetailCache } from '@/hooks/useDetailCache'
 
 export function useProductionData(selectedPDL: string, dateRange: DateRange | null, _detailDateRange: DateRange | null) {
   const queryClient = useQueryClient()
@@ -118,39 +118,14 @@ export function useProductionData(selectedPDL: string, dateRange: DateRange | nu
     refetchOnReconnect: false,
   })
 
-  // 2. Read data via direct cache access + subscription (avoids race conditions)
-  const [detailResponse, setDetailResponse] = useState<any>(null)
-  const [isLoadingDetail] = useState(false)
-
-  useEffect(() => {
-    if (!selectedPDL) {
-      setDetailResponse(null)
-      return
-    }
-
-    // Read current data from cache (includes persisted data)
-    const initialData = queryClient.getQueryData(['productionDetail', selectedPDL])
-    if (initialData) {
-      setDetailResponse(initialData)
-    }
-
-    // Subscribe to future changes (when setQueryData is called)
-    const unsubscribe = queryClient.getQueryCache().subscribe((event) => {
-      if (
-        event?.type === 'updated' &&
-        event?.query?.queryKey?.[0] === 'productionDetail' &&
-        event?.query?.queryKey?.[1] === selectedPDL
-      ) {
-        const updatedData = queryClient.getQueryData(['productionDetail', selectedPDL])
-        setDetailResponse(updatedData)
-      }
-    })
-
-    return () => unsubscribe()
-  }, [selectedPDL, queryClient])
+  // 2. Lire la courbe par abonnement au cache (updated, added à l'hydratation, removed) : une récupération lancée
+  // n'importe quand après l'ouverture actualise l'écran, sans sondage borné (MED-185, sur le modèle de MED-181)
+  const detailResponses = useDetailCache('productionDetail', selectedPDL || null)
+  const detailResponse = detailResponses.find((response) => response?.success) ?? null
+  const isLoadingDetail = false
 
   const productionData = (productionResponse as any)?.success ? (productionResponse as any).data : null
-  const detailData = (detailResponse as any)?.success ? (detailResponse as any).data : null
+  const detailData = detailResponse?.data ?? null
   const isLoading = isLoadingProduction || isLoadingDetail
 
   return {
