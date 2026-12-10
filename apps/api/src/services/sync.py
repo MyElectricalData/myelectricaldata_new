@@ -742,9 +742,11 @@ class SyncService:
         except Exception as e:
             # Liste illisible (timeout, 5xx du matin) : les PDL connus localement restent à synchroniser.
             # Rien n'est purgé ni désactivé sur une liste qu'on n'a pas pu lire (MED-153, cf. MED-112)
+            # Des ids et non des instances : un rollback pendant la synchro d'un PDL expire toute la
+            # session, relire pdl.usage_point_id ensuite levait MissingGreenlet (relevé du 10/12/2026)
             local = (
                 await self.db.execute(
-                    select(PDL).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
+                    select(PDL.usage_point_id).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
                 )
             ).scalars().all()
             logger.error(
@@ -754,8 +756,8 @@ class SyncService:
                 "pdl": None,
                 "error": f"Liste des PDL illisible ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs",
             })
-            for pdl in local:
-                await self._sync_one(pdl.usage_point_id, results)
+            for usage_point_id in local:
+                await self._sync_one(usage_point_id, results)
 
         await self._sync_all_shared(results, own_usage_points)
 
