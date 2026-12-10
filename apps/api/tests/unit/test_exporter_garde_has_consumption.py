@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from src.models import User
 from src.models.base import Base
 from src.models.client_mode import (
     ConsumptionData,
@@ -41,7 +42,8 @@ YESTERDAY = date.today() - timedelta(days=1)
 
 @pytest.fixture
 async def db() -> AsyncIterator[AsyncSession]:
-    tables = [PDL, ContractData, ConsumptionData, ProductionData, EnergyOffer, EnergyProvider, TempoDay]
+    # User : l'exporteur VictoriaMetrics lit la période d'analyse du propriétaire du PDL (MED-177)
+    tables = [User, PDL, ContractData, ConsumptionData, ProductionData, EnergyOffer, EnergyProvider, TempoDay]
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
         await conn.run_sync(lambda sync: Base.metadata.create_all(sync, tables=[t.__table__ for t in tables]))  # type: ignore[misc]
@@ -221,7 +223,10 @@ async def test_mqtt_pdl_production_seule_vide_les_topics_deja_retenus(
 async def test_mqtt_pdl_avec_consommation_ou_absent_de_la_base_est_inchange(
     db: AsyncSession, mqtt_env: SimpleNamespace, pdl: str
 ) -> None:
-    """has_consumption=True ou PDL inconnu : consommation et puissance max publiées, rien n'est vidé"""
+    """has_consumption=True ou PDL inconnu : consommation et puissance max publiées, rien n'est vidé
+
+    Seule exception : la case Courbe de charge, décochée par défaut, vide */detailed (MED-168) ; jamais la conso.
+    """
     add_pdls(db)
     await db.commit()
 
@@ -230,7 +235,9 @@ async def test_mqtt_pdl_avec_consommation_ou_absent_de_la_base_est_inchange(
     client = mqtt_env.client
     assert len(client.payloads(f"myelectricaldata/{pdl}/consumption/stats")) == 1
     assert len(client.payloads(f"myelectricaldata/{pdl}/power/stats")) == 1
-    assert not any(is_empty(p["payload"]) for p in client.published if p["topic"].startswith(f"myelectricaldata/{pdl}/"))
+    cleared = {p["topic"] for p in client.published if p["topic"].startswith(f"myelectricaldata/{pdl}/") and is_empty(p["payload"])}
+    assert cleared == {f"myelectricaldata/{pdl}/consumption/detailed", f"myelectricaldata/{pdl}/production/detailed"}
+    assert results["errors"] == []
     assert results["consumption"] == 1
     assert results["production"] == 1
     assert results.get("max_power") == 1
@@ -337,7 +344,7 @@ async def test_vm_tempo_consommation_non_appelee_pour_un_pdl_production_seule(
     """_build_tempo_consumption_lines n'est jamais appelée pour le PDL production seule (pas de requête inutile)"""
     called: list[str] = []
 
-    async def spy(self: Any, stats: Any, usage_point_id: str, now_ns: int) -> list[str]:
+    async def spy(self: Any, stats: Any, usage_point_id: str, now_ns: int, year_window: Any = None) -> list[str]:
         called.append(usage_point_id)
         return []
 

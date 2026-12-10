@@ -511,13 +511,27 @@ class SyncScheduler:
                         total_exported += count
         elif config.export_type == ExportType.MQTT:
             mqtt_exporter = MQTTExporter(config.config)
-            mqtt_results = await mqtt_exporter.run_full_export(db, usage_point_ids)
-            total_exported += (
-                mqtt_results.get("consumption", 0)
-                + mqtt_results.get("production", 0)
-                + mqtt_results.get("tempo", 0)
-                + mqtt_results.get("zen_flex", 0)
-                + mqtt_results.get("ecowatt", 0)
+            # Cases de la configuration : quotidien et courbe par PDL (MED-168)
+            mqtt_results = await mqtt_exporter.run_full_export(
+                db,
+                usage_point_ids,
+                export_consumption=config.export_consumption,
+                export_production=config.export_production,
+                export_detailed=config.export_detailed,
+            )
+            total_exported += sum(
+                mqtt_results.get(key, 0)
+                for key in (
+                    "consumption",
+                    "production",
+                    "tempo",
+                    "zen_flex",
+                    "ecowatt",
+                    "consumption_daily",
+                    "production_daily",
+                    "consumption_detailed",
+                    "production_detailed",
+                )
             )
             if mqtt_results.get("errors"):
                 errors.extend(mqtt_results["errors"])

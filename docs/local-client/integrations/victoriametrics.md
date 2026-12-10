@@ -132,9 +132,9 @@ electricity_consumption_value_kwh{db="myelectricaldata",granularity="daily",usag
 | --- | --- | --- |
 | `electricity_consumption_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Consommation des 7 derniers jours, horodatée à la date (ou à l'heure de début du pas de 30 min) |
 | `electricity_production_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Production, même découpage |
-| `electricity_stats_value_wh` / `_kwh` | `usage_point_id`, `direction`, `period` | Totaux de l'année, du mois et de la semaine en cours |
+| `electricity_stats_value_wh` / `_kwh` | `usage_point_id`, `direction`, `period` | Totaux de l'année (période d'analyse, voir plus bas), du mois et de la semaine en cours |
 | `electricity_linear_value_wh` / `_kwh` | `usage_point_id`, `direction`, `offset` | Totaux sur 12 mois glissants (`year`), puis sur les 3 fenêtres de 12 mois précédentes |
-| `electricity_tempo_value_wh` / `_kwh` | `usage_point_id`, `color`, `period` | Consommation par couleur Tempo, année et mois en cours |
+| `electricity_tempo_value_wh` / `_kwh` | `usage_point_id`, `color`, `period` | Consommation par couleur Tempo, année (période d'analyse) et mois en cours |
 
 | Série | Labels propres | Contenu |
 | --- | --- | --- |
@@ -165,6 +165,22 @@ l'export, comme les `electricity_stats`, `electricity_linear` et `electricity_te
 | `day` | `today`, `tomorrow` (Tempo) ; `j0`, `j1`, `j2` (EcoWatt) |
 | `date` | date du signal EcoWatt (`2026-12-04`) |
 | `hour` | heure du signal EcoWatt (`0` à `23`) |
+
+### Année en cours (`period="this_year"`)
+
+`electricity_stats{period="this_year"}` et `electricity_tempo{period="this_year"}` partent du début de la
+**période d'analyse** choisie dans **Préférences** (année Tempo, glissante, calendaire ou date personnalisée),
+comme les exports Home Assistant et MQTT, jusqu'à la veille. Tant qu'aucune période n'y a été choisie, c'est le
+1er janvier (année civile), comme avant. Seuls les relevés quotidiens d'Enedis sont sommés.
+
+Le mois (`this_month`), la semaine (`this_week`), les fenêtres de 12 mois (`electricity_linear`) et les jours
+Tempo de la saison (`tempo_days`, du 1er septembre au 31 août, fixés par la réglementation) n'en dépendent pas.
+
+:::warning Marche dans l'historique
+Choisir ou changer la période d'analyse déplace le début de `period="this_year"` : la série fait une marche à
+l'export suivant, sans nouvelle série ni nouveau label. Une installation qui avait déjà enregistré une période
+avant cette version voit cette marche à la mise à jour.
+:::
 
 ### PDL en production seule
 

@@ -1,5 +1,30 @@
 # Changelog
 
+## [2.33.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.32.0...2.33.0) (2026-12-10)
+
+### Features
+
+* **api:** MED-177 / this_year de l'exporteur VictoriaMetrics suit la période d'analyse ([8128397](https://github.com/MyElectricalData/myelectricaldata_new/commit/8128397328023350a40b7111e3cba1d5622dd7d9))
+
+## [2.32.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.2...2.32.0) (2026-12-10)
+
+### Features
+
+* **api:** MED-168 / export MQTT du quotidien et de la courbe de charge par PDL ([#224](https://github.com/MyElectricalData/myelectricaldata_new/issues/224)) ([3b68b26](https://github.com/MyElectricalData/myelectricaldata_new/commit/3b68b264321b3dc28afd08415971e445408c5c0f))
+* **web:** MED-168 / cases Quotidien et Courbe de charge de la page MQTT ([#224](https://github.com/MyElectricalData/myelectricaldata_new/issues/224)) ([073b77f](https://github.com/MyElectricalData/myelectricaldata_new/commit/073b77fdfc4d312ec9daf28219152db10b85b7aa))
+
+### Bug Fixes
+
+* **api:** MED-168 / revue Codex : pas par créneau et série MQTT en échec isolée ([a238b80](https://github.com/MyElectricalData/myelectricaldata_new/commit/a238b806ef5e436e5d8aa2d67f4dde5a15efd0d5))
+
+## [2.31.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.1...2.31.2) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-183 / exports : sur échec du dernier choix, la ligne montre la valeur remplacée mais enregistrée ([cb31833](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb31833a0ee82676d6c938ab4b93381d992e178d))
+* **web:** MED-183 / période d'analyse : PUT vers les exports enchaînés, le dernier choix saisi est le dernier enregistré ([21248d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/21248d46890294f1332b53077bc47f359d68a838))
+* **web:** MED-183 / revue Codex : file des PUT au niveau du module, partagée entre démontages du composant ([5ed218e](https://github.com/MyElectricalData/myelectricaldata_new/commit/5ed218e0342fb63201a3730b987b0336d9d4db2e))
+
 ## [2.31.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.31.0...2.31.1) (2026-12-09)
 
 ### Bug Fixes

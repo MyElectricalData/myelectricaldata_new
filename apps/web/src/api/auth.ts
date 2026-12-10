@@ -44,7 +44,7 @@ export const authApi = {
   },
 
   /**
-   * Période d'analyse du mode client, persistée pour les exports Home Assistant et MQTT (MED-38).
+   * Période d'analyse du mode client, persistée pour les exports Home Assistant, MQTT (MED-38) et VictoriaMetrics (MED-177).
    * Le backend la normalise (jour ramené au mois, date ignorée hors « custom »).
    */
   getAnalysisPeriod: async () => {

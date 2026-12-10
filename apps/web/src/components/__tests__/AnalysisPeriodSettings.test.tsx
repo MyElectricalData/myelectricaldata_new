@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import AnalysisPeriodSettings from '../AnalysisPeriodSettings'
-import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
+import { useDatePreferencesStore, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
+import { useNotificationStore } from '@/stores/notificationStore'
 import { useAppMode } from '@/hooks/useAppMode'
 import { authApi } from '@/api/auth'
 
@@ -119,12 +120,12 @@ describe('AnalysisPeriodSettings', () => {
     expect(screen.getByText('30 septembre 2026')).toBeInTheDocument()
   })
 
-  describe('synchro pour les exports Home Assistant et MQTT (MED-38)', () => {
+  describe('synchro pour les exports Home Assistant, MQTT et VictoriaMetrics (MED-38, MED-177)', () => {
     it('rien n’est envoyé au chargement : sans choix, les exports restent en année civile', () => {
       renderSettings()
 
       expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
-      expect(screen.getByText(/exports Home Assistant et MQTT/)).toBeInTheDocument()
+      expect(screen.getByText(/exports Home Assistant, MQTT et VictoriaMetrics/)).toBeInTheDocument()
     })
 
     it('mode client : un preset choisi est enregistré, sans date', () => {
@@ -152,7 +153,7 @@ describe('AnalysisPeriodSettings', () => {
       fireEvent.click(screen.getByRole('button', { name: /Année calendaire/ }))
 
       expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalled()
-      expect(screen.queryByText(/exports Home Assistant et MQTT/)).not.toBeInTheDocument()
+      expect(screen.queryByText(/exports Home Assistant, MQTT et VictoriaMetrics/)).not.toBeInTheDocument()
     })
 
     it('choix du navigateur jamais envoyé (ex. 13/10 d’avant MED-38) : les exports annoncent l’année civile, le bouton l’applique', async () => {
@@ -183,6 +184,176 @@ describe('AnalysisPeriodSettings', () => {
 
       expect(authApi.getAnalysisPeriod).not.toHaveBeenCalled()
       expect(screen.queryByTestId('exports-period-status')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('enchaînement des PUT vers les exports (MED-183)', () => {
+    type Period = Parameters<typeof authApi.saveAnalysisPeriod>[0]
+    type Response = Awaited<ReturnType<typeof authApi.saveAnalysisPeriod>>
+
+    const deferred = <T,>() => {
+      let resolve!: (value: T) => void
+      let reject!: (reason: Error) => void
+      const promise = new Promise<T>((res, rej) => {
+        resolve = res
+        reject = rej
+      })
+      return { promise, resolve, reject }
+    }
+
+    const mockServer = () => {
+      let serverValue: Period | null = null
+      const requests: { resolve: () => void; reject: (error: Error) => void }[] = []
+      vi.mocked(authApi.saveAnalysisPeriod).mockImplementation((period) => {
+        const request = deferred<Response>()
+        requests.push({
+          resolve: () => {
+            serverValue = period
+            request.resolve({ success: true, data: { analysis_period: period } } as never)
+          },
+          reject: request.reject,
+        })
+        return request.promise
+      })
+      return { requests, getServerValue: () => serverValue }
+    }
+
+    const renderClient = async () => {
+      renderSettings()
+      await screen.findByText('année civile (aucun choix enregistré)')
+    }
+
+    const choose = (label: RegExp) => fireEvent.click(screen.getByRole('button', { name: label }))
+    const calendar = { preset: 'calendar', custom_date: null }
+    const rolling = { preset: 'rolling', custom_date: null }
+
+    beforeEach(() => {
+      setMode('client')
+      useDatePreferencesStore.setState({ preset: 'tempo', customDate: { day: 1, month: 1 } })
+      useNotificationStore.getState().clearAll()
+      vi.mocked(authApi.saveAnalysisPeriod).mockClear()
+      vi.mocked(authApi.saveAnalysisPeriod).mockImplementation((period) =>
+        Promise.resolve({ success: true, data: { analysis_period: period } } as never),
+      )
+      vi.mocked(authApi.getAnalysisPeriod).mockResolvedValue({ success: true, data: { analysis_period: null } } as never)
+    })
+
+    afterEach(() => {
+      vi.mocked(authApi.saveAnalysisPeriod).mockImplementation((period) =>
+        Promise.resolve({ success: true, data: { analysis_period: period } } as never),
+      )
+      useNotificationStore.getState().clearAll()
+    })
+
+    it('un seul PUT en vol : le second attend le premier et le dernier choix est enregistré', async () => {
+      const server = mockServer()
+      await renderClient()
+
+      choose(/Année calendaire/)
+      choose(/Année glissante/)
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(1)
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledWith(calendar)
+      await act(async () => { server.requests[0].resolve() })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      expect(authApi.saveAnalysisPeriod).toHaveBeenLastCalledWith(rolling)
+      expect(screen.getByTestId('exports-period-status')).toHaveTextContent('année civile (aucun choix enregistré)')
+      await act(async () => { server.requests[1].resolve() })
+
+      expect(server.getServerValue()).toEqual(rolling)
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent('Année glissante'))
+    })
+
+    it('rafale de trois choix : seule la dernière valeur en attente est envoyée', async () => {
+      const server = mockServer()
+      await renderClient()
+
+      choose(/Année calendaire/)
+      choose(/Année glissante/)
+      choose(/Année Tempo/)
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(1)
+      await act(async () => { server.requests[0].resolve() })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      expect(authApi.saveAnalysisPeriod).toHaveBeenLastCalledWith({ preset: 'tempo', custom_date: null })
+      expect(authApi.saveAnalysisPeriod).not.toHaveBeenCalledWith(rolling)
+      await act(async () => { server.requests[1].resolve() })
+      expect(server.getServerValue()).toEqual({ preset: 'tempo', custom_date: null })
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2)
+    })
+
+    it('échec d’un PUT remplacé : silencieux, la valeur suivante est enregistrée', async () => {
+      const server = mockServer()
+      await renderClient()
+
+      choose(/Année calendaire/)
+      choose(/Année glissante/)
+      await act(async () => { server.requests[0].reject(new Error('réseau')) })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      expect(authApi.saveAnalysisPeriod).toHaveBeenLastCalledWith(rolling)
+      await act(async () => { server.requests[1].resolve() })
+
+      expect(useNotificationStore.getState().toasts.filter((item) => item.type === 'error')).toHaveLength(0)
+      expect(server.getServerValue()).toEqual(rolling)
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent('Année glissante'))
+    })
+
+    it('échec de la dernière valeur : le toast est levé une fois', async () => {
+      const server = mockServer()
+      await renderClient()
+
+      choose(/Année calendaire/)
+      choose(/Année glissante/)
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(1)
+      await act(async () => { server.requests[0].resolve() })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      expect(screen.getByTestId('exports-period-status')).toHaveTextContent('année civile (aucun choix enregistré)')
+      await act(async () => { server.requests[1].reject(new Error('réseau')) })
+
+      expect(useNotificationStore.getState().toasts.filter((item) => item.type === 'error')).toMatchObject([
+        { message: 'Période non enregistrée pour les exports Home Assistant, MQTT et VictoriaMetrics' },
+      ])
+      // Le serveur a gardé le choix remplacé mais enregistré : la ligne des exports le montre
+      expect(server.getServerValue()).toEqual(calendar)
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent(DATE_PRESET_LABELS.calendar))
+    })
+
+    it('le bouton Appliquer ce choix aux exports passe par la même file', async () => {
+      useDatePreferencesStore.setState({ preset: 'custom', customDate: { day: 13, month: 10 } })
+      const server = mockServer()
+      await renderClient()
+
+      const button = screen.getByRole('button', { name: 'Appliquer ce choix aux exports' })
+      fireEvent.click(button)
+      fireEvent.click(button)
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(1)
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledWith({ preset: 'custom', custom_date: { day: 13, month: 10 } })
+      await act(async () => { server.requests[0].resolve() })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      await act(async () => { server.requests[1].resolve() })
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent('date personnalisée, 13 octobre'))
+    })
+
+    it('démontage puis remontage pendant un PUT : la file est partagée, un seul PUT reste en vol', async () => {
+      const server = mockServer()
+      const first = renderSettings()
+      await screen.findByText('année civile (aucun choix enregistré)')
+
+      choose(/Année calendaire/)
+      first.unmount()
+      await renderClient()
+      choose(/Année glissante/)
+
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(1)
+      expect(authApi.saveAnalysisPeriod).toHaveBeenCalledWith(calendar)
+      await act(async () => { server.requests[0].resolve() })
+      await waitFor(() => expect(authApi.saveAnalysisPeriod).toHaveBeenCalledTimes(2))
+      expect(authApi.saveAnalysisPeriod).toHaveBeenLastCalledWith(rolling)
+      await act(async () => { server.requests[1].resolve() })
+
+      expect(server.getServerValue()).toEqual(rolling)
+      await waitFor(() => expect(screen.getByTestId('exports-period-status')).toHaveTextContent('Année glissante'))
     })
   })
 })

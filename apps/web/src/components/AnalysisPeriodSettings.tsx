@@ -1,6 +1,6 @@
 import { useId } from 'react'
 import { Calendar } from 'lucide-react'
-import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAppMode } from '@/hooks/useAppMode'
 import { authApi } from '@/api/auth'
 import { toast } from '@/stores/notificationStore'
@@ -18,6 +18,59 @@ import {
   type CustomDate,
   type DatePreset
 } from '@/stores/datePreferencesStore'
+
+type AnalysisPeriod = Parameters<typeof authApi.saveAnalysisPeriod>[0]
+type SaveResponse = Awaited<ReturnType<typeof authApi.saveAnalysisPeriod>>
+
+// File « dernier gagnant » des PUT vers les exports (MED-183) : un seul PUT en vol, au plus une valeur en
+// attente, écrasée par chaque nouveau choix. Envoyés en parallèle, deux PUT rapprochés pouvaient être traités
+// dans le désordre par le serveur, qui gardait alors l'avant-dernier choix. La chaîne continue sur succès comme
+// sur échec ; seule la réponse de la dernière valeur saisie (rien en attente derrière elle) met à jour le cache
+// ou lève le toast. Une valeur remplacée mais enregistrée est gardée (`saved`) : si la dernière échoue, c'est
+// elle que le serveur applique, et la ligne « Exports Home Assistant, MQTT et VictoriaMetrics » doit la montrer.
+// État au niveau du module, pas du composant : un démontage (sortie de la page Préférences) pendant un PUT puis
+// un nouveau choix au retour ne doivent pas ouvrir une seconde file concurrente. `client` est celui du dernier
+// choix, c'est à son cache que la réponse s'applique.
+const exportsQueue: {
+  inFlight: boolean
+  pending: AnalysisPeriod | null
+  saved: SaveResponse | null
+  client: QueryClient | null
+} = { inFlight: false, pending: null, saved: null, client: null }
+
+const sendNextToExports = () => {
+  const queue = exportsQueue
+  const period = queue.pending
+  if (period === null) {
+    queue.inFlight = false
+    return
+  }
+  queue.pending = null
+  queue.inFlight = true
+  const failed = () => {
+    if (queue.pending !== null) return
+    if (queue.saved) queue.client?.setQueryData(['analysisPeriod'], queue.saved)
+    queue.saved = null
+    toast.error("Période non enregistrée pour les exports Home Assistant, MQTT et VictoriaMetrics")
+  }
+  authApi.saveAnalysisPeriod(period).then(
+    (response) => {
+      if (!response.success) failed()
+      else if (queue.pending !== null) queue.saved = response
+      else {
+        queue.saved = null
+        queue.client?.setQueryData(['analysisPeriod'], response)
+      }
+    },
+    failed,
+  ).finally(sendNextToExports)
+}
+
+const enqueueForExports = (period: AnalysisPeriod, client: QueryClient) => {
+  exportsQueue.pending = period
+  exportsQueue.client = client
+  if (!exportsQueue.inFlight) sendNextToExports()
+}
 
 const PRESETS: DatePreset[] = ['tempo', 'rolling', 'calendar', 'custom']
 
@@ -58,8 +111,8 @@ export default function AnalysisPeriodSettings() {
   const showTheoreticalEnd = theoreticalEnd > end
   const { isServerMode, isClientMode } = useAppMode()
 
-  // Mode client : chaque choix EXPLICITE est aussi enregistré côté serveur, pour les exports Home Assistant et
-  // MQTT (MED-38). Rien n'est envoyé au chargement : sans choix, les exports restent en année civile.
+  // Mode client : chaque choix EXPLICITE est aussi enregistré côté serveur, pour les exports Home Assistant,
+  // MQTT (MED-38) et VictoriaMetrics (MED-177). Rien n'est envoyé au chargement : sans choix, les exports restent en année civile.
   // Ce que les exports appliquent réellement : le choix affiché vient du navigateur (défaut Tempo, ou un choix
   // antérieur à MED-38 jamais envoyé), le serveur peut n'avoir rien (NULL = année civile) ou un autre choix
   const queryClient = useQueryClient()
@@ -82,13 +135,7 @@ export default function AnalysisPeriodSettings() {
 
   const persistForExports = (nextPreset: DatePreset, nextCustomDate: CustomDate) => {
     if (!isClientMode) return
-    authApi.saveAnalysisPeriod(displayedPeriod(nextPreset, nextCustomDate)).then(
-      (response) => {
-        if (response.success) queryClient.setQueryData(['analysisPeriod'], response)
-        else toast.error("Période non enregistrée pour les exports Home Assistant et MQTT")
-      },
-      () => toast.error("Période non enregistrée pour les exports Home Assistant et MQTT"),
-    )
+    enqueueForExports(displayedPeriod(nextPreset, nextCustomDate), queryClient)
   }
   const choosePreset = (nextPreset: DatePreset) => {
     setPreset(nextPreset)
@@ -115,14 +162,15 @@ export default function AnalysisPeriodSettings() {
         </p>
         {isClientMode && (
           <p className="text-sm text-gray-600 dark:text-gray-400">
-            Votre choix sert aussi aux exports Home Assistant et MQTT (année en cours, même période l'an dernier, période
-            précédente). Tant que vous n'avez rien choisi ici, ils restent en année civile.
+            Votre choix sert aussi aux exports Home Assistant, MQTT et VictoriaMetrics (année en cours ; pour Home
+            Assistant, aussi la même période l'an dernier et la période précédente). Tant que vous n'avez rien choisi
+            ici, ils restent en année civile.
           </p>
         )}
         {isClientMode && serverPeriod !== undefined && (
           <div className="flex flex-wrap items-center gap-3 text-sm" data-testid="exports-period-status">
             <span className="text-gray-700 dark:text-gray-300">
-              Exports Home Assistant et MQTT :{' '}
+              Exports Home Assistant, MQTT et VictoriaMetrics :{' '}
               <strong>{serverPeriod ? describePeriod(serverPeriod) : 'année civile (aucun choix enregistré)'}</strong>
             </span>
             {!exportsInSync && (
