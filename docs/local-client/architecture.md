@@ -607,6 +607,21 @@ class SyncScheduler:
 | PDL sync | N/A | `sync_service.sync_all()` (gateway) |
 | Exports | N/A | `_run_scheduled_exports()` |
 
+### Courbe de charge lue par les pages (`/detail/batch`)
+
+Quand une page demande une plage de courbe de charge que la base locale ne couvre pas
+(`/consumption/detail/batch`, `/production/detail/batch`), le client la lit à la passerelle et **l'écrit aussi
+en base** (MED-192, issue #265) : un upsert par PDL, jour et début d'intervalle, donc jamais deux lignes pour un
+même créneau, même si la synchro passe ensuite. L'export Home Assistant, qui relit la base, voit ces jours sans
+attendre la synchro.
+
+- La synchro planifiée reste la source principale. Ces écritures ne touchent pas son statut
+  (`GET /sync/status/{pdl}`) : une panne de synchro reste visible, une page affichée ne la masque pas.
+- Une écriture ratée est journalisée (`Points de courbe lus à la passerelle non écrits en base`) et
+  n'empêche pas d'afficher les points lus.
+- Limite assumée : un jour écrit en partie par une page compte comme présent pour la synchro et pour la lecture
+  locale, qui jugent un jour sur l'existence d'au moins une ligne. Enedis livre la courbe d'un jour en bloc.
+
 ### Rafraîchissement automatique du navigateur (mode client)
 
 Le scheduler remplit la base locale, mais les pages n'affichent que le cache React Query du navigateur (IndexedDB), rempli par `fetchAllData` (bouton « Récupérer »). En mode client, le hook `useClientAutoRefresh` (monté dans `PageHeader`) relance cette récupération seul, sans toast :
