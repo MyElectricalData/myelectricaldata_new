@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.34.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.1...2.34.2) (2026-12-10)
+
+### Bug Fixes
+
+* **offers:** MED-193 / le type d'une offre suit dans les PDL, garde week-end à l'approbation ([#256](https://github.com/MyElectricalData/myelectricaldata_new/issues/256)) ([37ed101](https://github.com/MyElectricalData/myelectricaldata_new/commit/37ed101067bce0435384ffc1a7a294983dd53bdc))
+
 ## [2.34.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.0...2.34.1) (2026-12-10)
 
 ### Bug Fixes
