@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { enedisApi } from '@/api/enedis'
 import { logger } from '@/utils/logger'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, mergeMeasures } from '@/utils/enedisMeasure'
+import { resolveProductionPdl } from '@/utils/productionPdl'
 import { toast } from '@/stores/notificationStore'
 import type { ErrorDetail, MeasureReading, PDL } from '@/types/api'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
@@ -382,20 +383,10 @@ export function useUnifiedDataFetch({
     // Only fetch production data when on production page or 'all' context
     // For linked production PDLs, ONLY fetch production data (never consumption)
     if (shouldFetchProduction) {
-      // Determine which PDL to use for production data
-      let productionPdlUsagePointId: string | null = null
-
-      if (selectedPDLDetails.has_production) {
-        // This PDL has production capability
-        productionPdlUsagePointId = selectedPDL
-      } else if (selectedPDLDetails.linked_production_pdl_id) {
-        // This is a consumption PDL linked to a production PDL
-        // Find the production PDL in the list to get its usage_point_id
-        const productionPDL = allPDLs.find(p => p.id === selectedPDLDetails.linked_production_pdl_id)
-        if (productionPDL) {
-          productionPdlUsagePointId = productionPDL.usage_point_id
-          logger.log(`Using linked production PDL: ${productionPdlUsagePointId} (only production data, not consumption)`)
-        }
+      // PDL de production : production propre ou PDL lié, même résolution que la page Production (MED-185)
+      const productionPdlUsagePointId = resolveProductionPdl(selectedPDLDetails, allPDLs)
+      if (productionPdlUsagePointId && productionPdlUsagePointId !== selectedPDL) {
+        logger.log(`Using linked production PDL: ${productionPdlUsagePointId} (only production data, not consumption)`)
       }
 
     if (productionPdlUsagePointId) {

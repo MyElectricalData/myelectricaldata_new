@@ -52,6 +52,7 @@ from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
     infer_interval_minutes,
     interval_minutes,
+    interval_wh,
     is_offpeak,
     is_zen_flex_offer,
     offpeak_fraction,
@@ -4970,34 +4971,17 @@ class HomeAssistantExporter(BaseExporter):
         # (elle serait perdue)
         unknown_color_from: tuple[Any, int] | None = None
 
-        # 6. Helper to convert W → Wh based on interval_length
-        def convert_w_to_wh(value_w: int, raw_data: dict | None) -> float:
-            """Convert Watts to Watt-hours based on interval_length
+        # 6. Énergie de chaque relevé (Wh)
+        def record_wh(value: int, raw_data: dict | None) -> float:
+            """Énergie du relevé en Wh, selon sa granularité (MED-189, #251)
 
-            For detailed data, values are in W (average power over interval).
-            Formula: Wh = W / (60 / interval_minutes)
-            - PT10M → Wh = W / 6
-            - PT15M → Wh = W / 4
-            - PT30M → Wh = W / 2 (default)
-            - PT60M → Wh = W / 1
-
-            For daily data, values are already in Wh.
+            Journalier : valeur déjà en Wh, prise telle quelle. Son raw_data ({"v", "d"} au format 2026)
+            ne déclare pas de pas : y appliquer le défaut PT30M la divisait par 2.
+            Détaillé : puissance moyenne (W) sur le pas déclaré (p ou interval_length, PT30M par défaut).
             """
-            if not raw_data:
-                # Default to PT30M for detailed data without raw_data
-                return value_w / 2 if use_detailed else float(value_w)
-
-            interval_length = raw_data.get("p") or raw_data.get("interval_length", "PT30M")
-
-            # Parse interval_length (e.g., "PT30M" → 30)
-            match = re.match(r"PT(\d+)M", interval_length)
-            if match:
-                interval_minutes = int(match.group(1))
-                # Wh = W / (60 / interval_minutes)
-                return value_w / (60 / interval_minutes)
-
-            # For daily data (PT1D or unknown), value is already in Wh
-            return float(value_w)
+            if not use_detailed:
+                return float(value)
+            return interval_wh(value, raw_data)
 
         # 7. Process each record
         # Home Assistant requires hourly data (timestamps at XX:00:00)
@@ -5006,8 +4990,7 @@ class HomeAssistantExporter(BaseExporter):
         hourly_aggregation: dict[tuple[str, Any, int], float] = {}
 
         for record in records:
-            # Convert W → Wh using interval_length from raw_data
-            value_wh = convert_w_to_wh(record.value, record.raw_data) if record.value else 0
+            value_wh = record_wh(record.value, record.raw_data) if record.value else 0
             value_kwh = value_wh / 1000
 
             # Parse time
@@ -5367,34 +5350,17 @@ class HomeAssistantExporter(BaseExporter):
         if not records:
             return []
 
-        # Helper to convert W → Wh based on interval_length
-        def convert_w_to_wh(value_w: int, raw_data: dict | None) -> float:
-            """Convert Watts to Watt-hours based on interval_length
+        # Énergie de chaque relevé (Wh)
+        def record_wh(value: int, raw_data: dict | None) -> float:
+            """Énergie du relevé en Wh, selon sa granularité (MED-189, #251)
 
-            For detailed data, values are in W (average power over interval).
-            Formula: Wh = W / (60 / interval_minutes)
-            - PT10M → Wh = W / 6
-            - PT15M → Wh = W / 4
-            - PT30M → Wh = W / 2 (default)
-            - PT60M → Wh = W / 1
-
-            For daily data, values are already in Wh.
+            Journalier : valeur déjà en Wh, prise telle quelle. Son raw_data ({"v", "d"} au format 2026)
+            ne déclare pas de pas : y appliquer le défaut PT30M la divisait par 2.
+            Détaillé : puissance moyenne (W) sur le pas déclaré (p ou interval_length, PT30M par défaut).
             """
-            if not raw_data:
-                # Default to PT30M for detailed data without raw_data
-                return value_w / 2 if use_detailed else float(value_w)
-
-            interval_length = raw_data.get("p") or raw_data.get("interval_length", "PT30M")
-
-            # Parse interval_length (e.g., "PT30M" → 30)
-            match = re.match(r"PT(\d+)M", interval_length)
-            if match:
-                interval_minutes = int(match.group(1))
-                # Wh = W / (60 / interval_minutes)
-                return value_w / (60 / interval_minutes)
-
-            # For daily data (PT1D or unknown), value is already in Wh
-            return float(value_w)
+            if not use_detailed:
+                return float(value)
+            return interval_wh(value, raw_data)
 
         # Build statistics with cumulative sum
         # Home Assistant requires hourly data (timestamps at XX:00:00)
@@ -5403,8 +5369,7 @@ class HomeAssistantExporter(BaseExporter):
         hourly_aggregation: dict[tuple[Any, int], float] = {}
 
         for record in records:
-            # Convert W → Wh using interval_length from raw_data
-            value_wh = convert_w_to_wh(record.value, record.raw_data) if record.value else 0
+            value_wh = record_wh(record.value, record.raw_data) if record.value else 0
             value_kwh = value_wh / 1000
 
             if use_detailed and record.interval_start:
