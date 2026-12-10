@@ -60,7 +60,7 @@ async def energie(service, fetch):
 async def test_timeout_liste_replie_sur_pdl_actifs_sans_purge(service):
     actifs = [PDL(usage_point_id=PRM, user_id="u", is_active=True), PDL(usage_point_id="12345678901235", user_id="u", is_active=True)]
     inactif = PDL(usage_point_id="12345678901236", user_id="u", is_active=False)
-    service.db.execute.return_value.scalars.return_value.all.return_value = actifs
+    service.db.execute.return_value.scalars.return_value.all.return_value = [p.usage_point_id for p in actifs]
     service.adapter.get_usage_points = AsyncMock(side_effect=httpx.ReadTimeout(""))
     service.sync_pdl = AsyncMock(return_value={"usage_point_id": PRM})
     service._sync_all_shared = AsyncMock()

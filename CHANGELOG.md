@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.33.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.3...2.33.4) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-185 / la page Production ne lit que la cle exacte productionDetail (revue) ([5705045](https://github.com/MyElectricalData/myelectricaldata_new/commit/5705045695354b24304f9e413988736cfd8bb6b3))
+* **web:** MED-185 / Production suit le cache par abonnement, une recuperation tardive actualise l'ecran ([3562c30](https://github.com/MyElectricalData/myelectricaldata_new/commit/3562c301728a234f465094d99880ac22479b1e3b))
+* **web:** MED-185 / retire queryClient inutilise de la page Production (tsc) ([8dfa515](https://github.com/MyElectricalData/myelectricaldata_new/commit/8dfa515e6d2eae45078d25218c087b5f934e371c))
+* **web:** MED-185 / une seule resolution du PDL de production pour useUnifiedDataFetch et la page ([1be4ee2](https://github.com/MyElectricalData/myelectricaldata_new/commit/1be4ee27d5e5a891dfff35fae42ebfa4bcf7d2ea))
+
 ## [2.33.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.2...2.33.3) (2026-12-10)
 
 ### Bug Fixes
