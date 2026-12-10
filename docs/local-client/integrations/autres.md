@@ -126,10 +126,10 @@ Si aucune intégration ne correspond à votre besoin, vous pouvez utiliser l'API
 
 ```bash
 # Consommation
-GET /api/consumption/daily/{pdl}?start=2024-01-01&end=2024-01-31
+GET /api/enedis/consumption/daily/{pdl}?start=2024-01-01&end=2024-01-31
 
 # Production
-GET /api/production/daily/{pdl}?start=2024-01-01&end=2024-01-31
+GET /api/enedis/production/daily/{pdl}?start=2024-01-01&end=2024-01-31
 
 # Tempo
 GET /api/tempo?start=2024-01-01&end=2024-01-31
@@ -145,7 +145,7 @@ L'API répond sous `/api` sur le port de l'interface (8100). En deux conteneurs
 
 ```bash
 # Récupérer la consommation
-curl "http://localhost:8100/api/consumption/daily/12345678901234?start=2024-01-01&end=2024-01-31"
+curl "http://localhost:8100/api/enedis/consumption/daily/12345678901234?start=2024-01-01&end=2024-01-31"
 ```
 
 ### Exemple avec Python
@@ -163,13 +163,15 @@ end = date.today()
 start = end - timedelta(days=30)
 
 response = requests.get(
-    f"{API_URL}/consumption/daily/{PDL}",
+    f"{API_URL}/enedis/consumption/daily/{PDL}",
     params={"start": start.isoformat(), "end": end.isoformat()}
 )
 
-data = response.json()
-for reading in data["data"]:
-    print(f"{reading['date']}: {reading['value_wh'] / 1000:.2f} kWh")
+payload = response.json()
+# Format Data Connect : les mesures sont dans data.grandeur[0].points,
+# chaque point porte sa date (d) et sa valeur en Wh (v)
+for point in payload["data"]["grandeur"][0]["points"]:
+    print(f"{point['d']}: {point['v'] / 1000:.2f} kWh")
 ```
 
 ---
