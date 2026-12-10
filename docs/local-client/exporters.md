@@ -81,12 +81,17 @@ Publication vers un broker MQTT compatible.
 | Topic prefix | Préfixe des topics |
 | QoS | Niveau de QoS (0, 1, 2) |
 | Retain | Conserver les messages |
+| Données à exporter | Quotidien consommation, Quotidien production (cochées), Courbe de charge (décochée) ; une case décochée vide ses topics |
 
 **Topics publiés** :
 
 ```
 {prefix}/{pdl}/consumption/stats     # totaux, dont {yesterday,this_week,this_month,this_year}_{hp,hc}_kwh
+{prefix}/{pdl}/consumption/daily     # 31 derniers jours en kWh (case Quotidien consommation)
+{prefix}/{pdl}/consumption/detailed  # courbe du dernier jour complet en kWh (case Courbe de charge)
 {prefix}/{pdl}/production/stats
+{prefix}/{pdl}/production/daily      # 31 derniers jours en kWh (case Quotidien production)
+{prefix}/{pdl}/production/detailed   # courbe du dernier jour complet en kWh (case Courbe de charge)
 {prefix}/{pdl}/power/stats           # puissance maximale du jour le plus récent des 31 derniers
 {prefix}/tempo/today                 # {"color": "BLUE", "date": "..."}
 {prefix}/tempo/tomorrow
