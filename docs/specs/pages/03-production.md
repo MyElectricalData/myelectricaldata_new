@@ -173,7 +173,7 @@ const actualProductionPDL = linkedPdl.usage_point_id
 
 ### Une seule résolution du PDL de production (MED-185)
 
-`resolveProductionPdl(selected, allPdls)` (`apps/web/src/utils/productionPdl.ts`) donne le `usage_point_id` sous lequel vivent les clés `['productionDaily', pdl]` et `['productionDetail', pdl]`. L'écrivain (`useUnifiedDataFetch`) et la page Production la partagent : avant MED-185, un PDL à la fois consommation, producteur et lié à un PDL de production était lu par la page sous le PDL lié mais récupéré et écrit sous le PDL sélectionné, et l'écran restait vide.
+`resolveProductionPdl(selected, allPdls)` (`apps/web/src/utils/productionPdl.ts`) donne le `usage_point_id` sous lequel vivent les clés `['productionDaily', pdl]` et `['productionDetail', pdl]`. L'écrivain (`useUnifiedDataFetch`) et tous les lecteurs la partagent (page Production, `PageHeader.hasCachedData`, `useBalanceData` ; MED-198) : avant MED-185, un PDL à la fois consommation, producteur et lié à un PDL de production était lu par la page sous le PDL lié mais récupéré et écrit sous le PDL sélectionné, et l'écran restait vide.
 
 | PDL sélectionné                                  | PDL de production résolu |
 | ------------------------------------------------ | ------------------------ |
@@ -181,7 +181,9 @@ const actualProductionPDL = linkedPdl.usage_point_id
 | Sans lien, `has_production`                      | Lui-même                 |
 | Sans production                                  | Aucun (la page garde le PDL sélectionné et affiche l'avertissement) |
 
-Reste à aligner sur cette fonction (suite de MED-185) : `PageHeader.hasCachedData`, `useBalanceData` et `useConsumptionFetch`, qui gardent chacun leur résolution.
+`useConsumptionFetch` ne lit plus la production : sa branche production (jamais appelée, elle écrivait `['production', pdl, …]`) a été retirée (MED-198).
+
+Le filtre des PDL de production autonomes passe aussi par un helper pur, `linkedProductionPdlIds(pdls)` : `linked_production_pdl_id` porte l'`id` (UUID) du PDL lié, jamais son `usage_point_id`, donc la comparaison se fait sur `p.id`. Avant MED-198, la page Production comparait à `usage_point_id` et ne masquait jamais un PDL de production lié (« Production liée à une consommation : ❌ » du tableau ci-dessus).
 
 ---
 
