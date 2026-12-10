@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.34.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.0...2.34.1) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-198 / lecteurs de la cle de production sur resolveProductionPdl et filtre des PDL de production par UUID ([6560bcf](https://github.com/MyElectricalData/myelectricaldata_new/commit/6560bcf9f43838e83815b642006bd0dad493a766))
+
 ## [2.34.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.6...2.34.0) (2026-12-10)
 
 ### Features
