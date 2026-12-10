@@ -849,6 +849,8 @@ class SyncService:
         })
         for usage_point_id in local:
             await self._sync_one(usage_point_id, results)
+            if results.get("auth_refused"):
+                break
 
     async def sync_pdl(self, usage_point_id: str) -> dict[str, Any]:
         """Sync all data for a specific PDL

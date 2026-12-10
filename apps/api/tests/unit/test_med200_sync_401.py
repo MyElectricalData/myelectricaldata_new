@@ -234,6 +234,19 @@ async def test_liste_fraiche_403_utilise_les_pdl_actifs(service):
     assert any(e["pdl"] is None for e in resultat["errors"])
 
 
+async def test_repli_local_arrete_apres_bilan_auth_refuse(service):
+    """Liste illisible (502) puis 401 sur le premier PDL local : le repli s'arrête là (revue MED-200)."""
+    service.db.execute.return_value.scalars.return_value.all.return_value = [PRM, AUTRE_PRM]
+    service.adapter.get_usage_points = AsyncMock(side_effect=erreur_http(502))
+    service.sync_pdl = AsyncMock(return_value={"usage_point_id": PRM, "contract": "error: 401", "auth_refused": True})
+    service._sync_all_shared = AsyncMock()
+    resultat = await service.sync_all()
+    service.sync_pdl.assert_awaited_once_with(PRM)
+    service._sync_all_shared.assert_not_awaited()
+    assert resultat["success"] is False
+    assert any("MED_CLIENT_ID" in e["error"] and "MED_CLIENT_SECRET" in e["error"] for e in resultat["errors"])
+
+
 async def test_liste_cachee_arrete_apres_bilan_auth_refuse(service, monkeypatch, caplog):
     """Un bilan de refus d'authentification arrête les PDL en cache et les partages."""
     mettre_en_cache(monkeypatch)
