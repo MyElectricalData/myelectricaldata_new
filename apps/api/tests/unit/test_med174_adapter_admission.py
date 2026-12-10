@@ -71,7 +71,7 @@ async def test_refus_file_ne_consomme_ni_http_ni_quota(valkey_url, monkeypatch):
     client = redis.from_url(valkey_url)
     await client.flushdb()
     monkeypatch.setattr(cache_service, "redis_client", client)
-    monkeypatch.setitem(settings.__dict__, "ENEDIS_QUEUE_MAX_WAIT_SECONDS", 0.0)
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_QUEUE_MAX_WAIT", 0.05)
     http = HttpRetenu()
     http.libere.set()
     try:
@@ -128,8 +128,14 @@ async def test_route_conserve_le_contrat_du_refus_horaire(raison, enedis, cache,
     raison_courante[0] = raison
     nouveau = await raw_call(router.get_consumption_daily, j(10), j(0), True)
     # Horodatage de la réponse exclu : il diffère de quelques microsecondes entre les deux appels
-    sans_horodatage = lambda reponse: {k: v for k, v in reponse.model_dump(mode="json").items() if k != "timestamp"}  # noqa: E731
-    assert sans_horodatage(nouveau) == sans_horodatage(horaire)
+    def corps(reponse):
+        brut = reponse.model_dump(mode="json")
+        brut.pop("timestamp")
+        brut["error"].pop("reason")  # la raison (queue_full, user_inflight, hourly_limit) est la seule différence
+        return brut
+
+    assert corps(nouveau) == corps(horaire)
+    assert nouveau.error.reason == raison
     assert nouveau.error.code == "ENEDIS_RATE_LIMITED"
     assert datetime.fromisoformat(nouveau.model_dump(mode="json")["error"]["retry_at"]) == reprise
     assert router.enedis_refusal_status(EnedisRateLimited(reprise, reason=raison)) == router.enedis_refusal_status(EnedisRateLimited(reprise))

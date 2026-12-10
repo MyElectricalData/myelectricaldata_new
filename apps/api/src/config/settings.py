@@ -92,14 +92,23 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200
 
     # Rate Limiting
-    # Appels Enedis par seconde pour TOUTE la passerelle : seau global partagé dans Valkey (MED-174)
+    # Appels Enedis par seconde pour TOUTE la passerelle : créneaux partagés dans Valkey (MED-174)
     ENEDIS_RATE_LIMIT: int = 5
-    # Repli si Valkey est en panne : débit PAR PROCESSUS, à garder sous ENEDIS_RATE_LIMIT / nombre de pods
+    # Attente maximale dans la file du 5/s (MED-176) : au-delà, refus immédiat ENEDIS_RATE_LIMITED (queue_full)
+    # au lieu de faire attendre la requête jusqu'au timeout de l'ingress. 0 = file sans borne
+    ENEDIS_QUEUE_MAX_WAIT: float = 5.0
+    # Gigue ajoutée au retry_at d'un refus de file, pour étaler la reprise des clients (secondes)
+    ENEDIS_QUEUE_RETRY_JITTER: float = 30.0
+    # Budget de la requête HTTP entière devant la file (MED-176) : un appel est refusé (queue_full) si le temps
+    # déjà passé par la requête (auth, attente d'une connexion PG) + l'attente estimée dans la file + un bloc
+    # de la fenêtre du 5/s dépasse ce budget. Laisse la place à l'appel Enedis sous les 10 s. 0 = désactivé
+    ENEDIS_REQUEST_BUDGET: float = 6.0
+    # Callbacks OAuth par heure et par utilisateur (MED-176) : chacun fait 2 appels Enedis hors borne de file
+    # (jeton client + subscribed_services). 5/h = 10 appels Enedis par compte, 1 % du plafond horaire. 0 = sans limite
+    OAUTH_CALLBACK_HOURLY_LIMIT: int = 5
+    # Repli si Valkey est en panne : débit PAR PROCESSUS, à garder sous ENEDIS_RATE_LIMIT / nombre de pods (MED-174)
     ENEDIS_FALLBACK_RATE: int = 2
-    # Attente maximale dans la file d'admission ; au-delà, refus ENEDIS_RATE_LIMITED + retry_at (sous les 60 s
-    # du client 2.15.x et de l'Ingress)
-    ENEDIS_QUEUE_MAX_WAIT_SECONDS: float = 15.0
-    # Appels Enedis en vol par utilisateur et par processus (0 = sans plafond)
+    # Appels Enedis en vol par utilisateur et par processus (MED-174, 0 = sans plafond)
     ENEDIS_USER_MAX_INFLIGHT: int = 4
     # Plusieurs pods (MED-174) : un seul exécute les tâches de fond ; les autres retentent l'élection à ce rythme
     LEADER_RETRY_SECONDS: float = 5.0

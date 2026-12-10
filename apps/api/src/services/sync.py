@@ -23,6 +23,7 @@ from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from .edf_zen_flex import OFFER_START, paris_today
+from .exporters.tariff import SEASONS_KEY
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import ENERGY_KEY, conflict_target, daily_index_target, dialect_insert, index_exists, is_sqlite
 from ..models.client_mode import (
@@ -159,6 +160,35 @@ def _retry_at_from(value: Any) -> datetime | None:
     return None
 
 
+# Liste des PDL du compte (MED-171) : sync_all la relisait à chaque passage (988 /pdl en 4 min lors d'une
+# rafale). Le planificateur la réutilise tant qu'elle a moins d'une heure ; une lecture fraîche (passage
+# manuel, liste demandée par l'utilisateur) la remplace. Seule une liste lue avec succès est gardée.
+PDL_LIST_MAX_AGE = timedelta(hours=1)
+_pdl_list_cache: tuple[datetime, dict[str, Any]] | None = None
+
+
+def invalidate_pdl_list_cache() -> None:
+    """Oublie la liste mémorisée : la prochaine synchro relit la passerelle (changement de compte, de PDL)."""
+    global _pdl_list_cache
+    _pdl_list_cache = None
+
+
+def _remember_pdl_list(response: dict[str, Any]) -> None:
+    """Mémorise une liste non vide. get_usage_points rend aussi {"usage_points": []} sur une réponse
+    illisible (HTTP 200 success=false) : la garder une heure ferait passer un incident pour « plus aucun
+    PDL » (et pour une liste propre vide au volet des PDL partagés). Une liste vide se relit donc."""
+    global _pdl_list_cache
+    _pdl_list_cache = (datetime.now(UTC), response) if response.get("usage_points") else None
+
+
+def _cached_pdl_list(max_age: timedelta | None) -> dict[str, Any] | None:
+    """Liste mémorisée si elle a moins de `max_age`, sinon None (None = toujours relire)."""
+    if max_age is None or _pdl_list_cache is None:
+        return None
+    fetched_at, response = _pdl_list_cache
+    return response if datetime.now(UTC) - fetched_at < max_age else None
+
+
 # Verrous globaux pour éviter les syncs concurrentes
 _energy_sync_lock = asyncio.Lock()
 
@@ -233,10 +263,11 @@ class SyncService:
             pdl.activation_date = activation_date
         # Parse offpeak_hours
         offpeak = remote.get("offpeak_hours")
-        if isinstance(offpeak, dict):
-            pdl.offpeak_hours = offpeak
-        elif isinstance(offpeak, list):
-            pdl.offpeak_hours = {"ranges": offpeak}
+        new_offpeak = {"ranges": offpeak} if isinstance(offpeak, list) else offpeak
+        if isinstance(new_offpeak, dict):
+            # Heures creuses saisonnières saisies dans le client : la passerelle ne les connaît pas
+            seasons = pdl.offpeak_hours.get(SEASONS_KEY) if isinstance(pdl.offpeak_hours, dict) else None
+            pdl.offpeak_hours = {**new_offpeak, SEASONS_KEY: seasons} if seasons else new_offpeak
 
     async def sync_pdl_list(self, user_id: str) -> list[dict[str, Any]]:
         """Sync PDL list from remote API to local database
@@ -255,6 +286,7 @@ class SyncService:
         try:
             # Get all usage points from API
             usage_points_response = await self.adapter.get_usage_points()
+            _remember_pdl_list(usage_points_response)
             remote_pdls = usage_points_response.get("usage_points", [])
 
             logger.info(f"[SYNC] Found {len(remote_pdls)} PDLs in remote API")
@@ -564,8 +596,12 @@ class SyncService:
         for usage_point_id in shared["synced"]:
             await self._sync_one(usage_point_id, results)
 
-    async def sync_all(self) -> dict[str, Any]:
+    async def sync_all(self, max_pdl_list_age: timedelta | None = None) -> dict[str, Any]:
         """Sync all data for all PDLs
+
+        Args:
+            max_pdl_list_age: réutilise la liste des PDL lue depuis moins longtemps (planificateur, MED-171) ;
+                None relit toujours la passerelle (passage manuel)
 
         Returns:
             Dict with sync results for each PDL
@@ -582,8 +618,12 @@ class SyncService:
             return results
 
         try:
-            # Get all usage points from API
-            usage_points_response = await self.adapter.get_usage_points()
+            usage_points_response = _cached_pdl_list(max_pdl_list_age)
+            if usage_points_response is None:
+                usage_points_response = await self.adapter.get_usage_points()
+                _remember_pdl_list(usage_points_response)
+            else:
+                logger.info("[SYNC] Liste des PDL lue il y a moins d'une heure, réutilisée")
             usage_points = usage_points_response.get("usage_points", [])
             own_usage_points = {up["usage_point_id"] for up in usage_points if up.get("usage_point_id")}
 

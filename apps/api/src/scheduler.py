@@ -1,6 +1,7 @@
 """Scheduler for Client Mode
 
 Runs background tasks (Europe/Paris, ~20 gateway calls a day):
+- Startup runs are delayed by a random 0-5 min, crons by a random 0-10 min (MED-164, MED-171)
 - Sync PDL data at startup, every 30 min from 6h to 9h30, then 12h and 18h
 - Run scheduled exports after each sync, and every minute when due
 - Sync Tempo every hour from 7h to 23h, only while tomorrow's color is unknown
@@ -11,6 +12,7 @@ Uses APScheduler for task scheduling.
 
 import asyncio
 import logging
+import random
 from datetime import datetime, UTC, timedelta
 from typing import Any, Optional, TYPE_CHECKING
 
@@ -28,6 +30,16 @@ logger = logging.getLogger(__name__)
 # 15 min, garde 5 min pour que ses passages restent espacés.
 GATEWAY_JITTER_SECONDS = 600
 FREQUENT_GATEWAY_JITTER_SECONDS = 300
+
+# MED-171 : les passages du démarrage partaient à la seconde du lancement, donc en rafale quand beaucoup
+# de clients redémarrent ensemble (mise à jour d'image, coupure). Chacun tire son propre délai entre 0 et
+# 5 min. Le déclenchement manuel (POST /sync/trigger) appelle sync_all directement : il reste immédiat.
+STARTUP_JITTER_SECONDS = 300
+
+
+def _startup_run_time() -> datetime:
+    """Premier passage d'un job de démarrage : maintenant plus un délai aléatoire propre à ce job."""
+    return datetime.now(UTC) + timedelta(seconds=random.uniform(0, STARTUP_JITTER_SECONDS))  # noqa: S311
 
 # Jobs de synchro PDL (MED-153) : APScheduler saute par défaut un passage en retard de plus d'1 s (boucle
 # occupée, conteneur en pause). Un retard de 25 min reste rattrapé, une seule fois (coalesce), avant le
@@ -88,7 +100,7 @@ class SyncScheduler:
             **SYNC_JOB_OPTIONS,
             name="Sync all PDLs (startup)",
             replace_existing=True,
-            next_run_time=datetime.now(UTC),
+            next_run_time=_startup_run_time(),
         )
         self._scheduler.add_job(
             self._run_sync,
@@ -131,7 +143,7 @@ class SyncScheduler:
             id="sync_tempo_startup",
             name="Sync Tempo calendar (startup)",
             replace_existing=True,
-            next_run_time=datetime.now(UTC),
+            next_run_time=_startup_run_time(),
         )
 
         # Zen Flex : J+1 publié par EDF en cours de journée, même rythme que Tempo
@@ -141,7 +153,7 @@ class SyncScheduler:
             id="sync_zen_flex",
             name="Sync Zen Flex calendar from gateway",
             replace_existing=True,
-            next_run_time=datetime.now(UTC),  # Run au démarrage
+            next_run_time=_startup_run_time(),  # Run au démarrage
         )
 
         # Add EcoWatt sync jobs
@@ -168,7 +180,7 @@ class SyncScheduler:
             id="sync_ecowatt_fallback",
             name="Sync EcoWatt if incomplete (8h30, 20h30)",
             replace_existing=True,
-            next_run_time=datetime.now(UTC),  # Run au démarrage
+            next_run_time=_startup_run_time(),  # Run au démarrage
         )
 
         # Add Consumption France sync job - 8h, 14h, 20h
@@ -185,7 +197,7 @@ class SyncScheduler:
             id="sync_consumption_france_startup",
             name="Sync Consumption France (startup)",
             replace_existing=True,
-            next_run_time=datetime.now(UTC),
+            next_run_time=_startup_run_time(),
             kwargs={"min_interval": timedelta(hours=6)},
         )
 
@@ -202,7 +214,7 @@ class SyncScheduler:
             id="sync_generation_forecast_startup",
             name="Sync Generation Forecast (startup)",
             replace_existing=True,
-            next_run_time=datetime.now(UTC),
+            next_run_time=_startup_run_time(),
             kwargs={"min_interval": timedelta(hours=12)},
         )
 
@@ -212,7 +224,8 @@ class SyncScheduler:
         logger.info(
             "[SCHEDULER] Started (~20 gateway calls a day). PDL: startup, 6h-9h30 every 30 min, 12h, 18h. "
             "Tempo: hourly 7h-23h while tomorrow is unknown. EcoWatt: 17h, Friday 12h15, fallback 8h30/20h30. "
-            "France: 8h/14h/20h. Forecast: 9h/21h."
+            "France: 8h/14h/20h. Forecast: 9h/21h. "
+            f"Jitter: startup 0-{STARTUP_JITTER_SECONDS}s, crons 0-{GATEWAY_JITTER_SECONDS}s."
         )
 
     def stop(self) -> None:
@@ -242,11 +255,12 @@ class SyncScheduler:
         try:
             # Import here to avoid circular imports
             from .models.database import async_session_maker
-            from .services.sync import SyncService
+            from .services.sync import PDL_LIST_MAX_AGE, SyncService
 
             async with async_session_maker() as db:
                 sync_service = SyncService(db)
-                result = await sync_service.sync_all()
+                # Liste des PDL relue au plus une fois par heure par le planificateur (MED-171)
+                result = await sync_service.sync_all(max_pdl_list_age=PDL_LIST_MAX_AGE)
 
                 if result.get("success"):
                     run["success"] = True
@@ -362,7 +376,7 @@ class SyncScheduler:
             run_mqtt: Exécuter la partie MQTT Discovery
             run_energy: Exécuter la partie Energy Dashboard
         """
-        from sqlalchemy import select
+        from sqlalchemy import select, union
 
         from .models.client_mode import (
             ConsumptionData,
@@ -375,14 +389,19 @@ class SyncScheduler:
             MQTTExporter,
             VictoriaMetricsExporter,
         )
+        from .services.exporters.base import pdls_without_consumption
 
         logger.info(f"[SCHEDULER] Running export: {config.name} ({config.export_type.value}) [mqtt={run_mqtt}, energy={run_energy}]")
 
         # Get PDLs to export
         usage_point_ids = config.usage_point_ids
         if not usage_point_ids:
-            # Get all PDLs with data
-            stmt = select(ConsumptionData.usage_point_id).distinct()
+            # Get all PDLs with data : consommation OU production, un PDL production seule
+            # n'ayant plus de consommation synchronisée depuis #234 (MED-173)
+            stmt = union(
+                select(ConsumptionData.usage_point_id),
+                select(ProductionData.usage_point_id),
+            )
             result = await db.execute(stmt)
             usage_point_ids = [row[0] for row in result.all()]
 
@@ -420,10 +439,13 @@ class SyncScheduler:
         # VictoriaMetrics handling
         elif config.export_type == ExportType.VICTORIAMETRICS:
             vm_exporter = VictoriaMetricsExporter(config.config)
+            # PDL production seule : pas de consommation poussée, la production reste (#234, MED-173)
+            no_consumption = await pdls_without_consumption(db, usage_point_ids)
 
             for pdl in usage_point_ids:
+                with_consumption = pdl not in no_consumption
                 # Export consumption daily
-                if config.export_consumption:
+                if config.export_consumption and with_consumption:
                     cons_daily_stmt = select(ConsumptionData).where(
                         ConsumptionData.usage_point_id == pdl,
                         ConsumptionData.granularity == DataGranularity.DAILY,
@@ -438,7 +460,7 @@ class SyncScheduler:
                         total_exported += count
 
                 # Export consumption detailed (if enabled)
-                if config.export_consumption and config.export_detailed:
+                if config.export_consumption and config.export_detailed and with_consumption:
                     cons_detail_stmt = select(ConsumptionData).where(
                         ConsumptionData.usage_point_id == pdl,
                         ConsumptionData.granularity == DataGranularity.DETAILED,
@@ -489,13 +511,27 @@ class SyncScheduler:
                         total_exported += count
         elif config.export_type == ExportType.MQTT:
             mqtt_exporter = MQTTExporter(config.config)
-            mqtt_results = await mqtt_exporter.run_full_export(db, usage_point_ids)
-            total_exported += (
-                mqtt_results.get("consumption", 0)
-                + mqtt_results.get("production", 0)
-                + mqtt_results.get("tempo", 0)
-                + mqtt_results.get("zen_flex", 0)
-                + mqtt_results.get("ecowatt", 0)
+            # Cases de la configuration : quotidien et courbe par PDL (MED-168)
+            mqtt_results = await mqtt_exporter.run_full_export(
+                db,
+                usage_point_ids,
+                export_consumption=config.export_consumption,
+                export_production=config.export_production,
+                export_detailed=config.export_detailed,
+            )
+            total_exported += sum(
+                mqtt_results.get(key, 0)
+                for key in (
+                    "consumption",
+                    "production",
+                    "tempo",
+                    "zen_flex",
+                    "ecowatt",
+                    "consumption_daily",
+                    "production_daily",
+                    "consumption_detailed",
+                    "production_detailed",
+                )
             )
             if mqtt_results.get("errors"):
                 errors.extend(mqtt_results["errors"])

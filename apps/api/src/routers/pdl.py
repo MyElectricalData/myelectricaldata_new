@@ -8,9 +8,10 @@ from ..models.database import get_db
 from ..schemas import PDLCreate, PDLResponse, APIResponse, ErrorDetail
 from ..schemas.requests import AdminPDLCreate
 from ..middleware import get_current_user, require_permission, require_not_demo
-from ..routers.enedis import get_valid_token
+from ..routers.enedis import enedis_refusal_status, get_valid_token
 from ..adapters import enedis_adapter
 from ..services.enedis_contract import apply_contract_to_pdl
+from ..services.exporters.tariff import SEASONS_KEY
 import logging
 
 
@@ -167,6 +168,7 @@ async def create_pdl(
 
             has_production = False
             has_consumption = False
+            consumption_refused = production_refused = False
 
             # Test consumption endpoint
             try:
@@ -177,6 +179,8 @@ async def create_pdl(
                     has_consumption = True
                     log_with_pdl("info", pdl.usage_point_id, "[CREATE PDL] HAS CONSUMPTION (endpoint responded)")
             except Exception as e:
+                # Refus de quota ou file pleine (MED-176) : sonde sans verdict, pas « conso absente »
+                consumption_refused = enedis_refusal_status(e) == 429
                 logger.info(f"[CREATE PDL] Consumption endpoint failed: {str(e)}")
 
             # Test production endpoint
@@ -188,7 +192,15 @@ async def create_pdl(
                     has_production = True
                     log_with_pdl("info", pdl.usage_point_id, "[CREATE PDL] HAS PRODUCTION (endpoint responded)")
             except Exception as e:
+                # Refus de quota ou file pleine (MED-176) : sonde sans verdict, pas « prod absente »
+                production_refused = enedis_refusal_status(e) == 429
                 logger.info(f"[CREATE PDL] Production endpoint failed: {str(e)}")
+
+            # Sonde refusée par le quota ou la file (MED-176) : on garde la valeur enregistrée de cette mesure
+            if consumption_refused:
+                has_consumption = pdl.has_consumption
+            if production_refused:
+                has_production = pdl.has_production
 
             # Set PDL type based on test results
             pdl.has_consumption = has_consumption
@@ -651,7 +663,17 @@ async def update_pdl_contract(
         pdl.subscribed_power = contract_data.subscribed_power
 
     if contract_data.offpeak_hours is not None:
-        pdl.offpeak_hours = contract_data.offpeak_hours  # type: ignore
+        new_offpeak = contract_data.offpeak_hours
+        if isinstance(new_offpeak, list):
+            new_offpeak = {"ranges": new_offpeak}
+        # Heures creuses saisonnières : conservées quand seules les plages habituelles changent,
+        # retirées par « seasons »: null
+        old_seasons = pdl.offpeak_hours.get(SEASONS_KEY) if isinstance(pdl.offpeak_hours, dict) else None
+        if SEASONS_KEY not in new_offpeak and old_seasons:
+            new_offpeak = {**new_offpeak, SEASONS_KEY: old_seasons}
+        elif SEASONS_KEY in new_offpeak and not new_offpeak[SEASONS_KEY]:
+            new_offpeak = {k: v for k, v in new_offpeak.items() if k != SEASONS_KEY}
+        pdl.offpeak_hours = new_offpeak  # type: ignore
 
     await db.commit()
     await db.refresh(pdl)
@@ -802,6 +824,7 @@ async def fetch_contract_from_enedis(
 
         has_production = False
         has_consumption = False
+        consumption_refused = production_refused = False
 
         # Test consumption endpoint
         try:
@@ -812,6 +835,8 @@ async def fetch_contract_from_enedis(
                 has_consumption = True
                 log_with_pdl("info", pdl.usage_point_id, "[FETCH CONTRACT] HAS CONSUMPTION (endpoint responded)")
         except Exception as e:
+            # Refus de quota ou file pleine (MED-176) : sonde sans verdict, pas « conso absente »
+            consumption_refused = enedis_refusal_status(e) == 429
             logger.info(f"[FETCH CONTRACT] Consumption endpoint failed: {str(e)}")
 
         # Test production endpoint
@@ -823,7 +848,15 @@ async def fetch_contract_from_enedis(
                 has_production = True
                 log_with_pdl("info", pdl.usage_point_id, "[FETCH CONTRACT] HAS PRODUCTION (endpoint responded)")
         except Exception as e:
+            # Refus de quota ou file pleine (MED-176) : sonde sans verdict, pas « prod absente »
+            production_refused = enedis_refusal_status(e) == 429
             logger.info(f"[FETCH CONTRACT] Production endpoint failed: {str(e)}")
+
+        # Sonde refusée par le quota ou la file (MED-176) : on garde la valeur enregistrée de cette mesure
+        if consumption_refused:
+            has_consumption = pdl.has_consumption
+        if production_refused:
+            has_production = pdl.has_production
 
         # Set PDL type based on test results
         # A PDL can have consumption, production, or both

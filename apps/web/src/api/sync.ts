@@ -158,6 +158,18 @@ export const syncApi = {
     apiClient.get<{ last_sync_at: string | null; record_count: number }>('sync/tempo/status'),
 
   /**
+   * Synchronise le calendrier Zen Flex depuis la passerelle (mode client, bloquant, MED-33)
+   */
+  syncZenFlexNow: () =>
+    apiClient.post<SyncDataResult>('sync/zen-flex/now'),
+
+  /**
+   * Dernière synchro Zen Flex et nombre de jours connus (mode client)
+   */
+  getZenFlexStatus: () =>
+    apiClient.get<{ last_sync_at: string | null; record_count: number }>('sync/zen-flex/status'),
+
+  /**
    * Get EcoWatt sync status (last sync time)
    */
   getEcowattStatus: () =>

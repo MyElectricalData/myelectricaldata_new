@@ -68,7 +68,9 @@ Graphique linéaire du bilan net journalier (surplus vert, déficit rouge).
 
 ### Tableau annuel (FAIT)
 
-Récapitulatif par année : consommation, production, bilan net, taux autoconsommation.
+Récapitulatif par période d'analyse (réglage « Période d'analyse », MED-38 : `2025-2026` en Tempo ou date
+personnalisée, année seule en calendaire ou glissante) : consommation, production, bilan net, taux
+autoconsommation. La comparaison mensuelle suit les mêmes périodes (colonnes `conso_<libellé>`).
 
 ### Bloc d'informations (FAIT)
 

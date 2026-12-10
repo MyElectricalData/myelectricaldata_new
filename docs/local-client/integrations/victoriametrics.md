@@ -166,6 +166,19 @@ l'export, comme les `electricity_stats`, `electricity_linear` et `electricity_te
 | `date` | date du signal EcoWatt (`2026-12-04`) |
 | `hour` | heure du signal EcoWatt (`0` à `23`) |
 
+### PDL en production seule
+
+Un PDL sans consommation (`has_consumption` à faux, par exemple un point de production seule) n'écrit
+plus que sa production : ni `electricity_consumption`, ni `electricity_stats` ou `electricity_linear` de
+`direction="consumption"`, ni `electricity_tempo`. La règle vaut pour l'export lancé depuis l'interface et
+pour l'export périodique du planificateur, vers VictoriaMetrics comme vers InfluxDB 1.8 ou 2.x.
+
+Les séries déjà écrites par les versions précédentes restent dans la base : l'export n'efface rien. Leur
+historique s'arrête au dernier export ; pour les retirer, passer par l'API de suppression de la cible
+(`/api/v1/admin/tsdb/delete_series` sur VictoriaMetrics, par exemple).
+
+Un PDL absent de la base locale garde le comportement par défaut : consommation active.
+
 ---
 
 ## API utilisée

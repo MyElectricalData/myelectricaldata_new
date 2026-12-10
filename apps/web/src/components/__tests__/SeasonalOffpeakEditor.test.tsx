@@ -1,0 +1,48 @@
+import type { ReactNode } from 'react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+
+// MED-146 : une saison laissée sans plage suit les plages habituelles, elle n'en devient pas une copie
+
+const { pdlApi, toast } = vi.hoisted(() => ({
+  pdlApi: { updateContract: vi.fn(() => Promise.resolve({ success: true })) },
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
+vi.mock('@/api/pdl', () => ({ pdlApi }))
+vi.mock('@/stores/notificationStore', () => ({ toast }))
+
+import SeasonalOffpeakEditor from '@/components/SeasonalOffpeakEditor'
+
+const renderEditor = (offpeakHours: unknown) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  )
+  return render(<SeasonalOffpeakEditor pdlId="PDL1" offpeakHours={offpeakHours} />, { wrapper })
+}
+
+describe('SeasonalOffpeakEditor', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it("rouvre une saison vide vide et l'enregistre vide (elle suit les plages habituelles)", async () => {
+    renderEditor({ ranges: ['22:00-06:00'], seasons: { since: '2026-11-01', winter: ['00:00-06:00'], summer: [] } })
+
+    // l'été n'affiche aucune plage (et non une copie de 22h-6h)
+    expect(screen.getByText('Aucune plage : heures creuses habituelles')).toBeTruthy()
+    fireEvent.click(screen.getByText('Enregistrer'))
+
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
+    expect(payload.offpeak_hours.seasons).toEqual({ since: '2026-11-01', winter: ['00:00-06:00'], summer: [] })
+    expect(payload.offpeak_hours.ranges).toEqual(['22:00-06:00'])
+  })
+
+  it('première saisie : les deux saisons partent des plages habituelles', () => {
+    renderEditor({ ranges: ['22:00-06:00'] })
+    fireEvent.click(screen.getByRole('checkbox'))
+
+    expect(screen.queryByText('Aucune plage : heures creuses habituelles')).toBeNull()
+    expect(screen.getAllByDisplayValue('22:00')).toHaveLength(2)
+  })
+})

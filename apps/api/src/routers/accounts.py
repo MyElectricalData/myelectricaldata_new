@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, UTC
 from typing import Optional
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, status, Form, Request, Body, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status, Form, Request, Body, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -347,19 +347,21 @@ async def get_credentials(current_user: User = Depends(get_current_user)) -> API
 
 @router.delete("/me", response_model=APIResponse)
 async def delete_account(
-    current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db)
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(require_not_demo),
+    db: AsyncSession = Depends(get_db),
 ) -> APIResponse:
     """Delete user account and all associated data"""
-    # Delete cache for all user's PDLs
+    # Motifs de cache lus AVANT la suppression (cascade sur les PDL)
     result = await db.execute(select(PDL).where(PDL.user_id == current_user.id))
-    pdls = result.scalars().all()
-
-    for pdl in pdls:
-        await cache_service.delete_pattern(f"{pdl.usage_point_id}:*")
+    cache_patterns = [f"{pdl.usage_point_id}:*" for pdl in result.scalars().all()]
 
     # Delete user (cascades to PDL, Token, and EmailVerificationToken)
     await db.delete(current_user)
     await db.commit()
+
+    # Purge du cache après le commit et après la réponse (MED-141 : un SCAN peut dépasser 60 s)
+    background_tasks.add_task(cache_service.delete_patterns, cache_patterns)
 
     return APIResponse(success=True, data={"message": "Account deleted successfully"})
 
@@ -469,25 +471,33 @@ async def resend_verification(
 
 @router.post("/regenerate-secret", response_model=APIResponse)
 async def regenerate_secret(
-    current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db)
+    background_tasks: BackgroundTasks,
+    current_user: User = Depends(require_not_demo),
+    db: AsyncSession = Depends(get_db),
 ) -> APIResponse:
-    """Regenerate client_secret and clear all cache"""
+    """Regenerate client_secret, then clear the PDL cache in the background"""
     # Generate new client_secret
     new_client_secret = generate_client_secret()
     current_user.client_secret = new_client_secret
+    client_id = current_user.client_id
+    email = current_user.email
 
-    # Delete all PDL cache
     result = await db.execute(select(PDL).where(PDL.user_id == current_user.id))
-    pdls = result.scalars().all()
+    cache_patterns = [f"{pdl.usage_point_id}:*" for pdl in result.scalars().all()]
 
-    for pdl in pdls:
-        await cache_service.delete_pattern(f"{pdl.usage_point_id}:*")
-
+    # Commit AVANT toute purge : le secret rendu est celui qui est en base (issue #241, MED-141)
     await db.commit()
 
-    logger.info(f"[REGENERATE_SECRET] Client secret regenerated for user {current_user.email}, cache cleared")
+    # Le cache chiffré avec l'ancien secret devient illisible ; la purge (SCAN du keyspace,
+    # jusqu'à plusieurs secondes) part après la réponse, pour ne plus dépasser les 60 s de nginx.
+    background_tasks.add_task(cache_service.delete_patterns, cache_patterns)
 
-    credentials = ClientCredentials(client_id=current_user.client_id, client_secret=new_client_secret)
+    logger.info(
+        f"[REGENERATE_SECRET] Client secret regenerated for user {email}, "
+        f"cache purge scheduled ({len(cache_patterns)} PDL)"
+    )
+
+    credentials = ClientCredentials(client_id=client_id, client_secret=new_client_secret)
 
     return APIResponse(success=True, data=credentials.model_dump())
 

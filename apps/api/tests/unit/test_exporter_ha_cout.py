@@ -176,7 +176,7 @@ ZEN_FLEX_PROD = offer(
     "SEASONAL", name="Zen Week-End - Option Flex - 6 kVA",
     hc_price_winter="0.2091", hp_price_winter="0.7253", hc_price_summer="0.1519", hp_price_summer="0.2091",
 )
-# Convention du scraper EDF (edf_scraper.py) : typée ZEN_FLEX, prix Éco dans *_winter
+# Offre typée ZEN_FLEX, prix Éco dans *_winter (scraper EDF d avant MED-33) : le calcul reste insensible au sens
 ZEN_FLEX_SCRAPER = offer(
     "ZEN_FLEX", name="Zen Week-End - Option Flex 6 kVA",
     hc_price_winter="0.1519", hp_price_winter="0.2091", hc_price_summer="0.2091", hp_price_summer="0.7253",

@@ -2,6 +2,7 @@ import json
 import logging
 import time
 import redis.asyncio as redis
+from fnmatch import fnmatchcase
 from redis.exceptions import RedisError
 from typing import Any, Optional, cast
 from cryptography.fernet import Fernet
@@ -34,6 +35,13 @@ def build_redis_client(url: str) -> redis.Redis:
         decode_responses=False,
     )
     return redis.Redis.from_pool(pool)
+
+
+# Clés par aller-retour SCAN. Sans count, Valkey en rend ~10 : un motif prenait ~65 s sur
+# ~317 000 clés en prod, au-delà des 60 s de nginx (issue #241, MED-141).
+SCAN_COUNT = 1000
+# Clés par commande DEL, pour ne pas accumuler tout le résultat en mémoire.
+DELETE_BATCH = 1000
 
 
 class CacheService:
@@ -181,23 +189,50 @@ class CacheService:
             return False
 
     async def delete_pattern(self, pattern: str) -> int:
-        """Delete all keys matching pattern"""
+        """Delete all keys matching pattern (un parcours du keyspace, MATCH côté Valkey)."""
+        return await self._scan_and_delete(pattern, [pattern])
+
+    async def delete_patterns(self, patterns: list[str]) -> int:
+        """Delete all keys matching any of the patterns, in ONE pass over the keyspace.
+
+        Un SCAN par motif reparcourt tout le keyspace à chaque fois (MATCH filtre après lecture
+        de la page) : avec ~317 000 clés, trois motifs coûtaient trois parcours (MED-141).
+        Ici un seul SCAN, filtré côté client (glob Valkey ~ fnmatch pour `*` et `?`).
+        """
+        uniques = list(dict.fromkeys(patterns))
+        if not uniques:
+            return 0
+        if len(uniques) == 1:
+            return await self.delete_pattern(uniques[0])
+        return await self._scan_and_delete("*", uniques)
+
+    async def _scan_and_delete(self, match: str, patterns: list[str]) -> int:
+        """SCAN par pages de SCAN_COUNT clés, DEL par lots, une seule fois par clé."""
         if not self.redis_client:
             return 0
 
+        filtre_client = patterns != [match]
+        deleted = 0
+        batch: list[bytes | str] = []
         try:
-            keys = []
-            async for key in self.redis_client.scan_iter(match=pattern):
-                keys.append(key)
-
-            if keys:
-                return cast(int, await self.redis_client.delete(*keys))
-            return 0
+            async for key in self.redis_client.scan_iter(match=match, count=SCAN_COUNT):
+                if filtre_client:
+                    name = key.decode() if isinstance(key, bytes) else key
+                    if not any(fnmatchcase(name, p) for p in patterns):
+                        continue
+                batch.append(key)
+                if len(batch) >= DELETE_BATCH:
+                    deleted += cast(int, await self.redis_client.delete(*batch))
+                    batch = []
+            if batch:
+                deleted += cast(int, await self.redis_client.delete(*batch))
+            return deleted
         except RedisError as e:
+            # Pas de motif dans le journal : il contient un PDL (MED-164, key non passée)
             self.warn_valkey("purge", e)
-            return 0
+            return deleted
         except Exception:
-            return 0
+            return deleted
 
     def make_cache_key(self, usage_point_id: str, endpoint: str, **kwargs: Any) -> str:
         """Generate cache key"""

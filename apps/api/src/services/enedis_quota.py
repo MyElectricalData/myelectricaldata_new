@@ -1,7 +1,8 @@
 """Plafond horaire des appels Enedis de la passerelle (MED-131).
 
 Enedis limite chaque API à 5 appels/s ET 1000 appels/h pour TOUT le client_id de la passerelle. Le 5/s
-est tenu par le seau global partagé de `enedis_admission` (MED-174) ; ce module tient l'heure :
+est tenu par `RateLimiter` (adapters/enedis.py, file bornée MED-176) et le créneau partagé de
+`enedis_admission` (MED-174) ; ce module tient l'heure :
 
 - un compteur par API et par heure UTC, partagé par tous les processus dans Valkey (repli en mémoire si
   Valkey est absent ou en panne : une panne Valkey ne coupe jamais le service), consulté AVANT l'appel ;
@@ -286,6 +287,20 @@ async def precheck(url: str) -> None:
     if await _get_int(key, _mirror) >= limit:
         _stat(api, "short_circuit")
         raise EnedisRateLimited(next_hour, reason="hourly_limit")
+
+
+async def recheck(api: str, url: str, reserved_at: datetime) -> None:
+    """Contrôle de nouveau un appel déjà autorisé, une fois l'attente du 5/s passée (revue MED-131).
+
+    Dans une rafale, des dizaines d'appels sont autorisés d'un coup puis attendent leur tour dans RateLimiter :
+    si l'un d'eux reçoit un 429, ceux qui attendent ne doivent pas partir pendant la pause, et un appel qui part
+    après l'heure pleine compte dans la nouvelle heure et non dans celle de sa réservation.
+    """
+    current = now()
+    await _check_pause(api, current)
+    if _hour_start(current) != _hour_start(reserved_at):
+        await _roll_hour(current)
+        await _count(api, url, current)
 
 
 def retry_at_of(response: httpx.Response, current: datetime) -> datetime:

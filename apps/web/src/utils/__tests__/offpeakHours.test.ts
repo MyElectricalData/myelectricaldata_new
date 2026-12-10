@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOffpeakTime, offpeakFraction, parseOffpeakHours } from '../offpeakHours'
+import { isOffpeakHourInConfig, isOffpeakTime, isTempoOption, offpeakConfigResolver, offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
 
 // Contrat dont les plages HC ne tombent pas sur la demi-heure (cas réel comparé au ZLinky)
 const DECALEES = parseOffpeakHours({ ranges: ['23:32-05:32', '14:32-16:32'] })
@@ -40,5 +40,119 @@ describe('offpeakFraction', () => {
     let hc = 0
     for (let t = 0; t < 1440; t += 30) hc += offpeakFraction(Math.floor(t / 60), t % 60, 30, DECALEES) * 30
     expect(hc).toBe(8 * 60)
+  })
+})
+
+describe('heures creuses saisonnières', () => {
+  const config = {
+    ranges: ['22:00-06:00'],
+    seasons: { since: '2026-11-01', winter: ['00:00-06:00', '22:00-24:00'], summer: ['02:00-06:00', '11:00-15:00'] },
+  }
+
+  it('saison : été du 1er avril au 31 octobre', () => {
+    expect(seasonOf(new Date(2027, 2, 31))).toBe('winter')
+    expect(seasonOf(new Date(2027, 3, 1))).toBe('summer')
+    expect(seasonOf(new Date(2027, 9, 31))).toBe('summer')
+    expect(seasonOf(new Date(2027, 10, 1))).toBe('winter')
+  })
+
+  it('les plages habituelles ignorent la clé seasons', () => {
+    expect(parseOffpeakHours(config)).toEqual([{ startHour: 22, startMin: 0, endHour: 6, endMin: 0 }])
+  })
+
+  it('plages selon la saison, à partir de la date de début', () => {
+    const at = offpeakRangesResolver(config)
+    const midi = (d: Date) => isOffpeakTime(12, 0, at(d))
+    const soir = (d: Date) => isOffpeakTime(23, 0, at(d))
+    expect(midi(new Date(2026, 9, 31))).toBe(false) // avant la date de début : habituelles
+    expect(soir(new Date(2026, 9, 31))).toBe(true)
+    expect(midi(new Date(2027, 6, 14))).toBe(true) // été
+    expect(soir(new Date(2027, 6, 14))).toBe(false)
+    expect(midi(new Date(2027, 0, 14))).toBe(false) // hiver
+    expect(soir(new Date(2027, 0, 14))).toBe(true)
+  })
+
+  it('sans saison saisie : plages habituelles', () => {
+    expect(parseOffpeakSeasons({ ranges: ['22:00-06:00'] })).toBeNull()
+    expect(parseOffpeakSeasons({ ranges: ['22:00-06:00'], seasons: { summer: [], winter: [] } })).toBeNull()
+    const at = offpeakRangesResolver({ ranges: ['22:00-06:00'], seasons: { summer: ['11:00-17:00'] } })
+    expect(at(new Date(2027, 0, 14))).toEqual(parseOffpeakHours(['22:00-06:00']))
+    expect(isOffpeakTime(12, 0, at(new Date(2020, 5, 1)))).toBe(true) // pas de date de début
+  })
+
+  it('offre Tempo : plages habituelles toute l\'année', () => {
+    expect(isTempoOption('TEMPO')).toBe(true)
+    expect(isTempoOption('HC_HP')).toBe(false)
+    const at = offpeakRangesResolver(config, { ignoreSeasons: true })
+    expect(at(new Date(2027, 6, 14))).toEqual(parseOffpeakHours(['22:00-06:00']))
+  })
+})
+
+// Jour de l'API (jour de Paris d'Enedis) : la bascule ne dépend pas du fuseau du navigateur (#218, MED-146).
+// Ce fichier est aussi joué sous TZ=Pacific/Auckland (cf. journal de MED-146).
+describe('heures creuses saisonnières au jour de l API', () => {
+  const raw = {
+    ranges: ['22:00-06:00'],
+    seasons: { since: '2026-11-01', winter: ['02:00-06:00', '14:00-16:00'], summer: ['11:00-15:00'] },
+  }
+
+  it('bascule le 1er avril et le 1er novembre, jour de Paris lu dans la chaîne', () => {
+    expect(seasonOf('2027-03-31T23:30:00')).toBe('winter')
+    expect(seasonOf('2027-04-01T00:00:00')).toBe('summer')
+    expect(seasonOf('2027-10-31 23:30:00')).toBe('summer')
+    expect(seasonOf('2027-11-01')).toBe('winter')
+  })
+
+  it('date de début comparée au jour de l API', () => {
+    const at = offpeakRangesResolver(raw)
+    expect(at('2026-10-31T23:30:00')).toEqual(parseOffpeakHours(['22:00-06:00']))
+    expect(at('2026-11-01T00:00:00')).toEqual(parseOffpeakHours(['02:00-06:00', '14:00-16:00']))
+    expect(at('2027-03-31T23:30:00')).toEqual(parseOffpeakHours(['02:00-06:00', '14:00-16:00']))
+    expect(at('2027-04-01T00:00:00')).toEqual(parseOffpeakHours(['11:00-15:00']))
+  })
+
+  it('simulateur : configuration brute du jour, inchangée sans saisons', () => {
+    const plain = { ranges: ['22:30-06:30'] }
+    expect(offpeakConfigResolver(plain)('2027-07-14')).toBe(plain)
+    expect(offpeakConfigResolver(['22:00-06:00'])('2027-07-14')).toEqual(['22:00-06:00'])
+    expect(offpeakConfigResolver(undefined)('2027-07-14')).toBeUndefined()
+
+    const at = offpeakConfigResolver(raw)
+    expect(at('2026-10-31')).toBe(raw) // avant la date de début
+    expect(at('2026-12-15')).toEqual(['02:00-06:00', '14:00-16:00'])
+    expect(at('2027-07-14')).toEqual(['11:00-15:00'])
+
+    // saison sans plage : configuration habituelle
+    const winterOnly = { ranges: ['22:00-06:00'], seasons: { winter: ['02:00-06:00'] } }
+    expect(offpeakConfigResolver(winterOnly)('2027-07-14')).toBe(winterOnly)
+    expect(offpeakConfigResolver(winterOnly)('2027-01-14')).toEqual(['02:00-06:00'])
+  })
+})
+
+describe('isOffpeakHourInConfig (simulateur, classement par heure entière)', () => {
+  it('une heure hors de toutes les plages lues est HP : pas de HC la nuit pour un hiver en 13h-15h', () => {
+    expect(isOffpeakHourInConfig(14, ['13:00-15:00'])).toBe(true)
+    expect(isOffpeakHourInConfig(23, ['13:00-15:00'])).toBe(false)
+    expect(isOffpeakHourInConfig(3, ['13:00-15:00'])).toBe(false)
+    const summer = { ranges: ['02:00-06:00', '11:00-15:00'] }
+    expect([3, 12, 23, 0, 8].map((h) => isOffpeakHourInConfig(h, summer))).toEqual([true, true, false, false, false])
+  })
+
+  it('plages habituelles : 22h-6h, minuit compris', () => {
+    const base = ['22:00-06:00']
+    expect([23, 0, 5, 6, 12, 21].map((h) => isOffpeakHourInConfig(h, base))).toEqual([true, true, true, false, false, false])
+  })
+
+  it('sans plage lisible : 22h-6h par défaut', () => {
+    for (const config of [undefined, [], { ranges: [] }, { seasons: { winter: ['13:00-15:00'] } }]) {
+      expect(isOffpeakHourInConfig(23, config as never)).toBe(true)
+      expect(isOffpeakHourInConfig(12, config as never)).toBe(false)
+    }
+  })
+
+  it('formats Enedis bruts et clé seasons ignorée', () => {
+    expect(isOffpeakHourInConfig(2, { default: 'HC (2H30-6H30;13H00-15H00)' })).toBe(true)
+    expect(isOffpeakHourInConfig(23, { default: 'HC (22H00-6H00)', seasons: { winter: ['13:00-15:00'] } } as never)).toBe(true)
+    expect(isOffpeakHourInConfig(14, { ranges: ['22:00-06:00'], seasons: { winter: ['13:00-15:00'] } } as never)).toBe(false)
   })
 })

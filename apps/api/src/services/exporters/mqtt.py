@@ -4,17 +4,25 @@ Exports electricity data to any MQTT broker with configurable topic structure.
 Unlike the Home Assistant exporter, this uses simple topic-based publishing
 without the HA-specific discovery protocol.
 
-Topic structure:
-    {topic_prefix}/{pdl}/consumption/daily
-    {topic_prefix}/{pdl}/consumption/detailed
+Topics publiés par run_full_export (export planifié et bouton « Lancer l'export ») :
     {topic_prefix}/{pdl}/consumption/stats   (+ {yesterday,this_week,this_month,this_year}_{hp,hc}_kwh
                                               pour un contrat à heures creuses avec données détaillées)
-    {topic_prefix}/{pdl}/production/daily
+    {topic_prefix}/{pdl}/production/stats
+    {topic_prefix}/{pdl}/power/stats
+    {topic_prefix}/{pdl}/consumption/daily     (case export_consumption : 31 derniers jours, kWh)
+    {topic_prefix}/{pdl}/production/daily      (case export_production : 31 derniers jours, kWh)
+    {topic_prefix}/{pdl}/consumption/detailed  (case export_detailed : dernier jour de courbe avant
+    {topic_prefix}/{pdl}/production/detailed    aujourd'hui à Paris, kWh par créneau)
     {topic_prefix}/tempo/today
     {topic_prefix}/tempo/tomorrow
+    {topic_prefix}/tempo/remaining
     {topic_prefix}/zen_flex/today       (EDF Zen Flex : ECO, SOBRIETE, BONUS ou UNKNOWN)
     {topic_prefix}/zen_flex/tomorrow
     {topic_prefix}/ecowatt/today
+    {topic_prefix}/status
+
+Case décochée : message vide RETENU sur ses topics à chaque export (efface la valeur retenue). PDL production
+seule : consumption/{stats,daily,detailed} et power/stats vidés (#234, MED-173). MED-168, issue #224.
 """
 
 from __future__ import annotations
@@ -24,14 +32,22 @@ import logging
 import ssl
 from datetime import date, datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import aiomqtt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from .analysis_period import analysis_year_window, load_analysis_period
 from .base import BaseExporter
+from .tariff import declared_interval_minutes, infer_interval_minutes, slot_wh
 
 logger = logging.getLogger(__name__)
+
+PARIS = ZoneInfo("Europe/Paris")
+
+# Quotidien publié : les N derniers jours présents en base (un message retenu republié à chaque export)
+DAILY_DAYS = 31
 
 # Tempo quotas per season (EDF contract limits)
 TEMPO_QUOTAS = {
@@ -114,7 +130,10 @@ class MQTTExporter(BaseExporter):
         data: list[dict[str, Any]],
         granularity: str,
     ) -> int:
-        """Export consumption data
+        """Publie TOUTES les lignes reçues en un seul message sur {prefix}/{pdl}/consumption/{granularity}
+
+        Méthode de l'interface BaseExporter, NON appelée par l'export MQTT : run_full_export publie le quotidien
+        et la courbe en fenêtre bornée (31 jours, dernier jour de courbe), pas l'historique entier (MED-168).
 
         Args:
             usage_point_id: PDL number
@@ -148,7 +167,9 @@ class MQTTExporter(BaseExporter):
         data: list[dict[str, Any]],
         granularity: str,
     ) -> int:
-        """Export production data
+        """Publie TOUTES les lignes reçues en un seul message sur {prefix}/{pdl}/production/{granularity}
+
+        Méthode de l'interface BaseExporter, NON appelée par l'export MQTT : cf. export_consumption (MED-168).
 
         Args:
             usage_point_id: PDL number
@@ -180,37 +201,58 @@ class MQTTExporter(BaseExporter):
         self,
         db: AsyncSession,
         usage_point_ids: list[str],
+        export_consumption: bool = True,
+        export_production: bool = True,
+        export_detailed: bool = False,
     ) -> dict[str, Any]:
-        """Run a full export with all data types
+        """Export complet : agrégats, quotidien et courbe par PDL, Tempo, Zen Flex, EcoWatt, statut
 
-        This exports:
-        - Consumption statistics (daily, monthly, yearly totals)
-        - Production statistics (if available)
-        - Tempo information
-        - EcoWatt signals
+        Par PDL : consumption/stats, production/stats et power/stats (toujours), puis le quotidien et la
+        courbe selon les cases de la configuration (cf. docstring du module).
 
         Args:
             db: Database session
             usage_point_ids: List of PDL numbers to export
+            export_consumption: publier <pdl>/consumption/daily (sinon le vider)
+            export_production: publier <pdl>/production/daily (sinon le vider)
+            export_detailed: publier <pdl>/consumption/detailed et <pdl>/production/detailed (sinon les vider)
+            (défauts = ceux des colonnes ExportConfig)
 
         Returns:
-            Export results with counts
+            Export results with counts (messages de données publiés, vidages non comptés)
         """
-        results = {
+        results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
             "tempo": 0,
             "zen_flex": 0,
             "ecowatt": 0,
+            "consumption_daily": 0,
+            "production_daily": 0,
+            "consumption_detailed": 0,
+            "production_detailed": 0,
             "errors": [],
         }
+        # « Aujourd'hui » à Paris, pas la date du serveur (TZ=UTC dans l'image : 0 h-2 h à Paris = la veille)
+        today = datetime.now(PARIS).date()
 
         async with await self._get_mqtt_client() as client:
+            # PDL production seule : ni consommation ni puissance max (#234, MED-173)
+            no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
             # Export consumption/production for each PDL
             for pdl in usage_point_ids:
+                if pdl in no_consumption:
+                    # À part : un broker qui refuse le message vide retenu ne coupe pas la production
+                    try:
+                        await self._clear_consumption_topics(client, pdl)
+                    except Exception as e:
+                        logger.warning(f"[MQTT] Clearing consumption topics failed for PDL {pdl}: {e}")
+                        results["errors"].append(f"PDL {pdl} (clear consumption): {str(e)}")
+
                 try:
                     # Export consumption stats
-                    stats = await self._get_consumption_stats(db, pdl)
+                    stats = None if pdl in no_consumption else await self._get_consumption_stats(db, pdl)
                     if stats:
                         topic = f"{self.topic_prefix}/{pdl}/consumption/stats"
                         await client.publish(
@@ -234,7 +276,7 @@ class MQTTExporter(BaseExporter):
                         results["production"] += 1
 
                     # Export max power stats
-                    mp_stats = await self._get_max_power_stats(db, pdl)
+                    mp_stats = None if pdl in no_consumption else await self._get_max_power_stats(db, pdl)
                     if mp_stats:
                         topic = f"{self.topic_prefix}/{pdl}/power/stats"
                         await client.publish(
@@ -244,6 +286,23 @@ class MQTTExporter(BaseExporter):
                             retain=self.retain,
                         )
                         results["max_power"] = results.get("max_power", 0) + 1
+
+                    # Quotidien et courbe (MED-168) ; la conso d'un PDL production seule est vidée plus haut
+                    series = [
+                        ("consumption", "daily", export_consumption),
+                        ("consumption", "detailed", export_detailed),
+                        ("production", "daily", export_production),
+                        ("production", "detailed", export_detailed),
+                    ]
+                    for direction, granularity, enabled in series:
+                        if direction == "consumption" and pdl in no_consumption:
+                            continue
+                        # Une série en échec ne bloque pas les suivantes du PDL (ni leurs vidages de case décochée)
+                        try:
+                            await self._publish_series(client, db, pdl, direction, granularity, enabled, today, results)
+                        except Exception as e:
+                            logger.error(f"[MQTT] Error exporting {direction}/{granularity} of PDL {pdl}: {e}")
+                            results["errors"].append(f"PDL {pdl} {direction}/{granularity}: {str(e)}")
 
                 except Exception as e:
                     logger.error(f"[MQTT] Error exporting PDL {pdl}: {e}")
@@ -323,6 +382,119 @@ class MQTTExporter(BaseExporter):
 
         return results
 
+    async def _clear_consumption_topics(self, client: aiomqtt.Client, pdl: str) -> None:
+        """Vide les topics de consommation et de puissance max d'un PDL production seule (MED-173, MED-168)
+
+        Message vide RETENU, quelle que soit l'option retain : c'est ce qui efface sur le broker le message
+        retenu par une version antérieure (sans retain, le vide ne remplacerait rien). Sans état gardé,
+        rejoué à chaque export : sans effet si rien n'était retenu. Comme _clear_consumption_entities (HA).
+        Quotidien et courbe de conso compris, quelles que soient les cases de la configuration.
+        """
+        for suffix in ("consumption/stats", "power/stats", "consumption/daily", "consumption/detailed"):
+            await client.publish(f"{self.topic_prefix}/{pdl}/{suffix}", payload=b"", qos=self.qos, retain=True)
+
+    async def _publish_series(
+        self,
+        client: aiomqtt.Client,
+        db: AsyncSession,
+        pdl: str,
+        direction: str,
+        granularity: str,
+        enabled: bool,
+        today: date,
+        results: dict[str, Any],
+    ) -> None:
+        """Publie {prefix}/{pdl}/{direction}/{granularity} (quotidien ou courbe), ou le vide si sa case est décochée
+
+        Case décochée : message vide RETENU (cf. _clear_consumption_topics). Case cochée sans donnée en base :
+        rien n'est publié. Seuls les messages de données sont comptés dans results.
+        """
+        from ...models.client_mode import ConsumptionData, ProductionData
+
+        topic = f"{self.topic_prefix}/{pdl}/{direction}/{granularity}"
+        if not enabled:
+            await client.publish(topic, payload=b"", qos=self.qos, retain=True)
+            return
+
+        model = ConsumptionData if direction == "consumption" else ProductionData
+        if granularity == "daily":
+            payload = await self._get_daily_series(db, model, pdl)
+        else:
+            payload = await self._get_detailed_series(db, model, pdl, today)
+        if payload:
+            await client.publish(topic, payload=json.dumps(payload), qos=self.qos, retain=self.retain)
+            results[f"{direction}_{granularity}"] += 1
+
+    async def _get_daily_series(self, db: AsyncSession, model: Any, pdl: str) -> dict[str, Any] | None:
+        """Les DAILY_DAYS derniers jours présents en base (kWh = Wh / 1000, 3 décimales), du plus ancien au plus récent
+
+        `model` : ConsumptionData ou ProductionData. Pas de fenêtre calendaire : un jour manquant n'est pas
+        comblé, et un PDL à 3 jours de données en publie 3.
+        """
+        from ...models.client_mode import DataGranularity
+
+        result = await db.execute(
+            select(model.date, model.value)
+            .where(model.usage_point_id == pdl, model.granularity == DataGranularity.DAILY)
+            .order_by(model.date.desc())
+            .limit(DAILY_DAYS)
+        )
+        rows = result.all()
+        if not rows:
+            return None
+
+        days = [{"date": day.isoformat(), "value_kwh": round(value / 1000, 3)} for day, value in reversed(rows)]
+        return {
+            "pdl": pdl,
+            "unit": "kWh",
+            "last_date": days[-1]["date"],
+            "last_value_kwh": days[-1]["value_kwh"],
+            "days": days,
+        }
+
+    async def _get_detailed_series(self, db: AsyncSession, model: Any, pdl: str, today: date) -> dict[str, Any] | None:
+        """Courbe de charge du dernier jour disponible STRICTEMENT avant `today` (jour de Paris), en kWh par créneau
+
+        Les valeurs de courbe en base sont des puissances moyennes (W) : énergie du créneau = W x pas / 60.
+        Pas lu dans raw_data (p, interval_length), sinon déduit des horaires ; jamais supposé. Le jour du passage à
+        l'heure d'été garde ses 46 créneaux (en octobre, la contrainte unique sur interval_start ne laisse pas plus de
+        48 horaires distincts). `start` = interval_start de la base (début du créneau, "HH:MM").
+        """
+        from ...models.client_mode import DataGranularity
+
+        detailed = (model.usage_point_id == pdl, model.granularity == DataGranularity.DETAILED)
+        result = await db.execute(select(func.max(model.date)).where(*detailed, model.date < today))
+        last_day = result.scalar()
+        if last_day is None:
+            return None
+
+        result = await db.execute(
+            select(model.interval_start, model.value, model.raw_data).where(*detailed, model.date == last_day)
+        )
+        rows = sorted((row for row in result.all() if row.interval_start), key=lambda row: row.interval_start)
+        if not rows:
+            return None
+
+        minutes = next(
+            (declared for row in rows if (declared := declared_interval_minutes(row.raw_data))), None
+        ) or infer_interval_minutes(row.interval_start for row in rows)
+        return {
+            "pdl": pdl,
+            "unit": "kWh",
+            "date": last_day.isoformat(),
+            "interval_minutes": minutes,
+            "points": [
+                {
+                    "start": row.interval_start,
+                    # Pas propre au créneau s'il est déclaré (import V1 : pas mêlés), sinon celui de la journée
+                    "value_kwh": round(
+                        slot_wh(row.value, declared_interval_minutes(row.raw_data) or minutes) / 1000, 3
+                    ),
+                }
+                for row in rows
+            ],
+        }
+
     async def _get_max_power_stats(self, db: AsyncSession, pdl: str) -> dict[str, Any] | None:
         """Get max power statistics for a PDL"""
         from ...services.statistics import StatisticsService
@@ -359,7 +531,8 @@ class MQTTExporter(BaseExporter):
         from ...models.client_mode import ConsumptionData, DataGranularity
 
         today = date.today()
-        year_start = date(today.year, 1, 1)
+        # « Année » = période d'analyse enregistrée (MED-38), année civile sans préférence
+        year_start, _ = analysis_year_window(await load_analysis_period(db, pdl), today)
         month_start = date(today.year, today.month, 1)
         week_start = today - timedelta(days=today.weekday())
         yesterday = today - timedelta(days=1)
@@ -418,7 +591,8 @@ class MQTTExporter(BaseExporter):
         from ...models.client_mode import DataGranularity, ProductionData
 
         today = date.today()
-        year_start = date(today.year, 1, 1)
+        # « Année » = période d'analyse enregistrée (MED-38), année civile sans préférence
+        year_start, _ = analysis_year_window(await load_analysis_period(db, pdl), today)
         month_start = date(today.year, today.month, 1)
         yesterday = today - timedelta(days=1)
 

@@ -23,6 +23,8 @@ def _reset_sync_quota_block(monkeypatch: pytest.MonkeyPatch) -> None:
     from src.services import sync
 
     monkeypatch.setattr(sync, "_quota_blocked_until", None)
+    # Liste des PDL mémorisée par sync_all (MED-171) : autre état de module
+    monkeypatch.setattr(sync, "_pdl_list_cache", None)
 
 
 @pytest.fixture(autouse=True)
@@ -33,3 +35,12 @@ def _reset_enedis_quota() -> Any:
     enedis_quota.reset()
     yield
     enedis_quota.reset()
+
+
+@pytest.fixture(autouse=True)
+def _reset_enedis_admission() -> None:
+    """Créneaux locaux, places en vol et appels partagés de l'admission Enedis (MED-174) : états de module."""
+    from src.services import enedis_admission
+
+    enedis_admission.reset()
+    enedis_admission.current_user.set(None)

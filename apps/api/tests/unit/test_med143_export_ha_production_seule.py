@@ -100,6 +100,7 @@ class Broker:
 def make_exporter(discovery_prefix: str = "homeassistant") -> tuple[HomeAssistantExporter, Broker]:
     exporter = HomeAssistantExporter.__new__(HomeAssistantExporter)
     exporter.config = {"energy_enabled": False}
+    exporter.broker = "broker.local"
     exporter.prefix = PREFIX
     exporter.discovery_prefix = discovery_prefix
     exporter.entity_language = "fr"

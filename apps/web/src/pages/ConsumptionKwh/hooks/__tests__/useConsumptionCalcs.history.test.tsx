@@ -63,6 +63,8 @@ describe('useConsumptionCalcs : historique de plus de 3 ans', () => {
   })
 
   it('HC/HP : une période glissante par an de courbe de charge, pas 3', () => {
+    // Année glissante explicite : depuis MED-38 la répartition HC/HP suit la période d'analyse (Tempo par défaut)
+    useDatePreferencesStore.setState({ preset: 'rolling' })
     const queryClient = new QueryClient()
     queryClient.setQueryData(['consumptionDetail', PDL, HISTORY_START, HISTORY_END], { data: sparseCurve() })
 

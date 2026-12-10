@@ -2,15 +2,17 @@ import asyncio
 import copy
 import hashlib
 import logging
+import random
+import time
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from json import JSONDecodeError
 from typing import Any, Optional, cast
 
 import httpx
 
 from ..config import settings
-from ..services import enedis_admission
+from ..services import enedis_admission, request_budget
 from ..services.enedis_quota import EnedisRateLimited
 from .enedis_format import (
     address_v5_to_2026,
@@ -23,10 +25,6 @@ from .enedis_format import (
 logger = logging.getLogger(__name__)
 
 
-# Appels OAuth (hors plafond horaire) : attente plus longue plutôt qu'un refus, l'utilisateur attend son jeton
-OAUTH_MAX_WAIT_SECONDS = 30.0
-
-
 def _coalesce_key(method: str, url: str, headers: Optional[dict[str, str]], params: Optional[dict[str, Any]]) -> str:
     """Empreinte d'un GET : même URL, mêmes paramètres et même jeton (jamais gardé en clair)."""
     authorization = (headers or {}).get("Authorization", "")
@@ -35,36 +33,119 @@ def _coalesce_key(method: str, url: str, headers: Optional[dict[str, str]], para
 
 
 class RateLimiter:
-    """Limiteur en mémoire d'UN processus (N appels par fenêtre glissante).
+    """Rate limiter for Enedis API calls (5 req/sec par processus), file d'attente bornée (MED-176).
 
-    Depuis MED-174, le 5/s de la passerelle est tenu par le seau global partagé (`enedis_admission`) ;
-    ce limiteur ne sert plus que de frein local facultatif (`EnedisAdapter.rate_limiter`, None par défaut).
+    Depuis MED-174, le 5/s de TOUTE la passerelle est aussi tenu par un créneau partagé dans Valkey
+    (`enedis_admission`), pris par `EnedisAdapter._make_request` : plusieurs pods ne dépassent pas 5/s ensemble.
+
+    Une rafale de clients faisait attendre des centaines d'appels dans la file FIFO du 5/s, jusqu'à 60 s par
+    requête (504 de l'ingress). Avec `max_wait`, un appel dont l'attente estimée dépasse ce budget est refusé
+    tout de suite (EnedisRateLimited, reason queue_full, retry_at étalé par une gigue) au lieu de dormir.
+    `max_wait` à None ou 0 : file sans borne, comme avant.
+
+    Deux temps, pour que le refus précède la réservation du quota horaire : `reserve()` (synchrone, prend une
+    place ou refuse) puis `acquire(reserved=True)` (attend son tour). Une place réservée et non consommée se
+    rend par `cancel()`. `acquire()` seul fait les deux.
     """
 
-    def __init__(self, max_calls: int = 5, time_frame: float = 1.0):
+    # Intervalle minimal entre deux journaux de refus : une rafale en produit des milliers
+    REFUSAL_LOG_INTERVAL = 60.0
+
+    def __init__(
+        self, max_calls: int = 5, time_frame: float = 1.0, max_wait: float | None = None, shared: bool = False
+    ):
+        # shared (MED-174) : le moment d'envoi vient du créneau partagé de enedis_admission (UNE seule horloge pour
+        # tous les pods) ; ce limiteur ne fait plus que borner la file (attente estimée, budget, refus, gigue)
+        self.shared = shared
         self.max_calls = max_calls
         self.time_frame = time_frame
+        self.max_wait = max_wait
         self.calls: list[float] = []
         self._lock = asyncio.Lock()
+        # Places réservées et pas encore servies (en attente du verrou ou de leur tour), lu hors verrou
+        self.waiting = 0
+        self.refused = 0
+        self._refused_since_log = 0
+        self._last_refusal_log = 0.0
 
-    async def acquire(self) -> None:
+    def estimated_wait(self, now: float | None = None) -> float:
+        """Attente estimée d'un nouvel appel : la fenêtre se vide d'un bloc de max_calls par time_frame."""
+        now = datetime.now(UTC).timestamp() if now is None else now
+        in_window = sum(1 for call in self.calls if now - call < self.time_frame)
+        return ((in_window + self.waiting) // self.max_calls) * self.time_frame
+
+    def reserve(self, bounded: bool = True) -> None:
+        """Prend une place dans la file, ou lève EnedisRateLimited(queue_full) si l'attente dépasse max_wait.
+
+        Synchrone (aucun await) : la décision et l'inscription se font d'un seul geste, deux appels concurrents
+        ne peuvent pas voir la même file. `bounded=False` prend sa place sans borne (geste humain unique, comme
+        le callback OAuth, qui ne doit pas échouer pour une rafale de clients).
+        """
+        if bounded:
+            now = datetime.now(UTC)
+            wait = self.estimated_wait(now.timestamp())
+            if self._over_budget(wait):
+                self._log_refusal(now.timestamp(), wait)
+                jitter = random.uniform(0, max(settings.ENEDIS_QUEUE_RETRY_JITTER, 0.0))
+                raise EnedisRateLimited(now + timedelta(seconds=wait + jitter), reason="queue_full")
+        self.waiting += 1
+
+    def _over_budget(self, wait: float) -> bool:
+        """Borne de la file (max_wait), puis budget de la requête HTTP entière (ENEDIS_REQUEST_BUDGET).
+
+        Le budget compte le temps déjà passé par la requête (auth, attente d'une connexion PG), l'attente
+        estimée et un bloc de time_frame, erreur maximale de l'estimation par blocs. Hors requête HTTP
+        (planificateur, jobs), request_elapsed() vaut None : seule la borne de file s'applique.
+        """
+        if self.max_wait and wait > self.max_wait:
+            return True
+        budget = settings.ENEDIS_REQUEST_BUDGET
+        elapsed = request_budget.request_elapsed()
+        return bool(budget) and elapsed is not None and elapsed + wait + self.time_frame > budget
+
+    def cancel(self) -> None:
+        """Rend une place réservée qui ne sera pas consommée (refus du quota horaire, annulation)."""
+        self.waiting = max(self.waiting - 1, 0)
+
+    async def acquire(self, reserved: bool = False) -> None:
         """Wait if necessary to respect rate limit"""
-        async with self._lock:
-            now = datetime.now(UTC).timestamp()
+        if not reserved:
+            self.reserve()
+        if self.shared:
+            # Place gardée jusqu'à l'envoi : l'appelant la rend (cancel) une fois son créneau partagé servi
+            return
+        try:
+            async with self._lock:
+                now = datetime.now(UTC).timestamp()
 
-            # Remove calls outside the time frame
-            self.calls = [call for call in self.calls if now - call < self.time_frame]
+                # Remove calls outside the time frame
+                self.calls = [call for call in self.calls if now - call < self.time_frame]
 
-            if len(self.calls) >= self.max_calls:
-                # Wait until the oldest call is outside the time frame
-                sleep_time = self.time_frame - (now - self.calls[0])
-                if sleep_time > 0:
-                    await asyncio.sleep(sleep_time)
-                    # Refresh calls list after sleeping
-                    now = datetime.now(UTC).timestamp()
-                    self.calls = [call for call in self.calls if now - call < self.time_frame]
+                if len(self.calls) >= self.max_calls:
+                    # Wait until the oldest call is outside the time frame
+                    sleep_time = self.time_frame - (now - self.calls[0])
+                    if sleep_time > 0:
+                        await asyncio.sleep(sleep_time)
+                        # Refresh calls list after sleeping
+                        now = datetime.now(UTC).timestamp()
+                        self.calls = [call for call in self.calls if now - call < self.time_frame]
 
-            self.calls.append(now)
+                self.calls.append(now)
+        finally:
+            # Servie ou annulée (client parti, 499) : la place est rendue sur tous les chemins
+            self.cancel()
+
+    def _log_refusal(self, now: float, wait: float) -> None:
+        self.refused += 1
+        self._refused_since_log += 1
+        if now - self._last_refusal_log >= self.REFUSAL_LOG_INTERVAL:
+            logger.warning(
+                f"[ENEDIS QUEUE] {self._refused_since_log} appel(s) refusé(s) (file pleine ou budget de requête "
+                f"{settings.ENEDIS_REQUEST_BUDGET} s dépassé : attente estimée {wait:.1f} s, borne {self.max_wait} s, "
+                f"{self.waiting} en attente)"
+            )
+            self._refused_since_log = 0
+            self._last_refusal_log = now
 
 
 # Données personnelles de situation_contrat_auto : servies par get_customer / get_contact
@@ -94,8 +175,9 @@ class EnedisAdapter:
         self.base_url = settings.enedis_base_url
         self.client_id = settings.ENEDIS_CLIENT_ID
         self.client_secret = settings.ENEDIS_CLIENT_SECRET
-        # Frein local facultatif en plus du seau global (MED-174) : None en production
-        self.rate_limiter: Optional[RateLimiter] = None
+        self.rate_limiter = RateLimiter(
+            max_calls=settings.ENEDIS_RATE_LIMIT, max_wait=settings.ENEDIS_QUEUE_MAX_WAIT, shared=True
+        )
         self.api_mode = settings.ENEDIS_API_MODE
         self._client: Optional[httpx.AsyncClient] = None
 
@@ -125,6 +207,17 @@ class EnedisAdapter:
             "Host": parsed.netloc,
         }
 
+    def _shared_max_wait(self, bounded: bool) -> float:
+        """Attente maximale du créneau partagé : borne de file de MED-176, réduite par le budget de la requête."""
+        if not bounded:
+            return enedis_admission.UNBOUNDED_WAIT_SECONDS
+        limit = enedis_admission.configured_max_wait()
+        budget = settings.ENEDIS_REQUEST_BUDGET
+        elapsed = request_budget.request_elapsed()
+        if budget and elapsed is not None:
+            limit = min(limit, max(budget - elapsed - enedis_admission.PERIOD_MS / 1000, 0.0))
+        return limit
+
     async def _make_request(
         self,
         method: str,
@@ -133,63 +226,76 @@ class EnedisAdapter:
         data: Optional[dict[str, Any]] = None,
         params: Optional[dict[str, Any]] = None,
         json: Optional[dict[str, Any]] = None,
+        bounded: bool = True,
     ) -> Any:
-        """Appel Enedis admis par le seau global, compté dans le plafond horaire, partagé s'il est identique.
+        """Appel Enedis : plafond par utilisateur et partage des GET identiques (MED-174), puis file et quota.
 
-        Ordre (MED-174) : refus sans consommation (pause après 429, heure pleine : `precheck`), file d'admission
-        globale 5/s (`slot` : attente bornée, plafond par utilisateur, refus `queue_full` / `user_inflight`),
-        comptage horaire au moment où l'appel part (`acquire`, MED-131), puis HTTP. Un refus local lève
-        EnedisRateLimited sans appeler Enedis. Un 429 d'Enedis arme une pause et porte son heure de reprise en
-        attribut `retry_at` de l'HTTPStatusError (retrouvée par le routeur, même chaînée sous un ValueError).
-
-        Les GET identiques simultanés (URL, paramètres, jeton) font UN appel ; chacun reçoit sa propre copie
-        du résultat, que les appelants transforment parfois en place.
+        Les GET identiques simultanés (URL, paramètres, jeton) font UN appel ; chacun reçoit sa propre copie du
+        résultat, que les appelants transforment parfois en place. Le plafond d'appels en vol par utilisateur
+        ne vaut que pour les appels plafonnés (pas l'OAuth).
         """
-        if method.upper() == "GET" and data is None and json is None:
-            result = await enedis_admission.coalesce(
-                _coalesce_key(method, url, headers, params),
-                lambda: self._admitted_request(method, url, headers, data, params, json),
-            )
-            return copy.deepcopy(result)
-        return await self._admitted_request(method, url, headers, data, params, json)
+        from ..services import enedis_quota
+
+        user = enedis_admission.current_user.get() if enedis_quota.api_of(url) is not None else None
+        async with enedis_admission.user_slot(user):
+            if method.upper() == "GET" and data is None and json is None:
+                result = await enedis_admission.coalesce(
+                    _coalesce_key(method, url, headers, params),
+                    lambda: self._admitted_request(method, url, headers, data, params, json, bounded),
+                )
+                return copy.deepcopy(result)
+            return await self._admitted_request(method, url, headers, data, params, json, bounded)
 
     async def _admitted_request(
         self,
         method: str,
         url: str,
-        headers: Optional[dict[str, str]],
-        data: Optional[dict[str, Any]],
-        params: Optional[dict[str, Any]],
-        json: Optional[dict[str, Any]],
+        headers: Optional[dict[str, str]] = None,
+        data: Optional[dict[str, Any]] = None,
+        params: Optional[dict[str, Any]] = None,
+        json: Optional[dict[str, Any]] = None,
+        bounded: bool = True,
     ) -> Any:
-        from ..services import enedis_quota
+        """Make rate-limited request to Enedis API
 
-        api = enedis_quota.api_of(url)
-        if api is not None:
-            await enedis_quota.precheck(url)
-            user = enedis_admission.current_user.get()
-            max_wait: Optional[float] = None
-        else:
-            user, max_wait = None, OAUTH_MAX_WAIT_SECONDS
-        async with enedis_admission.slot(user, max_wait=max_wait):
-            if self.rate_limiter is not None:
-                await self.rate_limiter.acquire()
-            # Compté quand l'appel part : une pause armée pendant l'attente, ou une heure changée, valent ici
-            await enedis_quota.acquire(url)
-            return await self._send(method, url, headers, data, params, json, api)
-
-    async def _send(
-        self,
-        method: str,
-        url: str,
-        headers: Optional[dict[str, str]],
-        data: Optional[dict[str, Any]],
-        params: Optional[dict[str, Any]],
-        json: Optional[dict[str, Any]],
-        api: Optional[str],
-    ) -> Any:
+        Plafond horaire commun (MED-131) contrôlé AVANT l'appel : au plafond, EnedisRateLimited est levé sans
+        appeler Enedis. Chaque réponse est comptée ; un 429 arme une pause et porte son heure de reprise en
+        attribut `retry_at` de l'HTTPStatusError (retrouvée par le routeur, même chaînée sous un ValueError).
+        `bounded=False` : attend son tour dans le 5/s sans refus de file pleine (MED-176).
+        """
         from ..config import settings
         from ..services import enedis_quota
+
+        # File pleine (MED-176) : refus immédiat, AVANT la réservation du quota horaire, qui reste intact
+        self.rate_limiter.reserve(bounded)
+        reserved_local = time.monotonic()
+        try:
+            # Refus horaire ou pause SANS rien consommer (lecture seule), avant de prendre un créneau partagé :
+            # une API dont l'heure est pleine ne mange pas les créneaux du 5/s des autres (MED-174)
+            await enedis_quota.precheck(url)
+            shared_wait = await enedis_admission.reserve_slot(
+                self._shared_max_wait(bounded),
+                getattr(self.rate_limiter, "max_calls", None),
+                getattr(self.rate_limiter, "time_frame", 1.0),
+            )
+            api = await enedis_quota.acquire(url)
+        except BaseException:
+            # Refus horaire, pause, file pleine ou annulation (499) : la place réservée dans la file est rendue
+            self.rate_limiter.cancel()
+            raise
+        reserved_at = enedis_quota.now()
+        try:
+            await self.rate_limiter.acquire(reserved=True)
+            # Le reste de l'attente du créneau partagé (le temps passé dans la file locale est déjà écoulé)
+            remaining = shared_wait - (time.monotonic() - reserved_local)
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+        finally:
+            if getattr(self.rate_limiter, "shared", False):
+                self.rate_limiter.cancel()  # limiteur partagé : la place tenue pendant l'attente est rendue ici
+        if api is not None:
+            # Une rafale attend son tour dans le 5/s : une pause armée entre-temps vaut pour elle aussi
+            await enedis_quota.recheck(api, url, reserved_at)
 
         if settings.DEBUG:
             logger.debug("=" * 80)
@@ -303,8 +409,11 @@ class EnedisAdapter:
 
         return await self._make_request("POST", url, headers=headers, data=data)
 
-    async def get_client_credentials_token(self) -> dict[str, Any]:
-        """Get access token using client credentials flow (machine-to-machine)"""
+    async def get_client_credentials_token(self, bounded: bool = True) -> dict[str, Any]:
+        """Get access token using client credentials flow (machine-to-machine)
+
+        `bounded=False` (MED-176) : attend son tour dans le 5/s sans refus de file pleine (callback OAuth).
+        """
         import base64
 
         url = f"{self.base_url}/oauth2/v3/token"
@@ -326,7 +435,7 @@ class EnedisAdapter:
         data = {"grant_type": "client_credentials"}
 
         logger.info(f"[ENEDIS] Getting client credentials token from {url}")
-        return await self._make_request("POST", url, headers=headers, data=data)
+        return await self._make_request("POST", url, headers=headers, data=data, bounded=bounded)
 
     async def refresh_access_token(self, refresh_token: str) -> dict[str, Any]:
         """Refresh access token"""
@@ -576,7 +685,10 @@ class EnedisAdapter:
         """
         url = f"{self.base_url}/subscribed_services/v1"
         body = {"autorisationId": autorisation_id, "comptage": False}
-        response = await self._make_request("POST", url, headers=self._get_headers(access_token), json=body)
+        # Consentement d'un usager, rare et non rejouable sans repasser par Enedis : jamais refusé pour file pleine
+        response = await self._make_request(
+            "POST", url, headers=self._get_headers(access_token), json=body, bounded=False
+        )
         prms: list[str] = []
         for service in response.get("serviceSouscrit", []):
             prm = service.get("pointId")
