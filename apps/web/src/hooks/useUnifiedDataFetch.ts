@@ -60,8 +60,10 @@ const retryText = (error?: ErrorDetail | null) => {
 /** Cause lisible d'un refus ou d'une réponse partielle (codes et raisons de MED-115, MED-131) */
 function refusalCause(error?: ErrorDetail | null): string {
   switch (error?.reason) {
+    case 'history_budget':
+      return "l'historique ancien est récupéré par étapes : les jours récents passent en priorité sur le quota Enedis"
     case 'load_curve_budget':
-      return "le premier import de l'historique est étalé sur plusieurs heures pour ménager le quota Enedis"
+      return "l'historique des courbes de charge est récupéré par étapes, sur plusieurs heures, pour ménager le quota Enedis"
     case 'hourly_limit':
       return 'le quota horaire de la passerelle auprès d\'Enedis est atteint'
     case 'enedis_429':
