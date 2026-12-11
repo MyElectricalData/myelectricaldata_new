@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.36.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.1...2.36.2) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-195 / capteurs Tempo republiés au démarrage, exports Tempo sérialisés ([a1222a4](https://github.com/MyElectricalData/myelectricaldata_new/commit/a1222a48c9894d57d57a246a6fdeabfcb34683b9))
+* **api:** MED-195 / tempo_info vaut le prix courant, journée Tempo de 6 h à 6 h ([e9c3aba](https://github.com/MyElectricalData/myelectricaldata_new/commit/e9c3aba264370a81227f40e16731eff701e5332f)), closes [#261](https://github.com/MyElectricalData/myelectricaldata_new/issues/261)
+
 ## [2.36.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.0...2.36.1) (2026-12-11)
 
 ### Bug Fixes
