@@ -199,7 +199,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 
 - ✅ **Graphique en barres** présentant les HC/HP par mois et par année
 - ✅ **Fenêtre glissante** (MED-136, #216) : chaque onglet est une fenêtre de 12 mois qui peut être à cheval sur deux années civiles (ex. 4 nov. 2025 → 4 nov. 2026) ; l'axe est chronologique, libellé avec l'année (« nov. 2025 », « nov. 2026 »), et les deux mois de novembre restent deux barres distinctes. La comparaison aligne les fenêtres par rang de mois (clé `monthKey` YYYY-MM) et l'infobulle indique le vrai mois de chaque fenêtre comparée
-- ✅ **Onglets** dédiés pour chaque période d'analyse (MED-38) ; la période en cours d'un preset à date de début est gardée (« En cours »), l'onglet sélectionné par défaut est la dernière fenêtre complète
+- ✅ **Onglets** dédiés pour chaque période d'analyse (MED-38) ; la période en cours d'un preset à date de début est gardée (sa plage de dates, entamée, le signale), l'onglet sélectionné par défaut est la dernière fenêtre complète
 - ✅ **Libellé des onglets = libellé des cartes annuelles** (MED-207, `year` de `monthlyHcHpByYear`, issu de `analysisPeriodBlocks`) : `2026-2027` pour une période à cheval sur deux années, `2026` en année calendaire, année de fin en année glissante. Avec moins de 3 périodes, le titre porte ce libellé et la plage de dates (UTC) passe en sous-titre ; plus de « 12 mois » ni de « En cours » dans le titre, la fin de la plage dit si la période est entamée
 - ✅ Comparaison avec l'année précédente si disponible
 - ✅ Détection automatique des heures creuses et heures pleines
