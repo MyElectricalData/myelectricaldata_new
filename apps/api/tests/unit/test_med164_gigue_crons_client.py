@@ -28,6 +28,9 @@ CRONS_PASSERELLE = {
     "sync_consumption_france",
     "sync_generation_forecast",
 }
+# Crons locaux (broker MQTT local seulement, jamais la passerelle) : à l'heure exacte, sans gigue.
+# export_tempo_boundaries (MED-195) : bornes de la journée Tempo, 6 h et 22 h Paris.
+CRONS_LOCAUX = {"export_tempo_boundaries"}
 GIGUE_MIN = 60  # secondes : en dessous, la rafale reste une rafale
 GIGUE_MAX = 600  # secondes : fenêtre de 10 min, sous les 15 min de zen-flex
 
@@ -54,11 +57,13 @@ async def test_chaque_cron_de_la_passerelle_porte_une_gigue(jobs):
 
 
 async def test_toute_gigue_reste_dans_la_fourchette(jobs):
-    """Aussi pour un cron ajouté plus tard : tout CronTrigger du scheduler est borné."""
+    """Aussi pour un cron ajouté plus tard : tout CronTrigger du scheduler est borné, hors crons locaux."""
     hors = {
         id_: job.trigger.jitter
         for id_, job in jobs.items()
-        if isinstance(job.trigger, CronTrigger) and not GIGUE_MIN <= (job.trigger.jitter or 0) <= GIGUE_MAX
+        if isinstance(job.trigger, CronTrigger)
+        and id_ not in CRONS_LOCAUX
+        and not GIGUE_MIN <= (job.trigger.jitter or 0) <= GIGUE_MAX
     }
     assert not hors, f"Gigue hors de [{GIGUE_MIN}, {GIGUE_MAX}] s : {hors}"
 
@@ -66,6 +71,8 @@ async def test_toute_gigue_reste_dans_la_fourchette(jobs):
 async def test_les_exports_locaux_restent_a_l_heure(jobs):
     """run_scheduled_exports ne parle pas à la passerelle : son échéance minute par minute ne bouge pas."""
     assert not getattr(jobs["run_scheduled_exports"].trigger, "jitter", None)
+    assert CRONS_LOCAUX <= set(jobs)
+    assert not any(jobs[id_].trigger.jitter for id_ in CRONS_LOCAUX)
 
 
 async def test_la_gigue_etale_reellement_les_declenchements(jobs):

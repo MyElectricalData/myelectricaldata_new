@@ -219,7 +219,7 @@ async def test_cron_limites_tempo(monkeypatch):
 
 async def test_exports_limites_filtrage_et_exception(monkeypatch, caplog):
     def config(kind, options, ids):
-        return SimpleNamespace(export_type=kind, config=options, usage_point_ids=ids, is_enabled=True)
+        return SimpleNamespace(name=f"{kind.value} {ids}", export_type=kind, config=options, usage_point_ids=ids, is_enabled=True)
     configs = [config(ExportType.HOME_ASSISTANT, {}, ["A"]),
                config(ExportType.HOME_ASSISTANT, {"export_rte_tempo": False, "export_edf_tempo": False}, []),
                config(ExportType.HOME_ASSISTANT, {"mqtt_enabled": False}, []),

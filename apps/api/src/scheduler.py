@@ -6,6 +6,7 @@ Runs background tasks (Europe/Paris, ~20 gateway calls a day):
 - Run scheduled exports after each sync, and every minute when due
 - Sync Tempo every hour from 7h to 23h, only while tomorrow's color is unknown
 - Sync EcoWatt at 12h15 (friday) and 17h (daily) if J+3 is incomplete
+- Republish Home Assistant Tempo sensors at 6h and 22h Paris (Tempo day and HP/HC boundaries, MED-195)
 
 Uses APScheduler for task scheduling.
 """
@@ -15,6 +16,7 @@ import logging
 import random
 from datetime import datetime, UTC, timedelta
 from typing import Any, Optional, TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
 from .config import settings
 
@@ -45,6 +47,10 @@ def _startup_run_time() -> datetime:
 # occupée, conteneur en pause). Un retard de 25 min reste rattrapé, une seule fois (coalesce), avant le
 # créneau suivant (toutes les 30 min le matin) ; le verrou évite le chevauchement.
 SYNC_JOB_OPTIONS: dict[str, Any] = {"coalesce": True, "misfire_grace_time": 25 * 60}
+
+# MED-195 (issue #261) : la journée Tempo bascule à 6 h et les HC commencent à 22 h, heure de Paris quel
+# que soit le TZ du conteneur. Aucune gigue : seul le broker MQTT local est appelé, jamais la passerelle.
+TEMPO_BOUNDARY_TZ = ZoneInfo("Europe/Paris")
 
 # Try to import apscheduler
 try:
@@ -126,6 +132,18 @@ class SyncScheduler:
             id="run_scheduled_exports",
             name="Check and run scheduled exports",
             replace_existing=True,
+        )
+
+        # Capteurs Tempo de Home Assistant republiés aux bornes de la journée Tempo (MED-195) : sinon la
+        # couleur en vigueur et le prix courant attendent l'export MQTT planifié (30 min par défaut, ou manuel)
+        self._scheduler.add_job(
+            self._run_tempo_boundary_exports,
+            trigger=CronTrigger(hour="6,22", minute=0, timezone=TEMPO_BOUNDARY_TZ),
+            id="export_tempo_boundaries",
+            name="Republish Home Assistant Tempo sensors (6h, 22h Paris)",
+            replace_existing=True,
+            coalesce=True,
+            misfire_grace_time=10 * 60,
         )
 
         # Add Tempo sync job - every hour from 7h to 23h, only while tomorrow's color is unknown
@@ -357,6 +375,53 @@ class SyncScheduler:
         except Exception as e:
             logger.error(f"[SCHEDULER] Scheduled exports check failed: {e}")
 
+    async def _run_tempo_boundary_exports(self) -> None:
+        """Republier les capteurs Tempo de chaque export Home Assistant actif qui les publie (MED-195)
+
+        MQTT Discovery désactivé ou les deux groupes Tempo décochés : config ignorée. Broker absent :
+        run_tempo_export ne fait rien. Une config en échec n'empêche pas les suivantes.
+        """
+        try:
+            from sqlalchemy import select
+
+            from .models.client_mode import ExportConfig, ExportType
+            from .models.database import async_session_maker
+            from .services.exporters import HomeAssistantExporter
+
+            async with async_session_maker() as db:
+                result = await db.execute(select(ExportConfig).where(ExportConfig.is_enabled.is_(True)))
+                for config in result.scalars().all():
+                    options = config.config or {}
+                    if config.export_type != ExportType.HOME_ASSISTANT or not options.get("mqtt_enabled", True):
+                        continue
+                    if not (options.get("export_rte_tempo", True) or options.get("export_edf_tempo", True)):
+                        continue
+                    try:
+                        usage_point_ids = await self._export_usage_point_ids(db, config)
+                        count = await HomeAssistantExporter(options).run_tempo_export(db, usage_point_ids)
+                        logger.info(f"[SCHEDULER] Tempo republié (6h/22h) : {config.name}, {count} entités")
+                    except Exception as e:
+                        logger.error(f"[SCHEDULER] Tempo (6h/22h) en échec pour {config.name}: {e}")
+        except Exception as e:
+            logger.error(f"[SCHEDULER] Tempo (6h/22h) : lecture des exports impossible: {e}")
+
+    async def _export_usage_point_ids(self, db: "AsyncSession", config: "ExportConfig") -> list[str]:
+        """PDL d'un export : ceux de la config, sinon tous les PDL synchronisés
+
+        Consommation OU production : un PDL production seule n'a plus de consommation synchronisée
+        depuis #234 (MED-173).
+        """
+        if config.usage_point_ids:
+            return list(config.usage_point_ids)
+        from sqlalchemy import select, union
+
+        from .models.client_mode import ConsumptionData, ProductionData
+
+        result = await db.execute(
+            union(select(ConsumptionData.usage_point_id), select(ProductionData.usage_point_id))
+        )
+        return [row[0] for row in result.all()]
+
     async def _run_export(
         self,
         db: "AsyncSession",
@@ -376,7 +441,7 @@ class SyncScheduler:
             run_mqtt: Exécuter la partie MQTT Discovery
             run_energy: Exécuter la partie Energy Dashboard
         """
-        from sqlalchemy import select, union
+        from sqlalchemy import select
 
         from .models.client_mode import (
             ConsumptionData,
@@ -394,16 +459,7 @@ class SyncScheduler:
         logger.info(f"[SCHEDULER] Running export: {config.name} ({config.export_type.value}) [mqtt={run_mqtt}, energy={run_energy}]")
 
         # Get PDLs to export
-        usage_point_ids = config.usage_point_ids
-        if not usage_point_ids:
-            # Get all PDLs with data : consommation OU production, un PDL production seule
-            # n'ayant plus de consommation synchronisée depuis #234 (MED-173)
-            stmt = union(
-                select(ConsumptionData.usage_point_id),
-                select(ProductionData.usage_point_id),
-            )
-            result = await db.execute(stmt)
-            usage_point_ids = [row[0] for row in result.all()]
+        usage_point_ids = await self._export_usage_point_ids(db, config)
 
         total_exported = 0
         errors: list[str] = []
