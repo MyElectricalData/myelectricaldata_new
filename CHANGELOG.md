@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.37.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.1...2.37.2) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-209 / message actionnable sur un 401 de la passerelle dans sync_ecowatt ([699bb3a](https://github.com/MyElectricalData/myelectricaldata_new/commit/699bb3a9d7e509e58053bb61cbdd562253364ab7))
+
 ## [2.37.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.0...2.37.1) (2026-12-11)
 
 ### Bug Fixes
