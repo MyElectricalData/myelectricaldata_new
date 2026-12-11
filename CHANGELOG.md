@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.36.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.2...2.36.0) (2026-12-11)
+
+### Features
+
+* **api:** MED-174 / époque du cache de réponses partagée entre pods ([159d050](https://github.com/MyElectricalData/myelectricaldata_new/commit/159d050a567932c55f106b25d6ed03bed558b100))
+* **api:** MED-174 / fenêtre du seau Enedis réglable, 5 appels par 1,25 s par défaut ([c1c4264](https://github.com/MyElectricalData/myelectricaldata_new/commit/c1c42642ad2f96e5a866a5fb909592008f8ae9a2))
+* **api:** MED-174 / plusieurs pods : migrations et init_db sous verrou PostgreSQL, tâches de fond sur un leader ([65287bc](https://github.com/MyElectricalData/myelectricaldata_new/commit/65287bc9fb9a0efe2957824f5bf5150b7b16a72d))
+* **api:** MED-174 / seau global 5/s partagé dans Valkey, file bornée et partage des GET identiques ([019c634](https://github.com/MyElectricalData/myelectricaldata_new/commit/019c634eb0889e6a7a031af8bb2679583920a8d7))
+
+### Bug Fixes
+
+* **api:** MED-174 / revue : période du seau lue dans ENEDIS_RATE_WINDOW par défaut ([f27f795](https://github.com/MyElectricalData/myelectricaldata_new/commit/f27f7958411cb2c7d4cb57efb31a2deb003e36d2))
+* **api:** MED-174 / revue Codex : attente du créneau comptée depuis la réservation, coalescence après annulation ([c1541dd](https://github.com/MyElectricalData/myelectricaldata_new/commit/c1541dd004039ca932da86bace48e758c352ba03))
+
 ## [2.35.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.1...2.35.2) (2026-12-11)
 
 ### Bug Fixes
