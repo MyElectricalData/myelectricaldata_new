@@ -216,7 +216,7 @@ async def refresh_tempo_cache(
             from ..services.sync import SyncService
             sync_service = SyncService(db)
             result = await sync_service.sync_tempo()
-            updated_count = result.get("synced", 0)
+            updated_count = int(result.get("created", 0)) + int(result.get("updated", 0))
         else:
             # Server mode: fetch from RTE API
             updated_count = await rte_service.update_tempo_cache(db)
