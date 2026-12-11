@@ -1,0 +1,128 @@
+"""Calendriers Tempo et Zen Flex à la demande (issue #272)
+
+Mode client : les jobs planifiés ne synchronisent un calendrier depuis la passerelle que si un
+lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo
+ou en Zen Flex). Les pages du client (Tempo, Zen Flex, Simulateur, Conso en euros) lisent la base
+locale par GET /tempo/days et /zen-flex/days : ces routes appellent refresh_on_read, qui rattrape
+demain au plus une fois par heure, en tâche de fond, sans jamais faire attendre la page.
+
+Les options absentes d'une config valent true, comme dans les exporteurs : une config ancienne
+garde ses calendriers.
+"""
+
+import logging
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Literal
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..models import PDL, EnergyOffer, ExportConfig, ExportType
+from ..models.database import async_session_maker
+from ..models.tempo_day import TempoDay
+from ..models.zen_flex_day import ZenFlexDay
+from .exporters.tariff import is_zen_flex_offer
+
+logger = logging.getLogger(__name__)
+
+CalendarKind = Literal["tempo", "zen_flex"]
+
+PARIS = ZoneInfo("Europe/Paris")
+READ_REFRESH_MIN_INTERVAL = timedelta(hours=1)
+
+# Dernière tentative de rafraîchissement à la lecture, par calendrier (échec compris)
+_last_read_attempt: dict[str, datetime] = {}
+# Rafraîchissements en cours : testé et rempli sans await entre les deux (une boucle, pas de verrou)
+_in_flight: set[str] = set()
+
+
+async def _enabled_exports(db: AsyncSession) -> list[tuple[ExportType, dict[str, Any]]]:
+    rows = (await db.execute(
+        select(ExportConfig.export_type, ExportConfig.config).where(ExportConfig.is_enabled.is_(True))
+    )).all()
+    return [(export_type, config or {}) for export_type, config in rows]
+
+
+async def _active_pdl_offers(db: AsyncSession) -> list[tuple[str | None, str | None, str | None]]:
+    """(pricing_option, offer_type, nom de l'offre) de chaque PDL actif"""
+    rows = (await db.execute(
+        select(PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name)
+        .outerjoin(EnergyOffer, EnergyOffer.id == PDL.selected_offer_id)
+        .where(PDL.is_active.is_(True))
+    )).all()
+    return [(row[0], row[1], row[2]) for row in rows]
+
+
+async def tempo_needed(db: AsyncSession) -> bool:
+    """Un lecteur planifié lit-il le calendrier Tempo ?"""
+    for export_type, config in await _enabled_exports(db):
+        if export_type == ExportType.HOME_ASSISTANT:
+            if config.get("mqtt_enabled", True) and (
+                config.get("export_rte_tempo", True) or config.get("export_edf_tempo", True)
+            ):
+                return True
+        elif export_type == ExportType.MQTT:
+            return True
+        elif export_type == ExportType.VICTORIAMETRICS and config.get("export_tempo", True):
+            return True
+    # Coûts (Energy Dashboard, statistiques) : PDL.pricing_option lu AVANT offer_type, comme l'export
+    return any(
+        "TEMPO" in (pricing_option or offer_type or "").upper()
+        for pricing_option, offer_type, _ in await _active_pdl_offers(db)
+    )
+
+
+async def zen_flex_needed(db: AsyncSession) -> bool:
+    """Un lecteur planifié lit-il le calendrier Zen Flex ?"""
+    for export_type, config in await _enabled_exports(db):
+        if export_type == ExportType.HOME_ASSISTANT:
+            if config.get("mqtt_enabled", True) and config.get("export_zen_flex", True):
+                return True
+        elif export_type == ExportType.MQTT:
+            return True
+    # Prix d'un PDL en Zen Flex : l'exporteur se fie à l'offre choisie, quelle que soit l'option
+    return any(
+        is_zen_flex_offer(offer_type, name) for _, offer_type, name in await _active_pdl_offers(db)
+    )
+
+
+async def _tomorrow_known(db: AsyncSession, kind: CalendarKind, tomorrow: date) -> bool:
+    if kind == "tempo":
+        found = await db.execute(select(TempoDay.id).where(TempoDay.id == tomorrow.isoformat()))
+    else:
+        found = await db.execute(select(ZenFlexDay.id).where(ZenFlexDay.date == tomorrow))
+    return found.scalar_one_or_none() is not None
+
+
+async def refresh_on_read(kind: CalendarKind, now: datetime | None = None) -> bool:
+    """Rattraper demain depuis la passerelle si une page le lit et qu'il manque
+
+    Au plus une tentative par heure et par calendrier (un échec compte), une seule à la fois.
+    Rend True quand une synchro a été tentée.
+    """
+    now = now or datetime.now(UTC)
+    last = _last_read_attempt.get(kind)
+    if kind in _in_flight or (last is not None and now - last < READ_REFRESH_MIN_INTERVAL):
+        return False
+    _in_flight.add(kind)
+    try:
+        tomorrow = now.astimezone(PARIS).date() + timedelta(days=1)
+        async with async_session_maker() as db:
+            if await _tomorrow_known(db, kind, tomorrow):
+                return False
+        _last_read_attempt[kind] = now
+        logger.info(f"[CALENDAR] {kind} : demain inconnu, rafraîchissement à la lecture depuis la passerelle")
+        try:
+            from .sync import SyncService
+
+            async with async_session_maker() as db:
+                service = SyncService(db)
+                result = await (service.sync_tempo() if kind == "tempo" else service.sync_zen_flex())
+            if result.get("errors"):
+                logger.warning(f"[CALENDAR] {kind} : rafraîchissement à la lecture avec erreurs : {result['errors']}")
+        except Exception as e:
+            logger.warning(f"[CALENDAR] {kind} : rafraîchissement à la lecture en échec : {e}")
+        return True
+    finally:
+        _in_flight.discard(kind)
