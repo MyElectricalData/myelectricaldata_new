@@ -110,6 +110,11 @@ Les options sont activées par défaut : une installation existante continue de 
 capteurs EcoWatt et Linky ne sont pas concernés. Les cartes qui affichent la couleur ou les prix Tempo
 peuvent avoir besoin des groupes Tempo.
 
+Décocher les trois groupes arrête aussi la synchronisation planifiée de ces calendriers avec la passerelle,
+si rien d'autre ne les lit (export MQTT ou VictoriaMetrics, PDL en Tempo ou sur l'offre Zen Flex, dont les
+coûts de l'Energy Dashboard ont besoin). Les pages du client se mettent alors à jour à leur ouverture :
+voir [Calendriers à la demande](../configuration.md#scheduler).
+
 ### Préfixe de discovery personnalisé
 
 `discovery_prefix` doit être celui de l'intégration MQTT de Home Assistant (Paramètres > Appareils et
