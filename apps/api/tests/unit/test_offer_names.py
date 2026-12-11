@@ -47,7 +47,7 @@ def zen_offers(monkeypatch):
 
 
 def test_zen_weekend_trois_options(zen_offers):
-    assert sorted(o.offer_type for o in zen_offers) == ["BASE_WEEKEND", "HC_WEEKEND", "ZEN_FLEX"]
+    assert sorted(o.offer_type for o in zen_offers) == ["BASE_WEEKEND", "HC_WEEKEND", "SEASONAL"]
 
 
 def test_zen_weekend_nom_commercial_seul(zen_offers):
@@ -55,9 +55,25 @@ def test_zen_weekend_nom_commercial_seul(zen_offers):
     assert noms == {
         "BASE_WEEKEND": "Zen Week-End",
         "HC_WEEKEND": "Zen Week-End",
-        # "Option Flex" fait partie du nom : l'export Home Assistant (MED-21) s'en sert
-        "ZEN_FLEX": "Zen Week-End - Option Flex",
+        # Type SEASONAL voulu depuis MED-33, ZEN_FLEX dupliquerait les offres en base.
+        # "Option Flex" dans le nom est le seul repère Zen Flex pour is_zen_flex_offer
+        # dans l'export Home Assistant (MED-21).
+        "SEASONAL": "Zen Week-End - Option Flex",
     }
+
+
+def test_zen_flex_du_scraper_reconnue_par_is_zen_flex_offer(zen_offers):
+    """Garde-fou MED-179 : l'offre Flex du scraper doit rester reconnue par l'export
+    alors qu'elle est typée SEASONAL."""
+    from src.services.exporters.tariff import is_zen_flex_offer
+
+    reconnues = [o for o in zen_offers if is_zen_flex_offer(o.offer_type, o.name)]
+    assert len(reconnues) == 1
+    assert reconnues[0].offer_type == "SEASONAL"
+    assert all(
+        not is_zen_flex_offer(o.offer_type, o.name)
+        for o in zen_offers if o.offer_type in {"BASE_WEEKEND", "HC_WEEKEND"}
+    )
 
 
 def test_zen_weekend_puissance_dans_power_kva(zen_offers):
