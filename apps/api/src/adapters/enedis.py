@@ -269,12 +269,15 @@ class EnedisAdapter:
         from ..config import settings
         from ..services import enedis_quota
 
+        # Récent (J-3 à J-1) ou historique, d'après la fin de la plage demandée : l'historique ne prend pas la
+        # réserve horaire des jours récents (MED-190)
+        call_class = enedis_quota.call_class(params)
         # File pleine (MED-176) : refus immédiat, AVANT la réservation du quota horaire, qui reste intact
         self.rate_limiter.reserve(bounded)
         try:
             # Refus horaire ou pause SANS rien consommer (lecture seule), avant de prendre un créneau partagé :
             # une API dont l'heure est pleine ne mange pas les créneaux du 5/s des autres (MED-174)
-            await enedis_quota.precheck(url)
+            await enedis_quota.precheck(url, call_class=call_class)
             shared_wait = await enedis_admission.reserve_slot(
                 self._shared_max_wait(bounded),
                 getattr(self.rate_limiter, "max_calls", None),
@@ -283,7 +286,7 @@ class EnedisAdapter:
             # L'attente rendue court depuis l'horloge du script, donc depuis CET instant : le precheck et l'aller-retour
             # Valkey qui précèdent (longs quand la boucle est chargée) n'en font pas partie (revue MED-174)
             slot_reserved_at = time.monotonic()
-            api = await enedis_quota.acquire(url)
+            api = await enedis_quota.acquire(url, call_class=call_class)
         except BaseException:
             # Refus horaire, pause, file pleine ou annulation (499) : la place réservée dans la file est rendue
             self.rate_limiter.cancel()
@@ -300,7 +303,7 @@ class EnedisAdapter:
                 self.rate_limiter.cancel()  # limiteur partagé : la place tenue pendant l'attente est rendue ici
         if api is not None:
             # Une rafale attend son tour dans le 5/s : une pause armée entre-temps vaut pour elle aussi
-            await enedis_quota.recheck(api, url, reserved_at)
+            await enedis_quota.recheck(api, url, reserved_at, call_class=call_class)
 
         if settings.DEBUG:
             logger.debug("=" * 80)

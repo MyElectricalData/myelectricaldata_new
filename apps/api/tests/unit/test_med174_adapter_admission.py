@@ -125,7 +125,7 @@ async def test_attente_du_creneau_comptee_depuis_la_reservation(monkeypatch):
     monkeypatch.setattr(settings, "ENEDIS_RATE_LIMIT", 100)
     monkeypatch.setitem(settings.__dict__, "ENEDIS_FALLBACK_RATE", 100)
 
-    async def precheck_lent(url):
+    async def precheck_lent(url, call_class="recent"):
         await asyncio.sleep(0.3)
 
     async def reserve(*args, **kwargs):
