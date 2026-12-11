@@ -52,3 +52,30 @@ describe('Répartition HC/HP annuelle : heures creuses saisonnières', () => {
     expect(period.hpKwh).toBeCloseTo(0)
   })
 })
+
+describe('Répartition HC/HP annuelle : libellés des périodes (MED-184)', () => {
+  const periods = () => {
+    const client = new QueryClient()
+    client.setQueryData(['consumptionDetail', 'pdl'], { data: sparseCurve('2024-10-13', '2026-12-03') })
+    const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    const { result } = renderHook(() => useConsumptionCalcs({ consumptionData: null, maxPowerData: null, detailData: null, selectedPDL: 'pdl', selectedPDLDetails: { offpeak_hours: { ranges: ['22:00-06:00'] } }, hcHpCalculationTrigger: 0, detailDateRange: null }), { wrapper })
+    return result.current.hcHpByYear
+  }
+
+  it('date personnalisée : libellés et débuts des périodes à cheval sur deux années', () => {
+    useDatePreferencesStore.setState({ preset: 'custom', customDate: { day: 13, month: 10 } })
+    const result = periods()
+    expect(result.map(p => p.startDate.toISOString().slice(0, 10))).toEqual(['2026-10-13', '2025-10-13', '2024-10-13'])
+    expect(result.map(p => (p as any).periodLabel)).toEqual(['2026-2027', '2025-2026', '2024-2025'])
+  })
+
+  it('année calendaire : libellés des années civiles', () => {
+    useDatePreferencesStore.setState({ preset: 'calendar' })
+    expect(periods().map(p => (p as any).periodLabel)).toEqual(['2026', '2025', '2024'])
+  })
+
+  it('année glissante : libellés des années de fin', () => {
+    useDatePreferencesStore.setState({ preset: 'rolling' })
+    expect(periods().map(p => (p as any).periodLabel)).toEqual(['2026', '2025', '2024'])
+  })
+})
