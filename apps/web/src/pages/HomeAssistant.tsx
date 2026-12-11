@@ -72,7 +72,7 @@ function getGlobalEntities(prefix: string): BaseEntity[] {
       name: 'Tempo Aujourd\'hui',
       device: 'RTE Tempo',
       icon: 'mdi:calendar-today',
-      description: 'Couleur du jour Tempo (BLUE, WHITE, RED)',
+      description: 'Couleur de la journée Tempo en cours, de 6 h à 6 h (BLUE, WHITE, RED)',
     },
     {
       entity_id: `sensor.${prefix}_tempo_tomorrow`,
@@ -87,7 +87,15 @@ function getGlobalEntities(prefix: string): BaseEntity[] {
       name: 'Tempo Info',
       device: 'EDF Tempo',
       icon: 'mdi:information',
-      description: 'Informations générales contrat Tempo',
+      unit: 'EUR/kWh',
+      description: 'Prix du kWh en vigueur (couleur Tempo en cours, HP de 6 h à 22 h, HC sinon) ; saison en attributs',
+    },
+    {
+      entity_id: `sensor.${prefix}_tempo_color_current`,
+      name: 'Couleur en cours',
+      device: 'EDF Tempo',
+      icon: 'mdi:palette',
+      description: 'Couleur Tempo en vigueur, de 6 h à 6 h (BLUE, WHITE, RED)',
     },
     {
       entity_id: `sensor.${prefix}_tempo_days_blue`,
@@ -941,7 +949,7 @@ export default function HomeAssistant() {
                         checked: exportEdfTempo,
                         set: setExportEdfTempo,
                         label: 'EDF Tempo',
-                        help: `Jours restants par couleur et prix du kWh Tempo : sensor.${entityPrefix || 'myelectricaldata'}_tempo_info, _tempo_days_*, _tempo_price_*`,
+                        help: `Prix courant, couleur en vigueur, jours restants et prix du kWh Tempo : sensor.${entityPrefix || 'myelectricaldata'}_tempo_info, _tempo_color_current, _tempo_days_*, _tempo_price_*`,
                       },
                       {
                         id: 'export-zen-flex',
