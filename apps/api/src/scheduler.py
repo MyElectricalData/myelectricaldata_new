@@ -51,6 +51,9 @@ SYNC_JOB_OPTIONS: dict[str, Any] = {"coalesce": True, "misfire_grace_time": 25 *
 # MED-195 (issue #261) : la journée Tempo bascule à 6 h et les HC commencent à 22 h, heure de Paris quel
 # que soit le TZ du conteneur. Aucune gigue : seul le broker MQTT local est appelé, jamais la passerelle.
 TEMPO_BOUNDARY_TZ = ZoneInfo("Europe/Paris")
+# Premier passage peu après le démarrage : une borne manquée pendant un arrêt (jobstore en mémoire, export
+# HA manuel) laisserait sinon la couleur et le prix de la veille jusqu'à la borne suivante.
+TEMPO_BOUNDARY_STARTUP_DELAY_SECONDS = 60
 
 # Try to import apscheduler
 try:
@@ -141,6 +144,7 @@ class SyncScheduler:
             trigger=CronTrigger(hour="6,22", minute=0, timezone=TEMPO_BOUNDARY_TZ),
             id="export_tempo_boundaries",
             name="Republish Home Assistant Tempo sensors (6h, 22h Paris)",
+            next_run_time=datetime.now(UTC) + timedelta(seconds=TEMPO_BOUNDARY_STARTUP_DELAY_SECONDS),
             replace_existing=True,
             coalesce=True,
             misfire_grace_time=10 * 60,

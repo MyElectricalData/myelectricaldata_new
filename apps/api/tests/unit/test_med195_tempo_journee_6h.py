@@ -236,3 +236,44 @@ async def test_exports_limites_filtrage_et_exception(monkeypatch, caplog):
     await scheduler_module.SyncScheduler()._run_tempo_boundary_exports()
     assert run.await_args_list == [call(db, ["A"]), call(db, ["B"])]
     assert "erreur tempo" in caplog.text
+
+
+async def test_borne_tempo_rattrapee_au_demarrage(monkeypatch):
+    """Revue Codex : une borne de 6 h ou 22 h manquée pendant un arrêt (jobstore en mémoire, export
+    manuel) laisserait l'état de la veille jusqu'à la borne suivante : premier passage peu après le démarrage."""
+    monkeypatch.setattr(settings, "SERVER_MODE", False)
+    async def sans_effet(*args, **kwargs):
+        pass
+    for nom in ("_run_sync", "_run_tempo_sync", "_run_zen_flex_sync", "_run_ecowatt_sync",
+                "_run_ecowatt_sync_if_incomplete", "_run_consumption_france_sync",
+                "_run_generation_forecast_sync", "_run_scheduled_exports", "_run_tempo_boundary_exports"):
+        monkeypatch.setattr(scheduler_module.SyncScheduler, nom, sans_effet, raising=False)
+    avant = datetime.now(UTC)
+    scheduler = scheduler_module.SyncScheduler()
+    scheduler.start()
+    try:
+        job = scheduler._scheduler.get_job("export_tempo_boundaries")
+        delai = scheduler_module.TEMPO_BOUNDARY_STARTUP_DELAY_SECONDS
+        assert avant < job.next_run_time <= datetime.now(UTC) + timedelta(seconds=delai)
+    finally:
+        scheduler.stop()
+
+
+async def test_exports_tempo_concurrents_serialises(monkeypatch):
+    """Revue Codex : un export commencé juste avant 6 h ou 22 h ne doit pas publier ses valeurs pendant
+    l'export de la borne, puis les écraser. Sous le verrou, `now` est lu par le dernier entré."""
+    import asyncio
+
+    trace = []
+
+    async def faux_export(self, client, db, usage_point_ids=None, rte=True, edf=True, now=None):
+        trace.append("debut")
+        await asyncio.sleep(0.01)
+        trace.append("fin")
+        return 1
+
+    monkeypatch.setattr(HomeAssistantExporter, "_export_tempo", faux_export)
+    totaux = await asyncio.gather(HomeAssistantExporter({})._export_tempo_groups(None, None),
+                                  HomeAssistantExporter({})._export_tempo_groups(None, None))
+    assert totaux == [1, 1]
+    assert trace == ["debut", "fin", "debut", "fin"]

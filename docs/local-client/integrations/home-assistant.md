@@ -300,7 +300,8 @@ PDL Tempo sans offre sélectionnée publie donc la grille EDF du catalogue, plus
 Une journée Tempo va de **6 h à 6 h** (heure de Paris) et les heures creuses de 22 h à 6 h. Entre
 minuit et 6 h, `tempo_today`, `tempo_color_current` et le prix de `tempo_info` restent donc ceux de
 la veille, en heures creuses ; `tempo_tomorrow` passe à la couleur suivante à 6 h. Le client republie
-les capteurs Tempo à 6 h et à 22 h, sans attendre l'export MQTT planifié. Le décompte des jours et la
+les capteurs Tempo à 6 h et à 22 h, sans attendre l'export MQTT planifié, et une minute après son
+démarrage (une bascule manquée pendant un arrêt est ainsi rattrapée). Le décompte des jours et la
 saison (1er septembre au 31 août) suivent la même journée.
 
 `tempo_info` vaut le **prix courant** en EUR/kWh, comme en V1 : le prix `tempo_price_*` de la couleur

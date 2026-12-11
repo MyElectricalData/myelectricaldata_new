@@ -209,6 +209,10 @@ TEMPO_PRICE_NAMES = {
 TEMPO_TZ = ZoneInfo("Europe/Paris")
 TEMPO_DAY_START_HOUR = 6
 TEMPO_OFFPEAK_START_HOUR = 22
+# Un seul export Tempo à la fois (revue MED-195) : un export commencé juste avant 6 h ou 22 h publierait
+# sinon ses valeurs d'avant la bascule APRÈS celles du job de borne. `now` étant lu sous le verrou, le
+# dernier entré publie l'état le plus récent.
+_TEMPO_EXPORT_LOCK = asyncio.Lock()
 
 
 def _paris_time(now: datetime) -> datetime:
@@ -2514,7 +2518,8 @@ class HomeAssistantExporter(BaseExporter):
                 logger.debug(f"[HA-MQTT] {option}=false : {removed} entités retirées")
         if not (rte or edf):
             return 0
-        return await self._export_tempo(client, db, usage_point_ids, rte=rte, edf=edf, now=now)
+        async with _TEMPO_EXPORT_LOCK:
+            return await self._export_tempo(client, db, usage_point_ids, rte=rte, edf=edf, now=now)
 
     async def run_tempo_export(
         self, db: AsyncSession, usage_point_ids: list[str], now: datetime | None = None
