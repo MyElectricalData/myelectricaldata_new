@@ -222,7 +222,7 @@ async def refresh_tempo_cache(
             updated_count = await rte_service.update_tempo_cache(db)
 
         # MED-164 : les réponses en cache ne doivent pas survivre à une actualisation manuelle
-        days_cache.invalidate()
+        await days_cache.ainvalidate()
 
         return APIResponse(
             success=True,

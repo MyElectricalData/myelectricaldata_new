@@ -33,6 +33,10 @@ class Settings(BaseSettings):
     REDIS_MAX_CONNECTIONS: int = 256
     # Attente maximale d'une connexion libre ; au-delà, lecture = « cache miss », écriture = non mise en cache
     REDIS_POOL_TIMEOUT_SECONDS: float = 5.0
+    # Délais de lecture et de connexion des commandes Valkey (MED-174) : explicites, car redis-py 6.4 (verrou)
+    # n'en pose aucun et un Valkey gelé bloquait alors indéfiniment la requête
+    REDIS_SOCKET_TIMEOUT: float = 5.0
+    REDIS_SOCKET_CONNECT_TIMEOUT: float = 5.0
 
     # Enedis API
     ENEDIS_CLIENT_ID: str = ""
@@ -88,7 +92,13 @@ class Settings(BaseSettings):
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 43200
 
     # Rate Limiting
-    ENEDIS_RATE_LIMIT: int = 5  # requests per second
+    # Appels Enedis par seconde pour TOUTE la passerelle : créneaux partagés dans Valkey (MED-174)
+    ENEDIS_RATE_LIMIT: int = 5
+    # Fenêtre de ce plafond (MED-174) : ENEDIS_RATE_LIMIT appels par ENEDIS_RATE_WINDOW secondes. Au-delà de 1 s,
+    # marge contre la gigue d'émission : les appels d'un créneau partent ensemble et la boucle chargée les retarde
+    # de 40 à 130 ms. Sonde multi-process (3 pods, réception horodatée) : 1,0 s = jusqu'à 8 appels reçus en une
+    # seconde ; 1,25 s = jamais plus de 5, même sous charge CPU, pour 4 appels/s en moyenne. 1,0 = sans marge
+    ENEDIS_RATE_WINDOW: float = 1.25
     # Attente maximale dans la file du 5/s (MED-176) : au-delà, refus immédiat ENEDIS_RATE_LIMITED (queue_full)
     # au lieu de faire attendre la requête jusqu'au timeout de l'ingress. 0 = file sans borne
     ENEDIS_QUEUE_MAX_WAIT: float = 5.0
@@ -101,6 +111,14 @@ class Settings(BaseSettings):
     # Callbacks OAuth par heure et par utilisateur (MED-176) : chacun fait 2 appels Enedis hors borne de file
     # (jeton client + subscribed_services). 5/h = 10 appels Enedis par compte, 1 % du plafond horaire. 0 = sans limite
     OAUTH_CALLBACK_HOURLY_LIMIT: int = 5
+    # Repli si Valkey est en panne : débit PAR PROCESSUS, à garder sous ENEDIS_RATE_LIMIT / nombre de pods (MED-174).
+    # Limite connue : à la bascule, les créneaux déjà réservés dans le seau partagé partent encore pendant que les
+    # pods accordent leur repli (jusqu'à 8 appels reçus en 1,0 s pendant une fenêtre, mesuré à 2 pods)
+    ENEDIS_FALLBACK_RATE: int = 2
+    # Appels Enedis en vol par utilisateur et par processus (MED-174, 0 = sans plafond)
+    ENEDIS_USER_MAX_INFLIGHT: int = 4
+    # Plusieurs pods (MED-174) : un seul exécute les tâches de fond ; les autres retentent l'élection à ce rythme
+    LEADER_RETRY_SECONDS: float = 5.0
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
     # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)

@@ -9,14 +9,16 @@ zen-flex tous les quarts d'heure) : sans cache, chaque appel relit la base et re
 - Une erreur n'est jamais mise en cache : elle se propage à chaque requête qui attendait le calcul.
 - L'époque fait partie de la clé : ``invalidate()`` l'incrémente, sans SCAN de Valkey (65 s sur 317k
   clés en prod, MED-141) ; les anciennes entrées expirent seules. Un calcul démarré avant
-  l'invalidation ne réécrit pas le cache. L'époque est propre au process : avec plusieurs workers, un
-  autre worker peut servir l'ancienne réponse jusqu'à la fin de son TTL.
+  l'invalidation ne réécrit pas le cache. Depuis MED-174 (plusieurs pods), l'époque est aussi publiée dans
+  Valkey (``<préfixe>:epoch``, INCR par ``ainvalidate()``) et relue au plus une fois par seconde par pod :
+  un autre pod cesse de servir l'ancienne réponse en moins d'une seconde au lieu d'attendre son TTL.
 - Sans Valkey (ou Valkey en panne), chaque requête calcule, sans erreur.
 """
 
 import asyncio
 import gzip
 import logging
+import time
 from collections.abc import Awaitable, Callable
 
 from fastapi import Request
@@ -25,6 +27,10 @@ from fastapi.responses import Response
 from .cache import cache_service
 
 logger = logging.getLogger(__name__)
+
+# Relecture de l'époque partagée : au plus une fois par seconde et par pod (une lecture Valkey de plus
+# par seconde, pas par requête)
+EPOCH_SYNC_SECONDS = 1.0
 
 # Paramètre absent : valeur qui ne peut pas être une vraie date ni un vrai filtre
 NO_VALUE = "*"
@@ -47,6 +53,7 @@ class SharedResponseCache:
         self.ttl = ttl
         self.label = label
         self._epoch = 0
+        self._epoch_checked = 0.0
         self._inflight: dict[str, asyncio.Task[bytes]] = {}
 
     def key(self, *parts: object) -> str:
@@ -55,6 +62,7 @@ class SharedResponseCache:
 
     async def respond(self, request: Request, key: str, compute: Callable[[], Awaitable[str]]) -> Response:
         """Réponse servie depuis Valkey, depuis le calcul en cours, ou après un nouveau calcul."""
+        key = await self._current_key(key)
         compressed = await self._read(key)
         if compressed is None:
             task = self._inflight.get(key)
@@ -66,9 +74,55 @@ class SharedResponseCache:
         return self._response(request, compressed)
 
     def invalidate(self) -> None:
-        """Les réponses en cache et les calculs en cours ne seront plus servis."""
+        """Les réponses en cache et les calculs en cours ne seront plus servis (CE pod seulement)."""
         self._epoch += 1
         self._inflight.clear()
+
+    async def ainvalidate(self) -> None:
+        """Invalide pour TOUS les pods : bump local, puis époque partagée dans Valkey (sans Valkey : local)."""
+        self.invalidate()
+        client = cache_service.redis_client
+        if client is None:
+            return
+        try:
+            shared = int(await client.incr(self._epoch_key))
+        except Exception as e:
+            cache_service.warn_valkey("écriture réponse", e, self._epoch_key)
+            return
+        if shared > self._epoch:
+            self._adopt(shared)
+
+    @property
+    def _epoch_key(self) -> str:
+        return f"{self.prefix}:epoch"
+
+    def _adopt(self, epoch: int) -> None:
+        self._epoch = epoch
+        self._inflight.clear()
+
+    async def _current_key(self, key: str) -> str:
+        """Aligne l'époque sur celle publiée par les autres pods, puis réécrit la clé si elle a changé."""
+        now = time.monotonic()
+        if now - self._epoch_checked < EPOCH_SYNC_SECONDS:
+            return self._with_epoch(key)
+        self._epoch_checked = now
+        client = cache_service.redis_client
+        if client is not None:
+            try:
+                value = await client.get(self._epoch_key)
+                if value is not None and int(value) > self._epoch:
+                    self._adopt(int(value))
+            except Exception as e:
+                cache_service.warn_valkey("lecture réponse", e, self._epoch_key)
+        return self._with_epoch(key)
+
+    def _with_epoch(self, key: str) -> str:
+        """`key()` a été construite avant la lecture de l'époque partagée : la remplace par l'époque courante."""
+        head = f"{self.prefix}:e"
+        if not key.startswith(head):
+            return key
+        _, _, rest = key[len(head):].partition(":")
+        return f"{head}{self._epoch}:{rest}"
 
     async def _compute_and_store(self, key: str, compute: Callable[[], Awaitable[str]]) -> bytes:
         epoch = self._epoch

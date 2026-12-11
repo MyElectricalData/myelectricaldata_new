@@ -59,7 +59,7 @@ class Horloge:
 
 
 class FauxValkey:
-    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, expire, get, set)."""
+    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, expire, get, set, eval)."""
 
     def __init__(self) -> None:
         self.valeurs: dict[str, Any] = {}
@@ -69,6 +69,11 @@ class FauxValkey:
     def _controle(self) -> None:
         if self.en_panne:
             raise ConnectionError("Valkey injoignable")
+
+    async def eval(self, *_: Any) -> int:
+        """Seau d'admission (MED-174) : toujours admis tout de suite, le 5/s n'est pas l'objet de ces tests."""
+        self._controle()
+        return 0
 
     async def incr(self, cle: str) -> int:
         self._controle()

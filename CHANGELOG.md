@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.35.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.1...2.35.2) (2026-12-11)
+
+### Bug Fixes
+
+* **web:** MED-184 / libellé de période sur les onglets de la répartition HC/HP ([9e9ede8](https://github.com/MyElectricalData/myelectricaldata_new/commit/9e9ede8a3ea058a89a7c50539921f0567313e5c9))
+
 ## [2.35.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.0...2.35.1) (2026-12-11)
 
 ### Bug Fixes

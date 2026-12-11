@@ -35,3 +35,12 @@ def _reset_enedis_quota() -> Any:
     enedis_quota.reset()
     yield
     enedis_quota.reset()
+
+
+@pytest.fixture(autouse=True)
+def _reset_enedis_admission() -> None:
+    """Créneaux locaux, places en vol et appels partagés de l'admission Enedis (MED-174) : états de module."""
+    from src.services import enedis_admission
+
+    enedis_admission.reset()
+    enedis_admission.current_user.set(None)

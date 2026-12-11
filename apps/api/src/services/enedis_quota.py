@@ -1,7 +1,8 @@
 """Plafond horaire des appels Enedis de la passerelle (MED-131).
 
 Enedis limite chaque API à 5 appels/s ET 1000 appels/h pour TOUT le client_id de la passerelle. Le 5/s
-est tenu par `RateLimiter` (adapters/enedis.py) ; ce module tient l'heure :
+est tenu par `RateLimiter` (adapters/enedis.py, file bornée MED-176) et le créneau partagé de
+`enedis_admission` (MED-174) ; ce module tient l'heure :
 
 - un compteur par API et par heure UTC, partagé par tous les processus dans Valkey (repli en mémoire si
   Valkey est absent ou en panne : une panne Valkey ne coupe jamais le service), consulté AVANT l'appel ;
@@ -258,6 +259,34 @@ async def _count(api: str, url: str, current: datetime) -> None:
         if await _incr(key) > limit:
             _stat(api, "short_circuit")
             raise EnedisRateLimited(next_hour, reason="hourly_limit")
+
+
+async def precheck(url: str) -> None:
+    """Refus AVANT la file d'admission, sans rien consommer (MED-174) : pause après un 429, heure pleine.
+
+    Lecture seule : un appel d'une API dont l'heure est pleine ne prend pas de créneau du seau global aux
+    autres API. Le comptage réel (`acquire`) a lieu après l'attente du créneau, dans l'heure où l'appel part,
+    et une pause armée pendant l'attente vaut donc aussi pour les appels déjà en file.
+    """
+    api = api_of(url)
+    if api is None:
+        return
+    current = now()
+    await _roll_hour(current)
+    await _check_pause(api, current)
+    limit = settings.ENEDIS_HOURLY_LIMIT
+    if limit <= 0:
+        return
+    hour = _hour_start(current)
+    next_hour = hour + timedelta(hours=1)
+    key = _counter_key(hour, api)
+    budget = _load_curve_budget(limit) if is_load_curve(url) else None
+    if budget is not None and await _get_int(f"{key}:load_curve", _mirror) >= budget:
+        _stat(api, "short_circuit")
+        raise EnedisRateLimited(next_hour, reason="load_curve_budget")
+    if await _get_int(key, _mirror) >= limit:
+        _stat(api, "short_circuit")
+        raise EnedisRateLimited(next_hour, reason="hourly_limit")
 
 
 async def recheck(api: str, url: str, reserved_at: datetime) -> None:

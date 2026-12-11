@@ -97,7 +97,7 @@ async def refresh_zen_flex(
         result = await edf_zen_flex_service.update_zen_flex_cache(db)
 
     # MED-164 : même partiel (erreurs), le rafraîchissement a pu écrire des jours : plus de réponse en cache
-    days_cache.invalidate()
+    await days_cache.ainvalidate()
 
     if result.get("errors"):
         # Les jours lus avant l'erreur sont enregistrés : les compteurs le disent

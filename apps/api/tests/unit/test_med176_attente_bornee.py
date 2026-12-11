@@ -90,7 +90,10 @@ async def test_refus_de_file_ne_reserve_pas_le_quota_horaire(adapter, http, horl
     try:
         adapter.rate_limiter = RateLimiter(max_calls=1, time_frame=10.0, max_wait=0.5)
         resultats = await asyncio.wait_for(
-            asyncio.gather(*(adapter._make_request("GET", QUOTIDIEN) for _ in range(5)), return_exceptions=True),
+            asyncio.gather(
+                *(adapter._make_request("GET", QUOTIDIEN, params={"pointId": str(i)}) for i in range(5)),
+                return_exceptions=True,
+            ),
             timeout=2,
         )
         refus = [r for r in resultats if isinstance(r, EnedisRateLimited)]
@@ -159,6 +162,8 @@ async def test_place_rendue_quand_le_quota_horaire_refuse(adapter, http, horloge
     """Refus du plafond horaire (ou annulation) après la réservation dans la file : la place est rendue."""
     adapter.rate_limiter = RateLimiter(max_calls=5, time_frame=1.0, max_wait=0.5)
     monkeypatch.setattr(enedis_quota, "acquire", AsyncMock(side_effect=EnedisRateLimited(REPRISE)))
+    # Chaque appel prend un créneau partagé avant le comptage (MED-174) : le repli mémoire ne doit pas le refuser
+    monkeypatch.setitem(settings.__dict__, "ENEDIS_FALLBACK_RATE", 1000)
     for _ in range(20):
         with pytest.raises(EnedisRateLimited) as refus:
             await adapter._make_request("GET", QUOTIDIEN)

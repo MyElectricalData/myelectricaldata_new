@@ -204,7 +204,8 @@ ENEDIS_CLIENT_ID: str  # Machine-to-machine client ID
 ENEDIS_CLIENT_SECRET: str  # Machine-to-machine client secret
 ENEDIS_ENVIRONMENT: "sandbox" | "production"  # default: sandbox
 ENEDIS_REDIRECT_URI: str  # For user OAuth flow
-ENEDIS_RATE_LIMIT: int  # default: 5 requests/second
+ENEDIS_RATE_LIMIT: int  # default: 5 calls per window, for the whole gateway (shared bucket in Valkey, MED-174)
+ENEDIS_RATE_WINDOW: float  # default: 1.25 seconds (5 calls per 1.25 s = 4/s on average)
 ```
 
 ### Rate Limiting
