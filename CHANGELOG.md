@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.36.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.2...2.36.3) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-197 / exporteur VictoriaMetrics, repli courbe [#238](https://github.com/MyElectricalData/myelectricaldata_new/issues/238) sur this_year, this_month et this_week ([381666c](https://github.com/MyElectricalData/myelectricaldata_new/commit/381666cb79716ba8f96a52856ec0fe65e96027e3))
+
 ## [2.36.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.1...2.36.2) (2026-12-11)
 
 ### Bug Fixes
