@@ -72,7 +72,7 @@ export const pdlApi = {
   },
 
   // Admin-only endpoints
-  adminAddPdl: async (data: { user_email: string; usage_point_id: string; name?: string }) => {
+  adminAddPdl: async (data: { user_email: string; usage_point_id: string; name?: string; skip_consent_check?: boolean }) => {
     return apiClient.post<PDL>('pdl/admin/add', data)
   },
 }

@@ -25,6 +25,26 @@ const CONSUMPTION_TYPES = [
   { value: 'both', label: 'Consommation + Production', has_consumption: true, has_production: true },
 ]
 
+// Refus métier de l'API (HTTP 2xx avec success=false) : sans ce passage, onSuccess afficherait « ajouté »
+class AddPdlRefusedError extends Error {
+  code?: string
+  constructor(code: string | undefined, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+
+// Messages des refus de l'ajout administratif (MED-210)
+const ADD_PDL_ERROR_MESSAGES: Record<string, string> = {
+  CONSENT_NOT_FOUND:
+    "Enedis ne trouve aucun consentement pour ce PDL. Le titulaire doit d'abord donner son consentement à MyElectricalData.",
+  ENEDIS_UNAVAILABLE:
+    "Enedis n'a pas pu vérifier le consentement. Réessayez plus tard, ou cochez « Ne pas vérifier le consentement ».",
+  PDL_LINKED_ELSEWHERE: 'Ce PDL est déjà rattaché à un autre compte. Retirez-le de ce compte avant de le rattacher ici.',
+  PDL_EXISTS: 'Ce PDL est déjà rattaché à ce compte.',
+  USER_NOT_FOUND: 'Utilisateur introuvable.',
+}
+
 interface OffPeakPeriod {
   start: string
   end: string
@@ -56,6 +76,8 @@ export default function AddPDL() {
   const [activationDate, setActivationDate] = useState('')
   const [oldestDataDate, setOldestDataDate] = useState('')
   const [checkExisting, setCheckExisting] = useState(true)
+  // Ajout pour un autre compte : le consentement est vérifié chez Enedis, sauf contournement explicite
+  const [skipConsentCheck, setSkipConsentCheck] = useState(false)
   const [addAnother, setAddAnother] = useState(false)
 
   // Récupération de la liste des utilisateurs
@@ -166,15 +188,18 @@ export default function AddPDL() {
       }
 
       // Si un utilisateur spécifique est sélectionné ET que ce n'est pas le compte de l'admin connecté
-      if (selectedUser && selectedUser.id !== user?.id) {
-        return pdlApi.adminAddPdl({
+      const response = selectedUser && selectedUser.id !== user?.id
+        ? await pdlApi.adminAddPdl({
           user_email: selectedUser.email,
+          skip_consent_check: skipConsentCheck,
           ...pdlData,
         })
-      } else {
         // Sinon, ajouter au compte de l'utilisateur connecté
-        return pdlApi.create(pdlData)
+        : await pdlApi.create(pdlData)
+      if (!response.success) {
+        throw new AddPdlRefusedError(response.error?.code, response.error?.message || "Erreur lors de l'ajout du PDL")
       }
+      return response
     },
     onSuccess: () => {
       // Déterminer le message selon le contexte
@@ -206,7 +231,10 @@ export default function AddPDL() {
       }
     },
     onError: (error: any) => {
-      const message = error.response?.data?.error?.message || 'Erreur lors de l\'ajout du PDL'
+      const code = error instanceof AddPdlRefusedError ? error.code : error.response?.data?.error?.code
+      const message = (code && ADD_PDL_ERROR_MESSAGES[code])
+        || (error instanceof AddPdlRefusedError ? error.message : error.response?.data?.error?.message)
+        || 'Erreur lors de l\'ajout du PDL'
       toast.error(message)
     },
   })
@@ -231,6 +259,7 @@ export default function AddPDL() {
     setActivationDate('')
     setOldestDataDate('')
     setShowAdvanced(false)
+    setSkipConsentCheck(false)
   }
 
   // Gestion de la soumission du formulaire
@@ -316,8 +345,9 @@ export default function AddPDL() {
                 Accès administrateur uniquement
               </h3>
               <p className="mt-1 text-sm text-orange-700 dark:text-orange-300">
-                Cette fonctionnalité permet d'ajouter un PDL à n'importe quel utilisateur sans son consentement.
-                À utiliser uniquement à des fins administratives légitimes.
+                Cette fonctionnalité rattache un PDL à un utilisateur, par exemple quand le consentement a été
+                donné chez Enedis sans retour vers la passerelle. Le consentement est vérifié auprès d'Enedis
+                avant l'ajout, et un PDL déjà rattaché à un autre compte est refusé.
               </p>
             </div>
           </div>
@@ -525,6 +555,18 @@ export default function AddPDL() {
                   <p className="text-sm text-gray-500 dark:text-gray-400">
                     Point de Livraison ({usagePointId.length}/14 chiffres)
                   </p>
+                  <div className="flex flex-wrap items-center justify-end gap-4">
+                  {selectedUser && selectedUser.id !== user?.id && (
+                    <label className="flex items-center gap-2 text-sm" title="À réserver au cas où Enedis est indisponible et le consentement déjà prouvé">
+                      <input
+                        type="checkbox"
+                        checked={skipConsentCheck}
+                        onChange={(e) => setSkipConsentCheck(e.target.checked)}
+                        className="rounded"
+                      />
+                      Ne pas vérifier le consentement
+                    </label>
+                  )}
                   {checkExisting && (
                     <label className="flex items-center gap-2 text-sm">
                       <input
@@ -536,6 +578,7 @@ export default function AddPDL() {
                       Vérifier l'unicité
                     </label>
                   )}
+                  </div>
                 </div>
               </div>
 
