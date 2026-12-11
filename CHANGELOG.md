@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.37.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.3...2.37.4) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-211 / jobs Tempo et Zen Flex sautes sans lecteur planifie ([#272](https://github.com/MyElectricalData/myelectricaldata_new/issues/272)) ([5a6b46e](https://github.com/MyElectricalData/myelectricaldata_new/commit/5a6b46e00df5bb76fcbe96ceca8e143c66645250))
+* **api:** MED-211 / pages Tempo et Zen Flex rafraichies a la lecture en mode client ([#272](https://github.com/MyElectricalData/myelectricaldata_new/issues/272)) ([f69ac00](https://github.com/MyElectricalData/myelectricaldata_new/commit/f69ac003930e4ed4a4345f2a26b4b73c27d8b587))
+* **api:** MED-211 / rafraichissement a la lecture attendu 5 s et historique Zen Flex verifie (revue) ([4e38ce9](https://github.com/MyElectricalData/myelectricaldata_new/commit/4e38ce909a72c8e363d54eb11a92d3727e927ddc))
+
 ## [2.37.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.2...2.37.3) (2026-12-11)
 
 ### Bug Fixes

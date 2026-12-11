@@ -1,6 +1,6 @@
 {
   "name": "myelectricaldata-web",
-  "version": "2.37.3",
+  "version": "2.37.4",
   "type": "module",
   "scripts": {
     "dev": "vite",
