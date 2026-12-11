@@ -4,6 +4,10 @@ import { Download, ZoomOut, Calendar } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
 
+// Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
+const formatDay = (date: Date) =>
+  date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
+
 interface MonthlyData {
   month: string
   /** Mois calendaire YYYY-MM (facultatif : à défaut, le rang dans le tableau fait foi) */
@@ -199,15 +203,13 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
               >
                 {showDetail ? (
                   <>
-                    <span className="text-base font-semibold">
-                      {/* Période en cours d'un preset à date de début (MED-38) : moins de 12 mois */}
-                      {yearData.totalDays !== undefined && yearData.totalDays < 365 ? 'En cours' : '12 mois'} ({yearData.startDate.getFullYear()}-{yearData.endDate.getFullYear()})
-                    </span>
+                    {/* Libellé de période d'analysisPeriodBlocks (MED-207), la plage dit si la période est entamée */}
+                    <span className="text-base font-semibold">{yearData.year}</span>
                     <span className={`flex items-center justify-center gap-1 text-xs mt-0.5 ${
                       isSelected ? 'opacity-70' : 'text-gray-500'
                     }`}>
                       <Calendar size={10} />
-                      {yearData.startDate.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })} → {yearData.endDate.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                      {formatDay(yearData.startDate)} → {formatDay(yearData.endDate)}
                     </span>
                   </>
                 ) : (
