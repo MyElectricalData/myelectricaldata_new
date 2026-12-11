@@ -226,3 +226,61 @@ async def test_classe_par_defaut_courbe_est_recente(regler, stockage):
         await enedis_quota.precheck(COURBE_CONSO)
         await enedis_quota.acquire(COURBE_CONSO)
     assert await total(stockage, ":load_curve") == 0
+
+
+class ValkeyTrace(ValkeyAvecDecr):
+    """Trace la plus haute valeur de chaque compteur et sait faire échouer les prochaines compensations."""
+
+    def __init__(self):
+        super().__init__()
+        self.maximum = {}
+        self.decr_en_panne = 0
+
+    async def incr(self, cle):
+        valeur = await super().incr(cle)
+        self.maximum[cle] = max(self.maximum.get(cle, 0), valeur)
+        return valeur
+
+    async def decr(self, cle):
+        if self.decr_en_panne:
+            self.decr_en_panne -= 1
+            raise ConnectionError("Valkey injoignable pendant la compensation")
+        return await super().decr(cle)
+
+
+@pytest.fixture
+def valkey_trace(monkeypatch, regler):
+    client = ValkeyTrace()
+    monkeypatch.setattr(cache_service, "redis_client", client)
+    return client
+
+
+async def test_historique_au_plafond_ne_gonfle_jamais_le_compteur(valkey_trace):
+    """Revue MED-190 : un historique refusé ne laisse aucun incrément provisoire visible d'un récent concurrent."""
+    for _ in range(9):
+        await enedis_quota.acquire(QUOTIDIEN, call_class="recent")
+    for _ in range(20):
+        with pytest.raises(EnedisRateLimited) as refus:
+            await enedis_quota.acquire(COURBE_CONSO, call_class="history")
+        assert refus.value.reason == "history_budget"
+    cle = f"enedis:quota:2026121110:{API}"
+    assert valkey_trace.maximum[cle] == 9
+    assert valkey_trace.maximum.get(f"{cle}:load_curve", 0) == 0
+    await enedis_quota.acquire(QUOTIDIEN, call_class="recent")
+    assert await total(valkey_trace) == 10
+
+
+async def test_compensation_perdue_rejouee_au_retour_de_valkey(valkey_trace):
+    """Revue MED-190 : un DECR perdu dans une panne est retranché des lectures puis rejoué au prochain incrément."""
+    for _ in range(10):
+        await enedis_quota.acquire(QUOTIDIEN, call_class="recent")
+    valkey_trace.decr_en_panne = 1
+    with pytest.raises(EnedisRateLimited):
+        await enedis_quota.acquire(QUOTIDIEN, call_class="recent")
+    cle = f"enedis:quota:2026121110:{API}"
+    assert await total(valkey_trace) == 11
+    assert await enedis_quota._get_int(cle, {}) == 10
+    with pytest.raises(EnedisRateLimited):
+        await enedis_quota.acquire(QUOTIDIEN, call_class="recent")
+    assert await total(valkey_trace) == 10
+    assert enedis_quota._pending_decr == {}

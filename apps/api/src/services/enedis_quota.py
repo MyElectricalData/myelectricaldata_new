@@ -78,6 +78,8 @@ _counts: dict[str, int] = {}
 # une panne en cours d'heure repart de là et non de zéro, et son décompte est réintégré au retour de Valkey
 _mirror: dict[str, int] = {}
 _outage: set[str] = set()  # compteurs avancés en mémoire pendant une panne de Valkey, à réintégrer
+# Compensations (DECR) que Valkey n'a pas reçues : retranchées des lectures, rejouées au prochain incrément réussi
+_pending_decr: dict[str, int] = {}
 _pauses: dict[str, int] = {}
 _stats: dict[str, dict[str, int]] = {}
 _stats_hour: datetime | None = None
@@ -90,6 +92,7 @@ def reset() -> None:
     _counts.clear()
     _mirror.clear()
     _outage.clear()
+    _pending_decr.clear()
     _pauses.clear()
     _stats.clear()
     _stats_hour = None
@@ -159,7 +162,7 @@ async def _get_int(key: str, local: dict[str, int]) -> int:
     if client is not None:
         try:
             value = await client.get(key)
-            return int(value) if value is not None else 0
+            return max(0, (int(value) if value is not None else 0) - _pending_decr.get(key, 0))
         except _STORE_ERRORS as e:
             _store_failed("lecture", e)
     return local.get(key, 0)
@@ -176,6 +179,9 @@ async def _incr(key: str) -> int:
     if client is not None:
         try:
             value = int(await client.incr(key))
+            if pending := _pending_decr.get(key, 0):
+                value = int(await client.decrby(key, pending))
+                del _pending_decr[key]
             if key in _outage:
                 _outage.discard(key)
                 known = _mirror.get(key, 0)
@@ -198,7 +204,12 @@ async def _incr(key: str) -> int:
 
 
 async def _decr(key: str) -> None:
-    """Compense un incrément refusé (MED-190), dans Valkey si l'incrément y a eu lieu, sinon en mémoire."""
+    """Compense un incrément refusé (MED-190), dans Valkey si l'incrément y a eu lieu, sinon en mémoire.
+
+    Valkey qui tombe entre l'incrément et sa compensation : la compensation reste due (`_pending_decr`) et part
+    avec le prochain incrément réussi (revue MED-190), sinon le compteur partagé garderait ce refus jusqu'à la
+    fin de l'heure et rognerait la réserve des jours récents.
+    """
     client = _store()
     if client is not None and key not in _outage:
         try:
@@ -206,6 +217,7 @@ async def _decr(key: str) -> None:
             return
         except _STORE_ERRORS as e:
             _store_failed("compensation", e)
+            _pending_decr[key] = _pending_decr.get(key, 0) + 1
     for local in (_counts, _mirror):
         if key in local:
             local[key] = max(0, local[key] - 1)
@@ -257,7 +269,7 @@ async def _roll_hour(current: datetime) -> None:
         # de 2 h 30 en prod, celle des WARNING en garde 5000 ; une ligne par heure, c'est la preuve durable
         logger.warning(f"[ENEDIS STATS] {_stats_hour:%Y-%m-%d %H:%M} UTC pid={os.getpid()} " + " ; ".join(families))
     _stats.clear()
-    for local in (_counts, _mirror):
+    for local in (_counts, _mirror, _pending_decr):
         for key in [k for k in local if not k.startswith(_counter_key(hour, ""))]:
             del local[key]
     _outage.intersection_update(_mirror)
@@ -328,6 +340,14 @@ async def _count(api: str, url: str, current: datetime, call_class: str = RECENT
         key = _counter_key(hour, api)
         curve_key = f"{key}:load_curve"
         budget, cap, reason = _caps(limit, url, call_class)
+        if call_class == HISTORY:
+            # Lecture d'abord (revue MED-190) : un historique arrivé de la file quand son plafond est déjà atteint ne
+            # touche pas aux compteurs. Ses incréments provisoires (INCR puis DECR) feraient sinon dépasser la limite
+            # à un appel récent concurrent, refusé en hourly_limit alors que l'historique ne partira jamais
+            if budget is not None and await _get_int(curve_key, _mirror) >= budget:
+                _refuse(api, "load_curve_budget", next_hour)
+            if await _get_int(key, _mirror) >= cap:
+                _refuse(api, reason, next_hour)
         if budget is not None and await _incr(curve_key) > budget:
             await _decr(curve_key)
             _refuse(api, "load_curve_budget", next_hour)

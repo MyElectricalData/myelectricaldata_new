@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 """Les budgets locaux et la priorité aux jours récents en mode client."""
 
 from datetime import UTC, date, datetime, timedelta
@@ -11,7 +12,7 @@ from src.adapters.myelectricaldata import RateLimitExceededError
 from src.models import PDL
 from src.models.client_mode import ConsumptionData, DataGranularity, MaxPowerData, ProductionData
 from src.services.sync import SyncService
-from tests.unit.test_sync_debut_contrat import db, PRM
+from tests.unit.test_sync_debut_contrat import PRM, db  # noqa: F401
 
 ETAPES = [
     ("consumption_daily", "_sync_consumption_daily"),

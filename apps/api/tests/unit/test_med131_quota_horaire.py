@@ -59,7 +59,7 @@ class Horloge:
 
 
 class FauxValkey:
-    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, decr, expire, get, set, eval)."""
+    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, decr, decrby, expire, get, set, eval)."""
 
     def __init__(self) -> None:
         self.valeurs: dict[str, Any] = {}
@@ -84,6 +84,12 @@ class FauxValkey:
         """Compensation d'un refus après comptage (MED-190)."""
         self._controle()
         self.valeurs[cle] = int(self.valeurs.get(cle, 0)) - 1
+        return int(self.valeurs[cle])
+
+    async def decrby(self, cle: str, quantite: int) -> int:
+        """Compensations rejouées après une panne de Valkey (revue MED-190)."""
+        self._controle()
+        self.valeurs[cle] = int(self.valeurs.get(cle, 0)) - quantite
         return int(self.valeurs[cle])
 
     async def expire(self, cle: str, secondes: int) -> bool:
