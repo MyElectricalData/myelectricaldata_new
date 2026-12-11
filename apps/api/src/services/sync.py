@@ -2261,23 +2261,26 @@ class SyncService:
     # =========================================================================
 
     async def sync_ecowatt(self) -> dict[str, Any]:
-        """Sync EcoWatt data from remote MyElectricalData gateway
+        """Synchronise les signaux EcoWatt depuis la passerelle
 
-        Fetches current and forecast EcoWatt signals and stores them
-        in the local PostgreSQL database.
+        Même schéma que sync_tempo (issue #263, MED-208) : on précharge la table en un seul SELECT,
+        on compare en mémoire et on n'écrit que les signaux nouveaux ou changés. Aucune requête dans
+        la boucle, donc aucun autoflush : la transaction d'écriture SQLite ne s'ouvre qu'au commit
+        final, et un passage sur des données identiques n'écrit rien.
 
         Returns:
-            Dict with sync results (created, updated counts)
+            Dict with sync results (created, updated, unchanged counts)
         """
         logger.info("[SYNC] Syncing EcoWatt data from remote gateway...")
         result: dict[str, Any] = {
             "created": 0,
             "updated": 0,
+            "unchanged": 0,
             "errors": [],
         }
 
         try:
-            # Update sync tracker
+            # Update sync tracker (commite seul : aucun verrou tenu pendant l'appel réseau)
             await self._update_sync_tracker("ecowatt_client")
             # Fetch EcoWatt forecast (includes current day + future days)
             response = await self.adapter.get_ecowatt_forecast()
@@ -2298,69 +2301,77 @@ class SyncService:
 
             logger.info(f"[SYNC] Received {len(signals)} EcoWatt signals from remote gateway")
 
+            # Un seul SELECT : la boucle ne fait plus aucune requête (pas d'autoflush signal par signal)
+            rows = (await self.db.execute(select(EcoWatt))).scalars().all()
+            known: dict[datetime, EcoWatt] = {row.periode: row for row in rows}  # type: ignore[misc]
+
             for signal in signals:
                 try:
-                    # Parse the periode (date) from the signal
                     periode_str = signal.get("periode")
                     if not periode_str:
                         continue
 
-                    # Parse datetime and convert to naive UTC
+                    # Clé inchangée : le fuseau est RETIRÉ, pas converti en UTC. La « corriger »
+                    # décalerait la clé des lignes existantes (INSERT refusé par unique_ecowatt_periode).
                     if isinstance(periode_str, str):
                         periode_aware = datetime.fromisoformat(periode_str.replace("Z", "+00:00"))
-                        # Convert to naive UTC datetime
                         periode = periode_aware.replace(tzinfo=None)
                     else:
                         periode = periode_str.replace(tzinfo=None) if hasattr(periode_str, 'replace') else periode_str
 
-                    # Check if signal exists for this date
-                    existing_result = await self.db.execute(
-                        select(EcoWatt).where(EcoWatt.periode == periode)
-                    )
-                    existing = existing_result.scalar_one_or_none()
-
-                    # Parse generation datetime and convert to naive UTC
+                    # generation_datetime n'est comparé que s'il est fourni : le repli utcnow()
+                    # ne sert qu'à la création (sinon chaque passage marquerait tout comme changé)
                     gen_dt_str = signal.get("generation_datetime")
+                    generation_datetime: datetime | None
                     if isinstance(gen_dt_str, str):
-                        gen_aware = datetime.fromisoformat(
+                        generation_datetime = datetime.fromisoformat(
                             gen_dt_str.replace("Z", "+00:00")
-                        )
-                        generation_datetime = gen_aware.replace(tzinfo=None)
+                        ).replace(tzinfo=None)
+                    elif gen_dt_str and hasattr(gen_dt_str, 'replace'):
+                        generation_datetime = gen_dt_str.replace(tzinfo=None)
                     else:
-                        generation_datetime = gen_dt_str.replace(tzinfo=None) if gen_dt_str and hasattr(gen_dt_str, 'replace') else datetime.utcnow()
+                        generation_datetime = None
 
-                    # Get values array (24 hourly values)
-                    values = signal.get("values", [])
-                    if not values or len(values) < 24:
-                        # Pad with zeros if needed
+                    # 24 valeurs horaires : complétées par des zéros puis coupées à 24
+                    values = list(signal.get("values") or [])
+                    if len(values) < 24:
                         values = values + [0] * (24 - len(values))
+                    values = values[:24]
 
-                    if existing:
-                        # Update existing signal
-                        existing.generation_datetime = generation_datetime
-                        existing.dvalue = signal.get("dvalue", 1)
-                        existing.message = signal.get("message")
-                        existing.values = values[:24]
-                        existing.hdebut = signal.get("hdebut", 0)
-                        existing.hfin = signal.get("hfin", 23)
-                        existing.updated_at = datetime.utcnow()  # Use naive UTC
-                        result["updated"] += 1
-                        logger.debug(f"[SYNC] Updated EcoWatt signal for {periode.date()}")
-                    else:
-                        # Create new signal
+                    fields: dict[str, Any] = {
+                        "dvalue": signal.get("dvalue", 1),
+                        "message": signal.get("message"),
+                        "values": values,
+                        "hdebut": signal.get("hdebut", 0),
+                        "hfin": signal.get("hfin", 23),
+                    }
+                    if generation_datetime is not None:
+                        fields["generation_datetime"] = generation_datetime
+
+                    existing = known.get(periode)
+                    if existing is None:
                         new_signal = EcoWatt(
-                            generation_datetime=generation_datetime,
+                            generation_datetime=generation_datetime or datetime.utcnow(),
                             periode=periode,
-                            hdebut=signal.get("hdebut", 0),
-                            hfin=signal.get("hfin", 23),
                             pas=signal.get("pas", 60),
-                            dvalue=signal.get("dvalue", 1),
-                            message=signal.get("message"),
-                            values=values[:24],
+                            **{k: v for k, v in fields.items() if k != "generation_datetime"},
                         )
                         self.db.add(new_signal)
+                        # Une periode répétée dans la réponse devient une mise à jour, pas un 2e INSERT
+                        known[periode] = new_signal
                         result["created"] += 1
                         logger.info(f"[SYNC] Created EcoWatt signal for {periode.date()}")
+                        continue
+
+                    # updated_at suit seul par son onupdate quand une colonne change vraiment
+                    changed = False
+                    for name, value in fields.items():
+                        if getattr(existing, name) != value:
+                            setattr(existing, name, value)
+                            changed = True
+                    result["updated" if changed else "unchanged"] += 1
+                    if changed:
+                        logger.debug(f"[SYNC] Updated EcoWatt signal for {periode.date()}")
 
                 except Exception as e:
                     logger.error(f"[SYNC] Error processing EcoWatt signal: {e}")
@@ -2369,7 +2380,8 @@ class SyncService:
             await self.db.commit()
             logger.info(
                 f"[SYNC] EcoWatt sync complete: "
-                f"{result['created']} created, {result['updated']} updated"
+                f"{result['created']} created, {result['updated']} updated, "
+                f"{result['unchanged']} unchanged"
             )
 
         except Exception as e:
