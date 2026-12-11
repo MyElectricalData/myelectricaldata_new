@@ -66,7 +66,7 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 | `entity_prefix` | `myelectricaldata` | Préfixe des topics, `unique_id` et `entity_id` suggérés (minuscules, chiffres et `_`). Permet à deux instances de publier sur le même Home Assistant ; le changer crée de nouvelles entités, sans l'historique des anciennes |
 | `entity_language` | `fr` | Langue des noms affichés des entités : `fr` (« Consommation », « Prix bleu HC », « Infos Tempo »…) ou `en` (noms historiques : « consumption », « Price Blue HC », « Tempo Info »…). Seuls les noms changent : `unique_id`, `entity_id` et états restent identiques, les cartes et automatisations continuent de fonctionner. Un nom renommé dans Home Assistant reste prioritaire |
 | `export_rte_tempo` | `true` | Capteurs **RTE Tempo** : couleur du jour et du lendemain (`tempo_today`, `tempo_tomorrow`). Case « RTE Tempo » de la page |
-| `export_edf_tempo` | `true` | Capteurs **EDF Tempo** : jours restants et prix du kWh (`tempo_info`, `tempo_days_*`, `tempo_price_*`). Case « EDF Tempo » |
+| `export_edf_tempo` | `true` | Capteurs **EDF Tempo** : prix courant, couleur en vigueur, jours restants et prix du kWh (`tempo_info`, `tempo_color_current`, `tempo_days_*`, `tempo_price_*`). Case « EDF Tempo » |
 | `export_zen_flex` | `true` | Capteurs **EDF Zen Flex** : jour Éco, Sobriété ou Bonus (`zen_flex_today`, `zen_flex_tomorrow`). Case « EDF Zen Flex » |
 | `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques. Facultatifs si seul MQTT Discovery est utilisé |
 | `mqtt_enabled`, `energy_enabled` | `true` | Interrupteurs « Activer MQTT Discovery » et « Activer Energy Dashboard » de la page |
@@ -284,10 +284,11 @@ Enedis. Si l'offre définit ses propres plages (`hc_schedules`), ce sont elles q
 
 | Entity ID | Valeurs | Description |
 |-----------|---------|-------------|
-| `sensor.myelectricaldata_tempo_today` | `BLUE` / `WHITE` / `RED` / `Inconnu` | Couleur du jour (`color_fr` en attribut) |
-| `sensor.myelectricaldata_tempo_tomorrow` | `BLUE` / `WHITE` / `RED` / `Inconnu` | Couleur du lendemain |
+| `sensor.myelectricaldata_tempo_today` | `BLUE` / `WHITE` / `RED` / `Inconnu` | Couleur de la journée Tempo en cours (`color_fr` en attribut) |
+| `sensor.myelectricaldata_tempo_tomorrow` | `BLUE` / `WHITE` / `RED` / `Inconnu` | Couleur de la journée Tempo suivante |
 | `sensor.myelectricaldata_tempo_days_{blue,white,red}` | jours | Jours consommés dans la saison |
-| `sensor.myelectricaldata_tempo_info` | | Synthèse de la saison en attributs |
+| `sensor.myelectricaldata_tempo_info` | EUR/kWh | Prix du kWh en vigueur (couleur en cours × HP/HC), synthèse de la saison en attributs |
+| `sensor.myelectricaldata_tempo_color_current` | `BLUE` / `WHITE` / `RED` | Couleur en vigueur, de 6 h à 6 h |
 | `sensor.myelectricaldata_tempo_price_{couleur}_{hc,hp}` | EUR/kWh | Prix Tempo (ex. `price_red_hp`) |
 
 Les prix `tempo_price_*` suivent, dans cet ordre : l'offre Tempo sélectionnée sur un PDL exporté, puis
@@ -295,6 +296,24 @@ l'offre EDF Tempo en vigueur du catalogue (offre active, `valid_from` passé, `v
 les six prix renseignés), puis, en dernier repli, la grille réglementée codée dans l'application. L'attribut
 `source` des capteurs le dit : `selected_offer`, `regulated_offer` (avec `offer_name`) ou `default`. Un
 PDL Tempo sans offre sélectionnée publie donc la grille EDF du catalogue, plus une grille figée.
+
+Une journée Tempo va de **6 h à 6 h** (heure de Paris) et les heures creuses de 22 h à 6 h. Entre
+minuit et 6 h, `tempo_today`, `tempo_color_current` et le prix de `tempo_info` restent donc ceux de
+la veille, en heures creuses ; `tempo_tomorrow` passe à la couleur suivante à 6 h. Le client republie
+les capteurs Tempo à 6 h et à 22 h, sans attendre l'export MQTT planifié, et une minute après son
+démarrage (une bascule manquée pendant un arrêt est ainsi rattrapée). Le décompte des jours et la
+saison (1er septembre au 31 août) suivent la même journée.
+
+`tempo_info` vaut le **prix courant** en EUR/kWh, comme en V1 : le prix `tempo_price_*` de la couleur
+en cours et de la période (`HP` de 6 h à 22 h, `HC` sinon). Ses attributs `color`, `period` et
+`tempo_day` disent quelle couleur, quelle période et quelle journée Tempo il applique ; `price_source`
+reprend la source des prix ci-dessus. Couleur pas encore connue : `tempo_info` et
+`tempo_color_current` valent `unknown` (aucun prix deviné).
+
+> **Migration depuis une V2 antérieure (issue #261)** : `tempo_info` valait la couleur du jour
+> (`BLUE`…). Une automatisation ou une carte qui lisait cette couleur dans son état doit lire
+> `sensor.myelectricaldata_tempo_color_current` (couleur en vigueur, bascule à 6 h) ou l'attribut
+> `color` de `tempo_info`. Les attributs utilisés par content-card-linky ne changent pas.
 
 Les attributs `days_blue`, `days_white` et `days_red` de `tempo_info` suivent le format de la carte
 content-card-linky : jours restants sur le quota de la saison, en texte (`288 / 300`). Les

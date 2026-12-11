@@ -115,7 +115,7 @@ async def test_par_defaut_tous_les_capteurs_tempo_sont_publies(tempo_prices: Non
     client = Recorder()
     count = await make_exporter()._export_tempo_groups(client, fake_db(), [])
 
-    assert count == 12
+    assert count == 13
     assert published_entities(client) == expected("export_rte_tempo") | expected("export_edf_tempo")
     assert removed_entities(client) == set()
 
@@ -124,7 +124,7 @@ async def test_rte_tempo_desactive_retire_ses_entites(tempo_prices: None) -> Non
     client = Recorder()
     count = await make_exporter({"export_rte_tempo": False})._export_tempo_groups(client, fake_db(), [])
 
-    assert count == 10
+    assert count == 11
     assert published_entities(client) == expected("export_edf_tempo")
     assert removed_entities(client) == expected("export_rte_tempo")
 
@@ -136,6 +136,7 @@ async def test_edf_tempo_desactive_retire_ses_entites(tempo_prices: None) -> Non
     assert count == 2
     assert published_entities(client) == expected("export_rte_tempo")
     assert removed_entities(client) == expected("export_edf_tempo")
+    assert "myelectricaldata_edf/tempo_color_current" in removed_entities(client)
 
 
 async def test_tempo_entierement_desactive_ne_lit_pas_la_base() -> None:

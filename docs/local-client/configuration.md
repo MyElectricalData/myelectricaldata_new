@@ -87,6 +87,7 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 | Données des PDL (conso, production, puissance max, contrat, adresse) | au démarrage, toutes les 30 min de 6h à 9h30, puis 12h et 18h |
 | Exports planifiés (Home Assistant, MQTT, VictoriaMetrics) | après chaque synchronisation des PDL, et à leur propre intervalle |
 | Tempo | toutes les heures de 7h à 23h, tant que la couleur du lendemain est inconnue |
+| Capteurs Tempo Home Assistant (MED-195) | republiés à 6h et 22h **heure de Paris** (changement de journée Tempo et de période HP/HC), sans gigue, et une minute après le démarrage ; indépendant de `TZ` |
 | EcoWatt | 17h, vendredi 12h15, et 8h30 / 20h30 si J+3 est incomplet |
 | Consommation France | 8h, 14h, 20h |
 | Prévisions de production | 9h, 21h |
