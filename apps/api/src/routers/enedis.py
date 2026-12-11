@@ -208,28 +208,61 @@ MAX_DAILY_RANGE_DAYS = 365
 
 
 def grouped_daily_ranges(
-    missing_dates: list[str], barriers: set[str] | None = None, max_days: int = MAX_DAILY_RANGE_DAYS
+    missing_dates: list[str],
+    barriers: set[str] | None = None,
+    max_days: int = MAX_DAILY_RANGE_DAYS,
+    newest_first: bool = False,
 ) -> list[tuple[str, str]]:
     """Plages [début, dernier jour + 1[ couvrant tous les jours manquants en un minimum d'appels (MED-131).
 
     Contrairement à missing_ranges, des jours déjà en cache peuvent tomber DANS une plage : un appel par trou
     vidait le quota horaire d'Enedis. Une plage ne dépasse pas `max_days` jours et ne franchit pas un jour de
     `barriers` (jour refusé en 400 : le redemander ferait refuser toute la plage).
+
+    `newest_first` (MED-190) : plages regroupées depuis le jour le plus récent et rendues la plus récente d'abord.
+    Au premier refus (budget de l'historique, quota), les jours récents sont déjà servis, et une seule plage
+    couvre les jours récents : la suivante est entièrement historique.
     """
     ranges: list[tuple[str, str]] = []
     fences = sorted(barriers or ())
-    for day in sorted(missing_dates):
+    for day in sorted(missing_dates, reverse=newest_first):
         current = datetime.strptime(day, "%Y-%m-%d")
         next_day = (current + timedelta(days=1)).strftime("%Y-%m-%d")
         if ranges:
             range_start, range_end = ranges[-1]
-            span = (current - datetime.strptime(range_start, "%Y-%m-%d")).days + 1
-            fenced = any(range_end <= fence < day for fence in fences)
+            if newest_first:
+                span = (datetime.strptime(range_end, "%Y-%m-%d") - current).days
+                fenced = any(day < fence < range_start for fence in fences)
+            else:
+                span = (current - datetime.strptime(range_start, "%Y-%m-%d")).days + 1
+                fenced = any(range_end <= fence < day for fence in fences)
             if span <= max_days and not fenced:
-                ranges[-1] = (range_start, next_day)
+                ranges[-1] = (day, range_end) if newest_first else (range_start, next_day)
                 continue
         ranges.append((day, next_day))
     return ranges
+
+
+def recent_first_week_chunks(missing_dates: list[str], max_days: int = 7) -> list[tuple[str, str]]:
+    """Semaines [premier jour, dernier jour] (bornes INCLUSES) de jours manquants CONSÉCUTIFS, la plus récente
+    d'abord (MED-190), découpées depuis le jour le plus récent : la première finit au dernier jour manquant.
+    """
+    chunks: list[tuple[str, str]] = []
+    newest = previous = None
+    size = 0
+    for day in sorted(set(missing_dates), reverse=True):
+        current = datetime.strptime(day, "%Y-%m-%d")
+        if previous is not None and (previous - current).days == 1 and size < max_days:
+            size += 1
+        else:
+            if newest is not None and previous is not None:
+                chunks.append((previous.strftime("%Y-%m-%d"), newest))
+            newest = day
+            size = 1
+        previous = current
+    if newest is not None and previous is not None:
+        chunks.append((previous.strftime("%Y-%m-%d"), newest))
+    return chunks
 
 
 def split_grouped_range(api_start: str, api_end: str, missing: set[str]) -> list[tuple[str, str]]:
@@ -556,7 +589,7 @@ async def cached_daily_points(
     rejected_days = asked - set(missing_dates)
     missing = set(missing_dates)
     today = paris_today()
-    queue = grouped_daily_ranges(missing_dates, rejected_days)
+    queue = grouped_daily_ranges(missing_dates, rejected_days, newest_first=True)
     while queue:
         api_start, api_end = queue.pop(0)
         error_key = range_error_key(key_prefix, usage_point_id, api_start, api_end)
@@ -576,7 +609,7 @@ async def cached_daily_points(
         elif failure is not None:
             log_with_pdl("warning", usage_point_id, f"[API ERROR] {key_prefix} {api_start} to {api_end}: {failure}")
             if enedis_http_400(failure) and (gaps := split_grouped_range(api_start, api_end, missing)):
-                queue[0:0] = gaps  # plage regroupée refusée : chaque trou est redemandé seul, comme avant MED-131
+                queue[0:0] = gaps[::-1]  # plage regroupée refusée : chaque trou est redemandé seul, comme avant MED-131
                 continue
             api_errors.append(f"Failed to fetch {api_start} to {api_end}: {failure}")
             if enedis_refusal_status(failure) is not None:
@@ -591,7 +624,7 @@ async def cached_daily_points(
         if error := enedis_business_error(data):
             log_with_pdl("warning", usage_point_id, f"[ENEDIS ERROR] {key_prefix} {api_start} to {api_end}: {error}")
             if gaps := split_grouped_range(api_start, api_end, missing):
-                queue[0:0] = gaps
+                queue[0:0] = gaps[::-1]
                 continue
             api_errors.append(f"{error} for {api_start} to {api_end}")
             await cache_service.set(error_key, {"error": error}, encryption_key)
@@ -1061,7 +1094,7 @@ async def get_consumption_daily(
     refusal: BaseException | None = None
     if missing_dates:
         # Un appel pour tous les trous (MED-131), plage plafonnée : un appel par trou vidait le quota horaire
-        date_ranges = grouped_daily_ranges(missing_dates)
+        date_ranges = grouped_daily_ranges(missing_dates, newest_first=True)
         missing = set(missing_dates)
 
         log_if_debug(effective_user, "info", f"[API CALL] Fetching {len(missing_dates)} missing dates in {len(date_ranges)} API call(s)", pdl=usage_point_id)
@@ -1084,7 +1117,7 @@ async def get_consumption_daily(
 
                 # Erreur métier rendue en dict (avant la mise en service) : elle vaut pour toute la plage regroupée
                 if enedis_business_error(data) and (gaps := split_grouped_range(api_start, api_end, missing)):
-                    queue[0:0] = gaps
+                    queue[0:0] = gaps[::-1]
                     continue
 
                 # Points (format 2026) et unité de la réponse
@@ -1102,7 +1135,7 @@ async def get_consumption_daily(
                 error_msg = f"Failed to fetch {api_start} to {api_end}: {str(e)}"
                 log_with_pdl("warning", usage_point_id, f"[API ERROR] {error_msg}")
                 if enedis_http_400(e) and (gaps := split_grouped_range(api_start, api_end, missing)):
-                    queue[0:0] = gaps  # plage regroupée refusée : chaque trou est redemandé seul (MED-131)
+                    queue[0:0] = gaps[::-1]  # plage regroupée refusée : chaque trou est redemandé seul (MED-131)
                     continue
                 api_errors.append(error_msg)
                 # Refus d'accès ou de quota (MED-131) : il vaut pour toutes les plages restantes
@@ -1591,29 +1624,9 @@ async def get_consumption_detail_batch(
 
     # Split missing dates into weekly chunks (max 7 days per Enedis API call)
     # IMPORTANT: Group only CONSECUTIVE dates together
-    week_chunks = []
-    i = 0
-    while i < len(missing_dates):
-        chunk_start = missing_dates[i]
-        chunk_dates = [missing_dates[i]]
-
-        # Find consecutive dates (up to 7 days)
-        j = i + 1
-        while j < len(missing_dates) and len(chunk_dates) < 7:
-            prev_date = datetime.strptime(missing_dates[j-1], "%Y-%m-%d")
-            curr_date = datetime.strptime(missing_dates[j], "%Y-%m-%d")
-
-            # Check if dates are consecutive (difference of 1 day)
-            if (curr_date - prev_date).days == 1:
-                chunk_dates.append(missing_dates[j])
-                j += 1
-            else:
-                # Not consecutive, start a new chunk
-                break
-
-        chunk_end = chunk_dates[-1]
-        week_chunks.append((chunk_start, chunk_end))
-        i = j  # Move to next non-consecutive date
+    # Du plus récent au plus ancien (MED-190) : au premier refus (budget de l'historique, quota), les jours récents
+    # sont déjà là
+    week_chunks = recent_first_week_chunks(missing_dates)
 
     total_chunks = len(week_chunks)
     log_if_debug(effective_user, "info", f"[BATCH] Split into {total_chunks} chunks from {len(missing_dates)} missing dates", pdl=usage_point_id)
@@ -2393,29 +2406,9 @@ async def get_production_detail_batch(
 
     # Split missing dates into weekly chunks (max 7 days per Enedis API call)
     # IMPORTANT: Group only CONSECUTIVE dates together
-    week_chunks = []
-    i = 0
-    while i < len(missing_dates):
-        chunk_start = missing_dates[i]
-        chunk_dates = [missing_dates[i]]
-
-        # Find consecutive dates (up to 7 days)
-        j = i + 1
-        while j < len(missing_dates) and len(chunk_dates) < 7:
-            prev_date = datetime.strptime(missing_dates[j-1], "%Y-%m-%d")
-            curr_date = datetime.strptime(missing_dates[j], "%Y-%m-%d")
-
-            # Check if dates are consecutive (difference of 1 day)
-            if (curr_date - prev_date).days == 1:
-                chunk_dates.append(missing_dates[j])
-                j += 1
-            else:
-                # Not consecutive, start a new chunk
-                break
-
-        chunk_end = chunk_dates[-1]
-        week_chunks.append((chunk_start, chunk_end))
-        i = j  # Move to next non-consecutive date
+    # Du plus récent au plus ancien (MED-190) : au premier refus (budget de l'historique, quota), les jours récents
+    # sont déjà là
+    week_chunks = recent_first_week_chunks(missing_dates)
 
     total_chunks = len(week_chunks)
     log_if_debug(effective_user, "info", f"[BATCH PRODUCTION] Split into {total_chunks} chunks from {len(missing_dates)} missing dates", pdl=usage_point_id)
