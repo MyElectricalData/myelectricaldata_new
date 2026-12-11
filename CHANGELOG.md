@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.37.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.0...2.37.1) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-208 / refresh_tempo_cache compte created + updated au lieu de synced ([889e4a0](https://github.com/MyElectricalData/myelectricaldata_new/commit/889e4a08c613d55bab01a5f91558300288a268ce))
+* **api:** MED-208 / sync_ecowatt précharge et n'écrit que les signaux changés ([3894e76](https://github.com/MyElectricalData/myelectricaldata_new/commit/3894e76ffaf8ad429b7ee3463d4390cdbfe23b97)), closes [#263](https://github.com/MyElectricalData/myelectricaldata_new/issues/263)
+
 ## [2.37.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.4...2.37.0) (2026-12-11)
 
 ### Features
