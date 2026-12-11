@@ -205,6 +205,34 @@ TEMPO_PRICE_NAMES = {
     "red_hp": "Red HP",
 }
 
+# Journée Tempo (MED-195, issue #261) : elle va de 6 h à 6 h, heure de Paris ; HC de 22 h à 6 h.
+TEMPO_TZ = ZoneInfo("Europe/Paris")
+TEMPO_DAY_START_HOUR = 6
+TEMPO_OFFPEAK_START_HOUR = 22
+# Un seul export Tempo à la fois (revue MED-195) : un export commencé juste avant 6 h ou 22 h publierait
+# sinon ses valeurs d'avant la bascule APRÈS celles du job de borne. `now` étant lu sous le verrou, le
+# dernier entré publie l'état le plus récent.
+_TEMPO_EXPORT_LOCK = asyncio.Lock()
+
+
+def _paris_time(now: datetime) -> datetime:
+    """Heure de Paris d'un instant ; un datetime naïf est déjà lu comme heure de Paris."""
+    return now.replace(tzinfo=TEMPO_TZ) if now.tzinfo is None else now.astimezone(TEMPO_TZ)
+
+
+def tempo_day_at(now: datetime) -> date:
+    """Jour Tempo en vigueur à cet instant : avant 6 h (Paris), c'est encore celui de la veille."""
+    local = _paris_time(now)
+    day = local.date()
+    return day - timedelta(days=1) if local.hour < TEMPO_DAY_START_HOUR else day
+
+
+def tempo_period_at(now: datetime) -> str:
+    """Période tarifaire Tempo à cet instant : « HC » de 22 h à 6 h (Paris), « HP » sinon."""
+    hour = _paris_time(now).hour
+    return "HC" if hour >= TEMPO_OFFPEAK_START_HOUR or hour < TEMPO_DAY_START_HOUR else "HP"
+
+
 # Groupes de capteurs facultatifs (issue #209) : option de la config → topics (sans le préfixe
 # d'entité) publiés par ce groupe. Une option à false retire ces entités de Home Assistant
 # (configuration de découverte vide). Absentes de la config : groupes exportés comme avant.
@@ -212,6 +240,7 @@ OPTIONAL_SENSOR_GROUPS: dict[str, tuple[str, ...]] = {
     "export_rte_tempo": ("rte/tempo_today", "rte/tempo_tomorrow"),
     "export_edf_tempo": (
         "edf/tempo_info",
+        "edf/tempo_color_current",
         "edf/tempo_days_blue",
         "edf/tempo_days_white",
         "edf/tempo_days_red",
@@ -244,6 +273,7 @@ ENTITY_NAMES: dict[str, dict[str, str]] = {
         "tempo_days_white": "Jours blancs",
         "tempo_days_red": "Jours rouges",
         "tempo_info": "Infos Tempo",
+        "tempo_color_current": "Couleur en cours",
         "tempo_price": "Prix {color} {tariff}",
         "cost": "Coût",
         "cost_tariff": "Coût {tariff}",
@@ -265,6 +295,7 @@ ENTITY_NAMES: dict[str, dict[str, str]] = {
         "tempo_days_white": "Days White",
         "tempo_days_red": "Days Red",
         "tempo_info": "Tempo Info",
+        "tempo_color_current": "Current Color",
         "tempo_price": "Price {color} {tariff}",
         "cost": "cost",
         "cost_tariff": "cost {tariff}",
@@ -2469,7 +2500,11 @@ class HomeAssistantExporter(BaseExporter):
         return count
 
     async def _export_tempo_groups(
-        self, client: aiomqtt.Client, db: AsyncSession, usage_point_ids: list[str] | None = None
+        self,
+        client: aiomqtt.Client,
+        db: AsyncSession,
+        usage_point_ids: list[str] | None = None,
+        now: datetime | None = None,
     ) -> int:
         """Capteurs Tempo selon les options export_rte_tempo et export_edf_tempo (issue #209)
 
@@ -2483,7 +2518,21 @@ class HomeAssistantExporter(BaseExporter):
                 logger.debug(f"[HA-MQTT] {option}=false : {removed} entités retirées")
         if not (rte or edf):
             return 0
-        return await self._export_tempo(client, db, usage_point_ids, rte=rte, edf=edf)
+        async with _TEMPO_EXPORT_LOCK:
+            return await self._export_tempo(client, db, usage_point_ids, rte=rte, edf=edf, now=now)
+
+    async def run_tempo_export(
+        self, db: AsyncSession, usage_point_ids: list[str], now: datetime | None = None
+    ) -> int:
+        """Republier les seuls capteurs Tempo (MED-195) : à 6 h et 22 h, la couleur en vigueur et le prix
+        courant changent sans attendre l'export MQTT planifié. Retourne le nombre d'entités publiées
+        (0 si MQTT Discovery est désactivé ou sans broker)."""
+        reason = self._mqtt_skip_reason(True)
+        if reason is not None:
+            logger.debug(f"[HA-MQTT] Export Tempo ignoré : {reason}")
+            return 0
+        async with await self._get_mqtt_client() as client:
+            return await self._export_tempo_groups(client, db, usage_point_ids, now=now)
 
     async def _export_zen_flex_group(self, client: aiomqtt.Client, db: AsyncSession) -> int:
         """Capteurs Zen Flex selon l'option export_zen_flex (issue #209)"""
@@ -2500,6 +2549,7 @@ class HomeAssistantExporter(BaseExporter):
         usage_point_ids: list[str] | None = None,
         rte: bool = True,
         edf: bool = True,
+        now: datetime | None = None,
     ) -> int:
         """Export Tempo information via MQTT Discovery (old MyElectricalData format)
 
@@ -2510,7 +2560,8 @@ class HomeAssistantExporter(BaseExporter):
         - sensor.myelectricaldata_tempo_tomorrow
 
         EDF Tempo device (myelectricaldata_edf/):
-        - sensor.myelectricaldata_tempo_info
+        - sensor.myelectricaldata_tempo_info (prix courant en EUR/kWh, couleur et période en attributs)
+        - sensor.myelectricaldata_tempo_color_current (couleur en vigueur, de 6 h à 6 h)
         - sensor.myelectricaldata_tempo_days_blue
         - sensor.myelectricaldata_tempo_days_white
         - sensor.myelectricaldata_tempo_days_red
@@ -2520,10 +2571,15 @@ class HomeAssistantExporter(BaseExporter):
         - sensor.myelectricaldata_tempo_price_white_hc
         - sensor.myelectricaldata_tempo_price_red_hp
         - sensor.myelectricaldata_tempo_price_red_hc
+
+        « Aujourd'hui » est la journée Tempo en vigueur à `now` (heure de Paris, maintenant par défaut) :
+        de 0 h à 6 h, c'est encore la veille (MED-195, issue #261).
         """
         from ...models.tempo_day import TempoDay, TempoColor
 
-        today = date.today()
+        now = now or datetime.now(TEMPO_TZ)
+        today = tempo_day_at(now)
+        period = tempo_period_at(now)
         tomorrow = today + timedelta(days=1)
         count = 0
 
@@ -2661,17 +2717,26 @@ class HomeAssistantExporter(BaseExporter):
             count += 1
 
         # =====================================================================
-        # EDF TEMPO: Info sensor (contract summary)
+        # EDF TEMPO: Info sensor (prix courant, comme en V1) et couleur en vigueur
         # =====================================================================
 
+        prices, price_source = await self._get_tempo_prices(db, usage_point_ids or [])
+        known = today_tempo is not None
+        # Couleur inconnue : "None", que Home Assistant lit comme unknown (un message vide retenu
+        # effacerait l'état du broker, "Inconnu" n'est pas un nombre pour un capteur à unité)
+        current_price = prices.get(f"{today_color.lower()}_{period.lower()}") if known else None
         await self._publish_sensor_old_format(
             client,
             topic=f"{self.prefix}_edf/tempo_info",
             name=self._entity_name("tempo_info"),
             unique_id=f"{self.prefix}_tempo_info",
             device=device_edf,
-            state=today_color,
+            state=current_price if current_price is not None else "None",
             attributes={
+                "color": today_color if known else None,
+                "period": period,
+                "tempo_day": today_str,
+                "price_source": price_source.get("source"),
                 "today": today_color,
                 "tomorrow": tomorrow_color,
                 "season_start": season_start_str,
@@ -2686,7 +2751,24 @@ class HomeAssistantExporter(BaseExporter):
                 "days_white_detail": days_data.get("white", {}),
                 "days_red_detail": days_data.get("red", {}),
             },
+            unit="EUR/kWh",
             icon="mdi:information",
+        )
+        count += 1
+
+        await self._publish_sensor_old_format(
+            client,
+            topic=f"{self.prefix}_edf/tempo_color_current",
+            name=self._entity_name("tempo_color_current"),
+            unique_id=f"{self.prefix}_tempo_color_current",
+            device=device_edf,
+            state=today_color if known else "None",
+            attributes={
+                "tempo_day": today_str,
+                "color_fr": self._get_tempo_color_fr(today_color),
+                "period": period,
+            },
+            icon=self._get_tempo_icon(today_color),
         )
         count += 1
 
@@ -2694,7 +2776,6 @@ class HomeAssistantExporter(BaseExporter):
         # EDF TEMPO: Price sensors
         # =====================================================================
 
-        prices, price_source = await self._get_tempo_prices(db, usage_point_ids or [])
         for price_key, price_value in prices.items():
             price_name = TEMPO_PRICE_NAMES.get(price_key, price_key)
 
@@ -3221,6 +3302,8 @@ class HomeAssistantExporter(BaseExporter):
             return "Tempo Prix"
         elif f"{p}_edf/tempo_info" in topic_lower:
             return "Tempo Info"
+        elif f"{p}_edf/tempo_color_current" in topic_lower:
+            return "Tempo Couleur en cours"
 
         # EDF Zen Flex sensors
         elif f"{p}_edf/zen_flex_today" in topic_lower:

@@ -600,6 +600,15 @@ class SyncScheduler:
         # uniquement si la couleur de demain est inconnue
         self._scheduler.add_job(self._run_tempo_sync, trigger=CronTrigger(minute=0, hour="7-23"))
 
+        # Capteurs Tempo Home Assistant (MED-195) : republiés à 6h et 22h Europe/Paris (changement
+        # de journée Tempo et de période HP/HC), sans gigue, et une minute après le démarrage pour
+        # rattraper une borne manquée pendant un arrêt ; indépendant de TZ
+        self._scheduler.add_job(
+            self._run_tempo_boundary_exports,
+            trigger=CronTrigger(hour="6,22", minute=0, timezone="Europe/Paris"),
+            id="export_tempo_boundaries",
+        )
+
         # Sync EcoWatt :
         # - 17h00 quotidien (publication RTE)
         # - 12h15 vendredi (publication anticipée)
