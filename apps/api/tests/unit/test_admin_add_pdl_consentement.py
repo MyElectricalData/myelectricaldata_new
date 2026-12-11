@@ -1,0 +1,162 @@
+"""Consentement Enedis lors de l'ajout administratif d'un PDL."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+
+from src.adapters import enedis_adapter
+from src.models import Base, PDL
+from src.models.token import Token
+from src.routers.pdl import admin_add_pdl
+from src.schemas.requests import AdminPDLCreate
+from src.services.enedis_quota import EnedisRateLimited
+
+PRM = "12345678901234"
+EMAIL = "cible@example.org"
+ADMIN = SimpleNamespace(id="admin-1", email="admin@example.org")
+
+
+@pytest.fixture
+async def db(tmp_path) -> AsyncIterator[AsyncSession]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path / 'test.db'}")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(text(
+            "INSERT INTO users (id, email, hashed_password, client_id, client_secret, is_active, is_admin, "
+            "email_verified, debug_mode, admin_data_sharing) VALUES "
+            "('cible', 'cible@example.org', 'x', 'cid-1', 'x', true, false, true, false, false), "
+            "('autre', 'autre@example.org', 'x', 'cid-2', 'x', true, false, true, false, false)"
+        ))
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        session.add(Token(user_id=None, usage_point_id="__global__", access_token="tok", token_type="Bearer",
+                          expires_at=datetime.now(UTC) + timedelta(hours=1)))
+        await session.commit()
+        yield session
+    await engine.dispose()
+
+
+@pytest.fixture
+def contrat(enedis_fixture):
+    situation = enedis_fixture("situation_contrat_consommateur")
+    situation[0]["customer"] = {"name": "SENTINELLE-IDENTITE"}
+    return {"situation_contrat": situation, "synthese_contrat": enedis_fixture("synth_contrat_consommateur"),
+            "comptage": None}
+
+
+@pytest.fixture
+def appels_enedis(monkeypatch, contrat):
+    get_contract = AsyncMock(return_value=contrat)
+    monkeypatch.setattr(enedis_adapter, "get_contract", get_contract)
+    monkeypatch.setattr(enedis_adapter, "get_client_credentials_token", AsyncMock(
+        return_value={"access_token": "tok", "expires_in": 3600}))
+    return get_contract
+
+
+def erreur_http(code):
+    request = httpx.Request("GET", "https://enedis.test")
+    return httpx.HTTPStatusError("x", request=request, response=httpx.Response(code, request=request))
+
+
+def erreur_enveloppee():
+    erreur = ValueError("Erreur Enedis")
+    erreur.__cause__ = erreur_http(403)
+    return erreur
+
+
+def demande(**kwargs):
+    return AdminPDLCreate(user_email=kwargs.pop("user_email", EMAIL), usage_point_id=PRM, **kwargs)
+
+
+async def pdl_en_base(db):
+    return (await db.execute(select(PDL).where(PDL.usage_point_id == PRM))).scalar_one_or_none()
+
+
+def test_schema_controle_du_consentement_desactive_par_defaut():
+    assert demande().skip_consent_check is False
+
+
+def test_schema_accepte_la_desactivation_du_controle():
+    assert demande(skip_consent_check=True).skip_consent_check is True
+
+
+async def test_consentement_present_applique_le_contrat_sans_exposer_identite(db, appels_enedis):
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is True
+    pdl = await pdl_en_base(db)
+    assert pdl is not None and pdl.user_id == "cible"
+    assert pdl.subscribed_power == 12
+    assert pdl.activation_date == date(2018, 8, 31)
+    appels_enedis.assert_awaited_once()
+    assert appels_enedis.await_args.args[0] == PRM
+    assert "SENTINELLE-IDENTITE" not in response.model_dump_json()
+    assert not {"customer", "contact_data", "person"} & response.data.keys()
+
+
+@pytest.mark.parametrize("erreur", [
+    pytest.param(lambda: erreur_http(403), id="http-403"),
+    pytest.param(lambda: erreur_http(404), id="http-404"),
+    pytest.param(erreur_enveloppee, id="value-error-cause-403"),
+])
+async def test_consentement_absent_refuse_la_creation(db, appels_enedis, erreur):
+    appels_enedis.side_effect = erreur()
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is False
+    assert response.error.code == "CONSENT_NOT_FOUND"
+    assert await pdl_en_base(db) is None
+
+
+@pytest.mark.parametrize("erreur", [
+    pytest.param(lambda: erreur_http(500), id="http-500"),
+    pytest.param(lambda: httpx.ConnectTimeout("delai depasse"), id="delai-connexion"),
+    pytest.param(lambda: erreur_http(429), id="http-429"),
+    pytest.param(lambda: EnedisRateLimited(datetime.now(UTC) + timedelta(minutes=1)), id="quota-local"),
+])
+async def test_enedis_indisponible_refuse_la_creation(db, appels_enedis, erreur):
+    appels_enedis.side_effect = erreur()
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is False
+    assert response.error.code == "ENEDIS_UNAVAILABLE"
+    assert await pdl_en_base(db) is None
+
+
+async def test_pdl_deja_lie_a_un_autre_compte_sans_appel_enedis(db, appels_enedis):
+    db.add(PDL(id="pdl-autre", user_id="autre", usage_point_id=PRM))
+    await db.commit()
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is False
+    assert response.error.code == "PDL_LINKED_ELSEWHERE"
+    pdl = await pdl_en_base(db)
+    assert pdl is not None and pdl.user_id == "autre"
+    appels_enedis.assert_not_awaited()
+
+
+async def test_pdl_deja_lie_au_meme_compte_sans_appel_enedis(db, appels_enedis):
+    db.add(PDL(id="pdl-cible", user_id="cible", usage_point_id=PRM))
+    await db.commit()
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is False
+    assert response.error.code == "PDL_EXISTS"
+    appels_enedis.assert_not_awaited()
+
+
+async def test_utilisateur_inconnu_sans_appel_enedis(db, appels_enedis):
+    response = await admin_add_pdl(demande(user_email="inconnu@example.org"), current_user=ADMIN, db=db)
+    assert response.success is False
+    assert response.error.code == "USER_NOT_FOUND"
+    appels_enedis.assert_not_awaited()
+
+
+async def test_controle_ignore_autorise_la_creation_si_enedis_indisponible(db, appels_enedis):
+    appels_enedis.side_effect = erreur_http(500)
+    requete = demande(skip_consent_check=True)
+    assert requete.skip_consent_check is True
+    response = await admin_add_pdl(requete, current_user=ADMIN, db=db)
+    assert response.success is True
+    pdl = await pdl_en_base(db)
+    assert pdl is not None and pdl.user_id == "cible"
