@@ -7,13 +7,16 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from fastapi import FastAPI
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.adapters import enedis_adapter
 from src.models import Base, PDL
+from src.models.database import get_db
 from src.models.token import Token
 from src.routers.pdl import admin_add_pdl
+from src.routers.pdl import router as pdl_router
 from src.schemas.requests import AdminPDLCreate
 from src.services.enedis_quota import EnedisRateLimited
 
@@ -198,3 +201,53 @@ async def test_contrat_sans_injection_garde_le_pdl_en_consommation(db, appels_en
     pdl = await pdl_en_base(db)
     assert pdl.has_production is False
     assert pdl.has_consumption is True
+
+
+# --- Passage HTTP : corps JSON, dépendances de la route, sérialisation de la réponse ---
+
+
+@pytest.fixture
+async def client_http(db):
+    """App minimale avec le routeur PDL : la dépendance de permission 'users' et la base sont remplacées."""
+    app = FastAPI()
+    app.include_router(pdl_router)
+    route = next(r for r in app.routes if getattr(r, "path", "").endswith("/admin/add"))
+    for dep in route.dependant.dependencies:
+        if dep.name == "current_user":
+            app.dependency_overrides[dep.call] = lambda: ADMIN
+    app.dependency_overrides[get_db] = lambda: db
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        client.url_admin_add = route.path
+        yield client
+
+
+async def test_http_refus_serialise_sans_donnee_d_identite(client_http, db, appels_enedis):
+    db.add(PDL(id="pdl-autre", user_id="autre", usage_point_id=PRM))
+    await db.commit()
+    reponse = await client_http.post(client_http.url_admin_add, json={"user_email": EMAIL, "usage_point_id": PRM})
+    corps = reponse.json()
+    assert reponse.status_code < 300  # un refus métier reste un 2xx : le front le lit sur success
+    assert corps["success"] is False
+    assert corps["error"]["code"] == "PDL_LINKED_ELSEWHERE"
+    assert "autre@example.org" not in reponse.text
+    appels_enedis.assert_not_called()
+
+
+async def test_http_skip_consent_check_lu_dans_le_corps(client_http, db, appels_enedis):
+    appels_enedis.side_effect = erreur_http(500)
+    reponse = await client_http.post(
+        client_http.url_admin_add,
+        json={"user_email": EMAIL, "usage_point_id": PRM, "skip_consent_check": True},
+    )
+    assert reponse.json()["success"] is True
+    assert (await pdl_en_base(db)) is not None
+
+
+async def test_http_sans_skip_consent_check_enedis_en_panne_refuse(client_http, db, appels_enedis):
+    appels_enedis.side_effect = erreur_http(500)
+    reponse = await client_http.post(client_http.url_admin_add, json={"user_email": EMAIL, "usage_point_id": PRM})
+    corps = reponse.json()
+    assert corps["success"] is False
+    assert corps["error"]["code"] == "ENEDIS_UNAVAILABLE"
+    assert (await pdl_en_base(db)) is None
