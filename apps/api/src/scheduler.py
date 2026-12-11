@@ -80,6 +80,8 @@ class SyncScheduler:
         self._sync_lock = asyncio.Lock()
         # Bilan du dernier passage de synchro PDL (MED-153), exposé par /sync/status
         self.last_sync_run: dict[str, Any] | None = None
+        # Calendriers dont le saut faute de lecteur a déjà été annoncé en info (issue #272)
+        self._calendar_skip_logged: set[str] = set()
 
     def start(self) -> None:
         """Start the scheduler
@@ -607,6 +609,18 @@ class SyncScheduler:
 
         logger.info(f"[SCHEDULER] Export {config.name} completed: {total_exported} records")
 
+    def _log_calendar_skip(self, name: str) -> None:
+        """Saut d'une synchro de calendrier sans lecteur : en info au premier passage, en debug ensuite"""
+        message = (
+            f"[SCHEDULER] {name} : aucun lecteur planifié (export HA, MQTT, VictoriaMetrics, PDL), "
+            f"synchro sautée ; les pages du client le rafraîchissent à la lecture"
+        )
+        if name in self._calendar_skip_logged:
+            logger.debug(message)
+        else:
+            self._calendar_skip_logged.add(name)
+            logger.info(message)
+
     async def _run_tempo_sync(self) -> None:
         """Run Tempo sync job
 
@@ -621,9 +635,16 @@ class SyncScheduler:
 
             from .models.database import async_session_maker
             from .models.tempo_day import TempoDay
+            from .services import calendar_demand
             from .services.sync import SyncService
 
             async with async_session_maker() as db:
+                # Issue #272 : aucun lecteur planifié, pas d'appel passerelle (les pages rafraîchissent à la lecture)
+                if not await calendar_demand.tempo_needed(db):
+                    self._log_calendar_skip("Tempo")
+                    return
+                self._calendar_skip_logged.discard("Tempo")
+
                 # Vérifier si la table est vide (sync initiale nécessaire)
                 count_result = await db.execute(select(func.count()).select_from(TempoDay))
                 total_days = count_result.scalar() or 0
@@ -675,10 +696,17 @@ class SyncScheduler:
 
             from .models.database import async_session_maker
             from .models.zen_flex_day import ZenFlexDay
+            from .services import calendar_demand
             from .services.edf_zen_flex import OFFER_START, paris_today
             from .services.sync import SyncService
 
             async with async_session_maker() as db:
+                # Issue #272 : aucun lecteur planifié, pas d'appel passerelle (les pages rafraîchissent à la lecture)
+                if not await calendar_demand.zen_flex_needed(db):
+                    self._log_calendar_skip("Zen Flex")
+                    return
+                self._calendar_skip_logged.discard("Zen Flex")
+
                 today = paris_today()
                 tomorrow = today + timedelta(days=1)
                 known = (await db.execute(

@@ -87,10 +87,28 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 | Données des PDL (conso, production, puissance max, contrat, adresse) | au démarrage, toutes les 30 min de 6h à 9h30, puis 12h et 18h |
 | Exports planifiés (Home Assistant, MQTT, VictoriaMetrics) | après chaque synchronisation des PDL, et à leur propre intervalle |
 | Tempo | toutes les heures de 7h à 23h, tant que la couleur du lendemain est inconnue |
+| Zen Flex | toutes les 15 min de 6h à 23h, tant que le lendemain est inconnu ou que l'historique a des trous |
 | Capteurs Tempo Home Assistant (MED-195) | republiés à 6h et 22h **heure de Paris** (changement de journée Tempo et de période HP/HC), sans gigue, et une minute après le démarrage ; indépendant de `TZ` |
 | EcoWatt | 17h, vendredi 12h15, et 8h30 / 20h30 si J+3 est incomplet |
 | Consommation France | 8h, 14h, 20h |
 | Prévisions de production | 9h, 21h |
+
+**Calendriers à la demande** (issue #272) : Tempo et Zen Flex ne sont synchronisés par le planificateur
+que si quelque chose les lit en tâche de fond :
+
+| Calendrier | Synchronisé si au moins un de ces lecteurs est actif |
+| --- | --- |
+| Tempo | export Home Assistant avec MQTT et le groupe **RTE Tempo** ou **EDF Tempo** coché ; export MQTT ; export VictoriaMetrics avec `export_tempo` ; PDL actif en option Tempo (coûts de l'Energy Dashboard) |
+| Zen Flex | export Home Assistant avec MQTT et le groupe **EDF Zen Flex** coché ; export MQTT ; PDL actif sur une offre EDF Zen Flex |
+
+Sinon le passage est sauté sans appel à la passerelle (`[SCHEDULER] Tempo : aucun lecteur planifié` dans
+les logs, une fois en info). Les pages **Tempo**, **Zen Flex**, **Simulateur** et **Consommation en euros**
+restent à jour : à leur ouverture, si le calendrier n'est pas à jour (lendemain inconnu, ou historique Zen Flex
+incomplet), le client le demande à la passerelle, au plus une fois par heure et par calendrier. La page attend
+cette mise à jour 5 secondes au plus : passerelle lente ou injoignable, elle s'affiche avec les données locales
+et le calendrier complété apparaît au rechargement suivant. Si la passerelle pend (délai de 60 s du client),
+chaque ouverture attend ces 5 secondes pendant la minute que dure la tentative, puis plus rien jusqu'à l'heure
+suivante. Le bouton d'actualisation de ces pages reste immédiat.
 
 **Gigue** (MED-164) : chaque passage est retardé d'un tirage aléatoire de 0 à 10 minutes (0 à 5 minutes pour la synchronisation fréquente de Zen Flex), jamais en avance. Sans cela, tous les clients auto-hébergés appelaient la passerelle à la même seconde (811 appels en une minute à 21h) et la saturaient. Les créneaux ci-dessus sont donc des **débuts de fenêtre** : une synchronisation prévue à 21h peut partir jusqu'à 21h10. Elle n'agit qu'à partir de la version qui la contient. Les exports planifiés (intervalle propre, aucun appel à la passerelle) n'ont pas de gigue.
 

@@ -350,8 +350,9 @@ Le mode client utilise une stratégie **local-first** pour minimiser les appels 
 │                                                                             │
 │  APScheduler:                                                               │
 │    • Sync données : toutes les 30 min                                       │
-│    • Sync Tempo : toutes les 15 min (6h-23h) si J+1 inconnu                 │
-│    • Sync Zen Flex : toutes les 15 min (6h-23h) si J+1 inconnu ou trou      │
+│    • Sync Tempo : toutes les heures (7h-23h) si J+1 inconnu et lu (#272)    │
+│    • Sync Zen Flex : toutes les 15 min (6h-23h) si J+1 inconnu ou trou,     │
+│      et lu par un export ou un PDL (#272)                                   │
 │    • Sync EcoWatt : 17h (quotidien), 12h15 (vendredi), fallback horaire     │
 │    • Exports : selon configuration utilisateur                              │
 │                                                                             │
@@ -597,7 +598,8 @@ class SyncScheduler:
         self._scheduler.add_job(self._run_sync, trigger=CronTrigger(hour="12,18", minute=0))
 
         # Sync Tempo : toutes les heures de 7h à 23h (et au démarrage),
-        # uniquement si la couleur de demain est inconnue
+        # uniquement si la couleur de demain est inconnue et qu'un lecteur planifié
+        # (export HA, MQTT, VictoriaMetrics, PDL Tempo) s'en sert (issue #272)
         self._scheduler.add_job(self._run_tempo_sync, trigger=CronTrigger(minute=0, hour="7-23"))
 
         # Capteurs Tempo Home Assistant (MED-195) : republiés à 6h et 22h Europe/Paris (changement

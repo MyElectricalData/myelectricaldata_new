@@ -14,6 +14,7 @@ from ..models import User
 from ..models.database import async_session_maker, get_db
 from ..models.zen_flex_day import ZenFlexDay
 from ..schemas import APIResponse, ErrorDetail
+from ..services import calendar_demand
 from ..services.edf_zen_flex import OFFER_START, edf_zen_flex_service, paris_today
 from ..services.response_cache import SharedResponseCache
 
@@ -49,6 +50,11 @@ async def get_zen_flex_days(
         end_day = date.fromisoformat(end) if end else paris_today() + timedelta(days=1)
     except ValueError as e:
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Format de date invalide : {e}"))
+
+    if settings.CLIENT_MODE:
+        # Issue #272 : la page rattrape le calendrier si aucun job planifié ne le fait (au plus 1 appel
+        # par heure, attente bornée : le Simulateur calcule une seule fois sur cette réponse)
+        await calendar_demand.refresh_for_read("zen_flex", days_cache.ainvalidate)
 
     async def compute() -> str:
         # Session propre au calcul : il peut survivre à la requête qui l'a lancé (shield)
