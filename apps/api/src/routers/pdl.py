@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, status, Path, Body
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
 from ..models import User, PDL
@@ -8,7 +9,7 @@ from ..models.database import get_db
 from ..schemas import PDLCreate, PDLResponse, APIResponse, ErrorDetail
 from ..schemas.requests import AdminPDLCreate
 from ..middleware import get_current_user, require_permission, require_not_demo
-from ..routers.enedis import enedis_refusal_status, get_valid_token
+from ..routers.enedis import enedis_http_status, enedis_refusal_status, get_global_client_token, get_valid_token
 from ..adapters import enedis_adapter
 from ..services.enedis_contract import apply_contract_to_pdl
 from ..services.exporters.tariff import SEASONS_KEY
@@ -722,6 +723,59 @@ async def reorder_pdls(
     return APIResponse(success=True, data={"message": "PDL order updated successfully"})
 
 
+def _pdl_linked_elsewhere() -> APIResponse:
+    """PRM déjà rattaché à un AUTRE compte : jamais déplacé, et le compte n'est pas nommé."""
+    return APIResponse(
+        success=False,
+        error=ErrorDetail(
+            code="PDL_LINKED_ELSEWHERE",
+            message="Ce PDL est déjà rattaché à un autre compte. Il faut d'abord le retirer de ce compte.",
+        ),
+    )
+
+
+def _consent_probe_error(error: BaseException) -> ErrorDetail:
+    """Classer l'échec de la lecture du contrat : consentement absent ou Enedis indisponible.
+
+    429 (quota Enedis ou refus local, MED-176) et 401 (jeton de l'application refusé) ne disent rien du
+    consentement : indisponible. Les autres 4xx (403, 404...) valent « aucun consentement pour ce PRM ».
+    5xx, délai dépassé, erreur sans statut HTTP : indisponible.
+    """
+    status_code = 429 if enedis_refusal_status(error) == 429 else enedis_http_status(error)
+    if status_code is not None and 400 <= status_code < 500 and status_code not in (401, 429):
+        return ErrorDetail(
+            code="CONSENT_NOT_FOUND",
+            message=(
+                f"Enedis ne trouve aucun consentement valide pour ce PDL (HTTP {status_code}). "
+                "Le titulaire doit d'abord donner son consentement à MyElectricalData."
+            ),
+        )
+    return ErrorDetail(
+        code="ENEDIS_UNAVAILABLE",
+        message="Enedis n'a pas pu vérifier le consentement pour le moment. Réessayez plus tard.",
+    )
+
+
+async def _probe_consent(usage_point_id: str, db: AsyncSession) -> dict | ErrorDetail:
+    """Lire le contrat du PRM avec le jeton de l'application : contrat agrégé, ou erreur classée.
+
+    Un seul appel Enedis (le contrat sert ensuite au PDL créé). L'identité du titulaire n'est ni demandée ni
+    gardée : get_contract la retire de la situation contractuelle.
+    """
+    token = await get_global_client_token(db)
+    if not isinstance(token, str):
+        return ErrorDetail(
+            code="ENEDIS_UNAVAILABLE",
+            message="Enedis n'a pas pu vérifier le consentement pour le moment. Réessayez plus tard.",
+        )
+    try:
+        return await enedis_adapter.get_contract(usage_point_id, token)
+    except Exception as e:
+        detail = _consent_probe_error(e)
+        log_with_pdl("warning", usage_point_id, f"[ADMIN ADD PDL] Sonde du consentement : {detail.code} ({e})")
+        return detail
+
+
 @router.post("/admin/add", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def admin_add_pdl(
     pdl_data: AdminPDLCreate = Body(
@@ -741,7 +795,14 @@ async def admin_add_pdl(
     current_user: User = Depends(require_permission('users')),
     db: AsyncSession = Depends(get_db)
 ) -> APIResponse:
-    """Admin-only: Add a PDL to any user without consent (requires users permission)"""
+    """Admin-only: rattacher un PDL à un compte (permission users).
+
+    Cas d'usage (issue #273, MED-210) : consentement créé chez Enedis sans retour vers la passerelle. Le PRM n'est
+    créé que si Enedis rend son contrat avec le jeton de l'application (preuve du consentement), sauf
+    skip_consent_check. Un PRM déjà rattaché à un compte n'est jamais déplacé.
+    """
+    usage_point_id = pdl_data.usage_point_id
+
     # Find target user by email
     result = await db.execute(select(User).where(User.email == pdl_data.user_email))
     target_user = result.scalar_one_or_none()
@@ -751,24 +812,41 @@ async def admin_add_pdl(
             success=False,
             error=ErrorDetail(code="USER_NOT_FOUND", message=f"User with email {pdl_data.user_email} not found")
         )
+    # Copié avant tout commit : un objet expiré se rechargerait paresseusement (interdit en async)
+    target_user_id = target_user.id
 
-    # Check if PDL already exists for this user
-    result = await db.execute(
-        select(PDL).where(PDL.user_id == target_user.id, PDL.usage_point_id == pdl_data.usage_point_id)
-    )
-    existing_pdl = result.scalar_one_or_none()
-
-    if existing_pdl:
+    # PRM unique sur toute la base : contrôlé AVANT la sonde, pour ne pas dépenser d'appel Enedis (MED-176)
+    result = await db.execute(select(PDL.user_id).where(PDL.usage_point_id == usage_point_id))
+    owner_id = result.scalar_one_or_none()
+    if owner_id == target_user_id:
         return APIResponse(
             success=False, error=ErrorDetail(code="PDL_EXISTS", message="This PDL is already registered for this user")
         )
+    if owner_id is not None:
+        return _pdl_linked_elsewhere()
 
-    # Create PDL for target user
-    pdl = PDL(user_id=target_user.id, usage_point_id=pdl_data.usage_point_id, name=pdl_data.name)
+    contract_data: dict | None = None
+    probe = await _probe_consent(usage_point_id, db)
+    if isinstance(probe, ErrorDetail):
+        if not pdl_data.skip_consent_check:
+            return APIResponse(success=False, error=probe)
+        log_with_pdl("warning", usage_point_id, f"[ADMIN ADD PDL] Contrôle du consentement ignoré ({probe.code})")
+    else:
+        contract_data = probe
+
+    pdl = PDL(user_id=target_user_id, usage_point_id=usage_point_id, name=pdl_data.name)
+    if contract_data is not None:
+        apply_contract_to_pdl(pdl, contract_data, log_prefix="[ADMIN ADD PDL]")
 
     db.add(pdl)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Course : le même PRM a été rattaché entre le contrôle et l'écriture
+        await db.rollback()
+        return _pdl_linked_elsewhere()
     await db.refresh(pdl)
+    log_with_pdl("info", usage_point_id, f"[ADMIN ADD PDL] Rattaché par l'admin {current_user.id}")
 
     pdl_response = PDLResponse(
         id=pdl.id,
