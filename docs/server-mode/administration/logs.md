@@ -84,27 +84,11 @@ L'interface de logs permet de consulter l'activité du système et de diagnostiq
 
 ## Export des logs
 
-### Export CSV
+La page `/admin/logs` n'a pas d'export intégré : ni CSV, ni JSON. Le détail d'une ligne reste
+consultable par « Voir le JSON complet ».
 
-```
-Admin → Logs → Exporter → CSV
-```
-
-Colonnes exportées :
-- timestamp
-- level
-- action
-- user_email
-- ip_address
-- details (JSON)
-
-### Export JSON
-
-```
-Admin → Logs → Exporter → JSON
-```
-
-Format complet avec tous les champs.
+Pour conserver ou analyser les logs au-delà de 24 heures, passer par la sortie standard du
+backend (Loki par exemple), décrite ci-dessous.
 
 ---
 

@@ -161,12 +161,5 @@ Utilisateur → Détails → Onglet Activité
 
 ### Export des logs
 
-```
-Utilisateur → Actions → Exporter les logs
-```
-
-Format CSV avec :
-- Date/heure
-- Action
-- IP source
-- Détails
+Il n'y a pas d'export des logs d'un utilisateur (ni CSV, ni autre format). Les logs se consultent
+dans la page [Logs](./logs.md) de l'administration.
