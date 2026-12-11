@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.35.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.0...2.35.1) (2026-12-11)
+
+### Bug Fixes
+
+* **sync:** MED-200 / predicat du refus d'identifiants de la passerelle, arret des chunks au 401 ([915d91c](https://github.com/MyElectricalData/myelectricaldata_new/commit/915d91c7008fec2168bea447be676bd64e362043))
+* **sync:** MED-200 / repli sur les PDL locaux arrete au premier 401 ([1f343f7](https://github.com/MyElectricalData/myelectricaldata_new/commit/1f343f73e90c5d3608975fa791261e969e17b011))
+* **sync:** MED-200 / sync_all, PDL suivants et volet partage arretes au premier 401 ([3982d67](https://github.com/MyElectricalData/myelectricaldata_new/commit/3982d67cab226b139363ef33790ba12165e2efb6))
+* **sync:** MED-200 / sync_pdl s'arrete au premier 401 de la passerelle ([768da10](https://github.com/MyElectricalData/myelectricaldata_new/commit/768da10bee0ff310e22240c2466c607a29fc36f3))
+
 ## [2.35.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.2...2.35.0) (2026-12-10)
 
 ### Features
