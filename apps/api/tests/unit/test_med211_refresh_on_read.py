@@ -3,7 +3,7 @@
 import asyncio
 import importlib
 import importlib.util
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock
 from zoneinfo import ZoneInfo
 
@@ -18,6 +18,7 @@ from src.models.tempo_day import TempoColor, TempoDay
 from src.models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from src.routers import tempo, zen_flex
 from src.services.cache import cache_service
+from src.services.edf_zen_flex import OFFER_START
 from src.services.sync import SyncService
 from tests.unit.med164_support import FauxValkey
 
@@ -33,9 +34,11 @@ def module_demande():
 def vider_les_tentatives():
     if importlib.util.find_spec("src.services.calendar_demand") is not None:
         module_demande()._last_read_attempt.clear()
+        module_demande()._running.clear()
     yield
     if importlib.util.find_spec("src.services.calendar_demand") is not None:
         module_demande()._last_read_attempt.clear()
+        module_demande()._running.clear()
 
 
 @pytest.fixture
@@ -76,10 +79,29 @@ async def test_demain_connu_a_paris_ne_declenche_pas_de_synchro(sessions, monkey
             db.add(TempoDay(id=demain.isoformat(), date=datetime.combine(demain, datetime.min.time(), tzinfo=UTC),
                             color=TempoColor.BLUE))
         else:
-            db.add(ZenFlexDay(id=demain.isoformat(), date=demain, day_type=ZenFlexDayType.ECO))
+            # Zen Flex : à jour = demain connu ET historique complet depuis le début de l'offre
+            jour = OFFER_START
+            while jour <= demain:
+                db.add(ZenFlexDay(id=jour.isoformat(), date=jour, day_type=ZenFlexDayType.ECO))
+                jour += timedelta(days=1)
         await db.commit()
     assert await module.refresh_on_read(kind, now=INSTANT) is False
     sync.assert_not_awaited()
+
+
+async def test_zen_flex_demain_connu_mais_historique_troue_declenche_la_synchro(sessions, monkeypatch):
+    # Revue Codex : sans job planifié, un trou d'historique ne se comblait jamais à la lecture
+    module, sync = preparer_refresh(monkeypatch, sessions, "zen_flex")
+    demain = INSTANT.astimezone(ZoneInfo("Europe/Paris")).date() + timedelta(days=1)
+    async with sessions() as db:
+        jour = OFFER_START
+        while jour <= demain:
+            if jour != date(2025, 6, 1):
+                db.add(ZenFlexDay(id=jour.isoformat(), date=jour, day_type=ZenFlexDayType.ECO))
+            jour += timedelta(days=1)
+        await db.commit()
+    assert await module.refresh_on_read("zen_flex", now=INSTANT) is True
+    sync.assert_awaited_once()
 
 
 @pytest.mark.parametrize("kind", ["tempo", "zen_flex"])
@@ -152,9 +174,11 @@ async def test_route_planifie_selon_le_mode(client_routes, monkeypatch, kind, ur
 
 
 @pytest.mark.parametrize("kind,url", ROUTES)
-async def test_route_ne_patiente_pas_sur_le_refresh(client_routes, monkeypatch, kind, url):
+async def test_route_patiente_au_plus_le_delai_sur_le_refresh(client_routes, monkeypatch, kind, url):
     module = module_demande()
     monkeypatch.setattr(tempo.settings, "SERVER_MODE", False)
+    assert module.READ_REFRESH_WAIT <= 5
+    monkeypatch.setattr(module, "READ_REFRESH_WAIT", 0.2)
     demarre, continuer = asyncio.Event(), asyncio.Event()
     appels = []
 
@@ -184,3 +208,25 @@ async def test_exception_du_refresh_ne_casse_pas_la_route(client_routes, monkeyp
     await asyncio.sleep(0)
     assert reponse.status_code == 200 and reponse.json()["success"] is True
     refresh.assert_awaited_once_with(kind)
+
+
+@pytest.mark.parametrize("kind,url", ROUTES)
+async def test_route_sert_le_calendrier_rattrape_dans_le_delai(client_routes, sessions, monkeypatch, kind, url):
+    # Revue Codex : le Simulateur calcule une seule fois, la réponse doit porter le jour rattrapé
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", False)
+    jour = datetime.now(ZoneInfo("Europe/Paris")).date() + timedelta(days=1)
+
+    async def rattrape(self):
+        async with sessions() as db:
+            if kind == "tempo":
+                db.add(TempoDay(id=jour.isoformat(), date=datetime.combine(jour, datetime.min.time(), tzinfo=UTC),
+                                color=TempoColor.RED))
+            else:
+                db.add(ZenFlexDay(id=jour.isoformat(), date=jour, day_type=ZenFlexDayType.SOBRIETE))
+            await db.commit()
+        return {"created": 1, "updated": 0}
+
+    preparer_refresh(monkeypatch, sessions, kind, rattrape)
+    reponse = await client_routes.get(url, params={"start_date": jour.isoformat(), "end_date": jour.isoformat()})
+    assert reponse.status_code == 200 and reponse.json()["success"] is True
+    assert jour.isoformat() in reponse.text

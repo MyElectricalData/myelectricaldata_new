@@ -115,8 +115,9 @@ async def get_tempo_days(
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=f"Invalid date format: {e}"))
 
     if settings.CLIENT_MODE:
-        # Issue #272 : la page rattrape demain si aucun job planifié ne le fait (au plus 1 appel par heure)
-        calendar_demand.schedule_refresh_on_read("tempo", days_cache.ainvalidate)
+        # Issue #272 : la page rattrape le calendrier si aucun job planifié ne le fait (au plus 1 appel
+        # par heure, attente bornée : le Simulateur calcule une seule fois sur cette réponse)
+        await calendar_demand.refresh_for_read("tempo", days_cache.ainvalidate)
 
     async def compute() -> str:
         # Session propre au calcul : il peut survivre à la requête qui l'a lancé (shield)

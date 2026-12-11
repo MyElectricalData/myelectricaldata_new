@@ -3,8 +3,9 @@
 Mode client : les jobs planifiés ne synchronisent un calendrier depuis la passerelle que si un
 lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo
 ou en Zen Flex). Les pages du client (Tempo, Zen Flex, Simulateur, Conso en euros) lisent la base
-locale par GET /tempo/days et /zen-flex/days : ces routes appellent refresh_on_read, qui rattrape
-demain au plus une fois par heure, en tâche de fond, sans jamais faire attendre la page.
+locale par GET /tempo/days et /zen-flex/days : ces routes appellent refresh_for_read, qui rattrape
+le calendrier au plus une fois par heure, en tâche de fond, et ne fait attendre la page que
+READ_REFRESH_WAIT secondes au plus (le Simulateur calcule une seule fois sur la réponse).
 
 Les options absentes d'une config valent true, comme dans les exporteurs : une config ancienne
 garde ses calendriers.
@@ -17,13 +18,14 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models import PDL, EnergyOffer, ExportConfig, ExportType
 from ..models.database import async_session_maker
 from ..models.tempo_day import TempoDay
 from ..models.zen_flex_day import ZenFlexDay
+from .edf_zen_flex import OFFER_START
 from .exporters.tariff import is_zen_flex_offer
 
 logger = logging.getLogger(__name__)
@@ -32,6 +34,8 @@ CalendarKind = Literal["tempo", "zen_flex"]
 
 PARIS = ZoneInfo("Europe/Paris")
 READ_REFRESH_MIN_INTERVAL = timedelta(hours=1)
+# Attente maximale d'une route sur le rafraîchissement (passerelle lente ou en panne : base locale servie)
+READ_REFRESH_WAIT = 5.0
 
 # Dernière tentative de rafraîchissement à la lecture, par calendrier (échec compris)
 _last_read_attempt: dict[str, datetime] = {}
@@ -39,6 +43,8 @@ _last_read_attempt: dict[str, datetime] = {}
 _in_flight: set[str] = set()
 # Tâches de fond lancées par les routes : référence gardée jusqu'à leur fin (sinon ramassées en vol)
 _background: set[asyncio.Task[None]] = set()
+# Tâche de fond en cours par calendrier : les lectures simultanées attendent la même
+_running: dict[str, asyncio.Task[None]] = {}
 
 
 async def _enabled_exports(db: AsyncSession) -> list[tuple[ExportType, dict[str, Any]]]:
@@ -91,16 +97,22 @@ async def zen_flex_needed(db: AsyncSession) -> bool:
     )
 
 
-async def _tomorrow_known(db: AsyncSession, kind: CalendarKind, tomorrow: date) -> bool:
+async def _up_to_date(db: AsyncSession, kind: CalendarKind, today: date) -> bool:
+    """Calendrier local à jour : demain connu, et pour Zen Flex l'historique complet (même test que le job)"""
+    tomorrow = today + timedelta(days=1)
     if kind == "tempo":
         found = await db.execute(select(TempoDay.id).where(TempoDay.id == tomorrow.isoformat()))
-    else:
-        found = await db.execute(select(ZenFlexDay.id).where(ZenFlexDay.date == tomorrow))
-    return found.scalar_one_or_none() is not None
+        return found.scalar_one_or_none() is not None
+    if (await db.execute(select(ZenFlexDay.id).where(ZenFlexDay.date == tomorrow))).scalar_one_or_none() is None:
+        return False
+    past_days = (await db.execute(
+        select(func.count()).select_from(ZenFlexDay).where(ZenFlexDay.date.between(OFFER_START, today))
+    )).scalar() or 0
+    return past_days >= (today - OFFER_START).days + 1
 
 
 async def refresh_on_read(kind: CalendarKind, now: datetime | None = None) -> bool:
-    """Rattraper demain depuis la passerelle si une page le lit et qu'il manque
+    """Rattraper le calendrier depuis la passerelle si une page le lit et qu'il n'est pas à jour
 
     Au plus une tentative par heure et par calendrier (un échec compte), une seule à la fois.
     Rend True quand une synchro a été tentée.
@@ -111,12 +123,11 @@ async def refresh_on_read(kind: CalendarKind, now: datetime | None = None) -> bo
         return False
     _in_flight.add(kind)
     try:
-        tomorrow = now.astimezone(PARIS).date() + timedelta(days=1)
         async with async_session_maker() as db:
-            if await _tomorrow_known(db, kind, tomorrow):
+            if await _up_to_date(db, kind, now.astimezone(PARIS).date()):
                 return False
         _last_read_attempt[kind] = now
-        logger.info(f"[CALENDAR] {kind} : demain inconnu, rafraîchissement à la lecture depuis la passerelle")
+        logger.info(f"[CALENDAR] {kind} : calendrier pas à jour, rafraîchissement à la lecture depuis la passerelle")
         try:
             from .sync import SyncService
 
@@ -140,11 +151,26 @@ async def _refresh_in_background(kind: CalendarKind, after: Callable[[], Awaitab
         logger.warning(f"[CALENDAR] {kind} : rafraîchissement à la lecture en échec : {e}")
 
 
-def schedule_refresh_on_read(kind: CalendarKind, after: Callable[[], Awaitable[Any]] | None = None) -> None:
-    """Lancer refresh_on_read en tâche de fond : la route répond tout de suite avec la base locale
+def schedule_refresh_on_read(
+    kind: CalendarKind, after: Callable[[], Awaitable[Any]] | None = None
+) -> asyncio.Task[None]:
+    """Lancer refresh_on_read en tâche de fond, ou rendre celle déjà en cours pour ce calendrier
 
     after : appelé après une tentative (ex. vider le cache de réponses de la route).
     """
+    running = _running.get(kind)
+    if running is not None and not running.done():
+        return running
     task = asyncio.create_task(_refresh_in_background(kind, after))
+    _running[kind] = task
     _background.add(task)
     task.add_done_callback(_background.discard)
+    return task
+
+
+async def refresh_for_read(kind: CalendarKind, after: Callable[[], Awaitable[Any]] | None = None) -> None:
+    """Rafraîchir avant de servir une page, sans l'attendre plus de READ_REFRESH_WAIT secondes
+
+    Au délai, la synchro continue en fond (asyncio.wait n'annule pas) et la page reçoit la base locale.
+    """
+    await asyncio.wait({schedule_refresh_on_read(kind, after)}, timeout=READ_REFRESH_WAIT)
