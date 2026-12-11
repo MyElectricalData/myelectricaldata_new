@@ -84,7 +84,8 @@ async def test_aucune_courbe_une_seule_requete_puis_plus_rien() -> None:
 async def test_courbe_souscrite_recemment_seules_les_semaines_recentes() -> None:
     status = detailed_status()
     service = make_service(status)
-    subscribed = TODAY - timedelta(days=20)
+    # Semaines découpées à rebours depuis aujourd'hui (MED-190) : 3 semaines pleines depuis la souscription
+    subscribed = TODAY - timedelta(days=21)
 
     async def fetch(_pdl, start, _end):
         return NO_SERVICE if date.fromisoformat(start) < subscribed else {"success": True, "data": {}}

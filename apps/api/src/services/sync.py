@@ -57,6 +57,11 @@ MAX_DAILY_DAYS = 1095  # 3 years
 # Contrat et adresse changent rarement : un rafraîchissement par jour suffit
 METADATA_REFRESH_HOURS = 24
 # Types de données du bilan de sync_pdl, dans l'ordre des appels
+# Refus locaux qui ne visent qu'une part du quota horaire de la passerelle (MED-131, MED-190) : budget des courbes
+# historiques, budget de l'historique. La mesure est différée à l'heure suivante, le reste du PDL continue ; seuls
+# le plafond horaire, le 429 d'Enedis et le quota par compte suspendent le PDL
+DEFERRED_REASONS = frozenset({"load_curve_budget", "history_budget"})
+
 RESULT_KEYS = (
     "contract", "address", "consumption_daily", "consumption_detail", "max_power", "production_daily",
     "production_detail",
@@ -386,6 +391,24 @@ class SharedPdlNotFoundError(LookupError):
 
 class SharedPdlAlreadyOwnedError(ValueError):
     """Le PDL est déjà un PDL du compte : il ne doit jamais devenir purgeable."""
+
+
+def _recent_first_chunks(ranges: list[tuple[date, date]], chunk_days: int) -> list[tuple[date, date]]:
+    """Blocs [début, fin[ d'au plus `chunk_days` jours, du plus récent au plus ancien (MED-190).
+
+    Chaque plage est découpée À REBOURS depuis sa fin : le premier bloc finit au jour le plus récent et fait la
+    taille pleine, donc un seul appel couvre J-3 à J-1, et le suivant est entièrement historique. Découpée en
+    avant puis inversée, une plage laisserait un premier bloc de quelques jours et un deuxième encore récent,
+    qui ferait passer une année d'historique sur la réserve des jours récents de la passerelle.
+    """
+    chunks: list[tuple[date, date]] = []
+    for range_start, range_end in sorted(ranges, reverse=True):
+        current_end = range_end
+        while current_end > range_start:
+            current_start = max(current_end - timedelta(days=chunk_days), range_start)
+            chunks.append((current_start, current_end))
+            current_end = current_start
+    return chunks
 
 
 class SyncService:
@@ -952,9 +975,13 @@ class SyncService:
                 daily_count = await self._sync_consumption_daily(usage_point_id)
                 result["consumption_daily"] = f"synced {daily_count} days"
             except RateLimitExceededError as e:
-                rate_limited = True
-                rate_limit_retry_at = e.retry_at
-                result["consumption_daily"] = f"rate_limited: {e}"
+                if e.reason in DEFERRED_REASONS:
+                    # Budget local seulement (MED-131, MED-190) : la mesure repart à l'heure suivante, le PDL continue
+                    result["consumption_daily"] = f"deferred: {e}"
+                else:
+                    rate_limited = True
+                    rate_limit_retry_at = e.retry_at
+                    result["consumption_daily"] = f"rate_limited: {e}"
             except Exception as e:
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
@@ -965,8 +992,8 @@ class SyncService:
                 detail_count = await self._sync_consumption_detail(usage_point_id)
                 result["consumption_detail"] = f"synced {detail_count} intervals"
             except RateLimitExceededError as e:
-                if e.reason == "load_curve_budget":
-                    # Seul le budget horaire des courbes est épuisé (MED-131) : le reste du quota reste libre, les
+                if e.reason in DEFERRED_REASONS:
+                    # Budget local seulement (courbes historiques MED-131, historique MED-190) : le reste du quota reste libre, les
                     # autres données et les autres PDL continuent, la courbe repart à l'heure suivante
                     result["consumption_detail"] = f"deferred: {e}"
                 else:
@@ -983,9 +1010,13 @@ class SyncService:
                 max_power_count = await self._sync_consumption_max_power(usage_point_id)
                 result["max_power"] = f"synced {max_power_count} days"
             except RateLimitExceededError as e:
-                rate_limited = True
-                rate_limit_retry_at = e.retry_at
-                result["max_power"] = f"rate_limited: {e}"
+                if e.reason in DEFERRED_REASONS:
+                    # Budget local seulement (MED-131, MED-190) : la mesure repart à l'heure suivante, le PDL continue
+                    result["max_power"] = f"deferred: {e}"
+                else:
+                    rate_limited = True
+                    rate_limit_retry_at = e.retry_at
+                    result["max_power"] = f"rate_limited: {e}"
             except Exception as e:
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync max power for {usage_point_id}: {e}")
@@ -1003,9 +1034,13 @@ class SyncService:
                     daily_count = await self._sync_production_daily(usage_point_id)
                     result["production_daily"] = f"synced {daily_count} days"
                 except RateLimitExceededError as e:
-                    rate_limited = True
-                    rate_limit_retry_at = e.retry_at
-                    result["production_daily"] = f"rate_limited: {e}"
+                    if e.reason in DEFERRED_REASONS:
+                        # Budget local seulement (MED-131, MED-190) : la mesure repart à l'heure suivante, le PDL continue
+                        result["production_daily"] = f"deferred: {e}"
+                    else:
+                        rate_limited = True
+                        rate_limit_retry_at = e.retry_at
+                        result["production_daily"] = f"rate_limited: {e}"
                 except Exception as e:
                     auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production daily for {usage_point_id}: {e}")
@@ -1016,8 +1051,8 @@ class SyncService:
                     detail_count = await self._sync_production_detail(usage_point_id)
                     result["production_detail"] = f"synced {detail_count} intervals"
                 except RateLimitExceededError as e:
-                    if e.reason == "load_curve_budget":
-                        # Seul le budget horaire des courbes est épuisé (MED-131) : le reste du quota reste libre, les
+                    if e.reason in DEFERRED_REASONS:
+                        # Budget local seulement (courbes historiques MED-131, historique MED-190) : le reste du quota reste libre, les
                         # autres données et les autres PDL continuent, la courbe repart à l'heure suivante
                         result["production_detail"] = f"deferred: {e}"
                     else:
@@ -1374,45 +1409,42 @@ class SyncService:
         gateway_error: Exception | None = None
         errors: list[str] = []
 
-        for range_start, range_end in missing_ranges:
+        # Du plus récent au plus ancien (MED-190) : J-1 passe avant un refus de l'historique
+        for current_start, current_end in _recent_first_chunks(missing_ranges, 365):
             if rate_limit_error or gateway_error:
                 break
-            current_start = range_start
-            while current_start < range_end:
-                current_end = min(current_start + timedelta(days=365), range_end)
-                try:
-                    response = await self.adapter.get_consumption_max_power(
-                        usage_point_id, current_start.isoformat(), current_end.isoformat()
-                    )
-                    records = parse_max_power_points(response, usage_point_id)
-                    if records:
-                        await LocalDataService(self.db).save_max_power(records)
-                        total_synced += len(records)
-                    elif _confirmed_empty(response):
-                        await self._remember_empty_days(usage_point_id, "max_power", current_start, current_end)
-                except RateLimitExceededError as e:
-                    await self.db.rollback()
-                    await self.db.refresh(sync_status)
-                    rate_limit_error = e
-                    logger.warning(
-                        f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} (max_power) : {e}. "
-                        f"Reprise programmée à {(e.retry_at or _next_midnight_utc()).isoformat()}."
-                    )
-                    errors.append(str(e))
+            try:
+                response = await self.adapter.get_consumption_max_power(
+                    usage_point_id, current_start.isoformat(), current_end.isoformat()
+                )
+                records = parse_max_power_points(response, usage_point_id)
+                if records:
+                    await LocalDataService(self.db).save_max_power(records)
+                    total_synced += len(records)
+                elif _confirmed_empty(response):
+                    await self._remember_empty_days(usage_point_id, "max_power", current_start, current_end)
+            except RateLimitExceededError as e:
+                await self.db.rollback()
+                await self.db.refresh(sync_status)
+                rate_limit_error = e
+                logger.warning(
+                    f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} (max_power) : {e}. "
+                    f"Reprise programmée à {(e.retry_at or _next_midnight_utc()).isoformat()}."
+                )
+                errors.append(str(e))
+                break
+            except Exception as e:
+                await self.db.rollback()
+                await self.db.refresh(sync_status)
+                logger.warning(
+                    f"[SYNC] Erreur fetch max_power pour {usage_point_id} "
+                    f"({current_start} - {current_end}): {_error_text(e)}"
+                )
+                errors.append(_error_text(e))
+                if _is_gateway_unavailable(e):
+                    # Passerelle indisponible : les années suivantes échoueraient pareil (MED-153)
+                    gateway_error = e
                     break
-                except Exception as e:
-                    await self.db.rollback()
-                    await self.db.refresh(sync_status)
-                    logger.warning(
-                        f"[SYNC] Erreur fetch max_power pour {usage_point_id} "
-                        f"({current_start} - {current_end}): {_error_text(e)}"
-                    )
-                    errors.append(_error_text(e))
-                    if _is_gateway_unavailable(e):
-                        # Passerelle indisponible : les années suivantes échoueraient pareil (MED-153)
-                        gateway_error = e
-                        break
-                current_start = current_end
 
         if rate_limit_error:
             sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
@@ -1529,18 +1561,10 @@ class SyncService:
         try:
             chunk_size = 7 if granularity == DataGranularity.DETAILED else 365
 
-            # Découper chaque plage manquante en chunks compatibles API
-            chunks: list[tuple[date, date]] = []
-            for range_start, range_end in missing_ranges:
-                current_start = range_start
-                while current_start < range_end:
-                    current_end = min(current_start + timedelta(days=chunk_size), range_end)
-                    chunks.append((current_start, current_end))
-                    current_start = current_end
-            if granularity == DataGranularity.DETAILED:
-                # Du plus récent au plus ancien : une courbe souscrite récemment arrive d'abord, et la
-                # première semaine sans service (ADAM-ERR0191) arrête la remontée vers le passé
-                chunks.reverse()
+            # Du plus récent au plus ancien : les jours récents passent avant un refus de l'historique (budget de la
+            # passerelle, MED-190), une courbe souscrite récemment arrive d'abord, et la première semaine sans
+            # service (ADAM-ERR0191) arrête la remontée vers le passé
+            chunks = _recent_first_chunks(missing_ranges, chunk_size)
 
             for current_start, current_end in chunks:
                 try:

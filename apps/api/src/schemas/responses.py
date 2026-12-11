@@ -9,7 +9,8 @@ class ErrorDetail(BaseModel):
     field: Optional[str] = None
     # Heure (UTC) à partir de laquelle redemander, pour un refus de quota Enedis (MED-131)
     retry_at: Optional[datetime] = None
-    # Origine du refus : "load_curve_budget" (budget des courbes épuisé, le reste du quota reste libre),
+    # Origine du refus : "load_curve_budget" (budget des courbes historiques épuisé, le reste du quota reste libre),
+    # "history_budget" (historique refusé pour garder la réserve des jours récents, MED-190),
     # "hourly_limit" (plafond de la passerelle), "enedis_429" (refus d'Enedis, pause en cours)
     reason: Optional[str] = None
 

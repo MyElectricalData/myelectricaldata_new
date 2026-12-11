@@ -424,7 +424,7 @@ def enedis_refusal_retry_at(error: BaseException) -> datetime | None:
 
 
 def enedis_refusal_reason(error: BaseException) -> str | None:
-    """Raison d'un refus local (hourly_limit, load_curve_budget, enedis_429, queue_full, user_inflight), None pour un refus venu d'Enedis."""
+    """Raison d'un refus local (hourly_limit, history_budget, load_curve_budget, enedis_429, queue_full, user_inflight), None pour un refus venu d'Enedis."""
     current: BaseException | None = error
     while current is not None:
         if isinstance(current, EnedisRateLimited):
