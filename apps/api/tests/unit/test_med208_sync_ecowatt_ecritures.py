@@ -78,6 +78,9 @@ def compte_ecritures(engine: AsyncEngine) -> dict[str, int]:
     ) -> None:
         head = statement.lstrip().upper()
         nombre = len(parameters) if executemany else 1
+        if head.startswith("INSERT") and parameters and not isinstance(parameters[0], (tuple, list, dict)):
+            # insertmanyvalues : UN INSERT ... VALUES (...), (...) aux paramètres à plat, une ligne par groupe
+            nombre = head.split("VALUES", 1)[1].split("RETURNING", 1)[0].count("(")
         if head.startswith("UPDATE ECOWATT"):
             counts["updates"] += nombre
         elif head.startswith("INSERT INTO ECOWATT"):
