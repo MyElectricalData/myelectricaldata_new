@@ -111,6 +111,12 @@ Reprise après un incident :
 - une réponse 5xx ou un délai dépassé de la passerelle (502 ou 504 le matin, quand elle est chargée)
   arrête la synchronisation du type de données en cours, qui reprend au passage suivant (30 min plus
   tard le matin). L'erreur affichée porte le vrai statut HTTP ;
+- si la passerelle refuse les identifiants du client (HTTP 401, par exemple `MED_CLIENT_ID` ou
+  `MED_CLIENT_SECRET` erroné ou révoqué), la synchronisation s'arrête dès ce premier refus : un seul
+  appel est fait par passage, au lieu d'une centaine, et l'erreur affichée demande de vérifier ces deux
+  variables. Il n'y a pas de blocage dans le temps : corriger le secret suffit, le passage suivant
+  reprend. Un refus d'Enedis relayé par la passerelle (consentement absent, PDL refusé) n'est pas un
+  401 de la passerelle et ne coupe pas la synchronisation ;
 - si la liste des PDL (`GET /pdl`) est illisible, les PDL actifs de la base locale sont synchronisés
   quand même, et aucun PDL n'est purgé ni désactivé ;
 - `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
