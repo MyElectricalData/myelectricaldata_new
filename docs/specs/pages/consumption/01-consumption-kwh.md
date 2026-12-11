@@ -163,6 +163,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 #### 2.2 Répartition HC/HP par année ✅
 
 - ✅ **Camemberts** du ratio HC/HP par période d'analyse via des onglets (réglage « Période d'analyse », MED-38)
+- ✅ **Libellé des onglets = libellé des cartes annuelles** (MED-184, `periodLabel` de `hcHpByYear`, issu de `analysisPeriodBlocks`) : `2026-2027` pour une période à cheval sur deux années (date personnalisée, Tempo), `2026` en année calendaire, année de fin en année glissante. Avec moins de 3 périodes, le titre porte ce libellé et la plage de dates passe en sous-titre. `year` reste la plage de dates (clé React, export JSON, qui gagne `periodLabel`)
 - ✅ Affichage des **totaux HC/HP** et pourcentages
 - ✅ Message d'information complet :
   > _Le total HC/HP peut différer légèrement de la "Consommation par année". Cette différence provient d'une simulation basée sur les plages horaires HC/HP, car Enedis ne fournit pas ces données détaillées. Enedis transmet les données par paliers de 30 minutes : quand le passage heures creuses/heures pleines intervient au milieu d'un intervalle (plages en 23h32-5h32 par exemple), l'intervalle est réparti au prorata des minutes passées en heures creuses, comme dans les exports Home Assistant. La section "Consommation par année" est la plus précise et correspond à la base de facturation de votre fournisseur._

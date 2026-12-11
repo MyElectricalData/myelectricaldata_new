@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select, and_, delete, func, text, tuple_, update
+from sqlalchemy import Select, select, and_, delete, func, text, tuple_, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..adapters.myelectricaldata import GatewayResponseError, RateLimitExceededError, get_med_adapter
@@ -28,6 +28,7 @@ from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import ENERGY_KEY, conflict_target, daily_index_target, dialect_insert, index_exists, is_sqlite
 from ..models.client_mode import (
     AddressData,
+    ConfirmedEmptyDay,
     ConsumptionData,
     ContractData,
     DataGranularity,
@@ -38,7 +39,14 @@ from ..models.client_mode import (
 )
 from ..adapters.enedis_format import address_v5_to_2026, contract_v5_to_2026, extract_points
 from ..services.enedis_contract import parse_address, parse_contract
-from ..services.local_data import LocalDataService, _missing_ranges, _unwrap, parse_max_power_points
+from ..services.local_data import (
+    EMPTY_DAY_RETRY,
+    LocalDataService,
+    _missing_ranges,
+    _unwrap,
+    confirmed_empty_days_query,
+    parse_max_power_points,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +56,11 @@ MAX_DAILY_DAYS = 1095  # 3 years
 
 # Contrat et adresse changent rarement : un rafraîchissement par jour suffit
 METADATA_REFRESH_HOURS = 24
+# Types de données du bilan de sync_pdl, dans l'ordre des appels
+RESULT_KEYS = (
+    "contract", "address", "consumption_daily", "consumption_detail", "max_power", "production_daily",
+    "production_detail",
+)
 # Enedis peut publier ou corriger J-1 et J-2 avec retard : on les redemande toutes les 6 h
 DAILY_REFRESH_WINDOW_DAYS = 2
 DAILY_REFRESH_INTERVAL = timedelta(hours=6)
@@ -58,6 +71,13 @@ DAILY_REFRESH_INTERVAL = timedelta(hours=6)
 NO_SERVICE_CODE = "ADAM-ERR0191"
 NO_SERVICE_MARKER = "Courbe de charge non souscrite chez Enedis avant le "
 NO_SERVICE_RETRY = timedelta(days=7)
+
+# Trou Enedis (issue #253) : une plage quotidienne ancienne que la passerelle rend en succès sans point ni
+# erreur est mémorisée jour par jour (confirmed_empty_days) et n'est revérifiée qu'après EMPTY_DAY_RETRY.
+# Les jours plus récents que J-EMPTY_DAY_MIN_AGE ne le sont jamais : Enedis peut encore les publier, et
+# date.today() suit le fuseau du client (souvent UTC) quand la passerelle compte J-2 à Paris.
+# EMPTY_DAY_RETRY et la requête des marqueurs vivent dans local_data (lus aussi par l'affichage, MED-202).
+EMPTY_DAY_MIN_AGE = 3
 
 
 def parse_energy_points(
@@ -195,6 +215,21 @@ def _no_service_before(sync_status: Any, now: datetime) -> date | None:
     return _parse_iso_date(message[len(NO_SERVICE_MARKER):])
 
 
+def _confirmed_empty(response: Any) -> bool:
+    """Succès de la passerelle, sans erreur et sans aucun point : la plage demandée n'a pas de mesure.
+
+    Jamais vrai pour une réponse partielle (un point suffit, la passerelle tait alors ses erreurs d'appel),
+    un échec, ni un succès qui porte une erreur (PARTIAL_DATA, refus après des mesures en cache).
+    """
+    return (
+        isinstance(response, dict)
+        and response.get("success") is True
+        and response.get("data") is not None
+        and not response.get("error")
+        and not extract_points(_unwrap(response))
+    )
+
+
 def _next_midnight_utc() -> datetime:
     """Retourne la date et l'heure du prochain minuit UTC (remise à zéro des quotas journaliers Enedis)."""
     now = datetime.now(UTC)
@@ -206,12 +241,37 @@ def _error_text(error: BaseException) -> str:
     return str(error) or type(error).__name__
 
 
+# Seul get_current_user (middleware/auth.py) de la passerelle répond 401 : jeton absent ou identifiants refusés.
+# Les refus Enedis relayés (ENEDIS_ACCESS_DENIED, ENEDIS_ERROR, ADAM-ERR0191) arrivent dans un 200 (MED-200)
+GATEWAY_AUTH_REFUSED_MESSAGE = (
+    "Passerelle MyElectricalData : identifiants refusés (HTTP 401), vérifier MED_CLIENT_ID et MED_CLIENT_SECRET ; "
+    "synchro arrêtée pour ce passage"
+)
+
+
+def _is_gateway_auth_refused(error: BaseException) -> bool:
+    """La passerelle refuse les identifiants du client (HTTP 401), directement ou en cause chaînée (corps
+    `{"error": …}` converti en ValueError par l'adaptateur) : tous les appels suivants le seraient aussi (MED-200).
+    """
+    current: BaseException | None = error
+    seen: set[int] = set()
+    while current is not None and id(current) not in seen:
+        if isinstance(current, httpx.HTTPStatusError) and current.response.status_code == 401:
+            return True
+        seen.add(id(current))
+        current = current.__cause__
+    return False
+
+
 def _is_gateway_unavailable(error: BaseException) -> bool:
     """Passerelle indisponible (5xx, erreur réseau ou timeout, page de proxy en 200) : les chunks suivants
     échoueraient pareil, on s'arrête et le passage suivant du planificateur reprend (MED-153).
+    Un refus d'identifiants (401, MED-200) arrête aussi les chunks.
 
     Une erreur métier (ValueError de parsing, ADAM-ERR0191 en 200, PARTIAL_DATA) n'en est pas une.
     """
+    if _is_gateway_auth_refused(error):
+        return True
     cause = error.__cause__
     if isinstance(cause, httpx.HTTPStatusError):
         # L'adaptateur transforme un corps d'erreur JSON en ValueError chaînée à l'erreur HTTP d'origine
@@ -512,7 +572,9 @@ class SyncService:
 
     async def purge_pdl(self, usage_point_id: str) -> None:
         """Supprime un PDL partagé et toutes ses données locales (mesures, statut, contrat, adresse)."""
-        for model in (ConsumptionData, ProductionData, MaxPowerData, SyncStatus, ContractData, AddressData):
+        for model in (
+            ConsumptionData, ProductionData, MaxPowerData, SyncStatus, ContractData, AddressData, ConfirmedEmptyDay
+        ):
             await self.db.execute(delete(model).where(model.usage_point_id == usage_point_id))
         pdl = (await self.db.execute(select(PDL).where(PDL.usage_point_id == usage_point_id))).scalar_one_or_none()
         if pdl is not None:
@@ -664,8 +726,13 @@ class SyncService:
                 for dtype, res in result.items()
                 if dtype != "usage_point_id" and isinstance(res, str) and res.startswith(("error:", "rate_limited:"))
             ]
+            if result.get("auth_refused"):
+                # Seul ERROR du passage : la boucle des PDL et le volet partagé s'arrêtent (MED-200)
+                logger.error(f"[SYNC] {GATEWAY_AUTH_REFUSED_MESSAGE} (PDL {usage_point_id})")
+                results["auth_refused"] = True
             if pdl_errors:
-                results["errors"].append({"pdl": usage_point_id, "error": "; ".join(pdl_errors)})
+                prefix = [GATEWAY_AUTH_REFUSED_MESSAGE] if result.get("auth_refused") else []
+                results["errors"].append({"pdl": usage_point_id, "error": "; ".join(prefix + pdl_errors)})
             if any(e.split(": ", 1)[1].startswith("rate_limited:") for e in pdl_errors):
                 _block_until(_retry_at_from(result.get("retry_at")))
         except Exception as e:
@@ -686,6 +753,14 @@ class SyncService:
             _block_until(e.retry_at)
             return
         except Exception as e:
+            if _is_gateway_auth_refused(e):
+                # Les PDL partagés passent par le même secret : aucun appel de plus (MED-200)
+                logger.error(f"[SYNC] PDL partagés : {GATEWAY_AUTH_REFUSED_MESSAGE}")
+                results["errors"].append({"pdl": None, "error": f"PDL partagés : {GATEWAY_AUTH_REFUSED_MESSAGE}"})
+                results["auth_refused"] = True
+                await self.db.rollback()
+                results["shared_purged"] = []
+                return
             # liste illisible : rien n'est purgé, les PDL choisis gardent leur propriétaire connu
             logger.error(f"[SYNC] Failed to get shared PDLs: {e}")
             results["errors"].append({"pdl": None, "error": f"PDL partagés : {e}"})
@@ -694,6 +769,8 @@ class SyncService:
         results["shared_purged"] = shared["purged"]
         for usage_point_id in shared["synced"]:
             await self._sync_one(usage_point_id, results)
+            if results.get("auth_refused"):
+                break
 
     async def sync_all(self, max_pdl_list_age: timedelta | None = None) -> dict[str, Any]:
         """Sync all data for all PDLs
@@ -733,6 +810,8 @@ class SyncService:
                 if not usage_point_id:
                     continue
                 await self._sync_one(usage_point_id, results)
+                if results.get("auth_refused"):
+                    break
 
         except RateLimitExceededError as e:
             # Pas de repli : chaque PDL local essuierait le même refus
@@ -740,32 +819,45 @@ class SyncService:
             results["errors"].append({"pdl": None, "error": f"rate_limited: {e}"})
             _block_until(e.retry_at)
         except Exception as e:
-            # Liste illisible (timeout, 5xx du matin) : les PDL connus localement restent à synchroniser.
-            # Rien n'est purgé ni désactivé sur une liste qu'on n'a pas pu lire (MED-153, cf. MED-112)
-            # Des ids et non des instances : un rollback pendant la synchro d'un PDL expire toute la
-            # session, relire pdl.usage_point_id ensuite levait MissingGreenlet (relevé du 10/12/2026)
-            local = (
-                await self.db.execute(
-                    select(PDL.usage_point_id).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
-                )
-            ).scalars().all()
-            logger.error(
-                f"[SYNC] Failed to get usage points ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs"
-            )
-            results["errors"].append({
-                "pdl": None,
-                "error": f"Liste des PDL illisible ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs",
-            })
-            for usage_point_id in local:
-                await self._sync_one(usage_point_id, results)
+            if not _is_gateway_auth_refused(e):
+                await self._sync_local_fallback(e, results)
+            else:
+                # Identifiants refusés : chaque PDL local essuierait le même 401, ni repli ni blocage (MED-200)
+                logger.error(f"[SYNC] {GATEWAY_AUTH_REFUSED_MESSAGE}")
+                results["errors"].append({"pdl": None, "error": GATEWAY_AUTH_REFUSED_MESSAGE})
+                results["auth_refused"] = True
 
-        await self._sync_all_shared(results, own_usage_points)
+        if not results.get("auth_refused"):
+            await self._sync_all_shared(results, own_usage_points)
 
         results["completed_at"] = datetime.now(UTC).isoformat()
         results["success"] = len(results["errors"]) == 0
 
         logger.info(f"[SYNC] Sync completed. Success: {results['success']}")
         return results
+
+    async def _sync_local_fallback(self, e: Exception, results: dict[str, Any]) -> None:
+        """Repli de sync_all sur les PDL locaux actifs quand la liste de la passerelle est illisible."""
+        # Liste illisible (timeout, 5xx du matin) : les PDL connus localement restent à synchroniser.
+        # Rien n'est purgé ni désactivé sur une liste qu'on n'a pas pu lire (MED-153, cf. MED-112)
+        # Des ids et non des instances : un rollback pendant la synchro d'un PDL expire toute la
+        # session, relire pdl.usage_point_id ensuite levait MissingGreenlet (relevé du 10/12/2026)
+        local = (
+            await self.db.execute(
+                select(PDL.usage_point_id).where(PDL.is_active.is_(True), PDL.shared_owner_id.is_(None))
+            )
+        ).scalars().all()
+        logger.error(
+            f"[SYNC] Failed to get usage points ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs"
+        )
+        results["errors"].append({
+            "pdl": None,
+            "error": f"Liste des PDL illisible ({_error_text(e)}), repli sur {len(local)} PDL locaux actifs",
+        })
+        for usage_point_id in local:
+            await self._sync_one(usage_point_id, results)
+            if results.get("auth_refused"):
+                break
 
     async def sync_pdl(self, usage_point_id: str) -> dict[str, Any]:
         """Sync all data for a specific PDL
@@ -810,6 +902,8 @@ class SyncService:
 
         rate_limited = False
         rate_limit_retry_at: datetime | None = None
+        # Identifiants refusés par la passerelle (401) : tous les appels suivants le seraient aussi (MED-200)
+        auth_refused = False
 
         # Sync contract and address first (they're small), at most once a day to spare the API quota
         try:
@@ -824,10 +918,11 @@ class SyncService:
             logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
             result["contract"] = f"rate_limited: {e}"
         except Exception as e:
+            auth_refused = auth_refused or _is_gateway_auth_refused(e)
             logger.warning(f"[SYNC] Failed to sync contract for {usage_point_id}: {e}")
             result["contract"] = f"error: {e}"
 
-        if not rate_limited:
+        if not (rate_limited or auth_refused):
             try:
                 if await self._should_refresh_metadata(AddressData, usage_point_id):
                     await self._sync_address(usage_point_id)
@@ -840,6 +935,7 @@ class SyncService:
                 logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
                 result["address"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync address for {usage_point_id}: {e}")
                 result["address"] = f"error: {e}"
 
@@ -851,7 +947,7 @@ class SyncService:
             for key in ("consumption_daily", "consumption_detail", "max_power"):
                 result[key] = "skipped (no consumption)"
 
-        if has_consumption and not rate_limited:
+        if has_consumption and not (rate_limited or auth_refused):
             try:
                 daily_count = await self._sync_consumption_daily(usage_point_id)
                 result["consumption_daily"] = f"synced {daily_count} days"
@@ -860,10 +956,11 @@ class SyncService:
                 rate_limit_retry_at = e.retry_at
                 result["consumption_daily"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
                 result["consumption_daily"] = f"error: {e}"
 
-        if has_consumption and not rate_limited:
+        if has_consumption and not (rate_limited or auth_refused):
             try:
                 detail_count = await self._sync_consumption_detail(usage_point_id)
                 result["consumption_detail"] = f"synced {detail_count} intervals"
@@ -877,10 +974,11 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["consumption_detail"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
                 result["consumption_detail"] = f"error: {e}"
 
-        if has_consumption and not rate_limited:
+        if has_consumption and not (rate_limited or auth_refused):
             try:
                 max_power_count = await self._sync_consumption_max_power(usage_point_id)
                 result["max_power"] = f"synced {max_power_count} days"
@@ -889,6 +987,7 @@ class SyncService:
                 rate_limit_retry_at = e.retry_at
                 result["max_power"] = f"rate_limited: {e}"
             except Exception as e:
+                auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync max power for {usage_point_id}: {e}")
                 result["max_power"] = f"error: {e}"
 
@@ -899,7 +998,7 @@ class SyncService:
         pdl = pdl_result.scalar_one_or_none()
 
         if pdl and pdl.has_production:
-            if not rate_limited:
+            if not (rate_limited or auth_refused):
                 try:
                     daily_count = await self._sync_production_daily(usage_point_id)
                     result["production_daily"] = f"synced {daily_count} days"
@@ -908,10 +1007,11 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["production_daily"] = f"rate_limited: {e}"
                 except Exception as e:
+                    auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production daily for {usage_point_id}: {e}")
                     result["production_daily"] = f"error: {e}"
 
-            if not rate_limited:
+            if not (rate_limited or auth_refused):
                 try:
                     detail_count = await self._sync_production_detail(usage_point_id)
                     result["production_detail"] = f"synced {detail_count} intervals"
@@ -925,18 +1025,27 @@ class SyncService:
                         rate_limit_retry_at = e.retry_at
                         result["production_detail"] = f"rate_limited: {e}"
                 except Exception as e:
+                    auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production detail for {usage_point_id}: {e}")
                     result["production_detail"] = f"error: {e}"
             else:
+                skipped = "skipped (auth refused)" if auth_refused else "skipped (rate limited)"
                 if result["production_daily"] is None:
-                    result["production_daily"] = "skipped (rate limited)"
-                result["production_detail"] = "skipped (rate limited)"
+                    result["production_daily"] = skipped
+                result["production_detail"] = skipped
         else:
             logger.debug(f"[SYNC] Skipping production sync for {usage_point_id} (has_production=False)")
             result["production_daily"] = "skipped (no production)"
             result["production_detail"] = "skipped (no production)"
 
-        if rate_limited:
+        if auth_refused:
+            # Lu par _sync_one : plus aucun PDL ni volet partagé dans ce passage (MED-200). Sans blocage dans le
+            # temps : le secret peut être corrigé à tout moment, le passage suivant ne coûte qu'un appel
+            for key in RESULT_KEYS:
+                if result[key] is None:
+                    result[key] = "skipped (auth refused)"
+            result["auth_refused"] = True
+        elif rate_limited:
             # Remplir les champs non exécutés pour clarté
             for key in ("consumption_daily", "consumption_detail", "max_power", "contract", "address"):
                 if result[key] is None:
@@ -1146,6 +1255,47 @@ class SyncService:
             return window_start
         return min(activation, end_date)
 
+    @staticmethod
+    def _confirmed_empty_days(usage_point_id: str, data_type: str, start: date, end: date) -> Select[tuple[date]]:
+        """Jours de [start, end[ confirmés sans mesure (règle commune avec l'affichage, MED-202)."""
+        return confirmed_empty_days_query(usage_point_id, data_type, start, end)
+
+    async def _remember_empty_days(self, usage_point_id: str, data_type: str, start: date, end: date) -> None:
+        """Mémorise les jours de [start, end[ plus vieux que J-EMPTY_DAY_MIN_AGE, rendus vides par la passerelle.
+
+        Un marqueur expiré de la plage est remplacé (revalidation sans doublon). Committé tout de suite : un
+        quota atteint au chunk suivant fait un rollback, qui ne doit pas effacer les trous déjà confirmés.
+        """
+        last = min(end, date.today() - timedelta(days=EMPTY_DAY_MIN_AGE))
+        if start >= last:
+            return
+        days = [start + timedelta(days=n) for n in range((last - start).days)]
+        await self.db.execute(
+            delete(ConfirmedEmptyDay).where(
+                ConfirmedEmptyDay.usage_point_id == usage_point_id,
+                ConfirmedEmptyDay.data_type == data_type,
+                ConfirmedEmptyDay.granularity == DataGranularity.DAILY.value,
+                ConfirmedEmptyDay.day >= start,
+                ConfirmedEmptyDay.day < last,
+            )
+        )
+        checked_at = datetime.now(UTC)
+        self.db.add_all(
+            ConfirmedEmptyDay(
+                usage_point_id=usage_point_id,
+                data_type=data_type,
+                granularity=DataGranularity.DAILY.value,
+                day=day,
+                checked_at=checked_at,
+            )
+            for day in days
+        )
+        await self.db.commit()
+        logger.info(
+            f"[SYNC] {data_type}/daily pour {usage_point_id} : {len(days)} jour(s) sans mesure chez Enedis "
+            f"({start} - {last}), non redemandés pendant {EMPTY_DAY_RETRY.days} jours"
+        )
+
     async def _find_missing_ranges(
         self,
         model_class: type[ConsumptionData | ProductionData],
@@ -1157,19 +1307,23 @@ class SyncService:
     ) -> list[tuple[date, date]]:
         """Détecte les dates manquantes dans la base locale et les regroupe en plages.
 
-        Interroge les dates distinctes existantes, puis identifie les trous.
+        Interroge les dates distinctes existantes, puis identifie les trous. En quotidien, les jours confirmés
+        sans mesure depuis moins de EMPTY_DAY_RETRY (trous Enedis, MED-191) comptent comme présents.
         Retourne des tuples (start, end) avec end exclusif.
         """
-        result = await self.db.execute(
-            select(model_class.date).distinct().where(
-                and_(
-                    model_class.usage_point_id == usage_point_id,
-                    model_class.granularity == granularity,
-                    model_class.date >= start_date,
-                    model_class.date < end_date,
-                )
+        query: Select[tuple[date]] = select(model_class.date).distinct().where(
+            and_(
+                model_class.usage_point_id == usage_point_id,
+                model_class.granularity == granularity,
+                model_class.date >= start_date,
+                model_class.date < end_date,
             )
         )
+        if granularity == DataGranularity.DAILY:
+            # Trous Enedis confirmés : la courbe a sa propre mémoire (ADAM-ERR0191)
+            data_type = "production" if model_class is ProductionData else "consumption"
+            query = union(query, self._confirmed_empty_days(usage_point_id, data_type, start_date, end_date))
+        result = await self.db.execute(query)
         existing_dates = {row[0] for row in result.fetchall()}
         return _missing_ranges(start_date, end_date, existing_dates, force_refresh_from)
 
@@ -1186,12 +1340,16 @@ class SyncService:
         )
 
         result = await self.db.execute(
-            select(MaxPowerData.date).distinct().where(
-                and_(
-                    MaxPowerData.usage_point_id == usage_point_id,
-                    MaxPowerData.date >= start_date,
-                    MaxPowerData.date < end_date,
-                )
+            union(
+                select(MaxPowerData.date).where(
+                    and_(
+                        MaxPowerData.usage_point_id == usage_point_id,
+                        MaxPowerData.date >= start_date,
+                        MaxPowerData.date < end_date,
+                    )
+                ),
+                # Trous Enedis confirmés (MED-191)
+                self._confirmed_empty_days(usage_point_id, "max_power", start_date, end_date),
             )
         )
         existing_dates = {row[0] for row in result.fetchall()}
@@ -1230,6 +1388,8 @@ class SyncService:
                     if records:
                         await LocalDataService(self.db).save_max_power(records)
                         total_synced += len(records)
+                    elif _confirmed_empty(response):
+                        await self._remember_empty_days(usage_point_id, "max_power", current_start, current_end)
                 except RateLimitExceededError as e:
                     await self.db.rollback()
                     await self.db.refresh(sync_status)
@@ -1417,6 +1577,8 @@ class SyncService:
                     if records:
                         await self._upsert_energy_records(records, model_class)
                         total_synced += len(records)
+                    elif granularity == DataGranularity.DAILY and _confirmed_empty(response):
+                        await self._remember_empty_days(usage_point_id, data_type, current_start, current_end)
 
                 except RateLimitExceededError as e:
                     await self.db.rollback()

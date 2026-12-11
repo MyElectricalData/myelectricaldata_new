@@ -38,17 +38,19 @@ async def db() -> AsyncIterator[AsyncSession]:
     await engine.dispose()
 
 
-def erreur_401() -> httpx.HTTPStatusError:
+def erreur_502() -> httpx.HTTPStatusError:
+    # Le relevé était un 401 ; depuis MED-200 un 401 arrête la synchro sans repli. Le repli reste
+    # celui d'une passerelle indisponible (5xx, timeout), le même chemin de rollback
     requete = httpx.Request("GET", "https://gw.test/api/pdl")
-    reponse = httpx.Response(401, request=requete, json={"detail": "Invalid authentication credentials"})
-    return httpx.HTTPStatusError("HTTP 401", request=requete, response=reponse)
+    reponse = httpx.Response(502, request=requete, text="Bad Gateway")
+    return httpx.HTTPStatusError("HTTP 502", request=requete, response=reponse)
 
 
 async def test_repli_survit_au_rollback_d_un_pdl(db: AsyncSession) -> None:
     service = SyncService.__new__(SyncService)
     service.db = db
     service.adapter = MagicMock()
-    service.adapter.get_usage_points = AsyncMock(side_effect=erreur_401())
+    service.adapter.get_usage_points = AsyncMock(side_effect=erreur_502())
     service.adapter.get_shared_pdls = AsyncMock(return_value=[])
     vus: list[str] = []
 
@@ -56,7 +58,7 @@ async def test_repli_survit_au_rollback_d_un_pdl(db: AsyncSession) -> None:
         # Comme un type de données en erreur : la synchro du PDL annule sa transaction
         vus.append(usage_point_id)
         await db.rollback()
-        return {"usage_point_id": usage_point_id, "consumption_daily": "error: HTTP 401"}
+        return {"usage_point_id": usage_point_id, "consumption_daily": "error: HTTP 502"}
 
     service.sync_pdl = sync_pdl_en_echec  # type: ignore[method-assign]
 

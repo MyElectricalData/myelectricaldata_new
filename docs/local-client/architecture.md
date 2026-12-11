@@ -402,6 +402,36 @@ requête par semaine. Le reste de l'historique souscrit n'est pas touché.
 Sans ce mécanisme, les ~104 semaines des deux dernières années étaient redemandées à chaque synchro et
 épuisaient le quota journalier de la passerelle, ce qui bloquait aussi les autres PDL du compte.
 
+#### Trous de données Enedis (quotidien, production, puissance max)
+
+Enedis n'a parfois aucune mesure pour une plage ancienne (compteur éteint, historique absent) et répond
+alors 404 « La sous-ressource demandée n'existe pas » (issue #253). Sans mémoire, la synchro redemandait
+chaque trou à la passerelle à chaque passage (`[SYNC] consumption/daily … 3 plage(s) manquante(s)`), ce qui
+consommait le quota du compte.
+
+- La passerelle rend ce 404 comme un **succès sans point** (voir `docs/server-mode/data-flow.md`) : le client
+  ne lit donc jamais le texte « Not Found ».
+- Le client mémorise un jour dans la table `confirmed_empty_days` (PDL, type : `consumption`, `production` ou
+  `max_power`, granularité, jour, date de contrôle) quand le morceau demandé est un **succès, sans erreur et à
+  zéro point**, pour les jours **strictement plus vieux que J-3**. Une réponse partielle (au moins un point) ou
+  en erreur ne marque rien.
+- Pendant **7 jours**, ces jours comptent comme présents : ils sont exclus des plages manquantes du quotidien
+  et de la puissance max. Ensuite le trou est redemandé une fois, puis remplacé (revalidation sans doublon).
+- La marge J-3 évite de figer un jour qu'Enedis publie encore : `date.today()` suit le fuseau du client
+  (souvent UTC) alors que la passerelle compte J-2 à Paris.
+- La courbe de charge n'est pas concernée (elle a son propre mécanisme, ADAM-ERR0191 ci-dessus). Les données
+  d'un PDL supprimé sont purgées avec ses jours confirmés vides.
+
+**Pages d'affichage** (MED-202) : les routes du mode client (`routers/enedis_client.py`) lisent la même table,
+en **lecture seule**, par `LocalDataService` (`services/local_data.py`, qui porte la requête commune
+`confirmed_empty_days_query` et la durée `EMPTY_DAY_RETRY`, importées par `services/sync.py`). Un jour marqué
+depuis moins de 7 jours n'est plus demandé à la passerelle pour la consommation et la production quotidiennes
+(`/consumption/daily`, `/production/daily`), ni pour la puissance max (`/consumption/max_power`, `/power`, marqueurs
+`max_power`). Une plage entièrement marquée est servie depuis la base locale (`_from_local_cache` vrai, aucun appel,
+donc aucun quota décompté). Seule la synchronisation écrit les marqueurs : une route d'affichage concurrente d'une
+synchro ne peut pas lever d'erreur d'unicité. La courbe de charge (`detail`, batch) est inchangée, tout comme
+`use_cache=False` (rafraîchissement forcé). Les jours J-1 à J-3 ne sont jamais marqués, donc toujours redemandés.
+
 ### Export des données
 
 ```

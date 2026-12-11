@@ -1,5 +1,49 @@
 # Changelog
 
+## [2.35.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.1...2.35.2) (2026-12-11)
+
+### Bug Fixes
+
+* **web:** MED-184 / libellé de période sur les onglets de la répartition HC/HP ([9e9ede8](https://github.com/MyElectricalData/myelectricaldata_new/commit/9e9ede8a3ea058a89a7c50539921f0567313e5c9))
+
+## [2.35.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.0...2.35.1) (2026-12-11)
+
+### Bug Fixes
+
+* **sync:** MED-200 / predicat du refus d'identifiants de la passerelle, arret des chunks au 401 ([915d91c](https://github.com/MyElectricalData/myelectricaldata_new/commit/915d91c7008fec2168bea447be676bd64e362043))
+* **sync:** MED-200 / repli sur les PDL locaux arrete au premier 401 ([1f343f7](https://github.com/MyElectricalData/myelectricaldata_new/commit/1f343f73e90c5d3608975fa791261e969e17b011))
+* **sync:** MED-200 / sync_all, PDL suivants et volet partage arretes au premier 401 ([3982d67](https://github.com/MyElectricalData/myelectricaldata_new/commit/3982d67cab226b139363ef33790ba12165e2efb6))
+* **sync:** MED-200 / sync_pdl s'arrete au premier 401 de la passerelle ([768da10](https://github.com/MyElectricalData/myelectricaldata_new/commit/768da10bee0ff310e22240c2466c607a29fc36f3))
+
+## [2.35.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.2...2.35.0) (2026-12-10)
+
+### Features
+
+* **api:** MED-202 / routes d'affichage du client sans redemander les trous confirmés ([555f236](https://github.com/MyElectricalData/myelectricaldata_new/commit/555f23625b3c303f967913f4ecbe9d3e1c365816)), closes [#253](https://github.com/MyElectricalData/myelectricaldata_new/issues/253)
+
+## [2.34.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.1...2.34.2) (2026-12-10)
+
+### Bug Fixes
+
+* **offers:** MED-193 / le type d'une offre suit dans les PDL, garde week-end à l'approbation ([#256](https://github.com/MyElectricalData/myelectricaldata_new/issues/256)) ([37ed101](https://github.com/MyElectricalData/myelectricaldata_new/commit/37ed101067bce0435384ffc1a7a294983dd53bdc))
+
+## [2.34.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.34.0...2.34.1) (2026-12-10)
+
+### Bug Fixes
+
+* **web:** MED-198 / lecteurs de la cle de production sur resolveProductionPdl et filtre des PDL de production par UUID ([6560bcf](https://github.com/MyElectricalData/myelectricaldata_new/commit/6560bcf9f43838e83815b642006bd0dad493a766))
+
+## [2.34.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.6...2.34.0) (2026-12-10)
+
+### Features
+
+* **client:** MED-191 / la synchro ne redemande plus les trous Enedis confirmes pendant 7 jours ([94031aa](https://github.com/MyElectricalData/myelectricaldata_new/commit/94031aa6cdf52dd18aa2d26574b66a29edcd56ae))
+* **client:** MED-191 / table confirmed_empty_days des jours anciens confirmes sans mesure ([5bfd6d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/5bfd6d4ffb5aede9673fa1ab90c802454bdb16e0))
+
+### Bug Fixes
+
+* **api:** MED-191 / 404 Enedis ancien = succes vide memorise 7 jours, /consumption/daily sur le cache jour par jour ([42b9618](https://github.com/MyElectricalData/myelectricaldata_new/commit/42b96184cd236cac0c5e9aff72c98247a1df6804)), closes [#253](https://github.com/MyElectricalData/myelectricaldata_new/issues/253)
+
 ## [2.33.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.33.5...2.33.6) (2026-12-10)
 
 ### Bug Fixes

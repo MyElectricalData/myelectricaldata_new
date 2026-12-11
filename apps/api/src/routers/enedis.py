@@ -243,20 +243,36 @@ def split_grouped_range(api_start: str, api_end: str, missing: set[str]) -> list
     return gaps if len(gaps) > 1 else []
 
 
-def enedis_http_400(error: BaseException) -> bool:
-    """Refus HTTP 400 d'Enedis, levé tel quel ou en cause du ValueError de l'adaptateur."""
+def enedis_http_status(error: BaseException) -> int | None:
+    """Statut HTTP de l'erreur Enedis levée telle quelle ou en cause du ValueError de l'adaptateur, None sinon."""
     current: BaseException | None = error
     while current is not None:
-        if isinstance(current, httpx.HTTPStatusError) and current.response.status_code == 400:
-            return True
+        if isinstance(current, httpx.HTTPStatusError):
+            return current.response.status_code
         current = current.__cause__
-    return False
+    return None
+
+
+def enedis_http_400(error: BaseException) -> bool:
+    """Refus HTTP 400 d'Enedis, levé tel quel ou en cause du ValueError de l'adaptateur."""
+    return enedis_http_status(error) == 400
+
+
+def enedis_not_found(error: BaseException) -> bool:
+    """404 d'Enedis (« Not Found : La sous-ressource demandée n'existe pas ») : aucune mesure dans la plage.
+
+    Ce n'est pas un échec de l'appel : la réponse vaut un 200 sans point (issue #253, MED-191).
+    """
+    return enedis_http_status(error) == 404
 
 
 RECENT_DAYS = 2  # J-1 et J-2
 RECENT_TTL_SECONDS = 3 * 3600
 EMPTY_DAY = {"empty": True}  # marqueur de cache : jour ancien sans mesure chez Enedis
 REJECTED_DAY_TTL_SECONDS = 7 * 86400  # jour ancien refusé en 400 : redemandé une fois par semaine
+# Jour ancien sans mesure (200 vide ou 404 d'Enedis) : un trou Enedis ne se comble presque jamais, il est
+# revérifié une fois par semaine au lieu de chaque jour (issue #253, MED-191)
+EMPTY_DAY_TTL_SECONDS = 7 * 86400
 # Refus 400 qui disent qu'une période n'est pas disponible (et non que la demande est mal autorisée,
 # comme ADAM-ERR0061) : aucun service souscrit pour la période, date de début avant la limite d'historique
 PERIOD_REJECTION_CODES = {"ADAM-ERR0191", "ADAM-DC-0016"}
@@ -509,13 +525,16 @@ async def cached_daily_points(
     unit_cache_key: str,
     fetch: Callable[[str, str], Awaitable[dict[str, Any]]],
     encryption_key: str,
+    short_recent_ttl: bool = True,
 ) -> tuple[list[dict[str, Any]], str | None, list[str], BaseException | None]:
     """Mesures quotidiennes (un point par jour) servies depuis le cache jour par jour `{key_prefix}:{pdl}:{jour}`.
 
     Seuls les jours absents partent chez Enedis (`fetch(début, fin exclue)`), regroupés en plages d'au plus
     MAX_DAILY_RANGE_DAYS jours (MED-131) : une plage peut couvrir des jours déjà en cache, qui ne sont ni
     resservis ni réécrits. Un jour récent sans point (pas encore publié) n'est pas mis en cache ; un jour
-    ancien sans point (compteur coupé, trou Enedis) l'est, avec un marqueur vide, pour ne pas le redemander.
+    ancien sans point (compteur coupé, trou Enedis), rendu en 200 vide ou en 404, l'est, avec un marqueur vide
+    revérifié après EMPTY_DAY_TTL_SECONDS, pour ne pas le redemander (issue #253). `short_recent_ttl` à False
+    garde le cache par défaut pour J-1 et J-2 (consommation quotidienne, comme avant MED-191).
     Le premier refus 401, 403 ou 429 arrête les appels de la requête (MED-131, comme MED-115 pour les batchs).
     Renvoie (points non triés, unité reçue d'Enedis ou None, erreurs d'appel, refus qui a arrêté les appels).
     """
@@ -544,21 +563,29 @@ async def cached_daily_points(
         if cached_error := ((await cache_service.get(error_key, encryption_key)) or {}).get("error"):
             api_errors.append(f"{cached_error} for {api_start} to {api_end}")
             continue
+        failure: BaseException | None = None
         try:
             data = await fetch(api_start, api_end)
         except Exception as e:
-            log_with_pdl("warning", usage_point_id, f"[API ERROR] {key_prefix} {api_start} to {api_end}: {e}")
-            if enedis_http_400(e) and (gaps := split_grouped_range(api_start, api_end, missing)):
+            failure = e
+            data = {}
+        if failure is not None and enedis_not_found(failure):
+            # 404 : aucune mesure dans toute la plage, comme un 200 sans point (issue #253). Pas d'erreur rendue
+            # au client, qui redemanderait le trou à chaque synchro : ses jours anciens sont marqués plus bas
+            log_with_pdl("info", usage_point_id, f"[NO DATA] {key_prefix} {api_start} to {api_end}: Enedis 404")
+        elif failure is not None:
+            log_with_pdl("warning", usage_point_id, f"[API ERROR] {key_prefix} {api_start} to {api_end}: {failure}")
+            if enedis_http_400(failure) and (gaps := split_grouped_range(api_start, api_end, missing)):
                 queue[0:0] = gaps  # plage regroupée refusée : chaque trou est redemandé seul, comme avant MED-131
                 continue
-            api_errors.append(f"Failed to fetch {api_start} to {api_end}: {e}")
-            if enedis_refusal_status(e) is not None:
-                refusal = e
+            api_errors.append(f"Failed to fetch {api_start} to {api_end}: {failure}")
+            if enedis_refusal_status(failure) is not None:
+                refusal = failure
                 log_with_pdl("warning", usage_point_id, f"[STOP] {key_prefix}: Enedis refused, no further call")
                 break
-            if enedis_rejected_range(e, api_end, today):
+            if enedis_rejected_range(failure, api_end, today):
                 await remember_rejected_range(
-                    key_prefix, usage_point_id, api_start, api_end, e, fetch, encryption_key, only_days=missing
+                    key_prefix, usage_point_id, api_start, api_end, failure, fetch, encryption_key, only_days=missing
                 )
             continue
         if error := enedis_business_error(data):
@@ -579,12 +606,14 @@ async def cached_daily_points(
                 continue
             points.append(point)
             published.add(date_str)
-            ttl = recent_cache_ttl(date_str, today, cache_service.ttl)
+            ttl = recent_cache_ttl(date_str, today, cache_service.ttl) if short_recent_ttl else cache_service.ttl
             await cache_service.set(f"{key_prefix}:{usage_point_id}:{date_str}", point, encryption_key, ttl=ttl)
         # Seuls les jours MANQUANTS de la plage : un jour déjà en cache, couvert par le regroupement, garde sa valeur
         for date_str in days_between(api_start, api_end):
             if date_str in missing and date_str not in published and not is_recent_day(date_str, today):
-                await cache_service.set(f"{key_prefix}:{usage_point_id}:{date_str}", EMPTY_DAY, encryption_key)
+                await cache_service.set(
+                    f"{key_prefix}:{usage_point_id}:{date_str}", EMPTY_DAY, encryption_key, ttl=EMPTY_DAY_TTL_SECONDS
+                )
 
     return points, unit, api_errors, refusal
 
@@ -993,47 +1022,39 @@ async def get_consumption_daily(
         assert error_response is not None
         return error_response
 
-    # New granular cache system: check cache day by day
-
-    all_readings = []
-    missing_dates = []
-
     if use_cache:
-        # Dates to check: [start, end[ (end excluded)
-        for date_str in days_between(start, end):
-            cache_key = f"consumption:daily:{usage_point_id}:{date_str}"
-            cached_reading = await cache_service.get(cache_key, encryption_key)
+        # Cache jour par jour partagé avec la puissance max et la production (MED-191) : marqueurs des jours
+        # anciens sans mesure (200 vide ou 404 d'Enedis, issue #253), refus mémorisés, plages regroupées
+        adapter, is_demo = await get_adapter_for_user(effective_user)
+        secret = encryption_key if is_demo else access_token
+        unit_cache_key = f"consumption:reading_type:{usage_point_id}"
+        points, unit, api_errors, cached_refusal = await cached_daily_points(
+            usage_point_id,
+            days_between(start, end),
+            "consumption:daily",
+            unit_cache_key,
+            lambda api_start, api_end: adapter.get_consumption_daily(usage_point_id, api_start, api_end, secret),
+            encryption_key,
+            short_recent_ttl=False,
+        )
+        if cached_refusal is not None and not points:
+            return APIResponse(success=False, error=refusal_detail(cached_refusal))
+        if api_errors and not points:
+            return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
+        if unit is None:
+            unit = ((await cache_service.get(unit_cache_key, encryption_key)) or {}).get("unit") or "Wh"
+        points.sort(key=lambda p: p.get("d", ""))
+        return APIResponse(
+            success=True,
+            data=build_measure(
+                usage_point_id, start, end, points, grandeur_metier="CONS", grandeur_physique="EA", unite=unit, pas="P1D"
+            ),
+            error=refusal_detail(cached_refusal, len(points)) if cached_refusal is not None else None,
+        )
 
-            if cached_reading:
-                # Le cache peut encore contenir des lectures v5 (TTL 24 h) : converties à la lecture
-                all_readings.append(as_point(cached_reading))
-                log_if_debug(effective_user, "debug", f"[CACHE HIT] Daily data for on {date_str}", pdl=usage_point_id)
-            else:
-                missing_dates.append(date_str)
-                log_if_debug(effective_user, "debug", f"[CACHE MISS] Daily data for on {date_str}", pdl=usage_point_id)
-
-        # If we have all data from cache, return it
-        if not missing_dates:
-            log_if_debug(effective_user, "info", f"[CACHE] All daily data served from cache for ({start} to {end})", pdl=usage_point_id)
-            # Unité depuis le cache (clé historique reading_type : {"unit": ...}), Wh par défaut
-            reading_type_cache_key = f"consumption:reading_type:{usage_point_id}"
-            reading_type = await cache_service.get(reading_type_cache_key, encryption_key)
-            return APIResponse(
-                success=True,
-                data=build_measure(
-                    usage_point_id,
-                    start,
-                    end,
-                    all_readings,
-                    grandeur_metier="CONS",
-                    grandeur_physique="EA",
-                    unite=(reading_type or {}).get("unit") or "Wh",
-                    pas="P1D",
-                ),
-            )
-    else:
-        # Not using cache, need to fetch all dates
-        missing_dates = days_between(start, end)
+    all_readings: list[dict[str, Any]] = []
+    # Sans cache (use_cache=false) : toute la plage est redemandée, rien n'est mémorisé
+    missing_dates = days_between(start, end)
 
     # Fetch missing data from Enedis only if there are missing dates
     reading_type = None
@@ -1071,27 +1092,11 @@ async def get_consumption_daily(
                 if measure_unit(data):
                     reading_type = {"unit": measure_unit(data)}
 
-                # Cache each reading individually by date and add to all_readings
-                # Only include readings that were originally requested (in missing_dates)
-                if use_cache and fetched_readings:
-                    for reading in fetched_readings:
-                        date_str = reading.get("d", "")[:10]  # Extract YYYY-MM-DD
-                        if date_str:
-                            cache_key = f"consumption:daily:{usage_point_id}:{date_str}"
-                            await cache_service.set(cache_key, reading, encryption_key)
-                            log_if_debug(effective_user, "debug", f"[CACHE SET] Daily data for on {date_str}", pdl=usage_point_id)
-
-                            # Only add to all_readings if it was actually requested
-                            if date_str in missing:
-                                all_readings.append(reading)
-                            else:
-                                log_if_debug(effective_user, "debug", f"[CACHE ONLY] Data for {date_str} cached but not added to response (wasn't requested)", pdl=usage_point_id)
-                else:
-                    # Not using cache, just add to all_readings (filter by missing_dates)
-                    for reading in fetched_readings:
-                        date_str = reading.get("d", "")[:10]
-                        if date_str in missing:
-                            all_readings.append(reading)
+                # Seuls les jours demandés (filtre par missing_dates)
+                for reading in fetched_readings:
+                    date_str = reading.get("d", "")[:10]
+                    if date_str in missing:
+                        all_readings.append(reading)
 
             except Exception as e:
                 error_msg = f"Failed to fetch {api_start} to {api_end}: {str(e)}"
@@ -1106,22 +1111,11 @@ async def get_consumption_daily(
                     break
                 # Continue with next range instead of failing completely
 
-        # Cache reading_type if present
-        if reading_type and use_cache:
-            reading_type_cache_key = f"consumption:reading_type:{usage_point_id}"
-            await cache_service.set(reading_type_cache_key, reading_type, encryption_key)
-            log_if_debug(effective_user, "debug", f"[CACHE SET] Unit: {reading_type.get('unit')}", pdl=usage_point_id)
-
         # If all API calls failed and we have no cached data, return error
         if refusal is not None and not all_readings:
             return APIResponse(success=False, error=refusal_detail(refusal))
         if api_errors and not all_readings:
             return APIResponse(success=False, error=ErrorDetail(code="ENEDIS_ERROR", message="; ".join(api_errors)))
-
-    # Get reading_type from cache if not fetched from API
-    if not reading_type and use_cache:
-        reading_type_cache_key = f"consumption:reading_type:{usage_point_id}"
-        reading_type = await cache_service.get(reading_type_cache_key, encryption_key)
 
     # Sort readings by date to ensure chronological order
     all_readings.sort(key=lambda x: x.get("d", ""))

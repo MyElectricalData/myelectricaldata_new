@@ -112,10 +112,22 @@ export interface YearlyConsumptionProps {
   isDarkMode: boolean
 }
 
+// Une période de la répartition HC/HP (hcHpByYear de useConsumptionCalcs)
+export interface HcHpPeriodData {
+  /** Plage de dates « 13 oct. 2025 - 12 oct. 2026 » : clé React et export JSON */
+  year: string
+  /** Libellé de la période, le même que les cartes annuelles : « 2025-2026 », « 2026 » (MED-184) */
+  periodLabel: string
+  startDate: Date
+  endDate: Date
+  hcKwh: number
+  hpKwh: number
+  totalKwh: number
+}
+
 export interface HcHpDistributionProps {
-  hcHpByYear: Record<number, HcHpData>
-  selectedHcHpPeriod: number
-  isDarkMode: boolean
+  hcHpByYear: HcHpPeriodData[]
+  selectedPDLDetails: any
 }
 
 export interface AnnualCurveProps {

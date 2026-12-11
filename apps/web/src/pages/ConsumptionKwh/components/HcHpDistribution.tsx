@@ -3,20 +3,11 @@ import { PieChart, Pie, Cell, Tooltip } from 'recharts'
 import { Download, Info, Moon, Sun, Calendar } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
+import type { HcHpDistributionProps, HcHpPeriodData } from '../types/consumption.types'
 
-interface HcHpData {
-  year: string
-  startDate: Date
-  endDate: Date
-  hcKwh: number
-  hpKwh: number
-  totalKwh: number
-}
-
-interface HcHpDistributionProps {
-  hcHpByYear: HcHpData[]
-  selectedPDLDetails: any
-}
+// Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
+const formatDay = (date: Date) =>
+  date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
 
 // Graph colors for tabs - blue shades matching HC theme
 const graphColors = ['#60A5FA', '#3B82F6', '#93C5FD', '#2563EB']
@@ -49,7 +40,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistrib
     toast.success('Données HC/HP copiées dans le presse-papier')
   }
 
-  const handleExportPeriod = (yearData: HcHpData) => {
+  const handleExportPeriod = (yearData: HcHpPeriodData) => {
     const jsonData = JSON.stringify(yearData, null, 2)
     navigator.clipboard.writeText(jsonData)
     toast.success('Données HC/HP copiées')
@@ -88,18 +79,18 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistrib
                 {showDetail ? (
                   <>
                     <span className="text-base font-semibold">
-                      12 mois ({yearData.startDate.getFullYear()}-{yearData.endDate.getFullYear()})
+                      {yearData.periodLabel}
                     </span>
                     <span className={`flex items-center justify-center gap-1 text-xs mt-0.5 ${
                       isActive ? 'opacity-70' : 'text-gray-500'
                     }`}>
                       <Calendar size={10} />
-                      {yearData.startDate.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })} → {yearData.endDate.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+                      {formatDay(yearData.startDate)} → {formatDay(yearData.endDate)}
                     </span>
                   </>
                 ) : (
                   <span className="text-base font-semibold">
-                    {yearData.endDate.getFullYear()}
+                    {yearData.periodLabel}
                   </span>
                 )}
               </button>

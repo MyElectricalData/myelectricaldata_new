@@ -658,7 +658,8 @@ async def test_refus_400_une_autre_plage_reste_demandee(enedis, cache, handler, 
 
 
 @RANGE_CACHE
-@pytest.mark.parametrize("status", [404, 429, 503])
+# 404 sur une plage ancienne : succès vide mémorisé 7 jours depuis MED-191 (test_med191_trous_enedis_passerelle.py)
+@pytest.mark.parametrize("status", [429, 503])
 async def test_refus_non_400_jamais_memorise(enedis, cache, handler, kind, status):
     enedis.rejected_before = j(20)
     enedis.rejected_status = status

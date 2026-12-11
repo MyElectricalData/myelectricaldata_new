@@ -126,6 +126,14 @@ en 2.16.0, un tel PDL était traité comme un contrat Base et le topic ne conten
 Un créneau à cheval sur une limite d'heures creuses (plage 23h32-5h32, par exemple) est réparti au
 prorata des minutes.
 
+Les clés HP/HC sont **absentes** du topic pour un contrat Base, sans plage d'heures creuses renseignée
+(Tempo : 22h-6h par défaut), ou tant que la courbe de charge 30 min n'a pas été collectée : la ventilation
+est calculée à partir de la courbe, jamais des seuls totaux journaliers.
+
+`this_week_*` couvre du lundi à la veille : le lundi, les valeurs de la semaine valent donc 0, HP/HC compris.
+Comme Enedis livre la courbe avant le relevé quotidien, `this_week_hp_kwh` + `this_week_hc_kwh` peut compter
+un jour de plus que `this_week_kwh` tant que le relevé quotidien de la veille n'est pas arrivé.
+
 `{prefix}/{pdl}/production/stats` publie `yesterday_kwh`, `this_month_kwh` et `this_year_kwh` pour la production.
 
 Les valeurs `this_year_*` partent du début de la **période d'analyse** choisie dans **Préférences** (année
