@@ -115,10 +115,33 @@ Affiche :
 Admin → PDL → Ajouter un PDL
 ```
 
-Permet d'ajouter un PDL à un utilisateur sans consentement OAuth2.
-Utile pour les cas spéciaux (migration, support).
+Rattache un PDL à un utilisateur sans passer par le retour OAuth2. Cas typique : le titulaire a donné son
+consentement chez Enedis (mail de confirmation reçu), mais la redirection vers la passerelle n'a jamais eu lieu
+(page Enedis en erreur, par exemple `erreur_partage_donnees`), donc aucun PDL n'a été créé (issue #273).
 
-⚠️ Un token Enedis valide sera nécessaire pour accéder aux données.
+Endpoint : `POST /api/pdl/admin/add` (permission `users`), corps `{ user_email, usage_point_id, name?, skip_consent_check? }`.
+
+Contrôles, dans l'ordre :
+
+1. **Unicité du PRM** sur toute la base, avant tout appel Enedis. Un PRM déjà rattaché à un autre compte n'est
+   jamais déplacé (`PDL_LINKED_ELSEWHERE`, le compte n'est pas nommé) ; déjà rattaché au même compte : `PDL_EXISTS`.
+2. **Consentement** : lecture du contrat (`situation_contrat`, `synth_contrat`, `comptage`) avec le jeton de
+   l'application. Un seul appel Enedis, sans données d'identité du titulaire ; le contrat lu renseigne le PDL
+   créé (puissance souscrite, heures creuses, date de mise en service).
+
+| Réponse d'Enedis à la sonde | Code rendu | PDL créé |
+|---|---|---|
+| Contrat lu | (succès) | oui, contrat appliqué |
+| 4xx (403, 404...) | `CONSENT_NOT_FOUND` | non |
+| 401, 429, quota local, 5xx, délai dépassé | `ENEDIS_UNAVAILABLE` | non |
+
+Les refus sont rendus en HTTP 201 avec `success: false` (convention `APIResponse`).
+
+`skip_consent_check: true` (case « Ne pas vérifier le consentement » de la page) crée le PDL même si la sonde
+échoue. À réserver au cas où Enedis est indisponible et le consentement déjà prouvé autrement (mail de
+confirmation d'Enedis transmis en privé) : un PRM n'est pas secret, il figure sur les factures.
+
+⚠️ Ne jamais demander à un utilisateur de publier son PRM dans une issue publique : le recevoir en privé.
 
 ---
 
