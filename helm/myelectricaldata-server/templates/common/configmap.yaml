@@ -53,6 +53,12 @@ data:
   ENEDIS_RATE_LIMIT: {{ .perSecond | toString | quote }}
   ENEDIS_HOURLY_LIMIT: {{ .hourly | toString | quote }}
   ENEDIS_LOAD_CURVE_HOURLY_SHARE: {{ .loadCurveShare | toString | quote }}
+  {{- if hasKey . "recentDays" }}
+  ENEDIS_RECENT_DAYS: {{ .recentDays | toString | quote }}
+  {{- end }}
+  {{- if hasKey . "recentHourlyReserve" }}
+  ENEDIS_RECENT_HOURLY_RESERVE: {{ .recentHourlyReserve | toString | quote }}
+  {{- end }}
   ENEDIS_429_PAUSE_SECONDS: {{ .pauseAfter429Seconds | toString | quote }}
   {{- end }}
   {{- if .Values.config.enedisAuthorizeUrl }}

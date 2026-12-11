@@ -184,7 +184,11 @@ config:
   enedisRateLimits:
     perSecond: 5            # ENEDIS_RATE_LIMIT : appels par seconde, par processus
     hourly: 1000            # ENEDIS_HOURLY_LIMIT : appels par heure et par API, partagés via Valkey (0 = pas de plafond)
-    loadCurveShare: 0.3     # ENEDIS_LOAD_CURVE_HOURLY_SHARE : part de l'heure réservée aux courbes de charge (0 ou 1 = aucune)
+    loadCurveShare: 0.3     # ENEDIS_LOAD_CURVE_HOURLY_SHARE : part de l'heure ouverte aux courbes de charge HISTORIQUES (0 ou 1 = aucune)
+    # Réserve des jours récents (MED-190) : un appel est récent s'il couvre J-recentDays à J-1 ; l'historique est
+    # refusé (history_budget) dès que l'heure atteint hourly - recentHourlyReserve
+    recentDays: 3           # ENEDIS_RECENT_DAYS (0 = pas de distinction)
+    recentHourlyReserve: 300  # ENEDIS_RECENT_HOURLY_RESERVE (hors de ]0, hourly[ = pas de réserve)
     pauseAfter429Seconds: 60  # ENEDIS_429_PAUSE_SECONDS : pause après un 429 Enedis sans heure de reprise
   frontendUrl: ""           # Frontend URL for redirects (e.g., https://example.com)
 

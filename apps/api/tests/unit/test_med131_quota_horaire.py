@@ -59,7 +59,7 @@ class Horloge:
 
 
 class FauxValkey:
-    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, expire, get, set, eval)."""
+    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, decr, decrby, expire, get, set, eval)."""
 
     def __init__(self) -> None:
         self.valeurs: dict[str, Any] = {}
@@ -78,6 +78,18 @@ class FauxValkey:
     async def incr(self, cle: str) -> int:
         self._controle()
         self.valeurs[cle] = int(self.valeurs.get(cle, 0)) + 1
+        return int(self.valeurs[cle])
+
+    async def decr(self, cle: str) -> int:
+        """Compensation d'un refus après comptage (MED-190)."""
+        self._controle()
+        self.valeurs[cle] = int(self.valeurs.get(cle, 0)) - 1
+        return int(self.valeurs[cle])
+
+    async def decrby(self, cle: str, quantite: int) -> int:
+        """Compensations rejouées après une panne de Valkey (revue MED-190)."""
+        self._controle()
+        self.valeurs[cle] = int(self.valeurs.get(cle, 0)) - quantite
         return int(self.valeurs[cle])
 
     async def expire(self, cle: str, secondes: int) -> bool:
@@ -156,8 +168,12 @@ def regler(monkeypatch: pytest.MonkeyPatch, limite: int, part: float = 0.3, paus
     monkeypatch.setattr(settings, "ENEDIS_429_PAUSE_SECONDS", pause)
 
 
-async def appel(adapter: EnedisAdapter, url: str = QUOTIDIEN) -> Any:
-    return await adapter._make_request("GET", url, headers={}, params={"pointId": "99999999999991"})
+# Plage ancienne : seul l'historique est soumis au budget des courbes depuis MED-190
+HISTORIQUE = {"pointId": "99999999999991", "dateDebut": "2025-01-01", "dateFin": "2025-01-08"}
+
+
+async def appel(adapter: EnedisAdapter, url: str = QUOTIDIEN, params: dict[str, str] | None = None) -> Any:
+    return await adapter._make_request("GET", url, headers={}, params=params or {"pointId": "99999999999991"})
 
 
 def test_valeurs_par_defaut_des_limites() -> None:
@@ -354,12 +370,12 @@ async def test_budget_courbes_de_charge_laisse_le_reste_du_plafond(adapter, http
     from src.services.enedis_quota import EnedisRateLimited
 
     regler(monkeypatch, 10, part=0.3)
-    await appel(adapter, COURBE_CONSO)
-    await appel(adapter, COURBE_PROD)
-    await appel(adapter, COURBE_CONSO)
+    await appel(adapter, COURBE_CONSO, HISTORIQUE)
+    await appel(adapter, COURBE_PROD, HISTORIQUE)
+    await appel(adapter, COURBE_CONSO, HISTORIQUE)
 
     with pytest.raises(EnedisRateLimited) as budget:
-        await appel(adapter, COURBE_PROD)
+        await appel(adapter, COURBE_PROD, HISTORIQUE)
     assert budget.value.retry_at == datetime(2026, 12, 2, 11, 0, 0, tzinfo=UTC)
     assert len(http.urls) == 3
 
@@ -374,11 +390,11 @@ async def test_un_appel_refuse_localement_ne_consomme_pas_le_budget(adapter, htt
     from src.services.enedis_quota import EnedisRateLimited
 
     regler(monkeypatch, 10, part=0.2)
-    await appel(adapter, COURBE_CONSO)
-    await appel(adapter, COURBE_CONSO)
+    await appel(adapter, COURBE_CONSO, HISTORIQUE)
+    await appel(adapter, COURBE_CONSO, HISTORIQUE)
     for _ in range(5):
         with pytest.raises(EnedisRateLimited):
-            await appel(adapter, COURBE_CONSO)
+            await appel(adapter, COURBE_CONSO, HISTORIQUE)
 
     for _ in range(8):
         await appel(adapter, QUOTIDIEN)  # 2 courbes + 8 = 10 : les refus n'ont rien consommé
@@ -404,7 +420,8 @@ async def test_synthese_horaire_par_api(adapter, http, horloge, monkeypatch):
 
     instantane = await enedis_quota.snapshot()
 
-    assert instantane["mesure_synchrone_auto"] == {"200": 2, "429": 1, "short_circuit": 1}
+    # admitted_recent (MED-190) : admissions locales, y compris l'appel auquel Enedis a répondu 429
+    assert instantane["mesure_synchrone_auto"] == {"200": 2, "429": 1, "short_circuit": 1, "admitted_recent": 3}
 
 
 async def test_synthese_de_l_heure_ecoulee_journalisee_au_changement_d_heure(

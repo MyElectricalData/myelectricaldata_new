@@ -121,8 +121,15 @@ class Settings(BaseSettings):
     LEADER_RETRY_SECONDS: float = 5.0
     # Plafond horaire Enedis par API, partagé par toute la passerelle (MED-131) : 0 = pas de plafond
     ENEDIS_HOURLY_LIMIT: int = 1000
-    # Part du plafond horaire réservée aux courbes de charge (0 ou 1 = pas de budget séparé)
+    # Part du plafond horaire ouverte aux courbes de charge HISTORIQUES (0 ou 1 = pas de budget séparé) ; les
+    # courbes récentes n'y sont pas comptées (MED-190)
     ENEDIS_LOAD_CURVE_HOURLY_SHARE: float = 0.3
+    # Appels de mesure récents (MED-190) : ceux dont la fin exclue dépasse aujourd'hui (Paris) moins ce nombre de
+    # jours, donc qui couvrent J-3, J-2 ou J-1 (0 = pas de distinction, tout est récent)
+    ENEDIS_RECENT_DAYS: int = 3
+    # Part du plafond horaire que l'historique ne peut pas prendre (MED-190) : l'historique est refusé dès que le
+    # total de l'heure atteint ENEDIS_HOURLY_LIMIT - cette réserve ; hors de ]0, limite[ = pas de réserve
+    ENEDIS_RECENT_HOURLY_RESERVE: int = 300
     # Pause après un 429 d'Enedis sans heure de reprise annoncée
     ENEDIS_429_PAUSE_SECONDS: int = 60
     USER_DAILY_LIMIT_NO_CACHE: int = 50

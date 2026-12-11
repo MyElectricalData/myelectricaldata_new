@@ -206,7 +206,7 @@ l'annonce plus comme un succès.
 **Vérification** :
 1. Lire l'avertissement : il donne la série concernée, les jours reçus et « Nouvel essai possible à partir de HHhMM »
 2. Onglet Network : la réponse de `detail/batch` porte `error.code`, `error.retry_at` et `error.reason`
-   (`enedis_429`, `hourly_limit`, `load_curve_budget`)
+   (`enedis_429`, `hourly_limit`, `history_budget`, `load_curve_budget`)
 
 **Solution** :
 - Attendre l'heure indiquée puis cliquer de nouveau sur « Récupérer » : chaque passage ajoute des jours, rien n'est perdu

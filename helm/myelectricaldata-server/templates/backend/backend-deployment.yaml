@@ -253,6 +253,19 @@ spec:
                 configMapKeyRef:
                   name: {{ include "myelectricaldata.fullname" . }}
                   key: ENEDIS_LOAD_CURVE_HOURLY_SHARE
+            # Réserve des jours récents (MED-190) : clés absentes d'une surcharge = défauts du code
+            - name: ENEDIS_RECENT_DAYS
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "myelectricaldata.fullname" . }}
+                  key: ENEDIS_RECENT_DAYS
+                  optional: true
+            - name: ENEDIS_RECENT_HOURLY_RESERVE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "myelectricaldata.fullname" . }}
+                  key: ENEDIS_RECENT_HOURLY_RESERVE
+                  optional: true
             - name: ENEDIS_429_PAUSE_SECONDS
               valueFrom:
                 configMapKeyRef:

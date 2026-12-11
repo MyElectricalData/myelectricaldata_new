@@ -38,8 +38,9 @@ class RateLimitExceededError(Exception):
         super().__init__(message)
         self.message = message
         self.retry_after = retry_after
-        # "load_curve_budget" : seul le budget horaire des courbes de charge est épuisé (MED-131), le reste du
-        # quota de la passerelle reste libre ; None : quota par compte ou plafond de la passerelle
+        # "load_curve_budget" (courbes historiques, MED-131) ou "history_budget" (historique, MED-190) : seul un
+        # budget local est épuisé, le reste du quota de la passerelle reste libre et la mesure est différée ;
+        # "hourly_limit", "enedis_429" ou None (quota par compte) : refus qui suspend le PDL
         self.reason = reason
         # Heure de reprise annoncée par la passerelle (quota horaire Enedis, MED-131) ; None : minuit UTC
         self.retry_at = retry_at

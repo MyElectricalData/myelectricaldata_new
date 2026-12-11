@@ -6,20 +6,28 @@ est tenu par `RateLimiter` (adapters/enedis.py, file bornée MED-176) et le cré
 
 - un compteur par API et par heure UTC, partagé par tous les processus dans Valkey (repli en mémoire si
   Valkey est absent ou en panne : une panne Valkey ne coupe jamais le service), consulté AVANT l'appel ;
-- une part du plafond réservée aux courbes de charge, pour qu'un premier import ne vide pas l'heure ;
+- une réserve pour les jours récents (MED-190) : un appel de mesure est « récent » s'il couvre J-3 à J-1
+  (`call_class`), « historique » sinon. L'historique est refusé (`history_budget`) dès que le total de l'heure
+  atteint `limite - ENEDIS_RECENT_HOURLY_RESERVE`, le récent passe jusqu'à la limite : un import d'historique ne
+  bloque plus la synchro du matin ;
+- une part du plafond ouverte aux courbes de charge historiques (`load_curve_budget`), pour qu'un premier import
+  ne vide pas l'heure ; les courbes récentes n'y sont pas comptées ;
 - une pause après un 429 d'Enedis : jusqu'à l'heure annoncée (en-tête Retry-After, ou « Call threshold
   allowed on HH:MM:SS » dans le corps, heure de Paris), sinon ENEDIS_429_PAUSE_SECONDS ;
 - une mesure durable : synthèse de l'heure écoulée (`[ENEDIS STATS]`) et corps du premier 429 de l'heure
   (`[ENEDIS 429]`), les logs de prod tournant en moins de 2 h 30.
 
-Un refus local lève `EnedisRateLimited` (statut 429, `retry_at`) sans appeler Enedis ni consommer le quota.
+Un refus local lève `EnedisRateLimited` (statut 429, `retry_at`) sans appeler Enedis ni consommer le quota : un
+refus après comptage est compensé (décrément), sinon des centaines de refus d'historique par heure gonfleraient
+le total et videraient la réserve des jours récents.
 """
 
 import logging
 import math
 import os
 import re
-from datetime import UTC, datetime, timedelta
+from collections.abc import Mapping
+from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlparse
@@ -48,8 +56,13 @@ def now() -> datetime:
     return datetime.now(UTC)
 
 
+RECENT = "recent"
+HISTORY = "history"
+
+
 class EnedisRateLimited(Exception):
-    """Appel Enedis refusé localement : plafond horaire, budget des courbes ou pause après un 429."""
+    """Appel Enedis refusé localement : plafond horaire, budget de l'historique, budget des courbes ou pause après
+    un 429."""
 
     status = 429
 
@@ -65,6 +78,8 @@ _counts: dict[str, int] = {}
 # une panne en cours d'heure repart de là et non de zéro, et son décompte est réintégré au retour de Valkey
 _mirror: dict[str, int] = {}
 _outage: set[str] = set()  # compteurs avancés en mémoire pendant une panne de Valkey, à réintégrer
+# Compensations (DECR) que Valkey n'a pas reçues : retranchées des lectures, rejouées au prochain incrément réussi
+_pending_decr: dict[str, int] = {}
 _pauses: dict[str, int] = {}
 _stats: dict[str, dict[str, int]] = {}
 _stats_hour: datetime | None = None
@@ -77,6 +92,7 @@ def reset() -> None:
     _counts.clear()
     _mirror.clear()
     _outage.clear()
+    _pending_decr.clear()
     _pauses.clear()
     _stats.clear()
     _stats_hour = None
@@ -89,6 +105,29 @@ def api_of(url: str) -> str | None:
     if not first or first.startswith("oauth"):
         return None
     return first
+
+
+def call_class(params: Any, today: date | None = None) -> str:
+    """Classe d'un appel (MED-190) : RECENT si sa fin exclue dépasse aujourd'hui (Paris) - ENEDIS_RECENT_DAYS.
+
+    `dateFin` (API Enedis récente) prime sur `end` (ancienne API). Sans date de fin lisible (contrat, adresse,
+    OAuth) ou fenêtre désactivée : RECENT, comportement d'avant MED-190.
+    """
+    days = settings.ENEDIS_RECENT_DAYS
+    if days <= 0 or not isinstance(params, Mapping):
+        return RECENT
+    raw = params.get("dateFin")
+    if raw is None:
+        raw = params.get("end")
+    if raw is None:
+        return RECENT
+    try:
+        end = date.fromisoformat(str(raw)[:10])
+    except ValueError:
+        return RECENT
+    if today is None:
+        today = now().astimezone(PARIS).date()
+    return RECENT if end > today - timedelta(days=days) else HISTORY
 
 
 def is_load_curve(url: str) -> bool:
@@ -123,7 +162,7 @@ async def _get_int(key: str, local: dict[str, int]) -> int:
     if client is not None:
         try:
             value = await client.get(key)
-            return int(value) if value is not None else 0
+            return max(0, (int(value) if value is not None else 0) - _pending_decr.get(key, 0))
         except _STORE_ERRORS as e:
             _store_failed("lecture", e)
     return local.get(key, 0)
@@ -140,6 +179,9 @@ async def _incr(key: str) -> int:
     if client is not None:
         try:
             value = int(await client.incr(key))
+            if pending := _pending_decr.get(key, 0):
+                value = int(await client.decrby(key, pending))
+                del _pending_decr[key]
             if key in _outage:
                 _outage.discard(key)
                 known = _mirror.get(key, 0)
@@ -159,6 +201,26 @@ async def _incr(key: str) -> int:
     if client is not None:
         _outage.add(key)
     return _counts[key]
+
+
+async def _decr(key: str) -> None:
+    """Compense un incrément refusé (MED-190), dans Valkey si l'incrément y a eu lieu, sinon en mémoire.
+
+    Valkey qui tombe entre l'incrément et sa compensation : la compensation reste due (`_pending_decr`) et part
+    avec le prochain incrément réussi (revue MED-190), sinon le compteur partagé garderait ce refus jusqu'à la
+    fin de l'heure et rognerait la réserve des jours récents.
+    """
+    client = _store()
+    if client is not None and key not in _outage:
+        try:
+            _mirror[key] = int(await client.decr(key))
+            return
+        except _STORE_ERRORS as e:
+            _store_failed("compensation", e)
+            _pending_decr[key] = _pending_decr.get(key, 0) + 1
+    for local in (_counts, _mirror):
+        if key in local:
+            local[key] = max(0, local[key] - 1)
 
 
 async def _pause_until(api: str, current: datetime) -> datetime | None:
@@ -207,11 +269,35 @@ async def _roll_hour(current: datetime) -> None:
         # de 2 h 30 en prod, celle des WARNING en garde 5000 ; une ligne par heure, c'est la preuve durable
         logger.warning(f"[ENEDIS STATS] {_stats_hour:%Y-%m-%d %H:%M} UTC pid={os.getpid()} " + " ; ".join(families))
     _stats.clear()
-    for local in (_counts, _mirror):
+    for local in (_counts, _mirror, _pending_decr):
         for key in [k for k in local if not k.startswith(_counter_key(hour, ""))]:
             del local[key]
     _outage.intersection_update(_mirror)
     _stats_hour = hour
+
+
+def _refuse(api: str, reason: str, retry_at: datetime) -> None:
+    """Refus local compté dans la synthèse (`refused_<raison>` en plus de `short_circuit`), puis levé."""
+    _stat(api, "short_circuit")
+    _stat(api, f"refused_{reason}")
+    raise EnedisRateLimited(retry_at, reason=reason)
+
+
+def _history_cap(limit: int) -> tuple[int, str]:
+    """Plafond de l'historique et raison de son refus : la limite moins la réserve des jours récents (MED-190)."""
+    reserve = settings.ENEDIS_RECENT_HOURLY_RESERVE
+    if 0 < reserve < limit:
+        return limit - reserve, "history_budget"
+    return limit, "hourly_limit"
+
+
+def _caps(limit: int, url: str, call_class: str) -> tuple[int | None, int, str]:
+    """Budget des courbes (historique seulement, None sinon), plafond du total et raison du refus au plafond."""
+    if call_class != HISTORY:
+        return None, limit, "hourly_limit"
+    budget = _load_curve_budget(limit) if is_load_curve(url) else None
+    cap, reason = _history_cap(limit)
+    return budget, cap, reason
 
 
 def _load_curve_budget(limit: int) -> int | None:
@@ -221,12 +307,12 @@ def _load_curve_budget(limit: int) -> int | None:
     return max(1, int(limit * share + 1e-9))
 
 
-async def acquire(url: str) -> str | None:
+async def acquire(url: str, call_class: str = RECENT) -> str | None:
     """Autorise un appel Enedis ou lève EnedisRateLimited. Renvoie l'API comptée (None : appel non plafonné).
 
-    Compteurs incrémentés D'ABORD puis comparés (pas de course lecture/écriture entre processus). Un refus
-    local ne consomme rien d'utile : il ne gonfle qu'un compteur déjà épuisé pour l'heure (budget des
-    courbes refusé : le total n'est pas touché, les autres mesures gardent leur part).
+    Compteurs incrémentés D'ABORD puis comparés (pas de course lecture/écriture entre processus) ; un refus est
+    compensé aussitôt (MED-190) et ne consomme donc rien. `call_class` (voir `call_class()`) : l'historique est
+    plafonné sous la réserve des jours récents et, pour les courbes, par leur budget.
     """
     api = api_of(url)
     if api is None:
@@ -235,7 +321,7 @@ async def acquire(url: str) -> str | None:
     await _roll_hour(current)
 
     await _check_pause(api, current)
-    await _count(api, url, current)
+    await _count(api, url, current, call_class)
     return api
 
 
@@ -246,22 +332,34 @@ async def _check_pause(api: str, current: datetime) -> None:
         raise EnedisRateLimited(pause, reason="enedis_429")
 
 
-async def _count(api: str, url: str, current: datetime) -> None:
+async def _count(api: str, url: str, current: datetime, call_class: str = RECENT) -> None:
     limit = settings.ENEDIS_HOURLY_LIMIT
     if limit > 0:
         hour = _hour_start(current)
         next_hour = hour + timedelta(hours=1)
         key = _counter_key(hour, api)
-        budget = _load_curve_budget(limit) if is_load_curve(url) else None
-        if budget is not None and await _incr(f"{key}:load_curve") > budget:
-            _stat(api, "short_circuit")
-            raise EnedisRateLimited(next_hour, reason="load_curve_budget")
-        if await _incr(key) > limit:
-            _stat(api, "short_circuit")
-            raise EnedisRateLimited(next_hour, reason="hourly_limit")
+        curve_key = f"{key}:load_curve"
+        budget, cap, reason = _caps(limit, url, call_class)
+        if call_class == HISTORY:
+            # Lecture d'abord (revue MED-190) : un historique arrivé de la file quand son plafond est déjà atteint ne
+            # touche pas aux compteurs. Ses incréments provisoires (INCR puis DECR) feraient sinon dépasser la limite
+            # à un appel récent concurrent, refusé en hourly_limit alors que l'historique ne partira jamais
+            if budget is not None and await _get_int(curve_key, _mirror) >= budget:
+                _refuse(api, "load_curve_budget", next_hour)
+            if await _get_int(key, _mirror) >= cap:
+                _refuse(api, reason, next_hour)
+        if budget is not None and await _incr(curve_key) > budget:
+            await _decr(curve_key)
+            _refuse(api, "load_curve_budget", next_hour)
+        if await _incr(key) > cap:
+            await _decr(key)
+            if budget is not None:
+                await _decr(curve_key)
+            _refuse(api, reason, next_hour)
+    _stat(api, f"admitted_{call_class}")
 
 
-async def precheck(url: str) -> None:
+async def precheck(url: str, call_class: str = RECENT) -> None:
     """Refus AVANT la file d'admission, sans rien consommer (MED-174) : pause après un 429, heure pleine.
 
     Lecture seule : un appel d'une API dont l'heure est pleine ne prend pas de créneau du seau global aux
@@ -280,16 +378,14 @@ async def precheck(url: str) -> None:
     hour = _hour_start(current)
     next_hour = hour + timedelta(hours=1)
     key = _counter_key(hour, api)
-    budget = _load_curve_budget(limit) if is_load_curve(url) else None
+    budget, cap, reason = _caps(limit, url, call_class)
     if budget is not None and await _get_int(f"{key}:load_curve", _mirror) >= budget:
-        _stat(api, "short_circuit")
-        raise EnedisRateLimited(next_hour, reason="load_curve_budget")
-    if await _get_int(key, _mirror) >= limit:
-        _stat(api, "short_circuit")
-        raise EnedisRateLimited(next_hour, reason="hourly_limit")
+        _refuse(api, "load_curve_budget", next_hour)
+    if await _get_int(key, _mirror) >= cap:
+        _refuse(api, reason, next_hour)
 
 
-async def recheck(api: str, url: str, reserved_at: datetime) -> None:
+async def recheck(api: str, url: str, reserved_at: datetime, call_class: str = RECENT) -> None:
     """Contrôle de nouveau un appel déjà autorisé, une fois l'attente du 5/s passée (revue MED-131).
 
     Dans une rafale, des dizaines d'appels sont autorisés d'un coup puis attendent leur tour dans RateLimiter :
@@ -300,7 +396,7 @@ async def recheck(api: str, url: str, reserved_at: datetime) -> None:
     await _check_pause(api, current)
     if _hour_start(current) != _hour_start(reserved_at):
         await _roll_hour(current)
-        await _count(api, url, current)
+        await _count(api, url, current, call_class)
 
 
 def retry_at_of(response: httpx.Response, current: datetime) -> datetime:
@@ -365,6 +461,7 @@ def record_error(api: str) -> None:
 
 
 async def snapshot() -> dict[str, dict[str, int]]:
-    """Compteurs de l'heure courante par API (statut HTTP, « short_circuit »), pour ce processus."""
+    """Compteurs de l'heure courante par API, pour ce processus : statut HTTP, « short_circuit », admissions par
+    classe (`admitted_recent`, `admitted_history`) et refus par raison (`refused_<raison>`, MED-190)."""
     await _roll_hour(now())
     return {api: dict(buckets) for api, buckets in _stats.items()}

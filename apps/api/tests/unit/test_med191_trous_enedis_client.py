@@ -166,7 +166,17 @@ async def test_erreurs_ne_marquent_pas_et_sont_redemandees(db, kind):
         "partial_error": {**response(), "error": {"code": "PARTIAL_DATA", "message": "incomplet"}},
     }
     outcome = outcomes[kind]
-    fetch = AsyncMock(side_effect=outcome) if isinstance(outcome, Exception) else AsyncMock(return_value=outcome)
+
+    async def on_gap(_pdl, start, end):
+        # Depuis MED-190 la plage récente (J-2/J-1 redemandés) part AVANT le trou : l'erreur ne vise que le trou,
+        # sinon un refus sur l'appel récent arrêterait la synchro avant de l'atteindre
+        if not (date.fromisoformat(start) < window(8) and date.fromisoformat(end) > window(20)):
+            return response()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    fetch = AsyncMock(side_effect=on_gap)
     for _ in range(2):
         if kind in ("quota", "http_500"):
             with pytest.raises(type(outcome)):

@@ -158,7 +158,8 @@ async def test_les_appels_faits_pendant_la_panne_sont_reintegres_dans_valkey(htt
     with pytest.raises(EnedisRateLimited):
         await appel(adapter)
 
-    assert int(valkey.valeurs["enedis:quota:2026120210:mesure_synchrone_auto"]) >= 6
+    # Valkey avait 3 : les 2 appels de la panne y sont réintégrés ; le refus qui suit est compensé (MED-190)
+    assert int(valkey.valeurs["enedis:quota:2026120210:mesure_synchrone_auto"]) == 5
     assert len(http.urls) == 5
 
 
