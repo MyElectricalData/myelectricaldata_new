@@ -832,6 +832,28 @@ async def _resolve_valid_token(usage_point_id: str, user: User, db: AsyncSession
     if not await verify_pdl_ownership(usage_point_id, user, db):
         return TokenError(TokenError.PDL_NOT_FOUND)
 
+    return await _resolve_global_token(db)
+
+
+async def get_global_client_token(db: AsyncSession) -> str | TokenError:
+    """Jeton client credentials global, sans contrôle de propriété d'un PDL.
+
+    Réservé aux appels d'administration qui sondent un PRM pas encore rattaché (MED-210). Même hygiène de
+    transaction que get_valid_token (MED-115).
+    """
+    try:
+        token = await _resolve_global_token(db)
+    except Exception:
+        if db.in_transaction():
+            await db.rollback()
+        raise
+    if db.in_transaction():
+        await db.commit()
+    return token
+
+
+async def _resolve_global_token(db: AsyncSession) -> str | TokenError:
+    """Lire, ou renouveler, le jeton client credentials global."""
     # Get global client credentials token (stored with user_id=None, usage_point_id='__global__')
     result = await db.execute(
         select(Token).where(Token.user_id.is_(None), Token.usage_point_id == "__global__").limit(1)

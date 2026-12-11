@@ -86,6 +86,7 @@ Elle s'ouvre par l'entrée « Aide » de la barre latérale et porte la barre d'
 - Qu'est-ce qu'un PDL ?
 - Comment donner mon consentement à Enedis ?
 - Le consentement expire-t-il ?
+- Enedis a confirmé le partage mais aucun PDL n'apparaît (retour vers la passerelle manqué, issue #273)
 
 ### Consommation
 

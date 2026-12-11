@@ -40,10 +40,15 @@ class PDLCreate(BaseModel):
 
 
 class AdminPDLCreate(BaseModel):
-    """Admin-only: Add PDL to any user without consent"""
+    """Admin-only: rattacher à un compte un PDL dont le consentement existe chez Enedis (MED-210).
+
+    Le consentement est vérifié par une lecture du contrat ; skip_consent_check la rend facultative
+    (Enedis indisponible, cas connu), sans lever le contrôle d'unicité du PRM.
+    """
     user_email: EmailStr
     usage_point_id: str = Field(..., min_length=14, max_length=14, pattern=r"^\d{14}$")
     name: Optional[str] = Field(None, max_length=100)
+    skip_consent_check: bool = False
 
 
 class OAuthCallbackRequest(BaseModel):
