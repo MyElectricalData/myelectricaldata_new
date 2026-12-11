@@ -5,6 +5,8 @@ pendant la lecture et la comparaison des jours reçus de la passerelle.
 """
 
 import sqlite3
+import threading
+import time
 from collections.abc import AsyncIterator
 from contextlib import closing
 from datetime import UTC, datetime, timedelta, timezone
@@ -16,7 +18,7 @@ import pytest
 from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
-from src.config.sqlite import apply_sqlite_pragmas
+from src.config.sqlite import BUSY_TIMEOUT_MS, apply_sqlite_pragmas
 from src.models.base import Base
 from src.models.refresh_tracker import RefreshTracker
 from src.models.tempo_day import TempoColor, TempoDay
@@ -223,3 +225,73 @@ async def test_synchronisation_ne_verrouille_pas_autre_ecrivain(
     assert probes > 0
     # Toute erreur compte, pas seulement « database is locked » : une sonde cassée ne doit pas passer pour verte.
     assert errors == [], f"Sondes en échec : {errors}"
+
+
+@pytest.mark.parametrize("scenario", ["table-vide", "tout-recolore"])
+async def test_ecrivain_concurrent_pendant_ecriture_et_commit(
+    database: tuple[AsyncEngine, AsyncSession, Path], calendar: list[dict[str, str]], scenario: str
+) -> None:
+    """Revue MED-194 : la sonde ci-dessus ne voit pas le flush ni le commit final (4016 lignes en
+    quelques requêtes groupées). Ici un vrai second écrivain, dans un autre thread, écrit en boucle
+    pendant toute la synchro, et la durée du verrou (1re écriture tempo_days → commit) est mesurée.
+    Elle doit rester de l'ordre du flush (mesuré 0,02 s), pas de la boucle sur 4016 jours (2,5 s
+    sur origin/main ici, près de 2 minutes en production) : c'est ce qui laisse Zen Flex écrire
+    bien avant son busy_timeout."""
+    engine, session, path = database
+    if scenario == "tout-recolore":
+        await seed_days(session, calendar)
+        for index, day in enumerate(calendar):
+            day["color"] = COLORS[(index + 1) % len(COLORS)].value
+    # Délai du second écrivain : une fraction du busy_timeout de production (5 s), pour qu'un
+    # verrou de la durée de la boucle se voie en échec plutôt qu'en attente.
+    budget_s = BUSY_TIMEOUT_MS / 1000 / 6
+    # Plafond du verrou : 50 fois la mesure corrigée, 2,5 fois sous la mesure d'origin/main.
+    lock_max_s = 1.0
+    first_write: list[float] = []
+
+    def before_cursor_execute(
+        _conn: Any, _cursor: Any, statement: str, _parameters: Any, _context: Any, _executemany: bool
+    ) -> None:
+        head = statement.lstrip().upper()
+        if not first_write and head.startswith(("INSERT INTO TEMPO_DAYS", "UPDATE TEMPO_DAYS")):
+            first_write.append(time.perf_counter())
+
+    stop = threading.Event()
+    writes: list[float] = []
+    errors: list[str] = []
+
+    def writer() -> None:
+        with closing(sqlite3.connect(path, timeout=budget_s)) as other:
+            while not stop.is_set():
+                started = time.perf_counter()
+                try:
+                    other.execute(
+                        "UPDATE refresh_tracker SET last_refresh = ? WHERE cache_type = 'zen_flex_client'",
+                        (datetime.now(UTC).isoformat(),),
+                    )
+                    other.commit()
+                except sqlite3.OperationalError as exc:
+                    errors.append(str(exc))
+                writes.append(time.perf_counter() - started)
+                time.sleep(0.002)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", before_cursor_execute)
+    thread = threading.Thread(target=writer, daemon=True)
+    thread.start()
+    try:
+        result = await make_service(session, calendar).sync_tempo()
+        lock_s = time.perf_counter() - first_write[0] if first_write else 0.0
+    finally:
+        stop.set()
+        thread.join(timeout=budget_s + 5)
+
+    assert result["errors"] == []
+    if scenario == "table-vide":
+        assert result["created"] == DAY_COUNT
+    else:
+        assert result["updated"] == DAY_COUNT
+    assert first_write, "aucune écriture tempo_days observée"
+    assert writes, "le second écrivain n'a rien tenté"
+    assert errors == [], f"Second écrivain en échec : {errors}"
+    assert lock_s < lock_max_s, f"verrou tenu {lock_s:.2f} s (plafond {lock_max_s} s)"
+    assert max(writes) < lock_max_s, f"second écrivain bloqué {max(writes):.2f} s"
