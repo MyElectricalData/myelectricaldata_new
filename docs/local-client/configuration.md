@@ -117,7 +117,10 @@ Reprise après un incident :
   appel est fait par passage, au lieu d'une centaine, et l'erreur affichée demande de vérifier ces deux
   variables. Il n'y a pas de blocage dans le temps : corriger le secret suffit, le passage suivant
   reprend. Un refus d'Enedis relayé par la passerelle (consentement absent, PDL refusé) n'est pas un
-  401 de la passerelle et ne coupe pas la synchronisation ;
+  401 de la passerelle et ne coupe pas la synchronisation. Parmi les autres jobs planifiés, seul EcoWatt
+  appelle une route authentifiée de la passerelle (Tempo, Zen Flex, offres, consommation France et
+  prévision de production passent par des routes publiques) : sur un 401, il fait un seul appel par
+  passage et le message d'erreur nomme `MED_CLIENT_ID` et `MED_CLIENT_SECRET` ;
 - si la liste des PDL (`GET /pdl`) est illisible, les PDL actifs de la base locale sont synchronisés
   quand même, et aucun PDL n'est purgé ni désactivé ;
 - `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
