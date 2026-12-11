@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.37.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.2...2.37.3) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-210 / ajout admin d'un PDL vérifie le consentement chez Enedis ([e4d7c9a](https://github.com/MyElectricalData/myelectricaldata_new/commit/e4d7c9a564a4170aa7bf4dcde9b6b51f086e2e9e)), closes [#273](https://github.com/MyElectricalData/myelectricaldata_new/issues/273)
+* **api:** MED-210 / revue de l'ajout admin : 403 API non souscrite, production et contournement ([09e0f90](https://github.com/MyElectricalData/myelectricaldata_new/commit/09e0f90feabc021c3c5ff7cbea36d5c39f58a5a0))
+* **web:** MED-210 / ajout admin d'un PDL : refus affichés et contrôle du consentement ([2c91dc3](https://github.com/MyElectricalData/myelectricaldata_new/commit/2c91dc3ec2c5f11a417b4aa99e623ca2910d80d8))
+
 ## [2.37.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.1...2.37.2) (2026-12-11)
 
 ### Bug Fixes
