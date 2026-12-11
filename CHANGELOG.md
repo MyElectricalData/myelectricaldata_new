@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.37.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.4...2.37.0) (2026-12-11)
+
+### Features
+
+* **api:** MED-190 / batch et plages quotidiennes de la passerelle du plus récent au plus ancien ([4b69511](https://github.com/MyElectricalData/myelectricaldata_new/commit/4b69511a549e0a91f754ade081cb8f354d62c4ea))
+* **api:** MED-190 / client : budgets locaux différés pour toutes les mesures, blocs du plus récent au plus ancien ([39a8297](https://github.com/MyElectricalData/myelectricaldata_new/commit/39a82973411fe8211fae94552641d002837fffba))
+* **api:** MED-190 / réserve horaire des jours récents (classe d appel, paliers, refus compensés, STATS par classe) ([8447432](https://github.com/MyElectricalData/myelectricaldata_new/commit/84474324e646ac871de7108bf4189fb645b2ca57))
+* **helm:** MED-190 / réglages de la réserve des jours récents (recentDays, recentHourlyReserve) ([13f7166](https://github.com/MyElectricalData/myelectricaldata_new/commit/13f71665cfa7ed577aeff060178d65c00ca32eb9))
+* **web:** MED-190 / textes des refus history_budget et load_curve_budget ([8095ebf](https://github.com/MyElectricalData/myelectricaldata_new/commit/8095ebf927adeac94cafd0043a8397f110cf68e5))
+
+### Bug Fixes
+
+* **api:** MED-190 / revue : historique lu avant comptage, compensations perdues rejouées ([dae1922](https://github.com/MyElectricalData/myelectricaldata_new/commit/dae192255739b3ddc6b03d7b5e3c8243fd6619f2))
+
 ## [2.36.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.3...2.36.4) (2026-12-11)
 
 ### Bug Fixes
