@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.36.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.3...2.36.4) (2026-12-11)
+
+### Bug Fixes
+
+* **web:** MED-207 / libellé de période sur les onglets du HC/HP mensuel ([ab2476b](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab2476bbff7b1fc08a4c5de30146fb1b5c9fa1ca))
+
 ## [2.36.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.2...2.36.3) (2026-12-11)
 
 ### Bug Fixes
