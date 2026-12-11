@@ -142,8 +142,8 @@ class StatisticsService:
     ) -> int:
         """Total Wh des relevés DAILY de start_date à end_date inclus, sans repli sur la courbe.
 
-        Différent de get_date_range_total (repli courbe #238) : c'est le chiffre `this_year` historique des
-        exports VictoriaMetrics, que la période d'analyse ne fait que déplacer (MED-177).
+        Différent de get_date_range_total (repli courbe #238), qu'utilise l'exporteur VictoriaMetrics depuis
+        MED-197 pour ses agrégats de période.
         """
         model = self._get_model(direction)
         result = await self.db.execute(
@@ -546,11 +546,21 @@ class StatisticsService:
         return await self.get_tempo_range_totals(usage_point_id, start_date, end_date, direction)
 
     async def get_tempo_range_totals(
-        self, usage_point_id: str, start_date: date, end_date: date, direction: str = "consumption"
+        self,
+        usage_point_id: str,
+        start_date: date,
+        end_date: date,
+        direction: str = "consumption",
+        *,
+        curve_fallback: bool = False,
     ) -> dict[str, int]:
         """Totaux Wh par couleur Tempo des relevés DAILY de start_date à end_date inclus.
 
         La plage peut enjamber le 1er janvier (période d'analyse, MED-177) : rien n'y suppose une seule année.
+
+        curve_fallback : un jour sans relevé DAILY mais à courbe complète compte son total de courbe (#238,
+        exporteur VictoriaMetrics, MED-197), pour la couleur de sa date civile comme un relevé DAILY (pas de
+        découpage 6 h-6 h, MED-195). Défaut False : DAILY seul.
 
         Returns:
             Dict mapping color (BLUE, WHITE, RED) to Wh total
@@ -582,6 +592,15 @@ class StatisticsService:
             color = tempo_days.get(date_str)
             if color and color in totals:
                 totals[color] += row.value
+
+        if curve_fallback:
+            curve = await self._curve_totals_wh(
+                usage_point_id, start_date, end_date, direction, days_without_daily=True, complete_only=True
+            )
+            for day, value in curve.items():
+                color = tempo_days.get(day.isoformat())
+                if color and color in totals:
+                    totals[color] += value
 
         return totals
 

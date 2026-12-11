@@ -36,6 +36,12 @@ class VictoriaMetricsWriteError(Exception):
     """The target answered but refused the test write"""
 
 
+def _month_bounds(day: date) -> tuple[date, date]:
+    """Premier et dernier jour du mois civil de day."""
+    start = day.replace(day=1)
+    return start, (start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+
+
 class VictoriaMetricsExporter(BaseExporter):
     """Full-featured VictoriaMetrics exporter
 
@@ -517,18 +523,20 @@ class VictoriaMetricsExporter(BaseExporter):
         """Build InfluxDB lines for aggregated statistics (directions : sans consumption pour un PDL production seule)
 
         year_window : fenêtre de la période d'analyse pour `this_year` (MED-177), None = année civile.
+
+        this_year, this_month et this_week comptent, comme Home Assistant, un jour sans relevé DAILY mais à courbe
+        complète (#238, MED-197) : la veille arrive souvent en courbe avant son quotidien.
         """
         lines = []
         today = date.today()
-        current_year = today.year
-        iso_year, iso_week, _ = today.isocalendar()
+        year_start, year_end = year_window or (date(today.year, 1, 1), date(today.year, 12, 31))
+        month_start, month_end = _month_bounds(today)
+        week_start = today - timedelta(days=today.weekday())
+        week_end = week_start + timedelta(days=6)
 
         for direction in directions:
             # This Year
-            if year_window is None:
-                year_total = await stats.get_year_total(usage_point_id, current_year, direction)
-            else:
-                year_total = await stats.get_daily_range_total(usage_point_id, *year_window, direction)
+            year_total = await stats.get_date_range_total(usage_point_id, year_start, year_end, direction)
             lines.append(self._to_line_protocol(
                 measurement="electricity_stats",
                 tags={"usage_point_id": usage_point_id, "direction": direction, "period": "this_year"},
@@ -537,7 +545,7 @@ class VictoriaMetricsExporter(BaseExporter):
             ))
 
             # This Month
-            month_total = await stats.get_month_total(usage_point_id, current_year, today.month, direction)
+            month_total = await stats.get_date_range_total(usage_point_id, month_start, month_end, direction)
             lines.append(self._to_line_protocol(
                 measurement="electricity_stats",
                 tags={"usage_point_id": usage_point_id, "direction": direction, "period": "this_month"},
@@ -546,7 +554,7 @@ class VictoriaMetricsExporter(BaseExporter):
             ))
 
             # This Week
-            week_total = await stats.get_week_total(usage_point_id, iso_year, iso_week, direction)
+            week_total = await stats.get_date_range_total(usage_point_id, week_start, week_end, direction)
             lines.append(self._to_line_protocol(
                 measurement="electricity_stats",
                 tags={"usage_point_id": usage_point_id, "direction": direction, "period": "this_week"},
@@ -646,16 +654,16 @@ class VictoriaMetricsExporter(BaseExporter):
         """Build InfluxDB lines for consumption by Tempo color
 
         year_window : fenêtre de la période d'analyse pour `this_year` (MED-177), None = année civile.
+        Un jour pris sur la courbe (#238, MED-197) compte pour la couleur de sa date civile.
         """
         lines = []
         today = date.today()
-        current_year = today.year
+        year_start, year_end = year_window or (date(today.year, 1, 1), date(today.year, 12, 31))
 
         # This Year by Tempo color
-        if year_window is None:
-            year_totals = await stats.get_tempo_year_totals(usage_point_id, current_year, "consumption")
-        else:
-            year_totals = await stats.get_tempo_range_totals(usage_point_id, *year_window, "consumption")
+        year_totals = await stats.get_tempo_range_totals(
+            usage_point_id, year_start, year_end, "consumption", curve_fallback=True
+        )
         for color, value in year_totals.items():
             lines.append(self._to_line_protocol(
                 measurement="electricity_tempo",
@@ -665,7 +673,9 @@ class VictoriaMetricsExporter(BaseExporter):
             ))
 
         # This Month by Tempo color
-        month_totals = await stats.get_tempo_month_totals(usage_point_id, current_year, today.month, "consumption")
+        month_totals = await stats.get_tempo_range_totals(
+            usage_point_id, *_month_bounds(today), "consumption", curve_fallback=True
+        )
         for color, value in month_totals.items():
             lines.append(self._to_line_protocol(
                 measurement="electricity_tempo",
