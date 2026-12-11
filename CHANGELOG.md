@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.36.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.36.0...2.36.1) (2026-12-11)
+
+### Bug Fixes
+
+* **api:** MED-194 / la synchro Tempo n'écrit que les jours changés ([#263](https://github.com/MyElectricalData/myelectricaldata_new/issues/263)) ([20dd31b](https://github.com/MyElectricalData/myelectricaldata_new/commit/20dd31bff18986831d89696b9e11af7fb509da75))
+
 ## [2.36.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.35.2...2.36.0) (2026-12-11)
 
 ### Features
