@@ -171,7 +171,16 @@ l'export, comme les `electricity_stats`, `electricity_linear` et `electricity_te
 `electricity_stats{period="this_year"}` et `electricity_tempo{period="this_year"}` partent du début de la
 **période d'analyse** choisie dans **Préférences** (année Tempo, glissante, calendaire ou date personnalisée),
 comme les exports Home Assistant et MQTT, jusqu'à la veille. Tant qu'aucune période n'y a été choisie, c'est le
-1er janvier (année civile), comme avant. Seuls les relevés quotidiens d'Enedis sont sommés.
+1er janvier (année civile), comme avant.
+
+### Jour connu par sa seule courbe
+
+Enedis livre souvent la courbe de charge de la veille avant son relevé quotidien. Comme Home Assistant, un jour
+sans relevé quotidien mais dont la courbe couvre toute la journée compte le total de sa courbe dans
+`electricity_stats` (`this_year`, `this_month`, `this_week`) et `electricity_tempo` (`this_year`, `this_month`).
+Dès que le relevé quotidien arrive, il remplace ce total : la valeur peut alors bouger de quelques Wh (arrondi
+de la courbe). Une courbe incomplète ne compte pas. Pour Tempo, ce jour compte pour la couleur de sa date
+civile, comme un relevé quotidien.
 
 Le mois (`this_month`), la semaine (`this_week`), les fenêtres de 12 mois (`electricity_linear`) et les jours
 Tempo de la saison (`tempo_days`, du 1er septembre au 31 août, fixés par la réglementation) n'en dépendent pas.
@@ -180,6 +189,10 @@ Tempo de la saison (`tempo_days`, du 1er septembre au 31 août, fixés par la r�
 Choisir ou changer la période d'analyse déplace le début de `period="this_year"` : la série fait une marche à
 l'export suivant, sans nouvelle série ni nouveau label. Une installation qui avait déjà enregistré une période
 avant cette version voit cette marche à la mise à jour.
+
+La prise en compte des jours connus par leur seule courbe fait aussi une marche, à la mise à jour, pour toutes
+les installations (période choisie ou non) : `this_year`, `this_month` et `this_week` gagnent les jours dont seul
+le relevé quotidien manquait, le plus souvent la veille.
 :::
 
 ### PDL en production seule
