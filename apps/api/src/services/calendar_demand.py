@@ -10,7 +10,9 @@ Les options absentes d'une config valent true, comme dans les exporteurs : une c
 garde ses calendriers.
 """
 
+import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
@@ -35,6 +37,8 @@ READ_REFRESH_MIN_INTERVAL = timedelta(hours=1)
 _last_read_attempt: dict[str, datetime] = {}
 # Rafraîchissements en cours : testé et rempli sans await entre les deux (une boucle, pas de verrou)
 _in_flight: set[str] = set()
+# Tâches de fond lancées par les routes : référence gardée jusqu'à leur fin (sinon ramassées en vol)
+_background: set[asyncio.Task[None]] = set()
 
 
 async def _enabled_exports(db: AsyncSession) -> list[tuple[ExportType, dict[str, Any]]]:
@@ -126,3 +130,21 @@ async def refresh_on_read(kind: CalendarKind, now: datetime | None = None) -> bo
         return True
     finally:
         _in_flight.discard(kind)
+
+
+async def _refresh_in_background(kind: CalendarKind, after: Callable[[], Awaitable[Any]] | None) -> None:
+    try:
+        if await refresh_on_read(kind) and after is not None:
+            await after()
+    except Exception as e:
+        logger.warning(f"[CALENDAR] {kind} : rafraîchissement à la lecture en échec : {e}")
+
+
+def schedule_refresh_on_read(kind: CalendarKind, after: Callable[[], Awaitable[Any]] | None = None) -> None:
+    """Lancer refresh_on_read en tâche de fond : la route répond tout de suite avec la base locale
+
+    after : appelé après une tentative (ex. vider le cache de réponses de la route).
+    """
+    task = asyncio.create_task(_refresh_in_background(kind, after))
+    _background.add(task)
+    task.add_done_callback(_background.discard)
