@@ -382,3 +382,102 @@ def test_declared_interval_minutes(raw_data: dict | None, declared: int | None, 
     """Pas déclaré par le relevé (None s'il manque, pour laisser le pas déduit de la journée prendre le relais)"""
     assert declared_interval_minutes(raw_data) == declared
     assert interval_minutes(raw_data) == effective
+
+
+# =============================================================================
+# Jours entièrement HC (full_offpeak_weekdays)
+# =============================================================================
+
+TUESDAY = date(2026, 9, 29)
+WEDNESDAY = date(2026, 9, 30)  # weekday() == 2
+WEDNESDAY_FULL = frozenset({2})
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ({"full_offpeak_weekdays": [2, 5, 6]}, frozenset({2, 5, 6})),
+        ({"full_offpeak_weekdays": [0]}, frozenset({0})),
+        ({"full_offpeak_weekdays": []}, frozenset()),
+        ({"full_offpeak_weekdays": None}, frozenset()),
+        ({}, frozenset()),
+        ({"full_offpeak_weekdays": [7, -1, "2", 2.0, None]}, frozenset()),  # hors 0..6 ou pas des entiers
+        ({"full_offpeak_weekdays": [2, 2, 3]}, frozenset({2, 3})),
+        (None, frozenset()),
+        ("22:00-06:00", frozenset()),
+        (["22:00-06:00"], frozenset()),
+    ],
+)
+def test_parse_full_offpeak_days(raw: object, expected: frozenset[int]) -> None:
+    from src.services.exporters.tariff import parse_full_offpeak_days
+
+    assert parse_full_offpeak_days(raw) == expected
+
+
+def test_parse_offpeak_ranges_ignores_full_offpeak_weekdays() -> None:
+    """La clé full_offpeak_weekdays ne doit pas être lue comme une plage horaire"""
+    raw = {"ranges": ["22:00-06:00"], "full_offpeak_weekdays": [2]}
+    assert parse_offpeak_ranges(raw) == NIGHT
+
+
+@pytest.mark.parametrize(("hour", "minute"), [(0, 0), (6, 0), (12, 0), (18, 30), (23, 59)])
+def test_is_offpeak_full_day_is_offpeak_all_day(hour: int, minute: int) -> None:
+    assert is_offpeak(WEDNESDAY, hour, minute, NIGHT, full_days=WEDNESDAY_FULL) is True
+
+
+def test_is_offpeak_unchecked_day_follows_ranges() -> None:
+    assert is_offpeak(TUESDAY, 12, 0, NIGHT, full_days=WEDNESDAY_FULL) is False
+    assert is_offpeak(TUESDAY, 23, 0, NIGHT, full_days=WEDNESDAY_FULL) is True
+
+
+def test_is_offpeak_empty_full_days_is_unchanged() -> None:
+    assert is_offpeak(WEDNESDAY, 12, 0, NIGHT) is False
+    assert is_offpeak(WEDNESDAY, 12, 0, NIGHT, full_days=frozenset()) is False
+
+
+def test_is_offpeak_slot_full_day() -> None:
+    from src.services.exporters.tariff import is_offpeak_slot
+
+    assert is_offpeak_slot(WEDNESDAY, "12:00", NIGHT, full_days=WEDNESDAY_FULL) is True
+    assert is_offpeak_slot(TUESDAY, "12:00", NIGHT, full_days=WEDNESDAY_FULL) is False
+    assert is_offpeak_slot(WEDNESDAY, None, NIGHT, full_days=WEDNESDAY_FULL) is None
+
+
+def test_offpeak_fraction_full_day() -> None:
+    assert offpeak_fraction(WEDNESDAY, 12 * 60, 30, NIGHT, full_days=WEDNESDAY_FULL) == 1.0
+    assert offpeak_fraction(WEDNESDAY, 12 * 60, 0, NIGHT, full_days=WEDNESDAY_FULL) == 1.0
+    assert offpeak_fraction(TUESDAY, 12 * 60, 30, NIGHT, full_days=WEDNESDAY_FULL) == 0.0
+
+
+def test_offpeak_slot_fraction_full_day() -> None:
+    assert offpeak_slot_fraction(WEDNESDAY, "12:00", NIGHT, full_days=WEDNESDAY_FULL) == 1.0
+    assert offpeak_slot_fraction(TUESDAY, "12:00", NIGHT, full_days=WEDNESDAY_FULL) == 0.0
+
+
+def test_split_hp_hc_wh_full_day_has_no_hp() -> None:
+    """Un mercredi entièrement HC : tout en HC, y compris en pleine journée (cas du dashboard à 28,86 kWh)"""
+    records = [
+        rec(WEDNESDAY, "12:00", 2000),  # 1000 Wh, HP sans le jour coché
+        rec(WEDNESDAY, "23:00", 1000),  # 500 Wh, HC dans tous les cas
+        rec(TUESDAY, "12:00", 2000),  # 1000 Wh, HP : jour non coché
+    ]
+    assert split_hp_hc_wh(records, NIGHT, full_days=WEDNESDAY_FULL) == {
+        "hp": pytest.approx(1000.0),
+        "hc": pytest.approx(1500.0),
+    }
+    assert split_hp_hc_wh(records, NIGHT) == {"hp": pytest.approx(2000.0), "hc": pytest.approx(500.0)}
+
+
+def test_summarize_hp_hc_kwh_full_day() -> None:
+    today = date(2026, 10, 8)  # jeudi : hier = mercredi 7
+    wednesday = date(2026, 10, 7)
+    records = [
+        rec(wednesday, "12:00", 2000),  # 1,0 kWh : HC car mercredi coché
+        rec(wednesday, "18:00", 2000),  # 1,0 kWh : HC car mercredi coché
+        rec(date(2026, 10, 6), "12:00", 2000),  # mardi : 1,0 kWh HP
+    ]
+    summary = summarize_hp_hc_kwh(records, today, NIGHT, full_days=WEDNESDAY_FULL)
+    assert summary["yesterday_hp_kwh"] == 0.0
+    assert summary["yesterday_hc_kwh"] == 2.0
+    assert summary["this_week_hp_kwh"] == 1.0
+    assert summary["this_week_hc_kwh"] == 2.0

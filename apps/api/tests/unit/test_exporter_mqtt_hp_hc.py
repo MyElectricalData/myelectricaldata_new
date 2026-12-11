@@ -196,3 +196,37 @@ async def test_stats_without_pricing_option_nor_offer_stay_base(db: AsyncSession
     assert stats is not None
     assert stats["yesterday_kwh"] == 1.5
     assert not HP_HC_KEYS & stats.keys()
+
+
+
+# =============================================================================
+# Jours entièrement HC (full_offpeak_weekdays) : hier = dimanche 4 octobre 2026 (weekday 6)
+# =============================================================================
+
+
+async def test_stats_full_offpeak_day_is_entirely_hc(db: AsyncSession) -> None:
+    """Hier coché « entièrement HC » : la consommation de 12h (HP sinon) bascule en HC, aucun HP"""
+    add_pdl(db, "HC_HP", None, offpeak_hours={"ranges": ["22:00-06:00"], "full_offpeak_weekdays": [6]})
+    add_consumption(db)
+    await db.commit()
+
+    stats = await make_exporter()._get_consumption_stats(db, USAGE_POINT)
+
+    assert stats is not None
+    assert HP_HC_KEYS <= stats.keys()
+    # 0,5 kWh (23h) + 1 kWh (12h) : tout en HC
+    assert (stats["yesterday_hc_kwh"], stats["yesterday_hp_kwh"]) == (1.5, 0.0)
+    assert (stats["this_month_hc_kwh"], stats["this_month_hp_kwh"]) == (1.5, 0.0)
+    assert (stats["this_year_hc_kwh"], stats["this_year_hp_kwh"]) == (1.5, 0.0)
+
+
+async def test_stats_other_full_offpeak_day_keeps_hp(db: AsyncSession) -> None:
+    """Seul le mercredi est coché : hier (dimanche) garde sa répartition HC/HP habituelle"""
+    add_pdl(db, "HC_HP", None, offpeak_hours={"ranges": ["22:00-06:00"], "full_offpeak_weekdays": [2]})
+    add_consumption(db)
+    await db.commit()
+
+    stats = await make_exporter()._get_consumption_stats(db, USAGE_POINT)
+
+    assert stats is not None
+    assert (stats["yesterday_hc_kwh"], stats["yesterday_hp_kwh"]) == (0.5, 1.0)
