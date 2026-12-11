@@ -73,6 +73,8 @@ function renderChart(windows = [window2026, window2025]) {
   return render(<MonthlyHcHp monthlyHcHpByYear={windows} selectedPDLDetails={pdl} isDarkMode={false} />)
 }
 
+const olderTab = () => screen.getByRole('button', { name: /^2025\s*04\/11\/2024 → 04\/11\/2025/ })
+
 describe('MonthlyHcHp : fenêtre glissante à cheval sur deux années (issue #216)', () => {
   beforeEach(() => {
     chart.data = []
@@ -110,7 +112,7 @@ describe('MonthlyHcHp : fenêtre glissante à cheval sur deux années (issue #21
 
   it('compare deux fenêtres alignées par rang de mois : le 1er mois de l une face au 1er mois de l autre', () => {
     renderChart()
-    fireEvent.click(screen.getByRole('button', { name: /2024-2025/ }))
+    fireEvent.click(olderTab())
 
     expect(chart.data).toHaveLength(13)
     expect(chart.bars.map(b => b.dataKey).sort()).toEqual(['hc_2025', 'hc_2026', 'hp_2025', 'hp_2026'])
@@ -122,7 +124,7 @@ describe('MonthlyHcHp : fenêtre glissante à cheval sur deux années (issue #21
 
   it('infobulle : en comparaison, chaque série donne son vrai mois (nov. 2024 pour la fenêtre ancienne)', () => {
     renderChart()
-    fireEvent.click(screen.getByRole('button', { name: /2024-2025/ }))
+    fireEvent.click(olderTab())
 
     const row = chart.data[0]
     expect(row.label_2026).toBe(window2026.months[0].month)
@@ -155,7 +157,7 @@ describe('MonthlyHcHp : fenêtre glissante à cheval sur deux années (issue #21
     const olderWithGap = { ...older, months: older.months.filter((_, i) => i !== 2) }
 
     render(<MonthlyHcHp monthlyHcHpByYear={[recent, olderWithGap]} selectedPDLDetails={pdl} isDarkMode={false} />)
-    fireEvent.click(screen.getByRole('button', { name: /2024-2025/ }))
+    fireEvent.click(olderTab())
 
     expect(chart.data).toHaveLength(13)
     expect(chart.data[2].hc_2025).toBeUndefined()
