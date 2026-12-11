@@ -566,10 +566,12 @@ export function useConsumptionCalcs({
 
     // Périodes d'analyse sur toute la courbe en cache (preset des réglages, MED-38 ; année glissante par défaut, MED-64)
     const dayLabel = (date: Date) => date.toLocaleDateString('fr-FR', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
-    const periods = analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(({ start, end }) => ({
+    // `label` = plage de dates (clé React, export JSON) ; `periodLabel` = libellé de la période, le même que les cartes annuelles (MED-184)
+    const periods = analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(({ start, end, label }) => ({
       start,
       end,
-      label: `${dayLabel(start)} - ${dayLabel(end)}`
+      label: `${dayLabel(start)} - ${dayLabel(end)}`,
+      periodLabel: label
     }))
 
     const result = periods.map(period => {
@@ -581,6 +583,7 @@ export function useConsumptionCalcs({
 
       return {
         year: period.label,
+        periodLabel: period.periodLabel,
         startDate: period.start,
         endDate: period.end,
         hcKwh,
