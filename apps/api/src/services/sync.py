@@ -253,8 +253,8 @@ GATEWAY_AUTH_REFUSED_MESSAGE = (
     "synchro arrêtée pour ce passage"
 )
 # Hors sync_all, EcoWatt est le seul job planifié du client à appeler une route authentifiée de la passerelle
-# (Tempo, offres et sync_all_energy_data visent des routes publiques, sondé pour MED-209). Un passage = un
-# appel : rien à arrêter, seul le message change.
+# (Tempo, Zen Flex, offres, consommation France et prévision de production visent des routes publiques,
+# sondé et relu pour MED-209). Un passage = un appel : rien à arrêter, seul le message change.
 ECOWATT_GATEWAY_AUTH_REFUSED_MESSAGE = (
     "EcoWatt non mis à jour : passerelle MyElectricalData, identifiants refusés (HTTP 401), "
     "vérifier MED_CLIENT_ID et MED_CLIENT_SECRET"
