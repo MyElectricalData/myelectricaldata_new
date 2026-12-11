@@ -5,8 +5,8 @@ voient donc aussi la lecture de la préférence (une fois par PDL) et le format 
 
 Règles prouvées :
 - préférence NULL (ou « calendar ») : lignes identiques à l'année civile d'avant, octet pour octet
-  (gabarit GOLDEN_NULL), et un jour J-1 présent en DETAILED seul n'entre PAS dans `this_year` (aucun
-  repli courbe #238 : ce serait un autre chiffre que celui que les tableaux Grafana existants lisent) ;
+  (gabarit GOLDEN_NULL), et un jour J-1 présent en DETAILED seul entre dans `this_year`
+  lorsque sa courbe est complète (repli courbe #238) ;
 - préférence enregistrée : `electricity_stats{period="this_year"}` (conso, prod) et
   `electricity_tempo{period="this_year"}` somment la fenêtre « début de période .. aujourd'hui », y compris
   à cheval sur le 1er janvier ;
@@ -213,25 +213,25 @@ async def test_everything_but_this_year_is_unchanged_by_a_preference(db_user, na
     assert any(line.startswith("tempo_days,") for line in current)  # le témoin voit bien la saison Tempo
 
 
-async def test_null_preference_ignores_a_curve_only_yesterday(db_user_curve_only):
-    """J-1 en DETAILED seul : `this_year` reste la somme DAILY de l'année civile (aucun repli courbe)."""
+async def test_null_preference_counts_a_curve_only_yesterday(db_user_curve_only):
+    """J-1 en DETAILED seul : `this_year` inclut les 24000 Wh de la courbe complète."""
     db, _, _ = db_user_curve_only
     lines = await export(db)
-    assert this_year(lines, "electricity_stats") == {"consumption": 224000, "production": 224000}
-    assert this_year(lines, "electricity_tempo") == {"BLUE": 128000, "WHITE": 32000, "RED": 64000}
+    assert this_year(lines, "electricity_stats") == {"consumption": 248000, "production": 248000}
+    assert this_year(lines, "electricity_tempo") == {"BLUE": 128000, "WHITE": 56000, "RED": 64000}
 
 
 @pytest.mark.parametrize("name", WITH_PREFERENCE)
-async def test_preference_ignores_a_curve_only_yesterday(db_user_curve_only, name):
-    """Avec préférence, même règle : somme DAILY seule, la courbe de J-1 (24000 Wh) n'y entre pas."""
+async def test_preference_counts_a_curve_only_yesterday(db_user_curve_only, name):
+    """Avec préférence, la courbe complète de J-1 ajoute 24000 Wh à `this_year`."""
     db, user, _ = db_user_curve_only
     await save_period(db, user, PERIODS[name])
     lines = await export(db)
     wh, colors = EXPECTED[name]
     yesterday_wh = DAILY[YESTERDAY][0]
-    assert this_year(lines, "electricity_stats") == {"consumption": wh - yesterday_wh, "production": wh - yesterday_wh}
+    assert this_year(lines, "electricity_stats") == {"consumption": wh - yesterday_wh + 24000, "production": wh - yesterday_wh + 24000}
     expected_colors = dict(colors)
-    expected_colors["WHITE"] -= yesterday_wh
+    expected_colors["WHITE"] += 24000 - yesterday_wh
     assert this_year(lines, "electricity_tempo") == expected_colors
 
 
