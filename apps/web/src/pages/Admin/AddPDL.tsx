@@ -40,6 +40,8 @@ const ADD_PDL_ERROR_MESSAGES: Record<string, string> = {
     "Enedis ne trouve aucun consentement pour ce PDL. Le titulaire doit d'abord donner son consentement à MyElectricalData.",
   ENEDIS_UNAVAILABLE:
     "Enedis n'a pas pu vérifier le consentement. Réessayez plus tard, ou cochez « Ne pas vérifier le consentement ».",
+  ENEDIS_API_NOT_SUBSCRIBED:
+    "Enedis refuse l'accès de l'application à l'API du contrat (API non souscrite). Le consentement n'est pas en cause : corriger la souscription DataHub.",
   PDL_LINKED_ELSEWHERE: 'Ce PDL est déjà rattaché à un autre compte. Retirez-le de ce compte avant de le rattacher ici.',
   PDL_EXISTS: 'Ce PDL est déjà rattaché à ce compte.',
   USER_NOT_FOUND: 'Utilisateur introuvable.',
@@ -79,6 +81,11 @@ export default function AddPDL() {
   // Ajout pour un autre compte : le consentement est vérifié chez Enedis, sauf contournement explicite
   const [skipConsentCheck, setSkipConsentCheck] = useState(false)
   const [addAnother, setAddAnother] = useState(false)
+
+  // Le contournement vaut pour UN PDL d'UN compte : recoché à chaque nouveau PDL ou compte cible
+  useEffect(() => {
+    setSkipConsentCheck(false)
+  }, [selectedUser?.id, usagePointId])
 
   // Récupération de la liste des utilisateurs
   const { data: usersResponse, isLoading: isLoadingUsers, error: usersError } = useQuery({

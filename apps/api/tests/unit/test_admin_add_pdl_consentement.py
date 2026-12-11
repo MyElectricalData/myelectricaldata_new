@@ -160,3 +160,41 @@ async def test_controle_ignore_autorise_la_creation_si_enedis_indisponible(db, a
     assert response.success is True
     pdl = await pdl_en_base(db)
     assert pdl is not None and pdl.user_id == "cible"
+
+
+def erreur_souscription_api():
+    """403 de la passerelle d'Enedis quand l'application n'est pas souscrite à l'API (docs data-connect-2026)."""
+    request = httpx.Request("GET", "https://enedis.test")
+    corps = {"fault": {"code": 900908, "message": "Resource forbidden",
+                       "description": "User is NOT authorized to access the Resource. API Subscription validation failed."}}
+    return httpx.HTTPStatusError("x", request=request, response=httpx.Response(403, request=request, json=corps))
+
+
+async def test_api_non_souscrite_ne_vaut_pas_consentement_absent(db, appels_enedis):
+    appels_enedis.side_effect = erreur_souscription_api()
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is False
+    assert response.error.code == "ENEDIS_API_NOT_SUBSCRIBED"
+    assert await pdl_en_base(db) is None
+
+
+async def test_contrat_avec_injection_marque_le_pdl_en_production(db, appels_enedis, enedis_fixture):
+    appels_enedis.return_value = {
+        "situation_contrat": enedis_fixture("situation_contrat_autoconsommation"),
+        "synthese_contrat": enedis_fixture("synth_contrat_autoconsommation"),
+        "comptage": None,
+    }
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is True
+    pdl = await pdl_en_base(db)
+    assert pdl.has_production is True
+    assert pdl.has_consumption is True
+    assert response.data["has_production"] is True
+
+
+async def test_contrat_sans_injection_garde_le_pdl_en_consommation(db, appels_enedis):
+    response = await admin_add_pdl(demande(), current_user=ADMIN, db=db)
+    assert response.success is True
+    pdl = await pdl_en_base(db)
+    assert pdl.has_production is False
+    assert pdl.has_consumption is True

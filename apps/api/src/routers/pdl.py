@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, status, Path, Body
+import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -734,13 +735,38 @@ def _pdl_linked_elsewhere() -> APIResponse:
     )
 
 
+def _enedis_api_not_subscribed(error: BaseException) -> bool:
+    """403 de la passerelle d'API d'Enedis : l'application n'est pas souscrite à l'API (fault 900908).
+
+    Refus de l'application, pas du PRM : il ne dit rien du consentement (docs data-connect-2026, pièges).
+    """
+    current: BaseException | None = error
+    while current is not None:
+        if isinstance(current, httpx.HTTPStatusError):
+            if current.response.status_code != 403:
+                return False
+            body = current.response.text.lower()
+            return "900908" in body or "subscription validation" in body
+        current = current.__cause__
+    return False
+
+
 def _consent_probe_error(error: BaseException) -> ErrorDetail:
     """Classer l'échec de la lecture du contrat : consentement absent ou Enedis indisponible.
 
     429 (quota Enedis ou refus local, MED-176) et 401 (jeton de l'application refusé) ne disent rien du
-    consentement : indisponible. Les autres 4xx (403, 404...) valent « aucun consentement pour ce PRM ».
+    consentement : indisponible. 403 « API non souscrite » (900908) : refus de l'application, à part.
+    Les autres 4xx (403, 404...) valent « aucun consentement pour ce PRM ».
     5xx, délai dépassé, erreur sans statut HTTP : indisponible.
     """
+    if _enedis_api_not_subscribed(error):
+        return ErrorDetail(
+            code="ENEDIS_API_NOT_SUBSCRIBED",
+            message=(
+                "Enedis refuse l'accès de l'application à l'API du contrat (HTTP 403, API non souscrite). "
+                "Le consentement n'est pas en cause : la souscription de l'application est à corriger."
+            ),
+        )
     status_code = 429 if enedis_refusal_status(error) == 429 else enedis_http_status(error)
     if status_code is not None and 400 <= status_code < 500 and status_code not in (401, 429):
         return ErrorDetail(
@@ -836,7 +862,10 @@ async def admin_add_pdl(
 
     pdl = PDL(user_id=target_user_id, usage_point_id=usage_point_id, name=pdl_data.name)
     if contract_data is not None:
-        apply_contract_to_pdl(pdl, contract_data, log_prefix="[ADMIN ADD PDL]")
+        parsed = apply_contract_to_pdl(pdl, contract_data, log_prefix="[ADMIN ADD PDL]")
+        # Contrat d'injection : PDL en production aussi, sans quoi la synchro ignore sa production
+        if parsed["has_production"]:
+            pdl.has_production = True
 
     db.add(pdl)
     try:
