@@ -116,6 +116,7 @@ const sidebars: SidebarsConfig = {
         "server-mode/administration/logs",
         "server-mode/administration/database",
         "server-mode/administration/slack",
+        "server-mode/administration/security-ci",
       ],
     },
     {

@@ -1,0 +1,8 @@
+# Vulnérabilités et contrôles acceptés, lus par tous les scans Trivy de la CI (fichiers, secrets,
+# chart Helm, images). Un identifiant par ligne, avec la raison et une date de revue en commentaire :
+#
+#   # zlib : pas de correctif Debian, revue 2027-03-01 (MED-63)
+#   CVE-2023-45853
+#
+# Préférer fermer l'alerte dans l'onglet Security (« Dismiss ») pour un cas isolé ;
+# ce fichier sert aux acceptations durables, versionnées et relues en PR.

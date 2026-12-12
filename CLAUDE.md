@@ -400,6 +400,8 @@ All docs now in `docs/`:
 
 See `apps/api/SECURITY.md` for detailed security model.
 
+CI : Trivy scanne dépendances, secrets, chart Helm et images (`.github/workflows/security.yml`, job `scan-image` de `release.yml`), en rapport seul (onglet Security, SARIF). Réglages : `trivy.yaml`, `.trivyignore`. Voir `docs/server-mode/administration/security-ci.md`.
+
 ## Key Files to Reference
 
 - `docs/features-spec/rules/api-design.json`: API response format standard

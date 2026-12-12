@@ -15,6 +15,8 @@ on:
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/myelectricaldata/myelectricaldata_new
+  # Trivy 0.76.2, image multi-arch (amd64, arm64) épinglée par digest (scan-image)
+  TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
 
 jobs:
   build:
@@ -126,3 +128,84 @@ jobs:
           docker buildx imagetools create -t "$IMAGE:$VERSION" -t "$IMAGE:$EXTRA" \
             $(printf "$IMAGE@sha256:%s " *)
           docker buildx imagetools inspect "$IMAGE:$VERSION"
+
+  # ===========================================
+  # Scan Trivy de chaque image poussée, par digest et par arch (MED-218)
+  # Rapport seul : aucun job n'en dépend, un échec ne touche pas la publication
+  # ===========================================
+  scan-image:
+    name: Trivy ${{ matrix.image }} (${{ matrix.arch }})
+    needs: build
+    if: "!cancelled()"
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend, client]
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download digest
+        id: digest
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: digests-${{ matrix.image }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests
+
+      - name: Cache key
+        id: day
+        run: echo "key=trivy-db-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: ${{ steps.day.outputs.key }}
+          restore-keys: trivy-db-
+
+      # Sans trivy.yaml (il saute node_modules, que les images embarquent) ; .trivyignore s'applique
+      - name: Scan ${{ matrix.image }} (${{ matrix.arch }}) by digest
+        id: scan
+        continue-on-error: true
+        env:
+          IMAGE: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}
+          ARCH: ${{ matrix.arch }}
+          OUT: sarif/manual-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          digest=$(find "$RUNNER_TEMP/digests" -type f -printf '%f\n' | head -1)
+          if [ -z "$digest" ]; then echo "digest introuvable"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/trivy-cache" sarif
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_USERNAME -e TRIVY_PASSWORD \
+            -v "$PWD:/src" -w /src -v "$RUNNER_TEMP/trivy-cache:/cache" \
+            "$TRIVY_IMAGE" image --image-src remote --platform "linux/$ARCH" \
+            --ignorefile .trivyignore --cache-dir /cache --no-progress --exit-code 0 \
+            --severity HIGH,CRITICAL --format sarif --output "$OUT" "$IMAGE@sha256:$digest"
+
+      - name: Upload SARIF
+        id: upload
+        if: steps.scan.outcome == 'success'
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: sarif/manual-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          category: trivy-manual-${{ matrix.image }}-${{ matrix.arch }}
+
+      - name: Report
+        if: always()
+        env:
+          SCAN: manual ${{ matrix.image }} (${{ matrix.arch }})
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          CATEGORY: trivy-manual-${{ matrix.image }}-${{ matrix.arch }}
+          OUT: sarif/manual-${{ matrix.image }}-${{ matrix.arch }}.sarif
+        run: bash .github/scripts/trivy-report.sh "$OUT"
