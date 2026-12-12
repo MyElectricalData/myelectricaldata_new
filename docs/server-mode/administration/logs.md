@@ -55,6 +55,10 @@ L'interface de logs permet de consulter l'activité du système et de diagnostiq
 | `error.database` | Erreur base de données |
 | `error.cache` | Erreur cache Valkey |
 
+### Niveaux conservés dans l'interface (MED-216)
+
+Les logs applicatifs de la page `/admin/logs` viennent de listes Valkey plafonnées, une par niveau. Depuis MED-216, le handler n'y envoie plus les lignes d'accès HTTP (`uvicorn.access`) ni les niveaux INFO et inférieurs : aux rafales de clients ils coûtaient ~13 % du CPU de la passerelle. La liste INFO reste donc vide ; WARNING, ERROR et CRITICAL sont conservés. Les lignes d'accès et les INFO restent sur la sortie standard des pods (`kubectl logs`).
+
 ---
 
 ## Interface de consultation
