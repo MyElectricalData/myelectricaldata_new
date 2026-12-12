@@ -147,7 +147,9 @@ Reprise après un incident :
   partagés ne sont ni relus ni purgés à ce passage non plus, et `GET /sync/status` montre un dernier
   passage en échec (`repli sur N PDL locaux actifs`). `POST /sync/pdl-list` répond alors 502
   (« Liste des PDL illisible chez la passerelle, réessayer plus tard ») sans toucher aux PDL, et 429
-  quand le quota de la passerelle est atteint ;
+  quand le quota de la passerelle est atteint, et 502 aussi avec le message du planificateur
+  (« identifiants refusés (HTTP 401), vérifier MED_CLIENT_ID et MED_CLIENT_SECRET ») quand la passerelle
+  refuse les identifiants du client ;
 - `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
   `last_scheduled_sync` (début, fin, succès et erreur du dernier passage). `next_sync_at` d'un PDL
   suit le même prochain passage, données manquantes ou non.
