@@ -36,7 +36,7 @@ Les API Enedis sont soumises à un quota strict de 5 appels par seconde. Sans m�
 - **`ENEDIS_HOURLY_LIMIT`** : Plafond d'appels par heure UTC et par API Enedis, partagé par tous les processus dans Valkey (défaut: 1000, `0` = aucun plafond). Enedis refuse au-delà avec des 429 jusqu'à l'heure pleine suivante (MED-131)
 - **`ENEDIS_LOAD_CURVE_HOURLY_SHARE`** : Part de ce plafond ouverte aux courbes de charge HISTORIQUES (défaut: 0.3, `0` ou `1` = pas de budget séparé) : un premier import de plusieurs semaines est étalé sur plusieurs heures et ne vide pas l'heure des autres mesures. Les courbes récentes (J-3 à J-1) n'y sont pas comptées
 - **`ENEDIS_RECENT_DAYS`** : Un appel de mesure est « récent » si sa fin (exclue, jour de Paris) dépasse aujourd'hui moins ce nombre de jours, soit s'il couvre J-3 à J-1 (défaut: 3, `0` = aucune distinction). Les appels sans dates (contrat, adresse) sont récents (MED-190)
-- **`ENEDIS_RECENT_HOURLY_RESERVE`** : Part du plafond horaire réservée aux appels récents (défaut: 300, hors de `]0, ENEDIS_HOURLY_LIMIT[` = pas de réserve). L'historique est refusé (`history_budget`) dès que le total de l'heure atteint `ENEDIS_HOURLY_LIMIT - réserve` ; le récent passe jusqu'au plafond. Un refus est compensé (décrément) pour ne pas gonfler le compteur (MED-190)
+- **`ENEDIS_RECENT_HOURLY_RESERVE`** : Part du plafond horaire réservée aux appels récents (défaut: 300, 500 en prod depuis MED-217, hors de `]0, ENEDIS_HOURLY_LIMIT[` = pas de réserve). L'historique est refusé (`history_budget`) dès que le total de l'heure atteint `ENEDIS_HOURLY_LIMIT - réserve` ; le récent passe jusqu'au plafond. Un refus est compensé (décrément) pour ne pas gonfler le compteur (MED-190)
 - **`ENEDIS_429_PAUSE_SECONDS`** : Pause après un 429 d'Enedis qui n'annonce pas d'heure de reprise (défaut: 60 ; sinon `Retry-After` ou « Call threshold allowed on HH:MM:SS », plafonnée à 2 h)
 - **`ENEDIS_FALLBACK_RATE`** : Appels par fenêtre ET PAR PROCESSUS quand Valkey est indisponible (défaut: 2, à garder sous `ENEDIS_RATE_LIMIT` divisé par le nombre de pods : 2 pods = 4 appels par 1,25 s au plus) (MED-174)
 - **`ENEDIS_USER_MAX_INFLIGHT`** : Appels Enedis simultanés d'un même utilisateur, par processus (défaut: 4, `0` = sans plafond). Au-delà, refus immédiat `ENEDIS_RATE_LIMITED` (`reason = user_inflight`) (MED-174)
@@ -60,7 +60,13 @@ Le 5/s vers Enedis passe par une file FIFO ; depuis MED-174 son débit est le se
 
 Limite connue : la borne agit avant l'appel Enedis, pas pendant. La latence réelle d'Enedis (jusqu'au timeout httpx de 30 s) et l'attente dans uvicorn avant l'application restent hors budget. Les deux réglages de budget ne sont pas exposés dans le chart Helm (défauts du code, variables d'environnement).
 
-Mesure durable (les logs de prod tournent en moins de 2 h 30) : une ligne WARNING `[ENEDIS STATS]` par heure écoulée et par processus (par API : appels par statut HTTP, `short_circuit` = appels évités, `gateway_total` = compteur de l'heure), et `[ENEDIS 429]` avec les en-têtes de réponse et le corps du premier 429 de l'heure. La liste WARNING des logs Valkey garde 5000 lignes.
+Mesure durable (les logs de prod tournent en moins de 2 h 30) : une ligne WARNING `[ENEDIS STATS]` par heure écoulée et par processus (par API : appels par statut HTTP, `short_circuit` = appels évités, `gateway_total` = compteur de l'heure), et `[ENEDIS 429]` avec les en-têtes de réponse et le corps du premier 429 de l'heure. La liste WARNING des logs Valkey garde 5000 lignes et tourne elle aussi en moins de 3 h : les synthèses du pic du matin (04-07 h UTC) étaient perdues avant 10 h Paris.
+
+**Synthèse horaire durable (MED-217).** À chaque changement d'heure, chaque processus pousse aussi sa synthèse dans la liste Valkey `enedis:stats:hourly` (LPUSH puis LTRIM à `STATS_HISTORY_MAX` = 672 entrées, environ 14 jours à 2 pods), la plus récente en tête. Une entrée est un JSON `{"hour", "host", "pid", "apis": {<api>: {<compteurs>, "gateway_total"}}}` ; `host` est le nom du pod (`pid` vaut 1 sur tous les pods). Une seule liste, réécrite chaque heure, reste récente pour l'éviction `allkeys-lru` de Valkey. Une panne Valkey à l'écriture est journalisée et n'arrête rien. La ligne `[ENEDIS STATS]` porte aussi `host=` et reste unique par processus et par heure : la bascule d'heure ne se dédouble plus quand plusieurs appels arrivent ensemble (course corrigée en MED-217).
+
+```bash
+kubectl -n myelectricaldata exec sts/myelectricaldata-valkey -- valkey-cli LRANGE enedis:stats:hourly 0 47
+```
 
 ### Plusieurs pods : seau partagé, verrous, repli (MED-174)
 
