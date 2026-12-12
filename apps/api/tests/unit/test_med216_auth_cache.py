@@ -190,3 +190,17 @@ async def test_hit_dans_une_autre_session_charge_le_role_sans_lire_users(context
         assert trouve in autre and trouve.id == utilisateur.id and trouve.is_admin
         charge = (await autre.execute(select(User).options(selectinload(User.role)).where(User.id == trouve.id))).scalar_one()
         assert charge is trouve and charge.role.name == "admin"
+
+
+async def test_mutation_pendant_la_lecture_sql_ne_met_rien_en_cache(contexte):
+    """GARDE (revue de sécurité) : une ligne lue AVANT le commit d'une mutation, dont l'invalidation passe
+    avant la mise en cache, n'est jamais mise en cache sous la nouvelle époque."""
+    from src.services.auth_cache import auth_cache, auth_cache_key, current_global_epoch, invalidate_user_auth, remember_user
+    _, utilisateur, _, _ = contexte
+    cle = auth_cache_key(utilisateur.client_secret)
+    avant = await current_global_epoch()          # lu avant le SELECT
+    await invalidate_user_auth(utilisateur.id)    # mutation commitée pendant le SELECT
+    await remember_user(cle, utilisateur, avant)  # la ligne lue est celle d'avant la mutation
+    assert cle not in auth_cache
+    await remember_user(cle, utilisateur, await current_global_epoch())  # sans mutation concurrente : en cache
+    assert cle in auth_cache

@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import User
 from ..models.database import get_db
-from ..services.auth_cache import auth_cache_key, get_cached_user, remember_user
+from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, remember_user
 from ..utils import decode_access_token
 from ..config import settings
 from .access import DEMO_EMAIL, Principal, Requirement, can_access, guard
@@ -54,12 +54,13 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str) -> Optiona
     cached = await get_cached_user(key)
     if cached is not None:
         return await db.merge(cached, load=False)
+    global_epoch = await current_global_epoch()  # before the lookup: see remember_user
     result = await db.execute(
         select(User).where(User.client_secret == token, User.is_active == True).limit(1)  # noqa: E712
     )
     user = result.scalars().first()
     if user is not None and secrets.compare_digest(user.client_secret, token):
-        await remember_user(key, user)
+        await remember_user(key, user, global_epoch)
         return user
     return None
 
