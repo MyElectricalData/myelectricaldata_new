@@ -12,7 +12,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.database import get_db, async_session_maker
-from ..adapters.myelectricaldata import RateLimitExceededError
+from ..adapters.myelectricaldata import RateLimitExceededError, UsagePointsUnreadableError
 from ..services.sync import SharedPdlAlreadyOwnedError, SharedPdlNotFoundError, SyncService
 
 from ..services.client_auth import get_or_create_local_user
@@ -41,7 +41,15 @@ async def sync_pdl_list(
 
     # Sync PDL list
     sync_service = SyncService(db)
-    synced_pdls = await sync_service.sync_pdl_list(local_user.id)
+    try:
+        synced_pdls = await sync_service.sync_pdl_list(local_user.id)
+    except UsagePointsUnreadableError as e:
+        # Réponse 200 sans liste (MED-215) : incident de la passerelle, pas un bug du client ; rien n'a été écrit
+        raise HTTPException(
+            status_code=502, detail="Liste des PDL illisible chez la passerelle, réessayer plus tard"
+        ) from e
+    except RateLimitExceededError as e:
+        raise HTTPException(status_code=429, detail="Quota de la passerelle atteint, réessayer plus tard") from e
 
     return {
         "success": True,
