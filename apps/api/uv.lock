@@ -837,7 +837,7 @@ wheels = [
 
 [[package]]
 name = "myelectricaldata-api"
-version = "2.37.5"
+version = "2.37.6"
 source = { editable = "." }
 dependencies = [
     { name = "aiomqtt" },

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.37.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.5...2.37.6) (2026-12-12)
+
+### Bug Fixes
+
+* **api:** MED-217 / bascule horaire sans course et synthese durable dans Valkey ([e8fb332](https://github.com/MyElectricalData/myelectricaldata_new/commit/e8fb332492309ef9b0fac3f134dfd1d484a49f8a))
+* **api:** MED-217 / synthese horaire publiee meme si la requete qui bascule est annulee (revue) ([af47db9](https://github.com/MyElectricalData/myelectricaldata_new/commit/af47db91243735077c7329381f6aba3f694741a7))
+
 ## [2.37.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.4...2.37.5) (2026-12-12)
 
 ### Bug Fixes
