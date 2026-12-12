@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
+import { isAxiosError } from 'axios'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { useSearchParams, Link } from 'react-router-dom'
 import { pdlApi } from '@/api/pdl'
@@ -444,7 +445,12 @@ export default function Dashboard() {
     } catch (error) {
       toast.dismiss(loadingId)
       logger.error('[Dashboard] Sync error:', error)
-      toast.error(error instanceof Error ? error.message : 'Impossible de se connecter à la passerelle')
+      // Message de l'API d'abord (502 « liste des PDL illisible », 429 quota, MED-215), plutôt que celui d'axios
+      const detail = isAxiosError(error) ? error.response?.data?.detail : undefined
+      toast.error(
+        typeof detail === 'string' ? detail
+          : error instanceof Error ? error.message : 'Impossible de se connecter à la passerelle'
+      )
     } finally {
       setIsSyncing(false)
     }

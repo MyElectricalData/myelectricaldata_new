@@ -140,7 +140,16 @@ Reprise après un incident :
   prévision de production passent par des routes publiques) : sur un 401, il fait un seul appel par
   passage et le message d'erreur nomme `MED_CLIENT_ID` et `MED_CLIENT_SECRET` ;
 - si la liste des PDL (`GET /pdl`) est illisible, les PDL actifs de la base locale sont synchronisés
-  quand même, et aucun PDL n'est purgé ni désactivé ;
+  quand même, et aucun PDL n'est purgé ni désactivé. Illisible veut dire une réponse 5xx, mais aussi
+  une réponse HTTP 200 sans liste (`success` à false hors quota, `data` absent ou qui n'est pas une
+  liste) : le client ne la prend jamais pour « aucun PDL » (MED-215). Une liste vide n'est valable que si
+  la passerelle l'annonce (`success` à true, `data` vide). Sur une réponse 200 illisible, les PDL
+  partagés ne sont ni relus ni purgés à ce passage non plus, et `GET /sync/status` montre un dernier
+  passage en échec (`repli sur N PDL locaux actifs`). `POST /sync/pdl-list` répond alors 502
+  (« Liste des PDL illisible chez la passerelle, réessayer plus tard ») sans toucher aux PDL, et 429
+  quand le quota de la passerelle est atteint, et 502 aussi avec le message du planificateur
+  (« identifiants refusés (HTTP 401), vérifier MED_CLIENT_ID et MED_CLIENT_SECRET ») quand la passerelle
+  refuse les identifiants du client ;
 - `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
   `last_scheduled_sync` (début, fin, succès et erreur du dernier passage). `next_sync_at` d'un PDL
   suit le même prochain passage, données manquantes ou non.

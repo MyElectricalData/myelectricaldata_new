@@ -12,8 +12,14 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.database import get_db, async_session_maker
-from ..adapters.myelectricaldata import RateLimitExceededError
-from ..services.sync import SharedPdlAlreadyOwnedError, SharedPdlNotFoundError, SyncService
+from ..adapters.myelectricaldata import RateLimitExceededError, UsagePointsUnreadableError
+from ..services.sync import (
+    GATEWAY_AUTH_REFUSED_MESSAGE,
+    SharedPdlAlreadyOwnedError,
+    SharedPdlNotFoundError,
+    SyncService,
+    _is_gateway_auth_refused,
+)
 
 from ..services.client_auth import get_or_create_local_user
 
@@ -41,7 +47,21 @@ async def sync_pdl_list(
 
     # Sync PDL list
     sync_service = SyncService(db)
-    synced_pdls = await sync_service.sync_pdl_list(local_user.id)
+    try:
+        synced_pdls = await sync_service.sync_pdl_list(local_user.id)
+    except UsagePointsUnreadableError as e:
+        # Réponse 200 sans liste (MED-215) : incident de la passerelle, pas un bug du client ; rien n'a été écrit
+        raise HTTPException(
+            status_code=502, detail="Liste des PDL illisible chez la passerelle, réessayer plus tard"
+        ) from e
+    except RateLimitExceededError as e:
+        raise HTTPException(status_code=429, detail="Quota de la passerelle atteint, réessayer plus tard") from e
+    except Exception as e:
+        if not _is_gateway_auth_refused(e):
+            raise
+        # Identifiants refusés (MED-200) : le même message que le planificateur, au lieu d'un 500 générique.
+        # 502 et non 401 : l'écran lirait un 401 de cette route comme une session locale expirée
+        raise HTTPException(status_code=502, detail=GATEWAY_AUTH_REFUSED_MESSAGE) from e
 
     return {
         "success": True,

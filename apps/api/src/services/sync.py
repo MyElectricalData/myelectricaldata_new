@@ -17,7 +17,12 @@ import httpx
 from sqlalchemy import Select, select, and_, delete, func, text, tuple_, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..adapters.myelectricaldata import GatewayResponseError, RateLimitExceededError, get_med_adapter
+from ..adapters.myelectricaldata import (
+    GatewayResponseError,
+    RateLimitExceededError,
+    UsagePointsUnreadableError,
+    get_med_adapter,
+)
 from ..models import PDL, EnergyProvider, EnergyOffer
 from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
@@ -345,9 +350,10 @@ def invalidate_pdl_list_cache() -> None:
 
 
 def _remember_pdl_list(response: dict[str, Any]) -> None:
-    """Mémorise une liste non vide. get_usage_points rend aussi {"usage_points": []} sur une réponse
-    illisible (HTTP 200 success=false) : la garder une heure ferait passer un incident pour « plus aucun
-    PDL » (et pour une liste propre vide au volet des PDL partagés). Une liste vide se relit donc."""
+    """Mémorise une liste non vide. Une liste vide est valide (compte sans PDL, la passerelle l'a dit), mais
+    on la relit à chaque passage : défense en profondeur, une réponse illisible lève désormais
+    UsagePointsUnreadableError (MED-215) et n'arrive jamais ici, mais une liste vide gardée une heure
+    ferait passer un incident pour « plus aucun PDL » au volet des PDL partagés (MED-171)."""
     global _pdl_list_cache
     _pdl_list_cache = (datetime.now(UTC), response) if response.get("usage_points") else None
 
@@ -815,6 +821,7 @@ class SyncService:
         logger.info("[SYNC] Starting full sync...")
         results: dict[str, Any] = {"pdls": {}, "errors": [], "started_at": datetime.now(UTC).isoformat()}
         own_usage_points: set[str] | None = None  # None : liste du compte illisible, relue par le volet partagé
+        skip_shared = False  # liste du compte illisible sur une réponse 200 (MED-215) : volet partagé sauté
 
         if _quota_blocked():
             logger.info(f"[SYNC] Quota de la passerelle atteint, synchro suspendue jusqu'à {_quota_blocked_until}")
@@ -848,6 +855,11 @@ class SyncService:
             logger.warning(f"[SYNC] Quota atteint dès la liste des PDL : {e}")
             results["errors"].append({"pdl": None, "error": f"rate_limited: {e}"})
             _block_until(e.retry_at)
+        except UsagePointsUnreadableError as e:
+            # /pdl a répondu mais sans liste (MED-215) : repli local comme pour un 5xx, mais pas de volet
+            # partagé à ce passage, qui relirait /pdl sur une passerelle en difficulté pour échouer pareil
+            await self._sync_local_fallback(e, results)
+            skip_shared = True
         except Exception as e:
             if not _is_gateway_auth_refused(e):
                 await self._sync_local_fallback(e, results)
@@ -857,7 +869,10 @@ class SyncService:
                 results["errors"].append({"pdl": None, "error": GATEWAY_AUTH_REFUSED_MESSAGE})
                 results["auth_refused"] = True
 
-        if not results.get("auth_refused"):
+        if skip_shared:
+            logger.warning("[SYNC] Liste des PDL du compte illisible : PDL partagés ni relus ni purgés à ce passage")
+            results["shared_purged"] = []
+        elif not results.get("auth_refused"):
             await self._sync_all_shared(results, own_usage_points)
 
         results["completed_at"] = datetime.now(UTC).isoformat()
