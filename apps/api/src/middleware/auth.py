@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import User
 from ..models.database import get_db
+from ..services.auth_cache import auth_cache_key, get_cached_user, remember_user
 from ..utils import decode_access_token
 from ..config import settings
 from .access import DEMO_EMAIL, Principal, Requirement, can_access, guard
@@ -45,12 +46,20 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str) -> Optiona
     API-key request), which blocked the event loop during the clients' synchronized bursts until
     the liveness probe on /ping timed out. The indexed lookup loads at most one row; the
     constant-time comparison on that row is kept as a guard (database collation, padding).
+
+    MED-216: a hit of the short in-process cache (services.auth_cache) skips the SQL lookup and
+    the PostgreSQL connection; the cached copy is attached to this session without SQL.
     """
+    key = auth_cache_key(token)
+    cached = await get_cached_user(key)
+    if cached is not None:
+        return await db.merge(cached, load=False)
     result = await db.execute(
         select(User).where(User.client_secret == token, User.is_active == True).limit(1)  # noqa: E712
     )
     user = result.scalars().first()
     if user is not None and secrets.compare_digest(user.client_secret, token):
+        await remember_user(key, user)
         return user
     return None
 

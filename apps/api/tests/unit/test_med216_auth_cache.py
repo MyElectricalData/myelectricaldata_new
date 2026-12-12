@@ -165,3 +165,28 @@ async def test_secret_inconnu_ou_compte_inactif_refuse(contexte, cas):
         await session.commit()
     secret = utilisateur.client_secret if cas == "inactif" else "secret-inconnu"
     assert await _active_user_by_client_secret(session, secret) is None
+
+
+async def test_hit_dans_une_autre_session_charge_le_role_sans_lire_users(contexte):
+    """GARDE : en prod chaque requête a sa session ; le hit rattache la copie en cache sans SQL sur users,
+    et le chemin des droits (selectinload du rôle, comme require_permission) reste utilisable."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
+
+    from src.models import Role
+    session, utilisateur, _, requetes = contexte
+    role = Role(name="admin", display_name="Administrateur")
+    session.add(role)
+    await session.flush()
+    utilisateur.role_id = role.id
+    utilisateur.is_admin = True
+    await session.commit()
+    await _active_user_by_client_secret(session, utilisateur.client_secret)
+    assert len(requetes) == 1
+
+    async with async_sessionmaker(session.bind, expire_on_commit=False)() as autre:
+        trouve = await _active_user_by_client_secret(autre, utilisateur.client_secret)
+        assert len(requetes) == 1  # aucune lecture de users : servi par le cache
+        assert trouve in autre and trouve.id == utilisateur.id and trouve.is_admin
+        charge = (await autre.execute(select(User).options(selectinload(User.role)).where(User.id == trouve.id))).scalar_one()
+        assert charge is trouve and charge.role.name == "admin"

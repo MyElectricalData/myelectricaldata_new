@@ -165,6 +165,10 @@ class RedisLogHandler(logging.Handler):
         """Queue the log record for the writer thread (never blocks the caller)."""
         if not self.cache_service.redis_client:
             return
+        # MED-216 : aux rafales, pousser chaque ligne d'accès et chaque INFO vers Valkey coûtait ~13 % du CPU
+        # du process (et des écritures Valkey) : seuls WARNING et plus y vont (page admin Logs) ; stdout inchangé.
+        if record.levelno <= logging.INFO or record.name == "uvicorn.access":
+            return
 
         try:
             # Filter out HTTP request logs for specific endpoints to avoid recursion

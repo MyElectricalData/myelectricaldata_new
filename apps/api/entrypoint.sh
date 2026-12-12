@@ -17,6 +17,8 @@ if [ $# -gt 0 ]; then
     echo "Using custom command: $@"
     exec "$@"
 else
-    echo "Using default production settings"
-    exec uvicorn src.main:app --host 0.0.0.0 --port 8000
+    # MED-216 : UVICORN_WORKERS process par pod (défaut 1). Chaque process a son pool PostgreSQL
+    # (DB_POOL_SIZE + DB_MAX_OVERFLOW) : pods x workers x pool doit tenir sous max_connections.
+    echo "Using default production settings (workers: ${UVICORN_WORKERS:-1})"
+    exec uvicorn src.main:app --host 0.0.0.0 --port 8000 --workers "${UVICORN_WORKERS:-1}"
 fi

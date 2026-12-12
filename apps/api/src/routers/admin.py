@@ -12,6 +12,7 @@ from ..models.database import get_db
 from ..middleware import require_admin, require_admin_flag, require_permission
 from ..schemas import APIResponse, ErrorDetail
 from ..services import rate_limiter, cache_service
+from ..services.auth_cache import invalidate_user_auth
 from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import PriceUpdateService
 from ..config import settings
@@ -491,6 +492,8 @@ async def toggle_user_status(
     # Toggle status
     user.is_active = not user.is_active
     await db.commit()
+    # MED-216 : le secret cesse tout de suite d'authentifier, dans tous les process et pods
+    await invalidate_user_auth(user_id)
 
     return APIResponse(
         success=True,
@@ -523,6 +526,8 @@ async def delete_user(
     # Delete user (cascades will handle PDLs, etc.)
     await db.delete(user)
     await db.commit()
+    # MED-216 : le secret cesse tout de suite d'authentifier, dans tous les process et pods
+    await invalidate_user_auth(user_id)
 
     return APIResponse(
         success=True,

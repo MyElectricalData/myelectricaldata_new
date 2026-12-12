@@ -290,11 +290,11 @@ def handler(valkey: FakeValkey, monkeypatch: pytest.MonkeyPatch):  # type: ignor
 
 def test_handler_ecrit_dans_la_liste_du_niveau_sans_cle_par_ligne(handler: Any, valkey: FakeValkey) -> None:
     for i in range(20):
-        handler.emit(_record(logging.INFO, f"ligne {i}"))
+        handler.emit(_record(logging.WARNING, f"ligne {i}"))
     handler.emit(_record(logging.ERROR, "boom"))
     handler.flush()
 
-    assert valkey.llen("logs:info") == 20
+    assert valkey.llen("logs:warning") == 20
     assert valkey.llen("logs:error") == 1
     assert valkey.keys_matching("logs:*:*") == []
     entry = json.loads(valkey.lrange("logs:error", 0, 0)[0])
@@ -305,15 +305,15 @@ def test_handler_ecrit_dans_la_liste_du_niveau_sans_cle_par_ligne(handler: Any, 
 
 def test_handler_reutilise_une_seule_connexion(handler: Any) -> None:
     for i in range(20):
-        handler.emit(_record(logging.INFO, f"ligne {i}"))
+        handler.emit(_record(logging.WARNING, f"ligne {i}"))
     handler.flush()
 
     assert len(handler.connections) == 1
 
 
 def test_handler_ignore_toujours_les_requetes_admin_logs_et_ping(handler: Any, valkey: FakeValkey) -> None:
-    handler.emit(_record(logging.INFO, "GET /admin/logs?limit=1000 200"))
-    handler.emit(_record(logging.INFO, "HEAD /ping 200"))
+    handler.emit(_record(logging.WARNING, "GET /admin/logs?limit=1000 200"))
+    handler.emit(_record(logging.WARNING, "HEAD /ping 200"))
     handler.flush()
 
     assert valkey.lists == {}
@@ -325,7 +325,7 @@ def test_handler_survit_a_un_valkey_en_panne(handler: Any, valkey: FakeValkey, m
 
     monkeypatch.setattr(valkey, "pipeline", boom)
 
-    handler.emit(_record(logging.INFO, "ne doit pas planter l'application"))
+    handler.emit(_record(logging.WARNING, "ne doit pas planter l'application"))
     handler.flush()
 
 
