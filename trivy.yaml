@@ -1,0 +1,24 @@
+# Configuration Trivy partagée par la CI (.github/workflows/security.yml) et les lancements locaux :
+#   trivy fs --config trivy.yaml apps/api
+# Les scans sont en RAPPORT seul : exit-code 0, résultats en SARIF dans l'onglet Security de GitHub.
+# Les scans d'image (release.yml, docker-release.yml) n'utilisent PAS ce fichier : sauter node_modules
+# masquerait les paquets réellement embarqués dans les images. Ils lisent seulement .trivyignore.
+
+exit-code: 0
+severity:
+  - HIGH
+  - CRITICAL
+
+# Toutes les alertes restent visibles, corrigeables ou non (décision MED-218).
+# ignore-unfixed sera posé avec le futur seuil bloquant.
+
+scan:
+  skip-dirs:
+    - "**/.worktrees"
+    - "**/node_modules"
+    - "**/.venv"
+    - "**/dist"
+    - "**/build"
+
+db:
+  no-progress: true
