@@ -103,6 +103,14 @@ class SharedPdlsUnreadableError(RuntimeError):
     """
 
 
+class UsagePointsUnreadableError(RuntimeError):
+    """/pdl a répondu sans liste de PDL lisible (HTTP 200 success=false hors quota, data non liste, MED-215).
+
+    Jamais une liste vide à la place : la synchro la lirait comme « plus aucun PDL du compte » et le volet
+    des PDL partagés purgerait un PDL repassé du partage au compte. Pas une ValueError (cf. SharedPdlsUnreadableError).
+    """
+
+
 class GatewayResponseError(RuntimeError):
     """Réponse 2xx de la passerelle dont le corps n'est pas du JSON (page de proxy, corps vide, MED-153).
 
@@ -295,13 +303,17 @@ class MyElectricalDataAdapter:
     # =========================================================================
 
     async def get_usage_points(self) -> dict[str, Any]:
-        """Get list of usage points (PDL) linked to the account"""
+        """PDL du compte : {"usage_points": [...]}, liste vide seulement si la passerelle l'a dite vide.
+
+        Les refus de quota (RATE_LIMIT_EXCEEDED, ENEDIS_RATE_LIMITED, queue_full) lèvent déjà
+        RateLimitExceededError dans _make_request ; tout autre corps sans liste lève UsagePointsUnreadableError.
+        """
         response = await self._make_request("GET", "/pdl")
-        # The API returns {"success": true, "data": [...]}
-        # We need to extract the data and wrap it in {"usage_points": [...]}
         if response.get("success") and isinstance(response.get("data"), list):
             return {"usage_points": response["data"]}
-        return {"usage_points": []}
+        error = response.get("error")
+        code = error.get("code") if isinstance(error, dict) else None
+        raise UsagePointsUnreadableError(f"Réponse inattendue de /pdl (code {code or 'absent'})")
 
     async def get_shared_pdls(self) -> list[dict[str, Any]]:
         """PDL que des utilisateurs partagent avec l'admin (GET /admin/shared-pdls, MED-112).

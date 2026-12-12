@@ -45,10 +45,12 @@ async def test_pdl_partage_appele_en_impersonation(gateway):
 
 @pytest.mark.asyncio
 async def test_pdl_propre_jamais_en_impersonation(gateway):
-    adapter, seen, _ = gateway
+    adapter, seen, replies = gateway
+    # Corps de /pdl en liste : un corps non liste lève UsagePointsUnreadableError depuis MED-215
+    replies["/api/pdl"] = {"success": True, "data": [{"usage_point_id": OWN}]}
     await adapter.get_consumption_daily(OWN, "2026-01-01", "2026-01-31")
     await adapter.get_contract(OWN)
-    await adapter.get_usage_points()
+    assert (await adapter.get_usage_points())["usage_points"] == [{"usage_point_id": OWN}]
 
     assert seen and all("X-Impersonate-User-Id" not in r.headers for r in seen)
 
