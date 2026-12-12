@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.37.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.4...2.37.5) (2026-12-12)
+
+### Bug Fixes
+
+* **api:** MED-215 / liste des PDL illisible levee, jamais une liste vide qui purge ([52d24f4](https://github.com/MyElectricalData/myelectricaldata_new/commit/52d24f45150ee11d7f802b0d3026a5817eee2eda))
+* **client:** MED-215 / liste des PDL illisible en 502 explicite sur POST /sync/pdl-list (revue) ([a56e2c6](https://github.com/MyElectricalData/myelectricaldata_new/commit/a56e2c6f552f3bc02ad6bf46ac6d6a11e486c9e1))
+* **client:** MED-215 / POST /sync/pdl-list : identifiants refuses (401) en 502 explicite ([70f8ade](https://github.com/MyElectricalData/myelectricaldata_new/commit/70f8ade9313d408eeb02247f0679b0ecb6bd536f))
+
 ## [2.37.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.3...2.37.4) (2026-12-11)
 
 ### Bug Fixes
