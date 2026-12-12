@@ -169,7 +169,7 @@ RATE LIMITING
 │  (reason queue_full, retry_at spread by jitter), no hourly quota consumed (MED-176)
 ├─ 1000 requests/hour per Enedis API, shared via Valkey (ENEDIS_HOURLY_LIMIT, MED-131)
 ├─ last 3 days (J-3 to J-1) first (MED-190): history calls are refused (history_budget) once the hour reaches
-│  1000 - ENEDIS_RECENT_HOURLY_RESERVE (300); recent calls may use the whole hour
+│  1000 - ENEDIS_RECENT_HOURLY_RESERVE (default 300, 500 in production since MED-217); recent calls may use the whole hour
 ├─ history load curves capped to 30 % of that hour (ENEDIS_LOAD_CURVE_HOURLY_SHARE), recent ones are not counted there
 ├─ 50 requests/day uncached per user
 ├─ 1000 requests/day with cache per user
