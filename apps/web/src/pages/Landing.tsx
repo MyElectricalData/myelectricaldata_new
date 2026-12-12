@@ -823,7 +823,7 @@ export default function Landing() {
                 <div className="w-16 h-16 bg-orange-500 dark:bg-orange-600 rounded-2xl flex items-center justify-center mb-4 group-hover:scale-110 transition-transform duration-300">
                   <LineChart className="text-white" size={32} />
                 </div>
-                <h3 className="text-2xl font-bold mb-3 text-gray-900 dark:text-white">VictoriaMetrics</h3>
+                <h3 className="text-2xl font-bold mb-3 text-gray-900 dark:text-white">VictoriaMetrics et InfluxDB</h3>
                 <p className="text-gray-700 dark:text-gray-300 text-lg leading-relaxed">
                   Stockez vos métriques dans <strong>VictoriaMetrics</strong> ou <strong>InfluxDB</strong> (line protocol) pour des analyses avancées avec Grafana
                 </p>

@@ -244,7 +244,33 @@ Les topics MQTT de la V2 ne reprennent pas ceux de la V1. L'export InfluxDB de l
 par l'exporteur [VictoriaMetrics](./integrations/victoriametrics.md), qui écrit d'autres mesures
 (`electricity_*`). Les automatisations et tableaux Grafana qui lisaient les données V1 sont à
 adapter. Pour garder une base InfluxDB (1.8 ou 2.x), le même exporteur y écrit : voir
-[Écrire dans InfluxDB](./integrations/victoriametrics.md#écrire-dans-influxdb).
+[Écrire dans InfluxDB](./integrations/victoriametrics.md#écrire-dans-influxdb). Dans l'interface,
+c'est la page **VictoriaMetrics et InfluxDB** du menu.
+
+L'export InfluxDB n'a donc pas disparu, mais les données n'ont plus la même forme :
+
+| Donnée | Client V1 | Client V2 |
+| --- | --- | --- |
+| Consommation journalière | `consumption` (tags `usage_point_id`, `year`, `month` ; champs `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=daily` (champs `value_wh`, `value_kwh`) |
+| Courbe de charge | `consumption_detail` (tags `internal`, `measure_type` ; champs `W`, `kW`, `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=detailed` (champs `value_wh`, `value_kwh`) |
+| Production | `production`, `production_detail` | `electricity_production` (mêmes tags que la consommation) |
+| Tempo | `tempo` (champ `color`) | `tempo_color`, `tempo_days`, `electricity_tempo` |
+| EcoWatt | `ecowatt_daily`, `ecowatt_detail` | `ecowatt`, `ecowatt_hourly` |
+| Prix | champ `price` calculé à l'export | non exporté (voir les pages de coût de l'interface) |
+
+Conséquences pour une base InfluxDB alimentée par la V1 :
+
+- **Historique** : les points V1 restent dans la base, intacts. La V2 peut écrire dans la même base
+  ou le même bucket sans les écraser, car les noms de mesures diffèrent. Un panneau Grafana ne
+  montre donc pas les deux périodes à la suite sans être réécrit.
+- **Profondeur** : chaque export V2 envoie la consommation et la production des **7 derniers
+  jours**. Les jours entre l'arrêt de la V1 et le premier export V2 ne sont rattrapés que s'ils
+  tombent dans cette fenêtre.
+- **Garder le format V1** : le client V2 ne sait pas écrire les mesures V1. Un projet
+  communautaire, [electricaldata2influxdb](https://github.com/alainvtr/electricaldata2influxdb)
+  (module Home Assistant, InfluxDB 2.x seulement), lit l'API du client V2 et réécrit les mesures V1
+  (prix compris) pour garder les tableaux Grafana existants. Il n'est pas maintenu par
+  MyElectricalData.
 
 ## Étape 5 : arrêter définitivement la V1
 

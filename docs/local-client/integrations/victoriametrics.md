@@ -85,9 +85,9 @@ relecture des points côté base).
 
 | Champ | InfluxDB 1.8 | InfluxDB 2.x |
 | --- | --- | --- |
-| **URL VictoriaMetrics** | `http://<hôte>:8086` | `http://<hôte>:8086` |
+| **URL VictoriaMetrics ou InfluxDB** | `http://<hôte>:8086` | `http://<hôte>:8086` |
 | **Base de données** | une base existante (voir ci-dessous) | le **nom du bucket** |
-| **Utilisateur** | si l'authentification est activée | n'importe quelle valeur |
+| **Utilisateur** | si l'authentification est activée | n'importe quelle valeur, **non vide** (sinon le jeton n'est pas envoyé) |
 | **Mot de passe** | si l'authentification est activée | un **jeton API** InfluxDB |
 
 - **InfluxDB 1.8** : la base doit être créée avant le premier export, sinon l'écriture échoue en 404 :
@@ -104,8 +104,9 @@ relecture des points côté base).
 - Le bouton **Tester** détecte ces deux cas (401 et 404) avant le premier export.
 - Dans InfluxDB, les données gardent la forme mesure + champs (`electricity_consumption`, champ
   `value_kwh`) au lieu des noms de séries VictoriaMetrics décrits plus bas.
-- Les mesures (`electricity_*`) ne sont pas celles du client V1 : voir
-  [Migrer depuis la V1](../migration-v1.md).
+- Les mesures (`electricity_*`) ne sont pas celles du client V1 (`consumption`,
+  `consumption_detail`…) : les tableaux Grafana V1 ne les lisent pas. Correspondance et solutions
+  dans [Migrer depuis la V1](../migration-v1.md#mqtt-influxdb-et-grafana).
 
 ---
 
