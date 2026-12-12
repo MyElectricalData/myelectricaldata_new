@@ -204,3 +204,22 @@ async def test_mutation_pendant_la_lecture_sql_ne_met_rien_en_cache(contexte):
     assert cle not in auth_cache
     await remember_user(cle, utilisateur, await current_global_epoch())  # sans mutation concurrente : en cache
     assert cle in auth_cache
+
+
+@pytest.mark.parametrize("methode,attendu", [("GET", True), ("HEAD", True), ("POST", False), ("PUT", False), ("PATCH", False), ("DELETE", False)])
+def test_cache_reserve_aux_lectures(methode, attendu):
+    """GARDE (revue croisée) : une écriture ne s'authentifie jamais sur une copie en cache."""
+    from types import SimpleNamespace
+
+    from src.middleware.auth import _cacheable
+    assert _cacheable(SimpleNamespace(method=methode)) is attendu
+
+
+async def test_ecriture_relit_la_ligne_et_ne_voit_pas_la_copie_perimee(contexte):
+    """GARDE (revue croisée) : sans cache, la ligne à jour est lue (partage admin révoqué, mot de passe changé)."""
+    session, utilisateur, _, requetes = contexte
+    await _active_user_by_client_secret(session, utilisateur.client_secret)  # copie mise en cache
+    utilisateur.admin_data_sharing = True
+    await session.commit()                                                    # mutation sans invalidation
+    trouve = await _active_user_by_client_secret(session, utilisateur.client_secret, use_cache=False)
+    assert len(requetes) == 2 and trouve.admin_data_sharing is True

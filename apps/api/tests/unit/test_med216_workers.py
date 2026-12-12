@@ -92,3 +92,14 @@ asyncio.run(main())
                 p.stdin.write(b"fin\n")
                 await p.stdin.drain()
         await asyncio.wait_for(asyncio.gather(*(p.communicate() for p in processus)), timeout=10)
+
+
+def test_chart_transmet_un_depassement_nul():
+    """GARDE (revue croisée) : maxOverflow=0 est rendu (0 est faux pour Helm), pas remplacé par le défaut 20."""
+    helm = shutil.which("helm")
+    if not helm:
+        pytest.skip("helm indisponible")
+    sortie = subprocess.run([helm, "template", "med216", str(CHART), "--set", "backend.dbPool.size=8,backend.dbPool.maxOverflow=0"], check=True, capture_output=True, text=True, timeout=30).stdout
+    deploiement = next(d for d in yaml.safe_load_all(sortie) if d and d.get("kind") == "Deployment" and "backend" in d["metadata"]["name"])
+    env = {e["name"]: str(e.get("value")) for c in deploiement["spec"]["template"]["spec"]["containers"] for e in c.get("env", [])}
+    assert env.get("DB_MAX_OVERFLOW") == "0" and env.get("DB_POOL_SIZE") == "8"
