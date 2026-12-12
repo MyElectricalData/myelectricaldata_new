@@ -1,0 +1,200 @@
+name: Security (Trivy)
+
+# Scans Trivy en RAPPORT seul : aucun scan ne fait échouer le run.
+# - dépendances (apps/api, apps/web, apps/docs, racine), secrets, chart Helm : à chaque PR et push
+# - images publiées (:latest) : chaque semaine, à la demande, et sur PR
+# Les résultats partent en SARIF dans l'onglet Security (une catégorie par scan) et dans le résumé du run.
+# Un scan en échec technique (base Trivy injoignable) laisse le run vert mais lève un avertissement.
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+      - develop
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Trivy 0.76.2, image multi-arch (amd64, arm64) épinglée par digest
+  TRIVY_IMAGE: aquasec/trivy:0.76.2@sha256:8f6bb947dbc528902e11f2f5be52f7b519f6a39d5d148f41166f2040499768fb
+  IMAGE_PREFIX: ghcr.io/myelectricaldata/myelectricaldata_new
+
+jobs:
+  repo:
+    name: Trivy ${{ matrix.scan }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - scan: fs-api
+            kind: fs
+            scanners: vuln
+            severity: HIGH,CRITICAL
+            target: apps/api
+          - scan: fs-web
+            kind: fs
+            scanners: vuln
+            severity: HIGH,CRITICAL
+            target: apps/web
+          - scan: fs-docs
+            kind: fs
+            scanners: vuln
+            severity: HIGH,CRITICAL
+            target: apps/docs
+          # package-lock.json de la racine seul : les applications ont leur propre scan
+          - scan: fs-root
+            kind: fs
+            scanners: vuln
+            severity: HIGH,CRITICAL
+            target: .
+            skip-dirs: apps,**/.worktrees,**/node_modules
+          - scan: secret
+            kind: fs
+            scanners: secret
+            severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+            target: .
+          - scan: config-helm
+            kind: config
+            severity: HIGH,CRITICAL
+            target: helm
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache key
+        id: day
+        run: echo "key=trivy-db-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      # Base de vulnérabilités partagée entre jobs et workflows (une par jour)
+      - name: Trivy cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: ${{ steps.day.outputs.key }}
+          restore-keys: trivy-db-
+
+      - name: Scan ${{ matrix.scan }}
+        id: scan
+        continue-on-error: true
+        env:
+          SCAN: ${{ matrix.scan }}
+          KIND: ${{ matrix.kind }}
+          SCANNERS: ${{ matrix.scanners }}
+          SEVERITY: ${{ matrix.severity }}
+          SKIP_DIRS: ${{ matrix.skip-dirs }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache" sarif
+          args=("$KIND" --config trivy.yaml --cache-dir /cache --exit-code 0
+                --severity "$SEVERITY" --format sarif --output "sarif/$SCAN.sarif")
+          if [ -n "$SCANNERS" ]; then args+=(--scanners "$SCANNERS"); fi
+          if [ -n "$SKIP_DIRS" ]; then args+=(--skip-dirs "$SKIP_DIRS"); fi
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$PWD:/src" -w /src -v "$RUNNER_TEMP/trivy-cache:/cache" \
+            "$TRIVY_IMAGE" "${args[@]}" "$TARGET"
+
+      - name: Upload SARIF
+        id: upload
+        # Pas d'envoi depuis une PR de fork ni de Dependabot : jeton en lecture seule
+        if: >-
+          steps.scan.outcome == 'success' &&
+          github.actor != 'dependabot[bot]' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: sarif/${{ matrix.scan }}.sarif
+          category: trivy-${{ matrix.scan }}
+
+      - name: Report
+        if: always()
+        env:
+          SCAN: ${{ matrix.scan }}
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          CATEGORY: trivy-${{ matrix.scan }}
+        run: bash .github/scripts/trivy-report.sh "sarif/$SCAN.sarif"
+
+  images:
+    name: Trivy latest ${{ matrix.image }} (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [backend, frontend, client]
+        arch: [amd64, arm64]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache key
+        id: day
+        run: echo "key=trivy-db-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Trivy cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: ${{ steps.day.outputs.key }}
+          restore-keys: trivy-db-
+
+      # Sans trivy.yaml (il saute node_modules, que les images embarquent) ; .trivyignore s'applique
+      - name: Scan ${{ matrix.image }}:latest (${{ matrix.arch }})
+        id: scan
+        continue-on-error: true
+        env:
+          REF: ${{ env.IMAGE_PREFIX }}/${{ matrix.image }}:latest
+          ARCH: ${{ matrix.arch }}
+          OUT: sarif/latest-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          TRIVY_USERNAME: ${{ github.actor }}
+          TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy-cache" sarif
+          docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e TRIVY_USERNAME -e TRIVY_PASSWORD \
+            -v "$PWD:/src" -w /src -v "$RUNNER_TEMP/trivy-cache:/cache" \
+            "$TRIVY_IMAGE" image --image-src remote --platform "linux/$ARCH" \
+            --ignorefile .trivyignore --cache-dir /cache --no-progress --exit-code 0 \
+            --severity HIGH,CRITICAL --format sarif --output "$OUT" "$REF"
+
+      - name: Upload SARIF
+        id: upload
+        if: >-
+          steps.scan.outcome == 'success' &&
+          github.actor != 'dependabot[bot]' &&
+          (github.event_name != 'pull_request' ||
+           github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: sarif/latest-${{ matrix.image }}-${{ matrix.arch }}.sarif
+          category: trivy-latest-${{ matrix.image }}-${{ matrix.arch }}
+
+      - name: Report
+        if: always()
+        env:
+          SCAN: latest ${{ matrix.image }} (${{ matrix.arch }})
+          SCAN_OUTCOME: ${{ steps.scan.outcome }}
+          UPLOAD_OUTCOME: ${{ steps.upload.outcome }}
+          CATEGORY: trivy-latest-${{ matrix.image }}-${{ matrix.arch }}
+          OUT: sarif/latest-${{ matrix.image }}-${{ matrix.arch }}.sarif
+        run: bash .github/scripts/trivy-report.sh "$OUT"
