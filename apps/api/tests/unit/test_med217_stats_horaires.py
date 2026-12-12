@@ -113,6 +113,14 @@ class ValkeyEnPanneQuiCede(FauxValkey):
         await self._panne()
         return 0
 
+    async def lpush(self, cle: str, *valeurs: str) -> int:
+        await self._panne()
+        return 0
+
+    async def ltrim(self, cle: str, debut: int, fin: int) -> bool:
+        await self._panne()
+        return False
+
 
 @pytest.fixture
 def horloge(monkeypatch: pytest.MonkeyPatch):

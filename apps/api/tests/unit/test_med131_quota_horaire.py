@@ -59,10 +59,12 @@ class Horloge:
 
 
 class FauxValkey:
-    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, decr, decrby, expire, get, set, eval)."""
+    """Valkey minimal : le code ne doit utiliser que ces commandes (incr, decr, decrby, expire, get, set, eval,
+    et lpush/ltrim pour la synthèse horaire durable de MED-217)."""
 
     def __init__(self) -> None:
         self.valeurs: dict[str, Any] = {}
+        self.listes: dict[str, list[str]] = {}
         self.ttls: dict[str, int] = {}
         self.en_panne = False
 
@@ -107,6 +109,20 @@ class FauxValkey:
         self.valeurs[cle] = valeur
         if ex is not None:
             self.ttls[cle] = ex
+        return True
+
+    async def lpush(self, cle: str, *valeurs: str) -> int:
+        """Synthèse horaire durable (MED-217)."""
+        self._controle()
+        liste = self.listes.setdefault(cle, [])
+        for valeur in valeurs:
+            liste.insert(0, valeur)
+        return len(liste)
+
+    async def ltrim(self, cle: str, debut: int, fin: int) -> bool:
+        self._controle()
+        liste = self.listes.get(cle, [])
+        self.listes[cle] = liste[debut : (fin + 1 if fin >= 0 else len(liste) + fin + 1)]
         return True
 
 
