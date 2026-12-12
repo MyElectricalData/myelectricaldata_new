@@ -23,6 +23,7 @@ refus après comptage est compensé (décrément), sinon des centaines de refus 
 le total et videraient la réserve des jours récents.
 """
 
+import asyncio
 import json
 import logging
 import math
@@ -90,6 +91,9 @@ _pending_decr: dict[str, int] = {}
 _pauses: dict[str, int] = {}
 _stats: dict[str, dict[str, int]] = {}
 _stats_hour: datetime | None = None
+# Publications de synthèse détachées de la requête qui bascule l'heure (revue MED-217) : référence forte, sinon
+# une tâche que plus personne n'attend peut être ramassée en cours de route
+_publishing: set["asyncio.Task[None]"] = set()
 _logged_429_hour: datetime | None = None
 
 
@@ -285,7 +289,13 @@ async def _roll_hour(current: datetime) -> None:
     _stats_hour = hour
     # Plus aucun état partagé touché au-delà : seulement des lectures et écritures sur les copies ci-dessus
     if stats:
-        await _publish_stats(ended, stats, known, pending)
+        # L'heure est déjà basculée : une annulation de la requête ici (enedis_admission annule la tâche partagée
+        # quand son dernier client abandonne) perdrait la synthèse pour de bon. La publication vit donc dans sa
+        # propre tâche, que `shield` laisse finir si l'appelant est annulé ; sinon on l'attend comme avant.
+        task = asyncio.ensure_future(_publish_stats(ended, stats, known, pending))
+        _publishing.add(task)
+        task.add_done_callback(_publishing.discard)
+        await asyncio.shield(task)
 
 
 async def _ended_total(key: str, known: dict[str, int], pending: dict[str, int]) -> int:

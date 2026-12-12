@@ -247,3 +247,41 @@ async def test_heure_sans_statistiques_ne_produit_pas_d_entree(faux, horloge):
     await enedis_quota.acquire(QUOTIDIEN)
     assert faux.listes.get(CLE_LISTE, []) == []
     assert faux.ecritures_liste == 0
+
+
+class ValkeyQuiBloque(ValkeyQuiCede):
+    """La lecture du total de l'heure écoulée attend un feu vert : la requête peut être annulée pendant ce temps."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.en_lecture = asyncio.Event()
+        self.feu_vert = asyncio.Event()
+
+    async def get(self, cle: str) -> str | None:
+        if cle == f"enedis:quota:2026120210:{API}":
+            self.en_lecture.set()
+            await self.feu_vert.wait()
+        return await super().get(cle)
+
+
+async def test_annulation_pendant_la_publication_ne_perd_pas_la_synthese(monkeypatch, horloge, caplog):
+    """Revue MED-217 : `enedis_admission` annule la tâche partagée quand son dernier client abandonne.
+
+    L'heure est déjà basculée quand la publication lit Valkey : annulée là, la synthèse de l'heure était perdue
+    (ni ligne `[ENEDIS STATS]` ni entrée durable), les appels suivants voyant la bascule faite.
+    """
+    faux = ValkeyQuiBloque()
+    monkeypatch.setattr(cache_service, "redis_client", faux)
+    await deux_admissions_puis_bascule(horloge)
+    with caplog.at_level(logging.WARNING):
+        requete = asyncio.ensure_future(enedis_quota.acquire(QUOTIDIEN))
+        await asyncio.wait_for(faux.en_lecture.wait(), timeout=1)
+        requete.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await requete
+        faux.feu_vert.set()
+        for _ in range(20):
+            await asyncio.sleep(0)
+    verifier_ligne_unique(caplog)
+    assert len(faux.listes.get(CLE_LISTE, [])) == 1
+    assert json.loads(faux.listes[CLE_LISTE][0])["apis"][API]["gateway_total"] == 2
