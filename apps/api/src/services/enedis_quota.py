@@ -15,17 +15,21 @@ est tenu par `RateLimiter` (adapters/enedis.py, file bornée MED-176) et le cré
 - une pause après un 429 d'Enedis : jusqu'à l'heure annoncée (en-tête Retry-After, ou « Call threshold
   allowed on HH:MM:SS » dans le corps, heure de Paris), sinon ENEDIS_429_PAUSE_SECONDS ;
 - une mesure durable : synthèse de l'heure écoulée (`[ENEDIS STATS]`) et corps du premier 429 de l'heure
-  (`[ENEDIS 429]`), les logs de prod tournant en moins de 2 h 30.
+  (`[ENEDIS 429]`), les logs de prod tournant en moins de 2 h 30 ; la synthèse est aussi poussée dans la liste
+  Valkey `enedis:stats:hourly` (MED-217, une entrée par pod et par heure, ~14 jours), lisible après le pic.
 
 Un refus local lève `EnedisRateLimited` (statut 429, `retry_at`) sans appeler Enedis ni consommer le quota : un
 refus après comptage est compensé (décrément), sinon des centaines de refus d'historique par heure gonfleraient
 le total et videraient la réserve des jours récents.
 """
 
+import asyncio
+import json
 import logging
 import math
 import os
 import re
+import socket
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -43,6 +47,10 @@ logger = logging.getLogger(__name__)
 PARIS = ZoneInfo("Europe/Paris")
 KEY_PREFIX = "enedis:quota"
 COUNTER_TTL_SECONDS = 2 * 3600
+# Synthèses horaires durables (MED-217) : une entrée JSON par pod et par heure, la plus récente en tête.
+# 24 h x 14 jours x 2 pods : au moins 10 jours lisibles, avec de la marge pour un pod de plus pendant un rollout
+STATS_HISTORY_KEY = "enedis:stats:hourly"
+STATS_HISTORY_MAX = 24 * 14 * 2
 # Une heure de reprise lue chez Enedis au-delà de cette durée est tenue pour suspecte : le quota est horaire
 MAX_PAUSE = timedelta(hours=2)
 _THRESHOLD = re.compile(r"allowed on\s+(\d{1,2}):(\d{2})(?::(\d{2}))?", re.IGNORECASE)
@@ -83,6 +91,9 @@ _pending_decr: dict[str, int] = {}
 _pauses: dict[str, int] = {}
 _stats: dict[str, dict[str, int]] = {}
 _stats_hour: datetime | None = None
+# Publications de synthèse détachées de la requête qui bascule l'heure (revue MED-217) : référence forte, sinon
+# une tâche que plus personne n'attend peut être ramassée en cours de route
+_publishing: set["asyncio.Task[None]"] = set()
 _logged_429_hour: datetime | None = None
 
 
@@ -251,7 +262,13 @@ def _stat(api: str, bucket: str) -> None:
 
 
 async def _roll_hour(current: datetime) -> None:
-    """Au changement d'heure, journalise la synthèse de l'heure écoulée (une ligne) et repart à zéro."""
+    """Au changement d'heure, journalise la synthèse de l'heure écoulée (une ligne) et repart à zéro.
+
+    Course (MED-217, vue en prod : deux lignes `08:00 UTC` par pod) : tout l'échange d'état (heure, statistiques,
+    miroir des compteurs de l'heure écoulée) se fait AVANT le premier `await`. Une coroutine qui entre pendant la
+    lecture de `gateway_total` voit donc déjà la nouvelle heure et ne journalise rien, et les `_stat` comptés
+    pendant ce temps vont dans la nouvelle heure sans être effacés. Pas de verrou sur le chemin des appels.
+    """
     global _stats_hour
     hour = _hour_start(current)
     if _stats_hour is None:
@@ -259,21 +276,70 @@ async def _roll_hour(current: datetime) -> None:
         return
     if hour == _stats_hour:
         return
-    if _stats:
-        families = []
-        for api, buckets in sorted(_stats.items()):
-            detail = " ".join(f"{bucket}={count}" for bucket, count in sorted(buckets.items()))
-            total = await _get_int(_counter_key(_stats_hour, api), _mirror)
-            families.append(f"{api} {detail} gateway_total={total}")
-        # WARNING et non INFO : la liste INFO des logs dans Valkey (MED-89) garde 1000 lignes et tourne en moins
-        # de 2 h 30 en prod, celle des WARNING en garde 5000 ; une ligne par heure, c'est la preuve durable
-        logger.warning(f"[ENEDIS STATS] {_stats_hour:%Y-%m-%d %H:%M} UTC pid={os.getpid()} " + " ; ".join(families))
+    ended = _stats_hour
+    stats = {api: dict(buckets) for api, buckets in _stats.items()}
+    ended_prefix = _counter_key(ended, "")
+    known = {k: v for k, v in _mirror.items() if k.startswith(ended_prefix)}
+    pending = {k: v for k, v in _pending_decr.items() if k.startswith(ended_prefix)}
     _stats.clear()
     for local in (_counts, _mirror, _pending_decr):
         for key in [k for k in local if not k.startswith(_counter_key(hour, ""))]:
             del local[key]
     _outage.intersection_update(_mirror)
     _stats_hour = hour
+    # Plus aucun état partagé touché au-delà : seulement des lectures et écritures sur les copies ci-dessus
+    if stats:
+        # L'heure est déjà basculée : une annulation de la requête ici (enedis_admission annule la tâche partagée
+        # quand son dernier client abandonne) perdrait la synthèse pour de bon. La publication vit donc dans sa
+        # propre tâche, que `shield` laisse finir si l'appelant est annulé ; sinon on l'attend comme avant.
+        task = asyncio.ensure_future(_publish_stats(ended, stats, known, pending))
+        _publishing.add(task)
+        task.add_done_callback(_publishing.discard)
+        await asyncio.shield(task)
+
+
+async def _ended_total(key: str, known: dict[str, int], pending: dict[str, int]) -> int:
+    """Total de l'heure écoulée : Valkey, sinon la dernière valeur connue capturée à la bascule."""
+    client = _store()
+    if client is not None:
+        try:
+            value = await client.get(key)
+            return max(0, (int(value) if value is not None else 0) - pending.get(key, 0))
+        except _STORE_ERRORS as e:
+            _store_failed("lecture", e)
+    return known.get(key, 0)
+
+
+async def _publish_stats(
+    ended: datetime, stats: dict[str, dict[str, int]], known: dict[str, int], pending: dict[str, int]
+) -> None:
+    """Ligne `[ENEDIS STATS]` et entrée durable dans la liste Valkey `STATS_HISTORY_KEY` (MED-217).
+
+    Les logs du pod et la liste des WARNING de Valkey tournent en moins de 3 h : les STATS du pic de 04-07 h UTC
+    étaient perdues avant 10 h Paris. Une seule liste réécrite chaque heure reste récente pour l'éviction LRU de
+    Valkey, bornée par LTRIM. Une panne Valkey est journalisée et avalée : la ligne de log reste la trace.
+    """
+    host = socket.gethostname()
+    pid = os.getpid()
+    apis: dict[str, dict[str, int]] = {}
+    families = []
+    for api, buckets in sorted(stats.items()):
+        total = await _ended_total(_counter_key(ended, api), known, pending)
+        apis[api] = {**buckets, "gateway_total": total}
+        detail = " ".join(f"{bucket}={count}" for bucket, count in sorted(buckets.items()))
+        families.append(f"{api} {detail} gateway_total={total}")
+    # WARNING et non INFO : la liste INFO des logs dans Valkey (MED-89) garde 1000 lignes et tourne en moins
+    # de 2 h 30 en prod, celle des WARNING en garde 5000. pid=1 sur tous les pods : host les distingue
+    logger.warning(f"[ENEDIS STATS] {ended:%Y-%m-%d %H:%M} UTC host={host} pid={pid} " + " ; ".join(families))
+    client = _store()
+    if client is None:
+        return
+    entry = json.dumps({"hour": ended.isoformat(), "host": host, "pid": pid, "apis": apis}, sort_keys=True)
+    try:
+        await client.lpush(STATS_HISTORY_KEY, entry)
+        await client.ltrim(STATS_HISTORY_KEY, 0, STATS_HISTORY_MAX - 1)
+    except _STORE_ERRORS as e:
+        _store_failed(f"écriture de {STATS_HISTORY_KEY}", e)
 
 
 def _refuse(api: str, reason: str, retry_at: datetime) -> None:
