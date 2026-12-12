@@ -92,6 +92,20 @@ spec:
             # SERVER_MODE is required for this chart (multi-user gateway with Enedis direct access)
             - name: SERVER_MODE
               value: {{ .Values.backend.env.SERVER_MODE | quote }}
+            # MED-216 : process uvicorn par pod et pool PostgreSQL PAR process ; pods x workers x (size + maxOverflow)
+            # doit tenir sous max_connections. Pool vide = défaut de l'application (10 + 20), variable non posée.
+            - name: UVICORN_WORKERS
+              value: {{ .Values.backend.workers | default 1 | quote }}
+            {{- with .Values.backend.dbPool }}
+            {{- if and (not (kindIs "invalid" .size)) (ne (toString .size) "") }}
+            - name: DB_POOL_SIZE
+              value: {{ .size | quote }}
+            {{- end }}
+            {{- if and (not (kindIs "invalid" .maxOverflow)) (ne (toString .maxOverflow) "") }}
+            - name: DB_MAX_OVERFLOW
+              value: {{ .maxOverflow | quote }}
+            {{- end }}
+            {{- end }}
             {{- if .Values.devMode.enabled }}
             - name: WATCHFILES_FORCE_POLLING
               value: "true"

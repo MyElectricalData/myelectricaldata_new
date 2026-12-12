@@ -29,6 +29,14 @@ devMode:
 backend:
   enabled: true
   replicaCount: 1
+  # MED-216 : process uvicorn par pod (UVICORN_WORKERS). Chaque process a son pool PostgreSQL :
+  # replicaCount x workers x (dbPool.size + dbPool.maxOverflow) + 1 connexion de verrou par process
+  # doit tenir sous max_connections de PostgreSQL. Avec plusieurs workers, relever resources.limits.cpu.
+  workers: 1
+  # Pool PostgreSQL par process ; vide = défaut de l'application (DB_POOL_SIZE 10, DB_MAX_OVERFLOW 20)
+  dbPool:
+    size:
+    maxOverflow:
 
   image:
     repository: ghcr.io/myelectricaldata/myelectricaldata_new/backend
