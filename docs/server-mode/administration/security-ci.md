@@ -28,7 +28,11 @@ Tous les scans sont en **rapport seul** : ils ne font jamais échouer un run, ni
 
 Les images sont `backend`, `frontend` et `client`, en `amd64` et `arm64`.
 
-La version de Trivy est épinglée (image `aquasec/trivy` par digest, dans la variable `TRIVY_IMAGE` de chaque workflow). La base de vulnérabilités est mise en cache une fois par jour (`actions/cache`).
+La version de Trivy est épinglée (image `aquasec/trivy` par digest, dans la variable `TRIVY_IMAGE` de chaque workflow). La base de vulnérabilités est mise en cache une fois par jour (`actions/cache`), le bundle de règles du scan Helm dans une clé à part, et le scan de secrets n'a pas de cache (il n'utilise aucune base).
+
+:::info Verrou Python et image
+Le scan `fs-api` lit `apps/api/uv.lock`, mais les images `backend` et `client` installent leurs dépendances par `pip install .` depuis `pyproject.toml`, sans verrou : les versions réellement embarquées peuvent différer, et le verrou contient aussi les outils de développement. Pour ce qui part en production, se fier aux scans d'image, pas à `fs-api`.
+:::
 
 ---
 

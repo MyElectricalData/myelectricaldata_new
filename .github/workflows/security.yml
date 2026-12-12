@@ -45,16 +45,19 @@ jobs:
             scanners: vuln
             severity: HIGH,CRITICAL
             target: apps/api
+            cache: db
           - scan: fs-web
             kind: fs
             scanners: vuln
             severity: HIGH,CRITICAL
             target: apps/web
+            cache: db
           - scan: fs-docs
             kind: fs
             scanners: vuln
             severity: HIGH,CRITICAL
             target: apps/docs
+            cache: db
           # package-lock.json de la racine seul : les applications ont leur propre scan
           - scan: fs-root
             kind: fs
@@ -62,30 +65,40 @@ jobs:
             severity: HIGH,CRITICAL
             target: .
             skip-dirs: apps,**/.worktrees,**/node_modules
+            cache: db
+          # Le scan de secrets ne télécharge aucune base : pas de cache
           - scan: secret
             kind: fs
             scanners: secret
             severity: UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
             target: .
+            cache: none
+          # Le scan de configuration télécharge le bundle de règles, pas la base de vulnérabilités
           - scan: config-helm
             kind: config
             severity: HIGH,CRITICAL
             target: helm
+            cache: checks
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Cache key
         id: day
-        run: echo "key=trivy-db-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+        env:
+          CACHE: ${{ matrix.cache }}
+        run: echo "key=trivy-$CACHE-$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
 
-      # Base de vulnérabilités partagée entre jobs et workflows (une par jour)
+      # Une clé par contenu : actions/cache n'écrit une clé qu'une fois, un job qui ne télécharge pas la base
+      # ne doit donc pas figer la clé de ceux qui la téléchargent. `db` est partagée avec les scans d'image
+      # (images ci-dessous, release.yml, docker-release.yml), une base par jour.
       - name: Trivy cache
+        if: matrix.cache != 'none'
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/trivy-cache
           key: ${{ steps.day.outputs.key }}
-          restore-keys: trivy-db-
+          restore-keys: trivy-${{ matrix.cache }}-
 
       - name: Scan ${{ matrix.scan }}
         id: scan
