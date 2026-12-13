@@ -1,0 +1,302 @@
+"""MED-238 : historique des prévisions et mesure de leur justesse."""
+
+import asyncio
+import importlib
+from datetime import date, datetime
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
+from fastapi import FastAPI
+from sqlalchemy import Boolean, Date, Float, Integer, String, UniqueConstraint, create_engine, inspect, select
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.pool import StaticPool
+
+from src.models.base import Base
+from src.models.database import get_db
+from src.models.tempo_day import TempoColor, TempoDay
+from src.routers import tempo
+from src.services import scheduler, tempo_forecast
+from src.services.cache import cache_service
+from tests.unit.med164_support import FauxValkey
+
+REFERENCE = date(2026, 12, 12)
+
+
+@pytest.fixture
+def service(monkeypatch):
+    instance = tempo_forecast.tempo_forecast_service
+    async def vide(*args, **kwargs):
+        return []
+    for nom in ("fetch_consumption_forecast", "fetch_weekly_forecast", "fetch_generation_forecast"):
+        monkeypatch.setattr(instance, nom, vide)
+    return instance
+
+
+@pytest.fixture
+async def db():
+    # L'import enregistre la nouvelle table avant create_all.
+    importlib.import_module("src.models.tempo_forecast_record")
+    engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool)
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        yield session
+    await engine.dispose()
+
+
+async def construire_payload(service, reference=REFERENCE, jours=3, publies=None):
+    return await tempo_forecast.build_forecast_payload(
+        {"BLUE": 0, "WHITE": 0, "RED": 0}, publies or {}, reference, jours
+    )
+
+
+def test_version_du_modele():
+    assert isinstance(tempo_forecast.MODEL_VERSION, str)
+    assert tempo_forecast.MODEL_VERSION.strip()
+
+
+async def test_facteurs_donnees_absentes(service):
+    previsions = await service.get_forecasts(2, 0, 0, 0, reference_date=REFERENCE)
+    for prevision in previsions:
+        for cle in ("consumption_mw", "solar_mw", "wind_mw"):
+            assert prevision.factors[cle] is None
+        assert prevision.factors["has_generation"] is False
+
+
+async def test_facteurs_donnees_rte(service, monkeypatch):
+    jour = "2026-12-14T12:00:00+01:00"
+    async def conso(*args):
+        return [{"type": "D-1", "values": [{"start_date": jour, "value": 60000.0}]}]
+    async def production(*args):
+        return [{"production_type": type_, "values": [{"start_date": jour, "value": valeur}]}
+                for type_, valeur in [("SOLAR", 1000.0), ("WIND_ONSHORE", 2000.0)]]
+    monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
+    monkeypatch.setattr(service, "fetch_generation_forecast", production)
+    prevision = (await service.get_forecasts(2, 0, 0, 0, reference_date=REFERENCE))[1]
+    assert {cle: prevision.factors[cle] for cle in ("consumption_mw", "solar_mw", "wind_mw", "has_generation")} == {
+        "consumption_mw": 60000.0, "solar_mw": 1000.0, "wind_mw": 2000.0, "has_generation": True,
+    }
+
+
+def test_schema_et_export_du_modele():
+    from src.models import TempoForecastRecord
+    from src.models.tempo_forecast_record import TempoForecastRecord as Modele
+    assert TempoForecastRecord is Modele
+    table = Modele.__table__
+    assert table.name == "tempo_forecast_records"
+    types = {"id": Integer, "reference_date": Date, "target_date": Date, "horizon": Integer,
+             "model_version": String, "probability_blue": Float, "probability_white": Float,
+             "probability_red": Float, "most_likely": String, "forecast_type": String,
+             "consumption_mw": Float, "solar_mw": Float, "wind_mw": Float,
+             "normalized_consumption": Float, "threshold_white_red": Float, "threshold_red": Float,
+             "blue_remaining": Integer, "white_remaining": Integer, "red_remaining": Integer,
+             "has_generation": Boolean}
+    for nom, type_ in types.items():
+        assert isinstance(table.c[nom].type, type_)
+    assert table.c.id.primary_key
+    for nom in ("consumption_mw", "solar_mw", "wind_mw", "normalized_consumption", "threshold_white_red", "threshold_red"):
+        assert table.c[nom].nullable
+    assert table.c.computed_at.type.timezone or getattr(table.c.computed_at.type, "impl", None).timezone
+    assert any(isinstance(c, UniqueConstraint) and {col.name for col in c.columns} ==
+               {"reference_date", "target_date", "model_version"} for c in table.constraints)
+
+
+async def test_enregistrement_exclut_publications_et_met_a_jour(db, service):
+    from src.models.tempo_forecast_record import TempoForecastRecord
+    from src.services.tempo_forecast_history import record_forecasts
+    payload = await construire_payload(service, publies={"2026-12-13": "WHITE"})
+    assert await record_forecasts(db, payload, REFERENCE) == 2
+    payload["forecasts"][1]["probability_blue"] = 42.0
+    assert await record_forecasts(db, payload, REFERENCE) == 2
+    lignes = (await db.execute(select(TempoForecastRecord).order_by(TempoForecastRecord.horizon))).scalars().all()
+    assert len(lignes) == 2
+    assert [ligne.horizon for ligne in lignes] == [2, 3]
+    assert lignes[0].reference_date == REFERENCE
+    assert lignes[0].target_date == date(2026, 12, 14)
+    assert lignes[0].probability_blue == 42.0
+    assert lignes[0].model_version == tempo_forecast.MODEL_VERSION
+    assert lignes[0].computed_at.utcoffset() is not None
+    for cle in ("consumption_mw", "solar_mw", "wind_mw", "has_generation", "blue_remaining", "white_remaining", "red_remaining"):
+        assert getattr(lignes[0], cle) == payload["forecasts"][1]["factors"][cle]
+    for cle in ("probability_white", "probability_red", "most_likely", "forecast_type", "normalized_consumption", "threshold_white_red", "threshold_red"):
+        assert getattr(lignes[0], cle) == payload["forecasts"][1][cle]
+
+
+async def test_enregistrement_conserve_deux_versions(db, service, monkeypatch):
+    from src.models.tempo_forecast_record import TempoForecastRecord
+    from src.services.tempo_forecast_history import record_forecasts
+    payload = await construire_payload(service, jours=1)
+    monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", "version-a")
+    assert await record_forecasts(db, payload, REFERENCE) == 1
+    monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", "version-b")
+    assert await record_forecasts(db, payload, REFERENCE) == 1
+    lignes = (await db.execute(select(TempoForecastRecord))).scalars().all()
+    assert {ligne.model_version for ligne in lignes} == {"version-a", "version-b"}
+
+
+async def test_erreur_base_rollback_et_journalisation(db, service, caplog, monkeypatch):
+    from src.services.tempo_forecast_history import record_forecasts
+    payload = await construire_payload(service, jours=1)
+    rollback = AsyncMock(wraps=db.rollback)
+    monkeypatch.setattr(db, "commit", AsyncMock(side_effect=RuntimeError("base indisponible")))
+    monkeypatch.setattr(db, "rollback", rollback)
+    assert await record_forecasts(db, payload, REFERENCE) == 0
+    rollback.assert_awaited_once()
+    assert "base indisponible" in caplog.text
+
+
+async def test_rapport_justesse_brier_groupes_et_jours_non_publies(db):
+    from src.models.tempo_forecast_record import TempoForecastRecord
+    from src.services.tempo_forecast_history import accuracy_report
+    # Deux lignes pour v1/J+1, une correcte, une incorrecte. Brier = (0,14 + 1,14) / 2.
+    for ref, cible, version, horizon, probs, couleur in [
+        (date(2026, 12, 1), date(2026, 12, 2), "v1", 1, (70., 20., 10.), TempoColor.BLUE),
+        (date(2026, 12, 2), date(2026, 12, 3), "v1", 1, (70., 20., 10.), TempoColor.WHITE),
+        (date(2026, 12, 1), date(2026, 12, 3), "v1", 2, (0., 100., 0.), TempoColor.WHITE),
+        (date(2026, 12, 1), date(2026, 12, 2), "v2", 1, (100., 0., 0.), TempoColor.BLUE),
+        (date(2026, 12, 4), date(2026, 12, 5), "v1", 1, (100., 0., 0.), None),
+    ]:
+        db.add(TempoForecastRecord(reference_date=ref, target_date=cible, horizon=horizon, model_version=version,
+            probability_blue=probs[0], probability_white=probs[1], probability_red=probs[2],
+            most_likely=("BLUE", "WHITE", "RED")[probs.index(max(probs))], forecast_type="D-1",
+            blue_remaining=300, white_remaining=43, red_remaining=22, has_generation=False,
+            computed_at=datetime.fromisoformat("2026-12-01T12:00:00+00:00")))
+        if couleur and not await db.get(TempoDay, cible.isoformat()):
+            db.add(TempoDay(id=cible.isoformat(), date=datetime.combine(cible, datetime.min.time()), color=couleur))
+            await db.flush()
+    await db.commit()
+    rapport = await accuracy_report(db, min_samples=2)
+    assert rapport["min_samples"] == 2
+    lignes = {(r["model_version"], r["horizon"]): r for r in rapport["rows"]}
+    assert set(lignes) == {("v1", 1), ("v1", 2), ("v2", 1)}
+    assert lignes[("v1", 1)]["n"] == 2
+    assert lignes[("v1", 1)]["accuracy"] == pytest.approx(0.5)
+    assert lignes[("v1", 1)]["brier"] == pytest.approx(0.64)
+    assert lignes[("v1", 1)]["reliable"] is True
+    for cle in (("v1", 2), ("v2", 1)):
+        assert lignes[cle]["n"] == 1
+        assert lignes[cle]["accuracy"] == pytest.approx(1.0)
+        assert lignes[cle]["brier"] == pytest.approx(0.0)
+        assert lignes[cle]["reliable"] is False
+
+
+@pytest.fixture
+def app(monkeypatch, service):
+    monkeypatch.setattr(cache_service, "redis_client", FauxValkey())
+    async def jours(*args, **kwargs):
+        return []
+    monkeypatch.setattr(tempo.rte_service, "get_tempo_days", jours)
+    application = FastAPI()
+    application.include_router(tempo.router, prefix="/api")
+    application.dependency_overrides[get_db] = lambda: object()
+    return application
+
+
+@pytest.fixture
+async def client(app):
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client
+
+
+async def test_route_accuracy_publique(client, monkeypatch):
+    history = importlib.import_module("src.services.tempo_forecast_history")
+    rapport = {"min_samples": 30, "rows": []}
+    calcul = AsyncMock(return_value=rapport)
+    monkeypatch.setattr(history, "accuracy_report", calcul)
+    reponse = await client.get("/api/tempo/forecast/accuracy")
+    assert reponse.status_code == 200
+    assert reponse.json()["success"] is True
+    assert reponse.json()["data"] == rapport
+    calcul.assert_awaited_once()
+
+
+@pytest.mark.parametrize("erreur", [False, True])
+async def test_route_serveur_enregistre_et_tolere_erreur(client, monkeypatch, erreur):
+    history = importlib.import_module("src.services.tempo_forecast_history")
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", True)
+    enregistrer = AsyncMock(side_effect=RuntimeError("historique indisponible") if erreur else None)
+    monkeypatch.setattr(history, "record_forecasts", enregistrer)
+    reponse = (await client.get("/api/tempo/forecast", params={"days": 2, "force_refresh": "true"})).json()
+    assert reponse["success"] is True
+    assert len(reponse["data"]["forecasts"]) == 2
+    enregistrer.assert_awaited_once()
+    args, kwargs = enregistrer.await_args
+    assert args[1] == reponse["data"]
+    assert (args[2] if len(args) > 2 else kwargs["reference_date"]) == date.today()
+
+
+async def test_route_client_ne_persiste_pas(client, monkeypatch):
+    from src.adapters import myelectricaldata
+    history = importlib.import_module("src.services.tempo_forecast_history")
+    enregistrer = AsyncMock()
+    monkeypatch.setattr(history, "record_forecasts", enregistrer)
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", False)
+    adapter = SimpleNamespace(get_tempo_forecast=AsyncMock(return_value={"success": True, "data": {"forecasts": []}}))
+    monkeypatch.setattr(myelectricaldata, "get_med_adapter", lambda: adapter)
+    reponse = (await client.get("/api/tempo/forecast", params={"force_refresh": "true"})).json()
+    assert reponse["success"] is True
+    enregistrer.assert_not_awaited()
+
+
+async def test_scheduler_enregistre_une_iteration(monkeypatch, service):
+    history = importlib.import_module("src.services.tempo_forecast_history")
+    enregistrer = AsyncMock()
+    monkeypatch.setattr(history, "record_forecasts", enregistrer)
+    db = object()
+    contexte = MagicMock()
+    contexte.__aenter__ = AsyncMock(return_value=db)
+    contexte.__aexit__ = AsyncMock(return_value=False)
+    monkeypatch.setattr(scheduler, "async_session_maker", lambda: contexte)
+    monkeypatch.setattr(scheduler, "should_refresh", AsyncMock(return_value=True))
+    monkeypatch.setattr(scheduler, "update_refresh_time", AsyncMock())
+    monkeypatch.setattr(tempo_forecast, "load_season_days", AsyncMock(return_value=({"BLUE": 0, "WHITE": 0, "RED": 0}, {})))
+    monkeypatch.setattr(cache_service, "redis_client", FauxValkey())
+    monkeypatch.setattr(scheduler.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError))
+    with pytest.raises(asyncio.CancelledError):
+        await scheduler.refresh_tempo_forecast_cache_task()
+    enregistrer.assert_awaited_once()
+    args, kwargs = enregistrer.await_args
+    assert args[0] is db
+    assert len(args[1]["forecasts"]) == 6
+    assert (args[2] if len(args) > 2 else kwargs["reference_date"]) == date.today()
+
+
+def test_migration_tete_unique_et_upgrade_idempotent(monkeypatch):
+    scripts = ScriptDirectory.from_config(Config("alembic.ini"))
+    tetes = scripts.get_heads()
+    assert len(tetes) == 1
+    tete = scripts.get_revision(tetes[0])
+    assert tete.revision != "d5f1b7c3e9a2"
+    assert tete.down_revision == "d5f1b7c3e9a2"
+    spec = importlib.util.spec_from_file_location("migration_med238", Path(tete.path))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    engine = create_engine("sqlite://")
+    with engine.begin() as conn:
+        operations = Operations(MigrationContext.configure(conn))
+        monkeypatch.setattr(module, "op", operations)
+        module.upgrade()
+        assert inspect(conn).has_table("tempo_forecast_records")
+        module.upgrade()
+    engine.dispose()
+
+
+async def test_non_regression_couleur_publiee(service):
+    prevision = (await service.get_forecasts(1, 0, 0, 0, reference_date=date(2026, 12, 13),
+                                            published_colors={"2026-12-14": "WHITE"}))[0]
+    assert (prevision.probability_blue, prevision.probability_white, prevision.probability_red) == (0.0, 100.0, 0.0)
+    assert prevision.most_likely == "WHITE"
+    assert prevision.forecast_type == "RTE_PUBLISHED"
+
+
+async def test_non_regression_dimanche_bleu(service):
+    prevision = (await service.get_forecasts(1, 0, 0, 0, reference_date=REFERENCE))[0]
+    assert (prevision.probability_blue, prevision.probability_white, prevision.probability_red) == (100.0, 0.0, 0.0)
+    assert prevision.most_likely == "BLUE"
