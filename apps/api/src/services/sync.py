@@ -29,7 +29,15 @@ from ..models.tempo_day import TempoDay, TempoColor
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from .edf_zen_flex import OFFER_START, paris_today
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
-from .upsert import ENERGY_KEY, conflict_target, daily_index_target, dialect_insert, index_exists, is_sqlite
+from .upsert import (
+    ENERGY_KEY,
+    conflict_target,
+    daily_index_target,
+    dialect_insert,
+    energy_update_set,
+    index_exists,
+    is_sqlite,
+)
 from ..models.client_mode import (
     AddressData,
     ConfirmedEmptyDay,
@@ -183,11 +191,7 @@ async def upsert_detailed_energy(
     stmt = dialect_insert(db, model_class).values(records)
     stmt = stmt.on_conflict_do_update(
         **conflict_target(db, f"uq_{model_class.__tablename__}", ENERGY_KEY),
-        set_={
-            "value": stmt.excluded.value,
-            "raw_data": stmt.excluded.raw_data,
-            "updated_at": datetime.now(UTC),
-        },
+        set_=energy_update_set(model_class, stmt, datetime.now(UTC)),
     )
     await db.execute(stmt)
     await db.commit()
@@ -1811,17 +1815,13 @@ class SyncService:
         for batch, is_daily in batches:
             stmt = dialect_insert(self.db, model_class).values(batch)
 
-            # On conflict, update value and raw_data
+            # On conflict, update value and raw_data; updated_at only moves with the value (MED-233)
             target = (
                 daily_index_target(ENERGY_KEY) if is_daily else conflict_target(self.db, constraint, ENERGY_KEY)
             )
             stmt = stmt.on_conflict_do_update(
                 **target,
-                set_={
-                    "value": stmt.excluded.value,
-                    "raw_data": stmt.excluded.raw_data,
-                    "updated_at": datetime.now(UTC),
-                },
+                set_=energy_update_set(model_class, stmt, datetime.now(UTC)),
             )
             await self.db.execute(stmt)
 
