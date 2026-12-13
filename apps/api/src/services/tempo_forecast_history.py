@@ -128,12 +128,8 @@ def _group(samples: list[tuple[TempoForecastRecord, str]], min_samples: int) -> 
     ]
 
 
-async def accuracy_report(db: AsyncSession, min_samples: int = DEFAULT_MIN_SAMPLES) -> dict[str, Any]:
-    """Justesse mesurée des prévisions émises, par version et horizon (année entière et hiver).
-
-    Jointure faite en Python : ``TempoDay.id`` est une chaîne YYYY-MM-DD, ``target_date`` une date,
-    et le volume reste faible (au plus 6 lignes par jour et par version).
-    """
+async def _published_samples(db: AsyncSession) -> list[tuple[TempoForecastRecord, str]]:
+    """Prévisions enregistrées dont le jour visé a une couleur publiée, avec cette couleur."""
     records = (
         await db.execute(
             select(TempoForecastRecord).where(
@@ -148,11 +144,61 @@ async def accuracy_report(db: AsyncSession, min_samples: int = DEFAULT_MIN_SAMPL
         published = {
             tempo_forecast.tempo_day_key(day): tempo_forecast.tempo_day_color(day) for day in days
         }
-    samples = [
+    return [
         (record, published[record.target_date.isoformat()])
         for record in records
         if published.get(record.target_date.isoformat()) in COLORS
     ]
+
+
+async def history_rows(db: AsyncSession, model_version: str | None = None) -> list[dict[str, Any]]:
+    """Prévisions comparables (couleur publiée connue), au format des lignes de tempo_backtest.py.
+
+    Sert au recalibrage (scripts/tempo_fit.py) sur les prévisions réellement émises.
+    """
+    samples = await _published_samples(db)
+    rows = []
+    for record, real in sorted(samples, key=lambda s: (s[0].reference_date, s[0].target_date)):
+        if model_version is not None and record.model_version != model_version:
+            continue
+        rows.append(
+            {
+                "ref": record.reference_date.isoformat(),
+                "date": record.target_date.isoformat(),
+                "h": record.horizon,
+                "real": real,
+                "model_version": record.model_version,
+                "p": {
+                    "BLUE": record.probability_blue,
+                    "WHITE": record.probability_white,
+                    "RED": record.probability_red,
+                },
+                "most_likely": record.most_likely,
+                "forecast_type": record.forecast_type,
+                "norm": record.normalized_consumption,
+                "thr_wr": record.threshold_white_red,
+                "thr_r": record.threshold_red,
+                "factors": {
+                    "consumption_mw": record.consumption_mw,
+                    "solar_mw": record.solar_mw,
+                    "wind_mw": record.wind_mw,
+                    "blue_remaining": record.blue_remaining,
+                    "white_remaining": record.white_remaining,
+                    "red_remaining": record.red_remaining,
+                    "has_generation": record.has_generation,
+                },
+            }
+        )
+    return rows
+
+
+async def accuracy_report(db: AsyncSession, min_samples: int = DEFAULT_MIN_SAMPLES) -> dict[str, Any]:
+    """Justesse mesurée des prévisions émises, par version et horizon (année entière et hiver).
+
+    Jointure faite en Python : ``TempoDay.id`` est une chaîne YYYY-MM-DD, ``target_date`` une date,
+    et le volume reste faible (au plus 6 lignes par jour et par version).
+    """
+    samples = await _published_samples(db)
     winter = [(record, real) for record, real in samples if record.target_date.month in WINTER_MONTHS]
     return {
         "min_samples": min_samples,

@@ -317,3 +317,32 @@ async def test_non_regression_dimanche_bleu(service):
     prevision = (await service.get_forecasts(1, 0, 0, 0, reference_date=REFERENCE))[0]
     assert (prevision.probability_blue, prevision.probability_white, prevision.probability_red) == (100.0, 0.0, 0.0)
     assert prevision.most_likely == "BLUE"
+
+
+async def test_historique_lignes_au_format_du_rejeu(db, service):
+    from src.services.tempo_forecast_history import history_rows, record_forecasts
+    payload = await construire_payload(service, jours=3)
+    assert await record_forecasts(db, payload, REFERENCE) == 3
+    # Seul le 14/12 a une couleur publiée : le 13 et le 15 ne sont pas comparables.
+    db.add(TempoDay(id="2026-12-14", date=datetime(2026, 12, 14), color=TempoColor.WHITE))
+    await db.commit()
+    lignes = await history_rows(db)
+    assert [(ligne["date"], ligne["h"], ligne["real"]) for ligne in lignes] == [("2026-12-14", 2, "WHITE")]
+    prevue = payload["forecasts"][1]
+    assert lignes[0]["p"] == {c: prevue[f"probability_{c.lower()}"] for c in ("BLUE", "WHITE", "RED")}
+    assert lignes[0]["thr_wr"] == prevue["threshold_white_red"]
+    assert lignes[0]["factors"]["red_remaining"] == prevue["factors"]["red_remaining"]
+    assert await history_rows(db, model_version="autre") == []
+
+
+async def test_route_historique_serveur_seulement(client, monkeypatch):
+    history = importlib.import_module("src.services.tempo_forecast_history")
+    lignes = AsyncMock(return_value=[{"date": "2026-12-14"}])
+    monkeypatch.setattr(history, "history_rows", lignes)
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", False)
+    assert (await client.get("/api/tempo/forecast/history")).json()["success"] is False
+    lignes.assert_not_awaited()
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", True)
+    reponse = (await client.get("/api/tempo/forecast/history", params={"model_version": "2.42.0"})).json()
+    assert reponse["data"] == {"rows": [{"date": "2026-12-14"}]}
+    assert lignes.await_args.args[1] == "2.42.0"

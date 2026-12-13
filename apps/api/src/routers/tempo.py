@@ -487,6 +487,33 @@ async def get_tempo_forecast_accuracy(db: AsyncSession = Depends(get_db)) -> API
         return APIResponse(success=False, error=ErrorDetail(code="ACCURACY_ERROR", message=str(e)))
 
 
+@router.get("/forecast/history", response_model=APIResponse)
+async def get_tempo_forecast_history(
+    model_version: str | None = Query(None, max_length=32, description="Version du modèle (toutes si absent)"),
+    db: AsyncSession = Depends(get_db),
+) -> APIResponse:
+    """Prévisions Tempo émises dont la couleur réelle est publiée (public, MED-238).
+
+    Une ligne par prévision (jour du calcul, jour visé, horizon, probabilités, entrées du calcul,
+    couleur réelle), au format de ``scripts/tempo_backtest.py`` : sert au recalibrage
+    (``scripts/tempo_fit.py --url``). Données publiques seulement (RTE), aucune donnée de compte.
+    Mode serveur seulement : le client n'enregistre aucune prévision.
+    """
+    if settings.CLIENT_MODE:
+        return APIResponse(
+            success=False,
+            error=ErrorDetail(code="SERVER_ONLY", message="Historique disponible sur la passerelle seulement"),
+        )
+    try:
+        from ..services import tempo_forecast_history
+
+        rows = await tempo_forecast_history.history_rows(db, model_version)
+        return APIResponse(success=True, data={"rows": rows})
+    except Exception as e:
+        logger.error(f"[TEMPO FORECAST HISTORY ERROR] {e}")
+        return APIResponse(success=False, error=ErrorDetail(code="HISTORY_ERROR", message=str(e)))
+
+
 @router.delete("/clear-old", response_model=APIResponse)
 async def clear_old_tempo_data(
     days_to_keep: int = Query(
