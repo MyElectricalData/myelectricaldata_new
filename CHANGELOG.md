@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.43.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.42.0...2.43.0) (2026-12-13)
+
+### Features
+
+* **web:** MED-236 / Tempo sans plage HC remontée : répartition HC/HP sur 22 h-6 h ([841f697](https://github.com/MyElectricalData/myelectricaldata_new/commit/841f697ee6414b16f01bbefbe621a8ef46ea21d5)), closes [#274](https://github.com/MyElectricalData/myelectricaldata_new/issues/274)
+
 ## [2.42.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.41.0...2.42.0) (2026-12-13)
 
 ### Features
