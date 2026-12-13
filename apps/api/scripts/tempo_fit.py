@@ -13,7 +13,8 @@ Deux jeux : avec production solaire/éolienne prévue (J+1) ou sans (J+2 à J+6)
 Sources de lignes (même format) :
   --rows <fichier>  : sortie --out de scripts/tempo_backtest.py (rejeu, borne haute) ;
   --url <base>      : historique RÉEL des prévisions émises, route publique
-                      <base>/tempo/forecast/history (ex. https://www.v2.myelectricaldata.fr/api).
+                      <base>/tempo/forecast/history (ex. https://www.v2.myelectricaldata.fr/api) ;
+                      une seule version du modèle (--model-version si l'historique en porte plusieurs).
 
 Variantes :
   --norm OFFSET,SCALE      renormalise la consommation (ex. 55000,8000, normalisation de MED-235) ;
@@ -43,6 +44,7 @@ import json
 import math
 import urllib.parse
 import urllib.request
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 
@@ -163,6 +165,10 @@ class Variant:
             v = fit([self.features_red(r) for r in rr], [int(r["real"] == "RED") for r in rr]) if rr else [-30.0, 0, 0]
             self.params[gen] = (w, v)
 
+    def can_evaluate(self, r: dict) -> bool:
+        """Dimanche (toujours bleu) ou catégorie de production apprise."""
+        return dt.date.fromisoformat(r["date"]).weekday() == 6 or self.has_generation(r) in self.params
+
     def prob(self, r: dict) -> dict[str, float]:
         d = dt.date.fromisoformat(r["date"])
         if d.weekday() == 6:
@@ -204,7 +210,14 @@ def load_rows(path: Path | None, url: str | None, model_version: str | None) -> 
             body = json.loads(response.read())
         if not body.get("success"):
             raise SystemExit(f"Historique illisible : {body.get('error')}")
-        return list(body["data"]["rows"]), None
+        rows = list(body["data"]["rows"])
+        versions = Counter(str(r.get("model_version")) for r in rows)
+        if len(versions) > 1:
+            # Deux versions n'ont ni la même échelle de normalisation ni les mêmes probabilités :
+            # les mélanger fausserait l'apprentissage et la mesure de l'origine.
+            listed = ", ".join(f"{v} ({n})" for v, n in sorted(versions.items()))
+            raise SystemExit(f"Historique à plusieurs versions du modèle : {listed}. Choisir avec --model-version.")
+        return rows, None
     assert path is not None
     data = json.loads(path.read_text())
     if isinstance(data, dict):
@@ -213,14 +226,24 @@ def load_rows(path: Path | None, url: str | None, model_version: str | None) -> 
 
 
 def report(rows: list[dict], variant: Variant, seasons: tuple[int, ...]) -> dict:
+    """Origine et variante mesurées sur les MÊMES lignes : celles que la variante sait évaluer.
+
+    Une catégorie (avec ou sans production) absente de l'apprentissage n'a pas de paramètres :
+    ses lignes sont écartées des deux mesures et comptées dans ``non_evaluees``.
+    """
     out: dict = {}
     for s in seasons:
         for label, horizons in (("J+1", (1,)), ("J+2..6", (2, 3, 4, 5, 6))):
             for winter in (False, True):
                 sel = [r for r in rows if season(r["date"]) == s and r["h"] in horizons
                        and (not winter or dt.date.fromisoformat(r["date"]).month in WINTER)]
+                evaluable = [r for r in sel if variant.can_evaluate(r)]
                 key = f"{s}-{s + 1} {'hiver ' if winter else ''}{label}"
-                out[key] = {"origine": metrics(sel, original), "variante": metrics(sel, variant.prob)}
+                out[key] = {
+                    "origine": metrics(evaluable, original),
+                    "variante": metrics(evaluable, variant.prob),
+                    "non_evaluees": len(sel) - len(evaluable),
+                }
     return out
 
 
@@ -254,6 +277,8 @@ def main() -> None:
     variant = Variant(source_norm, pair(a.norm) if a.norm else None, a.holiday_rule)
     variant.train([r for r in rows if season(r["date"]) == a.train_season
                    and dt.date.fromisoformat(r["date"]).weekday() != 6])
+    if not variant.params:
+        raise SystemExit(f"Aucune ligne d'apprentissage pour la saison {a.train_season}-{a.train_season + 1}.")
     constants = {
         "CALIBRATION_NON_BLUE": {str(g): [round(x, 3) for x in p[0]] for g, p in variant.params.items()},
         "CALIBRATION_RED_SHARE": {str(g): [round(x, 3) for x in p[1]] for g, p in variant.params.items()},

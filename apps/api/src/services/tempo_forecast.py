@@ -810,11 +810,23 @@ class TempoForecastService:
             # heures 0-6 h de J+2 dans la prévision D-2, publiée le jour du calcul. Type affiché :
             # source majoritaire de la journée.
             by_day: dict[str, list[tuple[str, float]]] = {}
+            # Heures 0-6 h de chaque jour civil (valeurs horaires) : fin de la journée Tempo de la veille
+            nights: dict[str, list[tuple[str, float]]] = {}
             for start, (_, source, mw, whole_day) in consumption_points.items():
                 # Une valeur journalière (pas d'un jour) garde son jour civil : décalée de 6 h,
                 # elle tomberait sur la veille
                 day_key = tempo_day_of(start, 0 if whole_day else TEMPO_DAY_START_HOUR)
                 by_day.setdefault(day_key, []).append((source, mw))
+                civil_day = tempo_day_of(start, 0)
+                if not whole_day and civil_day != day_key:
+                    nights.setdefault(civil_day, []).append((source, mw))
+            # Nuit du lendemain sans valeur horaire (source suivante journalière, ou absente) :
+            # persistance de la nuit du jour même, comme le rejeu, plutôt qu'une moyenne sur 6 h-24 h
+            # seulement, sans les heures creuses (biais vers le blanc et le rouge).
+            for date_key, points in by_day.items():
+                next_day = (date.fromisoformat(date_key) + timedelta(days=1)).isoformat()
+                if next_day not in nights and date_key in nights:
+                    points.extend(nights[date_key])
             for date_key, points in by_day.items():
                 sources = [source for source, _ in points]
                 consumption_data[date_key] = {

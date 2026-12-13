@@ -3,6 +3,7 @@
 import asyncio
 import importlib
 import importlib.util
+import json
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -414,8 +415,35 @@ async def test_journee_tempo_6h_6h_et_priorite_des_sources(service, monkeypatch)
     previsions = await service.get_forecasts(3, 0, 0, 0, reference_date=REFERENCE)
     assert previsions[1].factors["consumption_mw"] == 55000.0  # (60000 + 50000) / 2
     assert previsions[1].forecast_type in ("D-1", "D-2")
-    assert previsions[2].factors["consumption_mw"] == 70000.0
+    # 15/12 : nuit du 16 inconnue, persistance de la nuit du 15 (03 h) : (70000 + 50000) / 2
+    assert previsions[2].factors["consumption_mw"] == 60000.0
     assert previsions[0].factors["consumption_mw"] == 90000.0
+
+
+async def test_nuit_suivante_absente_persistance_de_la_nuit(service, monkeypatch):
+    # Revue MED-238 : D-2 horaire sur le 14 (J+2), hebdomadaire JOURNALIÈRE le 15. Sans valeur
+    # horaire de 0-6 h le 15, la journée Tempo du 14 ne garde pas que 6 h-24 h (heures pleines) :
+    # elle reprend la nuit du 14 (persistance), comme le rejeu.
+    async def conso(*args):
+        return [
+            {"type": "D-1", "values": [
+                {"start_date": "2026-12-13T03:00:00+01:00", "value": 40000.0},
+                {"start_date": "2026-12-13T12:00:00+01:00", "value": 60000.0},
+            ]},
+            {"type": "D-2", "values": [
+                {"start_date": "2026-12-14T03:00:00+01:00", "value": 45000.0},
+                {"start_date": "2026-12-14T12:00:00+01:00", "value": 75000.0},
+            ]},
+        ]
+    async def hebdo():
+        return [{"values": [{"start_date": "2026-12-15T00:00:00+01:00", "end_date": "2026-12-16T00:00:00+01:00",
+                             "value": 65000.0}]}]
+    monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
+    monkeypatch.setattr(service, "fetch_weekly_forecast", hebdo)
+    previsions = await service.get_forecasts(3, 0, 0, 0, reference_date=REFERENCE)
+    assert previsions[0].factors["consumption_mw"] == 52500.0  # 13/12 : (60000 + 45000) / 2, nuit réelle du 14
+    assert previsions[1].factors["consumption_mw"] == 60000.0  # 14/12 : (75000 + 45000) / 2, pas 75000
+    assert previsions[2].factors["consumption_mw"] == 65000.0  # 15/12 : valeur journalière seule
 
 
 @pytest.mark.parametrize("debut, attendu", [
@@ -438,3 +466,48 @@ async def test_valeur_hebdomadaire_journaliere_garde_son_jour(service, monkeypat
     assert previsions[3].date == "2026-12-16"
     assert previsions[3].factors["consumption_mw"] == 65000.0
     assert previsions[2].factors["consumption_mw"] is None
+
+
+def _tempo_fit():
+    spec = importlib.util.spec_from_file_location("tempo_fit", Path("scripts/tempo_fit.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _ligne_fit(jour: str, h: int, real: str, gen: bool) -> dict:
+    return {"date": jour, "h": h, "real": real, "norm": 0.5, "thr_wr": 0.0, "thr_r": 1.0,
+            "p": {"BLUE": 50.0, "WHITE": 30.0, "RED": 20.0},
+            "factors": {"has_generation": gen, "red_remaining": 10, "white_remaining": 20}}
+
+
+def test_fit_categorie_non_apprise_ecartee_sans_keyerror():
+    # Revue MED-238 : apprentissage sans ligne « avec production », test qui en contient.
+    fit = _tempo_fit()
+    variante = fit.Variant((46050.0, 2160.0), None, True)
+    variante.train([_ligne_fit("2025-12-02", 2, c, False) for c in ("BLUE", "WHITE", "BLUE", "RED")])
+    assert True not in variante.params
+    lignes = [_ligne_fit("2026-12-01", 1, "WHITE", True), _ligne_fit("2026-12-02", 2, "BLUE", False)]
+    rapport = fit.report(lignes, variante, (2026,))
+    assert rapport["2026-2027 J+1"]["non_evaluees"] == 1
+    assert rapport["2026-2027 J+1"]["variante"] == {"n": 0}
+    assert rapport["2026-2027 J+2..6"]["variante"]["n"] == 1
+
+
+def test_fit_historique_a_plusieurs_versions_refuse(monkeypatch):
+    fit = _tempo_fit()
+    corps = {"success": True, "data": {"rows": [
+        {**_ligne_fit("2026-12-01", 1, "BLUE", True), "model_version": v} for v in ("2026.12.13", "2027.01.10")
+    ]}}
+
+    class Reponse:
+        def __enter__(self):
+            return self
+        def __exit__(self, *args):
+            return False
+        def read(self):
+            return json.dumps(corps).encode()
+
+    monkeypatch.setattr(fit.urllib.request, "urlopen", lambda *a, **k: Reponse())
+    with pytest.raises(SystemExit, match="--model-version"):
+        fit.load_rows(None, "https://exemple.invalid/api", None)
