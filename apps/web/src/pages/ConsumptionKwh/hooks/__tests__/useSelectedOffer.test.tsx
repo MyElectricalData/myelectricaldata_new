@@ -11,7 +11,7 @@ const offers = [
 ]
 function selected(id: string | null | undefined) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
-  client.setQueryData(offersWithHistoryQueryOptions().queryKey, offers)
+  client.setQueryData(offersWithHistoryQueryOptions().queryKey, offers as any)
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   const useSelectedOffer = modules['../useSelectedOffer.ts']?.useSelectedOffer
   expect(useSelectedOffer, 'export useSelectedOffer attendu').toBeTypeOf('function')

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
-import { act, renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { TEMPO_DEFAULT_OFFPEAK, ZEN_FLEX_DEFAULT_OFFPEAK } from '@/utils/offpeakHours'
@@ -17,7 +17,8 @@ const zen = { id: 'zen', name: 'Zen Week-End - Option Flex', offer_type: 'SEASON
 const zenClosed = { ...zen, id: 'zen-closed', valid_to: '2020-01-01' }
 const base = { id: 'base', name: 'Base', offer_type: 'BASE', valid_to: null }
 
-function setup(initialDetails: any, offers: any[] | undefined = [zen, zenClosed, base]) {
+// offers = null : catalogue pas encore arrivé (undefined prendrait la valeur par défaut)
+function setup(initialDetails: any, offers: any[] | null = [zen, zenClosed, base]) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } })
   if (offers) client.setQueryData(offersWithHistoryQueryOptions().queryKey, offers)
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
@@ -42,12 +43,13 @@ describe('useKwhOffpeak : offre Zen Flex', () => {
     expect(result.current.ignoreSeasons).toBe(true)
   })
 
-  it('se met à jour quand le catalogue arrive après le premier rendu', () => {
-    const { result, client } = setup({ selected_offer_id: 'zen', pricing_option: 'HC_HP', offpeak_hours: { ranges: ['22:00-06:00'] } }, undefined)
+  it('se met à jour quand le catalogue arrive après le premier rendu', async () => {
+    const { result, client } = setup({ selected_offer_id: 'zen', pricing_option: 'HC_HP', offpeak_hours: { ranges: ['22:00-06:00'] } }, null)
     expect(result.current.selectedOffer).toBeNull()
     expect(result.current.offpeakHours).toEqual({ ranges: ['22:00-06:00'] })
-    act(() => { client.setQueryData(offersWithHistoryQueryOptions().queryKey, [zen, base]) })
-    expect(result.current.offpeakHours).toBe(ZEN_FLEX_DEFAULT_OFFPEAK)
+    // React Query notifie ses observateurs hors du tour courant (notifyManager) : attendre le rendu
+    act(() => { client.setQueryData(offersWithHistoryQueryOptions().queryKey, [zen, base] as any) })
+    await waitFor(() => expect(result.current.offpeakHours).toBe(ZEN_FLEX_DEFAULT_OFFPEAK))
   })
 
   it('suit le changement d’offre du PDL', () => {
