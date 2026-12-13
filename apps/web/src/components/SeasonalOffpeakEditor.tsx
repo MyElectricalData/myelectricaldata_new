@@ -61,6 +61,12 @@ function baseRanges(offpeakHours: unknown): Range[] {
   return parsed.length > 0 ? parsed : [{ start: '22:00', end: '06:00' }]
 }
 
+/** offpeak_hours sans la clé des jours entièrement HC (qui s'enregistre à part des saisons) */
+function withoutFullDays(offpeakHours: unknown): unknown {
+  if (!offpeakHours || typeof offpeakHours !== 'object' || Array.isArray(offpeakHours)) return offpeakHours
+  return Object.fromEntries(Object.entries(offpeakHours).filter(([key]) => key !== FULL_OFFPEAK_KEY))
+}
+
 function readSeasons(offpeakHours: unknown): { since: string; winter: Range[]; summer: Range[] } | null {
   if (!offpeakHours || typeof offpeakHours !== 'object' || Array.isArray(offpeakHours)) return null
   const raw = (offpeakHours as Record<string, unknown>)[SEASONS_KEY] as OffpeakSeasonsConfig | undefined
@@ -102,8 +108,10 @@ function Timeline({ ranges }: { ranges: Range[] }) {
 
 export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = false }: SeasonalOffpeakEditorProps) {
   const queryClient = useQueryClient()
-  // Clé stable : un rechargement du PDL aux mêmes valeurs ne réinitialise pas la saisie en cours
-  const savedKey = JSON.stringify(offpeakHours ?? null)
+  // Clés stables : un rechargement du PDL aux mêmes valeurs ne réinitialise pas la saisie en cours, et
+  // enregistrer les jours entièrement HC ne touche pas aux plages saisonnières en cours de saisie (ni l'inverse)
+  const savedKey = JSON.stringify(withoutFullDays(offpeakHours) ?? null)
+  const fullDaysKey = JSON.stringify(parseFullOffpeakDays(offpeakHours))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const saved = useMemo(() => readSeasons(offpeakHours), [savedKey])
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -113,13 +121,16 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const [ranges, setRanges] = useState<Record<OffpeakSeason, Range[]>>(() => initialRanges(saved, base))
   const [fullDays, setFullDays] = useState<number[]>(() => parseFullOffpeakDays(offpeakHours))
 
-  // Nouvelles valeurs du PDL (enregistrement, synchronisation)
+  // Nouvelles valeurs du PDL (enregistrement, synchronisation) : saisons et jours se réinitialisent à part
   useEffect(() => {
     setEnabled(saved !== null)
     setSince(saved?.since || '')
     setRanges(initialRanges(saved, base))
+  }, [saved, base])
+  useEffect(() => {
     setFullDays(parseFullOffpeakDays(offpeakHours))
-  }, [saved, base, offpeakHours])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullDaysKey])
 
   // Plages habituelles et jours entièrement HC enregistrés conservés tels quels, sans les saisons
   const current = () =>

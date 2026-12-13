@@ -117,14 +117,18 @@ export function offpeakRangesResolver(
   const seasons = options.ignoreSeasons ? null : parseOffpeakSeasons(offpeakConfig)
   const fullDays = options.ignoreSeasons ? [] : parseFullOffpeakDays(offpeakConfig)
   const allDay: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 24, endMin: 0 }]
+  // Plage vide (00:00-00:00, jamais HC) : isOffpeakTime lit une liste vide comme le défaut 22h-6h, alors que
+  // des jours cochés sans aucune autre plage veulent dire « HP le reste du temps », comme dans les exports
+  const never: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 0, endMin: 0 }]
+  const noneOutsideFullDays = (ranges: OffpeakRange[]) => (ranges.length === 0 && fullDays.length > 0 ? never : ranges)
   return (day: Date | string) => {
     const key = dayKey(day)
     // Jour coché entièrement HC : toute la journée est HC, quelle que soit la saison
     if (fullDays.includes(weekdayIndex(key))) return allDay
-    if (!seasons) return base
-    if (seasons.since && key < seasons.since) return base
+    if (!seasons) return noneOutsideFullDays(base)
+    if (seasons.since && key < seasons.since) return noneOutsideFullDays(base)
     const ranges = seasonOf(key) === 'summer' ? seasons.summer : seasons.winter
-    return ranges.length > 0 ? ranges : base
+    return noneOutsideFullDays(ranges.length > 0 ? ranges : base)
   }
 }
 

@@ -218,4 +218,18 @@ describe('jour entièrement HC et offre Tempo (MED-230)', () => {
     expect(isOffpeakTime(12, 0, at('2027-01-18'))).toBe(true)
     expect(isOffpeakTime(12, 0, at('2027-01-19'))).toBe(false)
   })
+
+  // Revue Codex : sans aucune plage, les jours non cochés sont HP (comme les exports), pas le défaut 22h-6h
+  it('sans plage, un jour non coché n\'est jamais HC, nuit comprise', () => {
+    const at = offpeakRangesResolver({ ranges: [], full_offpeak_weekdays: [0] })
+    expect(isOffpeakTime(23, 0, at('2027-01-19'))).toBe(false)
+    expect(isOffpeakTime(3, 0, at('2027-01-19'))).toBe(false)
+    expect(offpeakFraction(23, 0, 30, at('2027-01-19'))).toBe(0)
+    expect(offpeakFraction(9, 0, 30, at('2027-01-18'))).toBe(1)
+  })
+
+  it('sans jour coché ni plage, le défaut 22h-6h reste inchangé', () => {
+    const at = offpeakRangesResolver({ ranges: [] })
+    expect(isOffpeakTime(23, 0, at('2027-01-19'))).toBe(true)
+  })
 })
