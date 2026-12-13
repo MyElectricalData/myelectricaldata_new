@@ -30,6 +30,7 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
 | Page    | `apps/web/src/pages/Tempo.tsx`     |
 | API     | `apps/web/src/api/tempo.ts`        |
 | Backend | `apps/api/src/routers/tempo.py`    |
+| Service | `apps/api/src/services/tempo_forecast.py`, `tempo_forecast_history.py` |
 
 ## Details implementation
 
@@ -62,7 +63,8 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   la couleur réelle, `forecast_type` = `RTE_PUBLISHED`, confiance `high`. Cette couleur décrémente aussi
   le stock de jours restants des jours suivants
 - Sans publication : estimation d'après les seuils RTE (consommation nette moins solaire et éolien,
-  stock restant), probabilités **calibrées** sur les couleurs réelles des saisons 2025-2026 et 2026-2027
+  stock restant), probabilités **calibrées** sur les couleurs réelles de la saison 2025-2026, mesurées hors
+  échantillon sur 2026-2027
   (`CALIBRATION_NON_BLUE`, `CALIBRATION_RED_SHARE` de `apps/api/src/services/tempo_forecast.py`), plus de
   barème écrit à la main ni de plafond fictif à 95 %
 - Confiance : `high` = jour publié ou dimanche ; `medium` si la probabilité la plus forte atteint 80 % (J+1)
@@ -76,6 +78,38 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   `/tempo/days`, ODRE éCO2mix). Limites : l'historique des prévisions RTE n'est pas public, donc J+1 est
   rejoué avec `prevision_j1` d'éCO2mix et la production réalisée, J+2 à J+6 avec la consommation réalisée :
   bornes hautes de la justesse. Hors échantillon 2026-2027, J+1 : justesse 0,894, Brier 0,134 (0,304 avant)
+- MED-238 (`MODEL_VERSION` 2026.12.13) : normalisation officielle RTE 2016, `(conso_nette - 46050) / 2160`,
+  calibrations réajustées sur 2025-2026 (`scripts/tempo_fit.py`) ; éolien terrestre et en mer additionnés
+  (ils étaient moyennés ensemble, soit environ la moitié de l'éolien) ; consommation moyennée sur la
+  journée Tempo 6 h-6 h (heures 0-6 h de J+2 prises dans la prévision D-2, production en jour civil) ;
+  jamais de rouge un jour férié ni,
+  depuis le 1er novembre 2026 (CRE), le 24 ou le 31 décembre. Rejeu hors échantillon 2026-2027 :
+  J+1 0,942 / Brier 0,105 (n 104), hiver J+1 0,864 / 0,242 (n 44), J+2..6 0,881 / 0,155 (n 505), hiver
+  J+2..6 0,727 / 0,354 (n 220), contre 0,894 / 0,134, 0,750 / 0,316, 0,822 / 0,209 et 0,591 / 0,481 pour la
+  2.42.0. Sur 2025-2026 (apprentissage), légèrement en dessous de la 2.42.0 (J+1 0,868 contre 0,879) : le gain hors échantillon repose sur 6 semaines d'hiver, la justesse mesurée
+  par version (`/tempo/forecast/accuracy`) tranchera. La règle des 5 rouges d'affilée est sans objet (le
+  week-end, jamais rouge, remet le compteur à zéro). Le rejeu ne peut pas mesurer le gain de la journée
+  6 h-6 h à J+1 (heures 0-6 h de J+2 par persistance, pour éviter toute fuite du réalisé)
+
+### Historique et justesse mesurée (FAIT, MED-238)
+- Mode serveur : chaque calcul de `/tempo/forecast` (route et scheduler) écrit ses prévisions dans
+  `tempo_forecast_records` (jour du calcul, jour visé, horizon, probabilités, entrées conso / solaire /
+  éolien / normalisée / seuils / stock restant, `model_version`). Upsert sur (jour du calcul, jour visé,
+  version) : le dernier calcul du jour l'emporte. Les jours déjà publiés par RTE ne sont jamais écrits
+  (ils feraient sortir J+1 à 100 %). Une erreur d'écriture est journalisée, la prévision sert quand même
+- `MODEL_VERSION` (`apps/api/src/services/tempo_forecast.py`) : à incrémenter à chaque changement de
+  constante, pour ne pas mélanger les mesures de deux modèles
+- Route publique `GET /api/tempo/forecast/accuracy` : par version et par horizon, `n`, `accuracy`, `brier`
+  (somme sur les trois couleurs, comme le backtest), `reliable` (n >= `min_samples`, 30), sur l'année
+  (`rows`) et de novembre à mars (`winter_rows`). Un jour sans couleur publiée n'est pas compté. Mode
+  client : la route relaie la passerelle (le client n'enregistre rien)
+- Route publique `GET /api/tempo/forecast/history` (mode serveur seulement, `?model_version=`) : une ligne
+  par prévision émise dont la couleur réelle est publiée, au format du rejeu de `tempo_backtest.py` ;
+  elle alimente `tempo_fit.py --url` (recalibrage sur l'historique réel). Données RTE publiques seulement
+- Page : dès que la version courante a 30 prévisions du lendemain comparées, l'avertissement affiche la
+  justesse mesurée (lendemain, hiver, J+2 à J+6, chacun soumis au même seuil) ; en dessous, il garde le
+  texte du rejeu (borne haute)
+- Recalibrage : `apps/api/scripts/tempo_fit.py` (voir son en-tête pour la procédure)
 
 ## Notes importantes
 
