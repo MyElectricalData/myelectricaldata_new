@@ -80,13 +80,16 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   bornes hautes de la justesse. Hors échantillon 2026-2027, J+1 : justesse 0,894, Brier 0,134 (0,304 avant)
 - MED-238 (`MODEL_VERSION` 2026.12.13) : normalisation officielle RTE 2016, `(conso_nette - 46050) / 2160`,
   calibrations réajustées sur 2025-2026 (`scripts/tempo_fit.py`) ; éolien terrestre et en mer additionnés
-  (ils étaient moyennés ensemble, soit environ la moitié de l'éolien) ; jamais de rouge un jour férié ni,
+  (ils étaient moyennés ensemble, soit environ la moitié de l'éolien) ; consommation moyennée sur la
+  journée Tempo 6 h-6 h (heures 0-6 h de J+2 prises dans la prévision D-2, production en jour civil) ;
+  jamais de rouge un jour férié ni,
   depuis le 1er novembre 2026 (CRE), le 24 ou le 31 décembre. Rejeu hors échantillon 2026-2027 :
-  J+1 0,942 / Brier 0,105 (n 104), hiver J+1 0,864 / 0,242 (n 44), J+2..6 0,881 / 0,160 (n 505), hiver
-  J+2..6 0,727 / 0,366 (n 220). Sur 2025-2026 (apprentissage), légèrement en dessous de la 2.42.0
-  (J+1 0,871 contre 0,879) : le gain hors échantillon repose sur 6 semaines d'hiver, la justesse mesurée
+  J+1 0,942 / Brier 0,105 (n 104), hiver J+1 0,864 / 0,242 (n 44), J+2..6 0,881 / 0,155 (n 505), hiver
+  J+2..6 0,727 / 0,354 (n 220), contre 0,894 / 0,134, 0,750 / 0,316, 0,822 / 0,209 et 0,591 / 0,481 pour la
+  2.42.0. Sur 2025-2026 (apprentissage), légèrement en dessous de la 2.42.0 (J+1 0,868 contre 0,879) : le gain hors échantillon repose sur 6 semaines d'hiver, la justesse mesurée
   par version (`/tempo/forecast/accuracy`) tranchera. La règle des 5 rouges d'affilée est sans objet (le
-  week-end, jamais rouge, remet le compteur à zéro)
+  week-end, jamais rouge, remet le compteur à zéro). Le rejeu ne peut pas mesurer le gain de la journée
+  6 h-6 h à J+1 (heures 0-6 h de J+2 par persistance, pour éviter toute fuite du réalisé)
 
 ### Historique et justesse mesurée (FAIT, MED-238)
 - Mode serveur : chaque calcul de `/tempo/forecast` (route et scheduler) écrit ses prévisions dans
