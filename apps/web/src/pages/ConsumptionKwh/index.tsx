@@ -26,7 +26,7 @@ import { DetailedCurve } from '@/components/DetailedCurve'
 import { MonthlyHcHp } from './components/MonthlyHcHp'
 import { PowerPeaks } from './components/PowerPeaks'
 import { useAllPdls } from '@/hooks/useAllPdls'
-import { isTempoOption } from '@/utils/offpeakHours'
+import { effectiveOffpeakHours, isTempoOption } from '@/utils/offpeakHours'
 
 // Renamed from Consumption to ConsumptionKwh
 export default function ConsumptionKwh() {
@@ -355,7 +355,7 @@ export default function ConsumptionKwh() {
 
   // Trigger HC/HP calculation
   useEffect(() => {
-    if (hcHpCalculationTrigger > 0 && selectedPDLDetails?.offpeak_hours) {
+    if (hcHpCalculationTrigger > 0 && effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)) {
       setTimeout(() => {
         setHcHpCalculationComplete(true)
       }, 500)
@@ -731,7 +731,7 @@ export default function ConsumptionKwh() {
                 detailDateRange={detailDateRange}
                 onWeekOffsetChange={setDetailWeekOffset}
                 detailWeekOffset={detailWeekOffset}
-                offpeakHours={selectedPDLDetails?.pricing_option === 'BASE' ? undefined : selectedPDLDetails?.offpeak_hours}
+                offpeakHours={selectedPDLDetails?.pricing_option === 'BASE' ? undefined : effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)}
                 ignoreSeasons={isTempoOption(selectedPDLDetails?.pricing_option)}
               />
 
