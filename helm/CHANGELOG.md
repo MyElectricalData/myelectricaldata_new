@@ -1,5 +1,34 @@
 # Helm Charts Changelog
 
+## [2.6.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/helm/2.5.0...helm/2.6.0) (2026-12-13)
+
+### Features
+
+* **helm:** MED-216 / workers uvicorn et pool PostgreSQL par process dans le chart serveur ([cec4b65](https://github.com/MyElectricalData/myelectricaldata_new/commit/cec4b65900db513093dfa10442acb2c930ace007))
+
+### Bug Fixes
+
+* **api:** MED-208 / refresh_tempo_cache compte created + updated au lieu de synced ([889e4a0](https://github.com/MyElectricalData/myelectricaldata_new/commit/889e4a08c613d55bab01a5f91558300288a268ce))
+* **api:** MED-208 / sync_ecowatt précharge et n'écrit que les signaux changés ([3894e76](https://github.com/MyElectricalData/myelectricaldata_new/commit/3894e76ffaf8ad429b7ee3463d4390cdbfe23b97)), closes [#263](https://github.com/MyElectricalData/myelectricaldata_new/issues/263)
+* **api:** MED-209 / message actionnable sur un 401 de la passerelle dans sync_ecowatt ([699bb3a](https://github.com/MyElectricalData/myelectricaldata_new/commit/699bb3a9d7e509e58053bb61cbdd562253364ab7))
+* **api:** MED-210 / ajout admin d'un PDL vérifie le consentement chez Enedis ([e4d7c9a](https://github.com/MyElectricalData/myelectricaldata_new/commit/e4d7c9a564a4170aa7bf4dcde9b6b51f086e2e9e)), closes [#273](https://github.com/MyElectricalData/myelectricaldata_new/issues/273)
+* **api:** MED-210 / revue de l'ajout admin : 403 API non souscrite, production et contournement ([09e0f90](https://github.com/MyElectricalData/myelectricaldata_new/commit/09e0f90feabc021c3c5ff7cbea36d5c39f58a5a0))
+* **api:** MED-211 / jobs Tempo et Zen Flex sautes sans lecteur planifie ([#272](https://github.com/MyElectricalData/myelectricaldata_new/issues/272)) ([5a6b46e](https://github.com/MyElectricalData/myelectricaldata_new/commit/5a6b46e00df5bb76fcbe96ceca8e143c66645250))
+* **api:** MED-211 / pages Tempo et Zen Flex rafraichies a la lecture en mode client ([#272](https://github.com/MyElectricalData/myelectricaldata_new/issues/272)) ([f69ac00](https://github.com/MyElectricalData/myelectricaldata_new/commit/f69ac003930e4ed4a4345f2a26b4b73c27d8b587))
+* **api:** MED-211 / rafraichissement a la lecture attendu 5 s et historique Zen Flex verifie (revue) ([4e38ce9](https://github.com/MyElectricalData/myelectricaldata_new/commit/4e38ce909a72c8e363d54eb11a92d3727e927ddc))
+* **api:** MED-215 / liste des PDL illisible levee, jamais une liste vide qui purge ([52d24f4](https://github.com/MyElectricalData/myelectricaldata_new/commit/52d24f45150ee11d7f802b0d3026a5817eee2eda))
+* **api:** MED-217 / bascule horaire sans course et synthese durable dans Valkey ([e8fb332](https://github.com/MyElectricalData/myelectricaldata_new/commit/e8fb332492309ef9b0fac3f134dfd1d484a49f8a))
+* **api:** MED-217 / synthese horaire publiee meme si la requete qui bascule est annulee (revue) ([af47db9](https://github.com/MyElectricalData/myelectricaldata_new/commit/af47db91243735077c7329381f6aba3f694741a7))
+* **client:** MED-215 / liste des PDL illisible en 502 explicite sur POST /sync/pdl-list (revue) ([a56e2c6](https://github.com/MyElectricalData/myelectricaldata_new/commit/a56e2c6f552f3bc02ad6bf46ac6d6a11e486c9e1))
+* **client:** MED-215 / POST /sync/pdl-list : identifiants refuses (401) en 502 explicite ([70f8ade](https://github.com/MyElectricalData/myelectricaldata_new/commit/70f8ade9313d408eeb02247f0679b0ecb6bd536f))
+* **web:** MED-210 / ajout admin d'un PDL : refus affichés et contrôle du consentement ([2c91dc3](https://github.com/MyElectricalData/myelectricaldata_new/commit/2c91dc3ec2c5f11a417b4aa99e623ca2910d80d8))
+
+### Performance
+
+* **api:** MED-216 / cache court de l'auth par client_secret, logs alleges vers Valkey, workers uvicorn ([b5180b1](https://github.com/MyElectricalData/myelectricaldata_new/commit/b5180b108db30329adedec440f272bd2b5f893f1))
+* **api:** MED-216 / cache d'auth : epoque globale lue avant la requete SQL ([833114e](https://github.com/MyElectricalData/myelectricaldata_new/commit/833114e66ad2e4eeb3dd6776241a98be1f78131d))
+* **api:** MED-216 / cache d'auth reserve aux lectures (GET, HEAD) ([517bd37](https://github.com/MyElectricalData/myelectricaldata_new/commit/517bd3700ab6e673556785b72a767f6df9472be0))
+
 ## [2.5.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/helm/2.4.0...helm/2.5.0) (2026-12-11)
 
 ### Features
