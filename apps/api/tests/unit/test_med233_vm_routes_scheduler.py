@@ -27,9 +27,14 @@ def configuration(**modifications):
 
 
 def session(config):
+    """Fausse session : la config pour `scalar_one_or_none`, le PDL de la config pour une liste de PDL.
+
+    Ainsi la route peut lire ses PDL en base (comme `run_export`) ou prendre `config.usage_point_ids`.
+    """
     db = MagicMock()
+    pdls = [SimpleNamespace(usage_point_id=PDL, is_active=True)]
     db.execute = AsyncMock(return_value=SimpleNamespace(scalar_one_or_none=lambda: config,
-                                                       scalars=lambda: SimpleNamespace(all=lambda: [config] if config else [])))
+                                                       scalars=lambda: SimpleNamespace(all=lambda: pdls)))
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
     return db
