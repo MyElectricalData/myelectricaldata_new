@@ -426,3 +426,15 @@ def test_journee_tempo_d_un_horodatage(debut, attendu):
     assert tempo_forecast.tempo_day_of(debut, 6) == attendu
     # 0 h = jour civil de Paris (04:30 UTC = 05:30 Paris le 15)
     assert tempo_forecast.tempo_day_of(debut, 0) == ("2026-03-29" if debut.startswith("2026-03") else "2026-12-15")
+
+
+async def test_valeur_hebdomadaire_journaliere_garde_son_jour(service, monkeypatch):
+    # Pas d'un jour (00:00 -> 00:00) : ne pas la décaler sur la veille par la journée 6 h-6 h.
+    async def hebdo():
+        return [{"values": [{"start_date": "2026-12-16T00:00:00+01:00", "end_date": "2026-12-17T00:00:00+01:00",
+                             "value": 65000.0}]}]
+    monkeypatch.setattr(service, "fetch_weekly_forecast", hebdo)
+    previsions = await service.get_forecasts(4, 0, 0, 0, reference_date=REFERENCE)
+    assert previsions[3].date == "2026-12-16"
+    assert previsions[3].factors["consumption_mw"] == 65000.0
+    assert previsions[2].factors["consumption_mw"] is None

@@ -17,14 +17,16 @@ Sources de lignes (même format) :
 
 Variantes :
   --norm OFFSET,SCALE      renormalise la consommation (ex. 55000,8000, normalisation de MED-235) ;
-                           --source-norm donne celle des lignes (défaut 46050,2160, normalisation
-                           RTE en service depuis MED-238 ; 55000,8000 pour un rejeu antérieur) ;
-  --holiday-rule           pas de rouge un jour férié, ni le 24 ou le 31 décembre (CRE, dès le
-                           1er novembre 2026) : appliquée à la variante seulement.
+                           échelle des lignes : champ "normalization" écrit par tempo_backtest.py,
+                           sinon --source-norm (défaut 46050,2160, RTE, en service depuis MED-238 ;
+                           55000,8000 pour un rejeu ou un historique antérieur) ;
+  --no-holiday-rule        rouge permis les jours fériés et les 24/31 décembre (par défaut, comme
+                           le service : jamais de rouge ces jours-là, CRE dès le 1er novembre 2026).
 
 Procédure de recalibrage :
   1. rejouer (tempo_backtest.py --out) ou lire l'historique réel (--url) ;
-  2. python scripts/tempo_fit.py --rows rejeu.json --train-season 2025 --test-season 2026 [variante] ;
+  2. python scripts/tempo_fit.py --rows rejeu.json --train-season 2025 --test-season 2026 [variante]
+     (rejeu produit par le code en service : même échelle, même journée 6 h-6 h, mêmes règles) ;
   3. ne reporter les constantes affichées dans tempo_forecast.py QUE si la variante bat le modèle
      en service hors échantillon (Brier ET justesse, J+1 et J+2..6, année et hiver, n affiché) ;
   4. incrémenter MODEL_VERSION dans le même commit, puis rejouer tempo_backtest.py pour contrôle.
@@ -192,7 +194,8 @@ def original(r: dict) -> dict[str, float]:
     return {c: r["p"][c] / 100 for c in COLORS}
 
 
-def load_rows(path: Path | None, url: str | None, model_version: str | None) -> list[dict]:
+def load_rows(path: Path | None, url: str | None, model_version: str | None) -> tuple[list[dict], list[float] | None]:
+    """Lignes et, pour un rejeu, l'échelle de normalisation avec laquelle elles ont été produites."""
     if url:
         query = f"?{urllib.parse.urlencode({'model_version': model_version})}" if model_version else ""
         req = urllib.request.Request(f"{url.rstrip('/')}/tempo/forecast/history{query}",
@@ -201,10 +204,12 @@ def load_rows(path: Path | None, url: str | None, model_version: str | None) -> 
             body = json.loads(response.read())
         if not body.get("success"):
             raise SystemExit(f"Historique illisible : {body.get('error')}")
-        return list(body["data"]["rows"])
+        return list(body["data"]["rows"]), None
     assert path is not None
     data = json.loads(path.read_text())
-    return list(data["rows"] if isinstance(data, dict) else data)
+    if isinstance(data, dict):
+        return list(data["rows"]), data.get("normalization")
+    return list(data), None
 
 
 def report(rows: list[dict], variant: Variant, seasons: tuple[int, ...]) -> dict:
@@ -227,9 +232,9 @@ def main() -> None:
     ap.add_argument("--model-version", help="avec --url : une seule version du modèle")
     ap.add_argument("--train-season", type=int, default=2025)
     ap.add_argument("--test-season", type=int, default=2026)
-    ap.add_argument("--source-norm", default="46050,2160")
+    ap.add_argument("--source-norm", help="échelle des lignes si le fichier ne la porte pas (défaut 46050,2160)")
     ap.add_argument("--norm", help="OFFSET,SCALE de la variante (défaut : celle des lignes)")
-    ap.add_argument("--holiday-rule", action="store_true")
+    ap.add_argument("--no-holiday-rule", dest="holiday_rule", action="store_false")
     ap.add_argument("--out", type=Path, help="écrit les constantes et le rapport en JSON")
     a = ap.parse_args()
 
@@ -237,16 +242,28 @@ def main() -> None:
         x, y = (float(t) for t in v.split(","))
         return x, y
 
-    rows = [r for r in load_rows(a.rows, a.url, a.model_version)
+    loaded, file_norm = load_rows(a.rows, a.url, a.model_version)
+    if a.source_norm:
+        source_norm = pair(a.source_norm)
+    elif file_norm:
+        source_norm = (float(file_norm[0]), float(file_norm[1]))
+    else:
+        source_norm = (46050.0, 2160.0)
+    rows = [r for r in loaded
             if r.get("norm") is not None and r.get("thr_wr") is not None and r.get("real") in COLORS]
-    variant = Variant(pair(a.source_norm), pair(a.norm) if a.norm else None, a.holiday_rule)
+    variant = Variant(source_norm, pair(a.norm) if a.norm else None, a.holiday_rule)
     variant.train([r for r in rows if season(r["date"]) == a.train_season
                    and dt.date.fromisoformat(r["date"]).weekday() != 6])
     constants = {
         "CALIBRATION_NON_BLUE": {str(g): [round(x, 3) for x in p[0]] for g, p in variant.params.items()},
         "CALIBRATION_RED_SHARE": {str(g): [round(x, 3) for x in p[1]] for g, p in variant.params.items()},
     }
-    result = {"constants": constants, "report": report(rows, variant, (a.train_season, a.test_season))}
+    result = {
+        "source_normalization": list(source_norm),
+        "holiday_rule": a.holiday_rule,
+        "constants": constants,
+        "report": report(rows, variant, (a.train_season, a.test_season)),
+    }
     print(json.dumps(result, indent=1, ensure_ascii=False))
     if a.out:
         a.out.write_text(json.dumps(result, indent=1))

@@ -134,6 +134,18 @@ def tempo_day_of(start: str, start_hour: int) -> str:
     return (moment - timedelta(hours=start_hour)).date().isoformat()
 
 
+def is_whole_day_value(value: dict[str, Any]) -> bool:
+    """Valeur RTE qui couvre une journée entière (end_date - start_date >= 20 h)."""
+    end = value.get("end_date")
+    if not end:
+        return False
+    try:
+        span = datetime.fromisoformat(end) - datetime.fromisoformat(value["start_date"])
+    except (TypeError, ValueError):
+        return False
+    return span >= timedelta(hours=20)
+
+
 def tempo_day_key(day: Any) -> str:
     """Date YYYY-MM-DD d'un TempoDay : son id, sinon sa date (datetime avant date)."""
     day_id = getattr(day, "id", None)
@@ -754,13 +766,15 @@ class TempoForecastService:
 
         # Consommation par horodatage, avec sa source (une seule valeur gardée par horodatage :
         # la source la plus prioritaire, D-1 avant D-2 avant l'hebdomadaire)
-        consumption_points: dict[str, tuple[int, str, float]] = {}
+        consumption_points: dict[str, tuple[int, str, float, bool]] = {}
 
         def add_consumption(source: str, value: dict[str, Any]) -> None:
             rank = CONSUMPTION_SOURCE_PRIORITY.index(source) if source in CONSUMPTION_SOURCE_PRIORITY else 99
             current = consumption_points.get(value["start_date"])
             if current is None or rank < current[0]:
-                consumption_points[value["start_date"]] = (rank, source, value.get("value", 0))
+                consumption_points[value["start_date"]] = (
+                    rank, source, value.get("value", 0), is_whole_day_value(value)
+                )
         # date -> type de production -> horodatage -> MW (doublons d'horodatage écrasés)
         daily_generation_values: dict[str, dict[str, dict[str, float]]] = {}
 
@@ -796,8 +810,11 @@ class TempoForecastService:
             # heures 0-6 h de J+2 dans la prévision D-2, publiée le jour du calcul. Type affiché :
             # source majoritaire de la journée.
             by_day: dict[str, list[tuple[str, float]]] = {}
-            for start, (_, source, mw) in consumption_points.items():
-                by_day.setdefault(tempo_day_of(start, TEMPO_DAY_START_HOUR), []).append((source, mw))
+            for start, (_, source, mw, whole_day) in consumption_points.items():
+                # Une valeur journalière (pas d'un jour) garde son jour civil : décalée de 6 h,
+                # elle tomberait sur la veille
+                day_key = tempo_day_of(start, 0 if whole_day else TEMPO_DAY_START_HOUR)
+                by_day.setdefault(day_key, []).append((source, mw))
             for date_key, points in by_day.items():
                 sources = [source for source, _ in points]
                 consumption_data[date_key] = {

@@ -292,7 +292,15 @@ def main() -> None:
             report[f"{season} hiver J+{h}"] = metrics(sel)
     print(json.dumps(report, indent=1, ensure_ascii=False))
     if a.out:
-        a.out.write_text(json.dumps({"report": report, "rows": rows}, indent=1))
+        import src.services.tempo_forecast as tf  # type: ignore[import-not-found]
+
+        # Échelle et version du rejeu : tempo_fit.py les relit (MED-238)
+        meta = {
+            "normalization": [tf.NORMALIZATION_OFFSET, tf.NORMALIZATION_SCALE],
+            "model_version": getattr(tf, "MODEL_VERSION", None),
+            "tempo_day_start": getattr(tf, "TEMPO_DAY_START_HOUR", 0),
+        }
+        a.out.write_text(json.dumps({**meta, "report": report, "rows": rows}, indent=1))
 
 
 if __name__ == "__main__":
