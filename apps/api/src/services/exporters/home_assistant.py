@@ -1650,6 +1650,7 @@ class HomeAssistantExporter(BaseExporter):
         # Récupérer les infos contrat (plages HC, puissance souscrite, week-end creux)
         tariff_info, offpeak_ranges, subscribed_power_kva = await self._get_pdl_contract_info(db, pdl)
         weekend_offpeak = tariff_info.weekend_offpeak
+        full_days = tariff_info.full_offpeak_days
 
         # Tempo : l'offre n'a ni hc_price ni hp_price mais 6 prix (couleur × HC/HP). Chaque demi-heure
         # est comptée au prix de la couleur de son jour Tempo (6 h → 6 h), sinon les coûts restent à -1
@@ -1711,7 +1712,7 @@ class HomeAssistantExporter(BaseExporter):
         has_detailed = len(detailed_records) > 0
         # HP/HC seulement pour un contrat à heures creuses : des plages Enedis peuvent rester
         # en base après un passage en BASE (cf. routers/pdl.py)
-        has_offpeak = tariff_info.family != "BASE" and (len(offpeak_ranges) > 0 or weekend_offpeak)
+        has_offpeak = tariff_info.family != "BASE" and (len(offpeak_ranges) > 0 or weekend_offpeak or bool(full_days))
 
         # Calculer HP/HC et max power pour chaque jour
         daily_hp: dict[date, int] = {}   # Wh
@@ -1743,7 +1744,7 @@ class HomeAssistantExporter(BaseExporter):
 
                 # HP/HC, au prorata des minutes si une plage HC commence ou finit dans le créneau
                 fraction = (
-                    offpeak_slot_fraction(day_date, interval_start, offpeak_ranges, weekend_offpeak, slot_minutes) or 0.0
+                    offpeak_slot_fraction(day_date, interval_start, offpeak_ranges, weekend_offpeak, slot_minutes, full_days) or 0.0
                     if has_offpeak
                     else 0.0
                 )
@@ -1912,7 +1913,7 @@ class HomeAssistantExporter(BaseExporter):
 
         if has_detailed and has_offpeak:
             hp_year_wh, hc_year_wh = await stats.get_hp_hc_year_total(
-                pdl, today.year, offpeak_ranges, direction, weekend_offpeak,
+                pdl, today.year, offpeak_ranges, direction, weekend_offpeak, full_days,
                 start_date=first_of_year, end_date=yesterday,
             )
             total_year_hp_hc = hp_year_wh + hc_year_wh
@@ -5113,13 +5114,13 @@ class HomeAssistantExporter(BaseExporter):
                 # Créneau détaillé : réparti au prorata des minutes (plage 23h32-5h32 sur un pas de 30 min)
                 if use_detailed:
                     minutes = interval_minutes(record.raw_data)
-                    fraction = offpeak_fraction(record.date, hour * 60 + minute, minutes, parsed_offpeak, profile.weekend_offpeak)
+                    fraction = offpeak_fraction(record.date, hour * 60 + minute, minutes, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days)
                     for part_tag, part in (("hc", fraction), ("hp", 1 - fraction)):
                         if part > 0:
                             key = (part_tag, record.date, hour)
                             hourly_aggregation[key] = hourly_aggregation.get(key, 0) + value_kwh * part
                     continue
-                tariff_tag = "hc" if is_offpeak(record.date, hour, minute, parsed_offpeak, profile.weekend_offpeak) else "hp"
+                tariff_tag = "hc" if is_offpeak(record.date, hour, minute, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days) else "hp"
             else:
                 # BASE
                 tariff_tag = "base"
@@ -5153,7 +5154,7 @@ class HomeAssistantExporter(BaseExporter):
                         h_color_name = h_color.value.lower() if hasattr(h_color, 'value') else str(h_color).lower()
                         h_tariff_tag = f"{h_color_name}_{h_period}"
                     elif profile.family == "HC_HP":
-                        h_tariff_tag = "hc" if is_offpeak(record.date, h, 0, parsed_offpeak, profile.weekend_offpeak) else "hp"
+                        h_tariff_tag = "hc" if is_offpeak(record.date, h, 0, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days) else "hp"
                     else:
                         h_tariff_tag = "base"
 

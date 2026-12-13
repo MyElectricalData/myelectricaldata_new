@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import User
 from ..models.database import get_db
+from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, remember_user
 from ..utils import decode_access_token
 from ..config import settings
 from .access import DEMO_EMAIL, Principal, Requirement, can_access, guard
@@ -38,19 +39,36 @@ oauth2_scheme = OAuth2(
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
-async def _active_user_by_client_secret(db: AsyncSession, token: str) -> Optional[User]:
+def _cacheable(request: Request) -> bool:
+    """MED-216: the auth cache serves reads only (the gateway bursts are GETs)."""
+    return request.method in ("GET", "HEAD")
+
+
+async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache: bool = True) -> Optional[User]:
     """Return the active user owning this client_secret, or None.
 
     MED-156: the secret used to be compared against every active user (all rows loaded on each
     API-key request), which blocked the event loop during the clients' synchronized bursts until
     the liveness probe on /ping timed out. The indexed lookup loads at most one row; the
     constant-time comparison on that row is kept as a guard (database collation, padding).
+
+    MED-216: a hit of the short in-process cache (services.auth_cache) skips the SQL lookup and
+    the PostgreSQL connection; the cached copy is attached to this session without SQL. Writes
+    (use_cache=False: any method but GET/HEAD) always read the row: a route that modifies the
+    user from a copy up to AUTH_CACHE_TTL_SECONDS old could write back stale columns (sharing
+    with admins, password).
     """
+    key = auth_cache_key(token)
+    cached = await get_cached_user(key) if use_cache else None
+    if cached is not None:
+        return await db.merge(cached, load=False)
+    global_epoch = await current_global_epoch()  # before the lookup: see remember_user
     result = await db.execute(
         select(User).where(User.client_secret == token, User.is_active == True).limit(1)  # noqa: E712
     )
     user = result.scalars().first()
     if user is not None and secrets.compare_digest(user.client_secret, token):
+        await remember_user(key, user, global_epoch)
         return user
     return None
 
@@ -118,7 +136,7 @@ async def get_current_user(
 
     # Try API key (client_secret)
     logger.debug("[AUTH] Trying API key authentication")
-    user = await _active_user_by_client_secret(db, token)
+    user = await _active_user_by_client_secret(db, token, use_cache=_cacheable(request))
     if user:
         if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
             raise HTTPException(
@@ -169,7 +187,7 @@ async def get_current_user_optional(
                 return user
 
     # Try API key (client_secret)
-    return await _active_user_by_client_secret(db, token)
+    return await _active_user_by_client_secret(db, token, use_cache=_cacheable(request))
 
 
 def is_demo_user(user: User) -> bool:

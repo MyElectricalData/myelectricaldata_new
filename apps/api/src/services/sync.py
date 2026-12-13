@@ -28,7 +28,6 @@ from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from .edf_zen_flex import OFFER_START, paris_today
-from .exporters.tariff import SEASONS_KEY
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import ENERGY_KEY, conflict_target, daily_index_target, dialect_insert, index_exists, is_sqlite
 from ..models.client_mode import (
@@ -43,7 +42,7 @@ from ..models.client_mode import (
     SyncStatusType,
 )
 from ..adapters.enedis_format import address_v5_to_2026, contract_v5_to_2026, extract_points
-from ..services.enedis_contract import parse_address, parse_contract
+from ..services.enedis_contract import merge_offpeak_hours, parse_address, parse_contract
 from ..services.local_data import (
     EMPTY_DAY_RETRY,
     LocalDataService,
@@ -66,6 +65,12 @@ METADATA_REFRESH_HOURS = 24
 # historiques, budget de l'historique. La mesure est différée à l'heure suivante, le reste du PDL continue ; seuls
 # le plafond horaire, le 429 d'Enedis et le quota par compte suspendent le PDL
 DEFERRED_REASONS = frozenset({"load_curve_budget", "history_budget"})
+# Refus brefs de la passerelle (MED-229, #277) : file du 5/s saturée (queue_full, MED-176) ou trop d'appels en vol
+# pour le compte (user_inflight, MED-174), avec une reprise annoncée à quelques secondes. Sur le contrat ou l'adresse
+# (métadonnées rafraîchies toutes les 24 h), ils diffèrent la seule métadonnée au lieu de suspendre tout le PDL
+SHORT_REFUSAL_REASONS = frozenset({"queue_full", "user_inflight"})
+# Au-delà de cette distance de reprise, un refus sans raison brève reste un quota qui suspend le PDL
+SHORT_REFUSAL_MAX_WAIT = timedelta(seconds=60)
 
 RESULT_KEYS = (
     "contract", "address", "consumption_daily", "consumption_detail", "max_power", "production_daily",
@@ -266,6 +271,21 @@ ECOWATT_GATEWAY_AUTH_REFUSED_MESSAGE = (
 )
 
 
+def _is_short_refusal(error: RateLimitExceededError) -> bool:
+    """Refus bref de la passerelle (MED-229) : raison queue_full ou user_inflight, ou, sans raison, reprise à moins
+    d'une minute.
+
+    Le quota par compte (RATE_LIMIT_EXCEEDED, sans retry_at : minuit UTC), le plafond horaire et le 429 d'Enedis
+    restent des quotas qui suspendent le PDL, même reçus juste avant leur échéance (hourly_limit à hh:59:30) :
+    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison.
+    """
+    if error.reason in SHORT_REFUSAL_REASONS:
+        return True
+    if error.reason is not None:
+        return False
+    return error.retry_at is not None and error.retry_at - datetime.now(UTC) <= SHORT_REFUSAL_MAX_WAIT
+
+
 def _is_gateway_auth_refused(error: BaseException) -> bool:
     """La passerelle refuse les identifiants du client (HTTP 401), directement ou en cause chaînée (corps
     `{"error": …}` converti en ValueError par l'adaptateur) : tous les appels suivants le seraient aussi (MED-200).
@@ -379,6 +399,17 @@ _daily_upsert_effective: bool | str | None = None
 DAILY_REPLACE_LOCK = "myelectricaldata:daily-replace:{table}"
 
 
+def _strip_nul(obj: Any) -> Any:
+    """Retire \x00 (et surrogates isolés) : PostgreSQL les refuse dans JSON/TEXT."""
+    if isinstance(obj, str):
+        return obj.replace("\x00", "").encode("utf-8", "ignore").decode("utf-8")
+    if isinstance(obj, dict):
+        return {_strip_nul(k): _strip_nul(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_strip_nul(v) for v in obj]
+    return obj
+
+
 async def get_activation_date(db: AsyncSession, usage_point_id: str, data_type: str) -> date | None:
     """Date de mise en service (consommation ou production) : Enedis n'a aucune donnée avant (#188).
 
@@ -456,13 +487,10 @@ class SyncService:
         activation_date = _parse_iso_date(remote.get("activation_date"))
         if activation_date is not None:
             pdl.activation_date = activation_date
-        # Parse offpeak_hours
+        # Parse offpeak_hours (en conservant les jours HC complets saisis localement)
         offpeak = remote.get("offpeak_hours")
-        new_offpeak = {"ranges": offpeak} if isinstance(offpeak, list) else offpeak
-        if isinstance(new_offpeak, dict):
-            # Heures creuses saisonnières saisies dans le client : la passerelle ne les connaît pas
-            seasons = pdl.offpeak_hours.get(SEASONS_KEY) if isinstance(pdl.offpeak_hours, dict) else None
-            pdl.offpeak_hours = {**new_offpeak, SEASONS_KEY: seasons} if seasons else new_offpeak
+        if isinstance(offpeak, (list, dict)):
+            pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, offpeak)
 
     async def sync_pdl_list(self, user_id: str) -> list[dict[str, Any]]:
         """Sync PDL list from remote API to local database
@@ -958,10 +986,16 @@ class SyncService:
             else:
                 result["contract"] = "skipped (recent)"
         except RateLimitExceededError as e:
-            rate_limited = True
-            rate_limit_retry_at = e.retry_at
-            logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
-            result["contract"] = f"rate_limited: {e}"
+            if _is_short_refusal(e):
+                # Passerelle saturée un instant (MED-229) : métadonnée différée, last_sync_at inchangé, elle sera
+                # retentée à la prochaine synchro ; les mesures et les autres PDL continuent
+                logger.info(f"[SYNC] Refus bref lors de la synchro du contrat pour {usage_point_id}, différée: {e}")
+                result["contract"] = f"deferred: {e}"
+            else:
+                rate_limited = True
+                rate_limit_retry_at = e.retry_at
+                logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
+                result["contract"] = f"rate_limited: {e}"
         except Exception as e:
             auth_refused = auth_refused or _is_gateway_auth_refused(e)
             logger.warning(f"[SYNC] Failed to sync contract for {usage_point_id}: {e}")
@@ -975,10 +1009,16 @@ class SyncService:
                 else:
                     result["address"] = "skipped (recent)"
             except RateLimitExceededError as e:
-                rate_limited = True
-                rate_limit_retry_at = e.retry_at
-                logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
-                result["address"] = f"rate_limited: {e}"
+                if _is_short_refusal(e):
+                    # Passerelle saturée un instant (MED-229) : métadonnée différée, last_sync_at inchangé, elle sera
+                    # retentée à la prochaine synchro ; les mesures et les autres PDL continuent
+                    logger.info(f"[SYNC] Refus bref lors de la synchro de l'adresse pour {usage_point_id}, différée: {e}")
+                    result["address"] = f"deferred: {e}"
+                else:
+                    rate_limited = True
+                    rate_limit_retry_at = e.retry_at
+                    logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
+                    result["address"] = f"rate_limited: {e}"
             except Exception as e:
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync address for {usage_point_id}: {e}")
@@ -1169,7 +1209,7 @@ class SyncService:
         """Sync contract data for a PDL"""
         response = await self.adapter.get_contract(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; contrat Data Connect 2026 (ou v5 converti)
-        contract = contract_v5_to_2026(_unwrap(response))
+        contract = _strip_nul(contract_v5_to_2026(_unwrap(response)))
         if not isinstance(contract, dict) or "situation_contrat" not in contract:
             logger.warning(f"[SYNC] Contrat illisible pour {usage_point_id}, valeurs en base conservées")
             return
@@ -1183,9 +1223,12 @@ class SyncService:
 
         if existing:
             # Update existing contract : un champ absent (comptage indisponible…) ne remplace pas la valeur en base
-            for field in ("subscribed_power", "offpeak_hours", "segment"):
+            for field in ("subscribed_power", "segment"):
                 if parsed.get(field) is not None:
                     setattr(existing, field, parsed[field])
+            if parsed.get("offpeak_hours") is not None:
+                # Plages du contrat fusionnées : jours entièrement HC et saisons saisis localement conservés
+                existing.offpeak_hours = merge_offpeak_hours(existing.offpeak_hours, parsed["offpeak_hours"])
             existing.raw_data = contract
             existing.last_sync_at = datetime.now(UTC)
         else:
@@ -1200,14 +1243,18 @@ class SyncService:
             )
             self.db.add(new_contract)
 
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
         logger.debug(f"[SYNC] Contract synced for {usage_point_id}")
 
     async def _sync_address(self, usage_point_id: str) -> None:
         """Sync address data for a PDL"""
         response = await self.adapter.get_address(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; adresse donnees_generales_auto (ou v5 convertie)
-        address_data = address_v5_to_2026(_unwrap(response))
+        address_data = _strip_nul(address_v5_to_2026(_unwrap(response)))
         if not isinstance(address_data, dict) or "address" not in address_data:
             logger.warning(f"[SYNC] Adresse illisible pour {usage_point_id}, valeurs en base conservées")
             return
@@ -1242,7 +1289,11 @@ class SyncService:
             )
             self.db.add(address)
 
-        await self.db.commit()
+        try:
+            await self.db.commit()
+        except Exception:
+            await self.db.rollback()
+            raise
         logger.debug(f"[SYNC] Address synced for {usage_point_id}")
 
     async def _sync_consumption_daily(self, usage_point_id: str) -> int:

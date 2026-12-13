@@ -243,6 +243,11 @@ dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x 
 seule série. Les plages d'heures creuses sont celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
 
+Les **jours entièrement HC** cochés sur la carte du PDL (cf. [interface](../interface.md)) comptent toute la
+journée en heures creuses, quelle que soit la saison, y compris pour un PDL qui n'a aucune plage (HP le
+reste du temps). Les capteurs et les nouvelles heures importées les suivent dès la saisie ; les heures
+déjà importées dans le panneau Énergie gardent leur ancienne ventilation.
+
 Si vous avez saisi des **heures creuses saisonnières** sur la carte du PDL (plages d'hiver et d'été de
 la réforme des heures creuses, cf. [interface](../interface.md)), chaque relevé est ventilé avec les
 plages de sa saison, au jour de Paris : hiver du 1er novembre au 31 mars, été du 1er avril au

@@ -22,6 +22,7 @@ from ..schemas import (
     ErrorDetail,
 )
 from ..services import cache_service, email_service, rate_limiter
+from ..services.auth_cache import invalidate_user_auth
 from ..utils import (
     verify_password,
     get_password_hash,
@@ -357,8 +358,11 @@ async def delete_account(
     cache_patterns = [f"{pdl.usage_point_id}:*" for pdl in result.scalars().all()]
 
     # Delete user (cascades to PDL, Token, and EmailVerificationToken)
+    user_id = current_user.id
     await db.delete(current_user)
     await db.commit()
+    # MED-216 : le secret cesse tout de suite d'authentifier, dans tous les process et pods
+    await invalidate_user_auth(user_id)
 
     # Purge du cache après le commit et après la réponse (MED-141 : un SCAN peut dépasser 60 s)
     background_tasks.add_task(cache_service.delete_patterns, cache_patterns)
@@ -487,6 +491,8 @@ async def regenerate_secret(
 
     # Commit AVANT toute purge : le secret rendu est celui qui est en base (issue #241, MED-141)
     await db.commit()
+    # MED-216 : l'ancien secret cesse tout de suite d'authentifier, dans tous les process et pods
+    await invalidate_user_auth(current_user.id)
 
     # Le cache chiffré avec l'ancien secret devient illisible ; la purge (SCAN du keyspace,
     # jusqu'à plusieurs secondes) part après la réponse, pour ne plus dépasser les 60 s de nginx.

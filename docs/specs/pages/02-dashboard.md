@@ -28,6 +28,7 @@ Tableau de bord principal pour gérer les Points De Livraison (PDL) et accéder 
 | Offre aux prix saisis à la main      | FAIT   | Client         |
 | Configuration heures creuses         | FAIT   | Serveur+Client |
 | Heures creuses saisonnières          | FAIT   | Serveur+Client |
+| Jours entièrement HC                 | FAIT   | Serveur+Client |
 | Mode démo avec données fictives      | FAIT   | Serveur        |
 | Onboarding tour guidé                | FAIT   | Serveur        |
 | Raccourcis clavier                   | FAIT   | Serveur+Client |
@@ -184,9 +185,21 @@ Sous les plages d'heures creuses, le bloc **« Heures creuses saisonnières »**
 - Enregistrées dans la clé `seasons` de `offpeak_hours` : `{"ranges": [...], "seasons": {"since": "2026-11-01", "winter": ["22:00-06:00"], "summer": ["02:00-06:00", "11:00-15:00"]}}`.
 - Conservées par la synchronisation (passerelle ou contrat Enedis) et par la modification des plages habituelles ; `"seasons": null` les retire.
 - Avant la date de début, et pour une saison sans plage, les plages habituelles s'appliquent : l'historique garde ses anciennes heures creuses.
-- Utilisées par les pages Consommation (kWh et €, dont la courbe détaillée), le simulateur et les exports (`exporters/tariff.py`, statistiques des capteurs Home Assistant comprises) pour les options heures pleines / heures creuses. Sans effet avec Tempo (22h-6h toute l'année, hors réforme), avec la grille fournisseur Zen Flex et avec une offre Base.
+- Utilisées par les pages Consommation (kWh et €, dont la courbe détaillée), le simulateur et les exports (`exporters/tariff.py`, statistiques des capteurs Home Assistant comprises) pour les options heures pleines / heures creuses. Sans effet avec Tempo (22h-6h toute l'année, hors réforme), avec la grille fournisseur Zen Flex et avec une offre Base, sauf pour la répartition HC/HP de la page Consommation (kWh), qui reste affichée en option Base comme une estimation (MED-231, #274 ; voir `consumption/01-consumption-kwh.md`, 2.2).
 - Saison et date de début lues au **jour de Paris** du relevé : jour de l'API côté web (`offpeakRangesResolver(offpeak_hours)("2026-04-01T00:00:00")`), date du relevé côté exports (`SeasonalRanges.for_day`), quel que soit le fuseau du navigateur ou du serveur.
 - Simulateur : `offpeakConfigResolver` lui donne la configuration brute du jour, son classement par heure entière (`isOffpeakHourInConfig`) ne change pas pour un PDL sans `seasons`, sauf pour des plages qui ne couvrent pas 22h-6h : une heure hors de toutes les plages lues est HP (le repli 22h-6h ne sert que sans plage lisible).
+
+### Jours entièrement HC
+
+Section **« Jours entièrement HC »** du même composant (`SeasonalOffpeakEditor`), hors du bloc saisons : elle s'enregistre seule et sans plage saisonnière (PR #268 de bombhey, suite MED-230).
+
+- Enregistrés dans la clé `full_offpeak_weekdays` de `offpeak_hours` (0 = lundi … 6 = dimanche) : `{"ranges": [...], "full_offpeak_weekdays": [2]}`. Le front envoie `[]` pour tout décocher (une clé absente restaurerait l'ancienne valeur dans `merge_offpeak_hours`).
+- Conservés par la synchronisation (`merge_offpeak_hours`) comme `seasons`. Les saisies saisons et jours sont indépendantes : enregistrer l'une ne réinitialise pas l'autre en cours de saisie.
+- Un jour coché prime sur les saisons, les plages habituelles et `weekend_offpeak` : `TariffProfile.is_full_offpeak_day`, `is_offpeak` et `offpeak_fraction` (`exporters/tariff.py`). Pour un créneau qui déborde minuit, la partie du jour de début suit ce jour, la suite suit le lendemain (corrige aussi dimanche vers lundi de `weekend_offpeak`).
+- Sans plage et avec des jours cochés, la ventilation HP/HC des exports existe (`has_offpeak` de `home_assistant.py`, garde de `_get_hp_hc_summary` de `base.py`) : HC les jours cochés, HP le reste du temps. Côté web, `offpeakRangesResolver` renvoie alors une plage `00:00-00:00` (jamais HC) au lieu du défaut 22h-6h.
+- `hasOffpeakRanges` compte les jours cochés : un PDL en Base qui n'a que des jours cochés garde la répartition HC/HP de la page Consommation (kWh), avec la mention d'estimation (MED-231).
+- Sans effet avec Tempo (`ignoreSeasons` côté web, grille fournisseur côté backend) et avec Zen Flex.
+- Limite assumée : le résolveur web ne donne les plages que d'un seul jour, un créneau de plus de 30 min qui commence à 23h30 ne déborde donc pas sur le lendemain côté web (les relevés Enedis PT30M n'en produisent pas) ; le backend, lui, le gère.
 
 ### Liaison Consommation-Production
 

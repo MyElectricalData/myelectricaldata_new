@@ -163,6 +163,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 #### 2.2 Répartition HC/HP par année ✅
 
 - ✅ **Camemberts** du ratio HC/HP par période d'analyse via des onglets (réglage « Période d'analyse », MED-38)
+- ✅ **Visible dès que le PDL a des plages HC, option Base comprise** (MED-231, #274, comme en V1) : un PDL en Base qui a des plages HC renseignées garde le bloc, précédé de la mention « Votre PDL est en option Base : cette répartition est une estimation si vous passiez en HC/HP » (`BaseEstimateNotice`), pour ne pas laisser croire que le PDL est déjà en HC/HP. Sans plages HC, le bloc reste masqué ; Tempo et Zen Flex ne changent pas. En Base, il faut au moins une plage **lisible**, habituelle ou saisonnière, ou un jour coché entièrement HC (`hasOffpeakRanges` de `utils/offpeakHours.ts`, MED-230) : `{"ranges": []}` ou une chaîne de contrat illisible (`{"default": "..."}`) masquent le bloc, car le calcul retomberait sur le défaut 22h-6h alors que la mention annonce les plages du PDL
 - ✅ **Libellé des onglets = libellé des cartes annuelles** (MED-184, `periodLabel` de `hcHpByYear`, issu de `analysisPeriodBlocks`) : `2026-2027` pour une période à cheval sur deux années (date personnalisée, Tempo), `2026` en année calendaire, année de fin en année glissante. Avec moins de 3 périodes, le titre porte ce libellé et la plage de dates passe en sous-titre. `year` reste la plage de dates (clé React, export JSON, qui gagne `periodLabel`)
 - ✅ Affichage des **totaux HC/HP** et pourcentages
 - ✅ Message d'information complet :
@@ -198,6 +199,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 #### 4.2 Consommation HC/HP par mois ✅
 
 - ✅ **Graphique en barres** présentant les HC/HP par mois et par année
+- ✅ **Visible en option Base avec plages HC** (MED-231, #274) : même règle et même mention d'estimation que la répartition par année (2.2)
 - ✅ **Fenêtre glissante** (MED-136, #216) : chaque onglet est une fenêtre de 12 mois qui peut être à cheval sur deux années civiles (ex. 4 nov. 2025 → 4 nov. 2026) ; l'axe est chronologique, libellé avec l'année (« nov. 2025 », « nov. 2026 »), et les deux mois de novembre restent deux barres distinctes. La comparaison aligne les fenêtres par rang de mois (clé `monthKey` YYYY-MM) et l'infobulle indique le vrai mois de chaque fenêtre comparée
 - ✅ **Onglets** dédiés pour chaque période d'analyse (MED-38) ; la période en cours d'un preset à date de début est gardée (sa plage de dates, entamée, le signale), l'onglet sélectionné par défaut est la dernière fenêtre complète
 - ✅ **Libellé des onglets = libellé des cartes annuelles** (MED-207, `year` de `monthlyHcHpByYear`, issu de `analysisPeriodBlocks`) : `2026-2027` pour une période à cheval sur deux années, `2026` en année calendaire, année de fin en année glissante. Avec moins de 3 périodes, le titre porte ce libellé et la plage de dates (UTC) passe en sous-titre ; plus de « 12 mois » ni de « En cours » dans le titre, la fin de la plage dit si la période est entamée
@@ -369,6 +371,7 @@ apps/web/src/pages/ConsumptionKwh/
 ├── index.tsx                           # Page principale
 ├── components/
 │   ├── AnnualCurve.tsx                # Courbe annuelle avec sélecteurs colorés
+│   ├── BaseEstimateNotice.tsx         # Mention d'estimation HC/HP pour un PDL en Base
 │   ├── DataFetchSection.tsx           # Section recuperation donnees
 │   ├── HcHpDistribution.tsx           # Repartition HC/HP (camemberts)
 │   ├── InfoBlock.tsx                  # Bloc d'information

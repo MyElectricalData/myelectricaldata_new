@@ -4,6 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from ..models import User, Role, Permission
 from ..models.database import get_db
+from ..services.auth_cache import invalidate_user_auth
 from ..schemas import APIResponse, ErrorDetail, RoleCreate, RoleUpdate
 from ..middleware import require_admin_flag
 import logging
@@ -195,6 +196,8 @@ async def update_user_role(
         user.is_admin = (role.name == "admin")
 
         await db.commit()
+        # MED-216 : les droits changent tout de suite pour l'auth par client_secret (cache d'auth)
+        await invalidate_user_auth(user.id)
         await db.refresh(user)
 
         return APIResponse(

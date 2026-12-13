@@ -1,5 +1,56 @@
 # Changelog
 
+## [2.40.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.39.1...2.40.0) (2026-12-13)
+
+### Features
+
+* **web:** case à cocher des jours entièrement HC dans l'éditeur saisonnier ([bb4715e](https://github.com/MyElectricalData/myelectricaldata_new/commit/bb4715e3c197ffe90d8a8b7f47194f259f449e07))
+* **web:** jours entièrement HC (full_offpeak_weekdays) dans offpeakHours + tests ([3fca26b](https://github.com/MyElectricalData/myelectricaldata_new/commit/3fca26b5cddc8f0f58782e3032a24f9280c9235d))
+* **web:** MED-230 / jours entièrement HC dans une section à part, sans les saisons ([1789405](https://github.com/MyElectricalData/myelectricaldata_new/commit/1789405b7a4b89a792449dcc8b86622ed608a07b))
+
+### Bug Fixes
+
+* **api:** applique full_offpeak_weekdays côté API ([c2a92c0](https://github.com/MyElectricalData/myelectricaldata_new/commit/c2a92c08b63889290c5318da8a152170bab3eb36))
+* **api:** MED-230 / jours entièrement HC : débordement de minuit, repli Enedis, helper unique ([48bcb28](https://github.com/MyElectricalData/myelectricaldata_new/commit/48bcb281c3444877d9ab8fe4af21df857c9eefd7))
+* **api:** MED-230 / offpeak_fraction : la suite d'un créneau qui déborde d'un jour creux suit le lendemain ([124d793](https://github.com/MyElectricalData/myelectricaldata_new/commit/124d7939cadb022cc5dafdd6d7430dd6cf025e62))
+* **api:** MED-230 / sync.py : un seul _strip_nul, sans trace DEBUG du contrat ([e923f45](https://github.com/MyElectricalData/myelectricaldata_new/commit/e923f454d0e5c5b2a5faa1147151921284208f9d)), closes [#268](https://github.com/MyElectricalData/myelectricaldata_new/issues/268)
+* **api:** MED-230 / ventilation HP/HC d'un PDL qui n'a que des jours entièrement HC ([f3d3709](https://github.com/MyElectricalData/myelectricaldata_new/commit/f3d3709789c859169e5c2d8d0ed5ce977fd3cdf3))
+* **web:** MED-230 / décocher le dernier jour entièrement HC, Tempo et courbe sans plage ([170263a](https://github.com/MyElectricalData/myelectricaldata_new/commit/170263a1786a1009de85f412ff8726d567b5a92f))
+* **web:** MED-230 / jours cochés sans plage : HP le reste du temps, et saisies saisons et jours indépendantes ([e6eae93](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6eae93fc4a5765070a59d0e7b48292480461fd6))
+* **web:** MED-230 / ratio HC/HP en Base : un PDL qui n'a que des jours entièrement HC reste affiché (interaction MED-231) ([75e9b55](https://github.com/MyElectricalData/myelectricaldata_new/commit/75e9b55a4c4898a28e0067ed357d1fc03897e091))
+* **web:** un jour coché HC (full_offpeak_weekdays) est HC toute la journée ([f5a981d](https://github.com/MyElectricalData/myelectricaldata_new/commit/f5a981d9f7d5a924cdc821b46213d54c8feb6294))
+
+## [2.39.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.39.0...2.39.1) (2026-12-13)
+
+### Bug Fixes
+
+* **api:** MED-229 / un refus bref du contrat ou de l'adresse ne bloque plus la synchro ([#277](https://github.com/MyElectricalData/myelectricaldata_new/issues/277)) ([f4b3132](https://github.com/MyElectricalData/myelectricaldata_new/commit/f4b313291c3cc739ee43804ec8fee16a0e2825b9))
+* **api:** MED-229 / une raison de quota explicite reste un quota, meme proche de son echeance ([42b6315](https://github.com/MyElectricalData/myelectricaldata_new/commit/42b631553973963674c8b080a0f790413f89fef8))
+
+## [2.39.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.38.0...2.39.0) (2026-12-13)
+
+### Features
+
+* **web:** MED-231 / ratio HC/HP affiché en Base avec plages HC, en estimation ([#274](https://github.com/MyElectricalData/myelectricaldata_new/issues/274)) ([bc061be](https://github.com/MyElectricalData/myelectricaldata_new/commit/bc061becf0546d728532a2ad8704ba4d96d2ecdb))
+
+### Bug Fixes
+
+* **web:** MED-231 / en Base, ratio HC/HP masqué sans plage HC lisible ([#274](https://github.com/MyElectricalData/myelectricaldata_new/issues/274)) ([4dce82f](https://github.com/MyElectricalData/myelectricaldata_new/commit/4dce82f95aed120b48c6a53df68094c1e178139e))
+
+## [2.38.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.7...2.38.0) (2026-12-13)
+
+### Features
+
+* **helm:** MED-216 / workers uvicorn et pool PostgreSQL par process dans le chart serveur ([cec4b65](https://github.com/MyElectricalData/myelectricaldata_new/commit/cec4b65900db513093dfa10442acb2c930ace007))
+
+## [2.37.7](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.6...2.37.7) (2026-12-13)
+
+### Performance
+
+* **api:** MED-216 / cache court de l'auth par client_secret, logs alleges vers Valkey, workers uvicorn ([b5180b1](https://github.com/MyElectricalData/myelectricaldata_new/commit/b5180b108db30329adedec440f272bd2b5f893f1))
+* **api:** MED-216 / cache d'auth : epoque globale lue avant la requete SQL ([833114e](https://github.com/MyElectricalData/myelectricaldata_new/commit/833114e66ad2e4eeb3dd6776241a98be1f78131d))
+* **api:** MED-216 / cache d'auth reserve aux lectures (GET, HEAD) ([517bd37](https://github.com/MyElectricalData/myelectricaldata_new/commit/517bd3700ab6e673556785b72a767f6df9472be0))
+
 ## [2.37.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.5...2.37.6) (2026-12-12)
 
 ### Bug Fixes

@@ -403,6 +403,20 @@ requête par semaine. Le reste de l'historique souscrit n'est pas touché.
 Sans ce mécanisme, les ~104 semaines des deux dernières années étaient redemandées à chaque synchro et
 épuisaient le quota journalier de la passerelle, ce qui bloquait aussi les autres PDL du compte.
 
+#### Refus bref de la passerelle sur le contrat ou l'adresse (#277)
+
+Le contrat et l'adresse sont des métadonnées rafraîchies au plus une fois toutes les 24 h. Un refus **bref** de la
+passerelle (HTTP 200 + `ENEDIS_RATE_LIMITED`, `reason: queue_full` ou `user_inflight`, ou sans raison avec une
+reprise à moins de 60 s : le seau 5/s est saturé un instant, ce n'est pas un quota) ne suspend plus le PDL : la
+métadonnée est reportée (`contract: deferred: …`, `last_sync_at` inchangé, retentée à la prochaine synchro) et le
+quotidien, la courbe, la puissance max et la production sont demandés normalement. Avant ce correctif (constaté
+en 2.22.0 et encore présent en 2.38.0), ce refus posait `rate_limited` : le PDL était sauté, et chaque synchro planifiée pouvait
+s'arrêter au contrat sans rien écrire. Un refus **long** garde le blocage : `RATE_LIMIT_EXCEEDED` (quota du compte,
+minuit UTC), `ENEDIS_RATE_LIMITED` avec `reason: hourly_limit` ou `enedis_429`, ou une reprise à plus de 60 s. Une
+raison explicite l'emporte toujours sur la distance de reprise (un `hourly_limit` reçu à hh:59:30 reste un quota).
+Limite connue : un `queue_full` reçu sur une **mesure** (et non sur le contrat ou l'adresse) pose toujours
+`rate_limited` (délestage voulu de la file, MED-176) jusqu'à son `retry_at`.
+
 #### Trous de données Enedis (quotidien, production, puissance max)
 
 Enedis n'a parfois aucune mesure pour une plage ancienne (compteur éteint, historique absent) et répond

@@ -211,7 +211,9 @@ async def client_http(db):
     """App minimale avec le routeur PDL : la dépendance de permission 'users' et la base sont remplacées."""
     app = FastAPI()
     app.include_router(pdl_router)
-    route = next(r for r in app.routes if getattr(r, "path", "").endswith("/admin/add"))
+    # Dans pdl_router, pas dans app.routes : FastAPI récent n'y met qu'un _IncludedRouter sans chemin (3 erreurs
+    # StopIteration en py3.12 sans verrou, MED-215) ; le chemin du routeur porte déjà son préfixe
+    route = next(r for r in pdl_router.routes if getattr(r, "path", "").endswith("/admin/add"))
     for dep in route.dependant.dependencies:
         if dep.name == "current_user":
             app.dependency_overrides[dep.call] = lambda: ADMIN

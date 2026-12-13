@@ -71,6 +71,9 @@ async def test_sans_valkey_l_invalidation_reste_locale(monkeypatch):
 async def test_relecture_de_l_epoque_au_plus_une_fois_par_seconde(valkey, monkeypatch):
     monkeypatch.setattr(response_cache, "EPOCH_SYNC_SECONDS", 3600.0)
     cache = SharedResponseCache("test:days", ttl=300, label="A")
+    # _epoch_checked démarre à 0.0 : sur une machine démarrée depuis moins d'une heure, time.monotonic()
+    # reste < 3600 et la 1re relecture serait sautée (MED-216, runner CI neuf). La 1re relecture est due.
+    cache._epoch_checked = -response_cache.EPOCH_SYNC_SECONDS
     lectures = []
     lecture_origine = valkey.get
 

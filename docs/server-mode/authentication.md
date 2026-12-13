@@ -229,6 +229,8 @@ Paramètres → API → Régénérer les credentials
 
 ⚠️ L'ancienne clé est immédiatement invalidée.
 
+L'authentification par `client_secret` est gardée 5 s en mémoire de chaque process pour les requêtes de lecture (GET, HEAD), afin de ne pas relire la base à chaque requête des rafales (MED-216). Cela ne retarde aucune révocation : régénérer le secret, désactiver, supprimer le compte ou changer son rôle incrémente une époque partagée dans Valkey, et l'ancienne clé est refusée aussitôt par tous les process et pods. Les requêtes d'écriture (POST, PUT, PATCH, DELETE) relisent toujours le compte en base. Valkey indisponible : pas de cache, lecture en base. Détail : [cache](features/cache.md#plusieurs-workers-par-pod-et-cache-dauthentification-med-216).
+
 ---
 
 ## Sécurité

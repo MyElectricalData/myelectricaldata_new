@@ -11,6 +11,8 @@ import re
 from datetime import date, datetime
 from typing import Any, Optional
 
+from .exporters.tariff import FULL_OFFPEAK_KEY, SEASONS_KEY
+
 logger = logging.getLogger(__name__)
 
 # Un PRM en autoconsommation porte deux contrats : soutirage (GRD-F, segment C*)
@@ -123,6 +125,28 @@ def parse_contract(contract: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def merge_offpeak_hours(current: Any, new: Any) -> Any:
+    """Fusionne les plages HC issues du contrat avec les données saisies localement.
+
+    Stockage canonique : {"ranges": [...], "full_offpeak_weekdays": [...], "seasons": {...}}.
+    Saisies du client, absentes du contrat Enedis : full_offpeak_weekdays est conservée
+    quand la clé manque (une liste vide, envoyée explicitement, décoche tous les jours) ;
+    "seasons" est conservée quand seules les plages changent, et retirée par "seasons": null/vide.
+    """
+    if isinstance(new, list):
+        new = {"ranges": new}
+    if not isinstance(new, dict):
+        return new
+    if isinstance(current, dict) and FULL_OFFPEAK_KEY in current and FULL_OFFPEAK_KEY not in new:
+        new = {**new, FULL_OFFPEAK_KEY: current[FULL_OFFPEAK_KEY]}
+    old_seasons = current.get(SEASONS_KEY) if isinstance(current, dict) else None
+    if SEASONS_KEY not in new and old_seasons:
+        new = {**new, SEASONS_KEY: old_seasons}
+    elif SEASONS_KEY in new and not new[SEASONS_KEY]:
+        new = {k: v for k, v in new.items() if k != SEASONS_KEY}
+    return new
+
+
 def apply_contract_to_pdl(pdl: Any, contract: dict[str, Any], log_prefix: str = "[CONTRAT]") -> dict[str, Any]:
     """Reporte puissance, heures creuses et date de mise en service sur le PDL.
 
@@ -133,10 +157,7 @@ def apply_contract_to_pdl(pdl: Any, contract: dict[str, Any], log_prefix: str = 
     if parsed["subscribed_power"] is not None:
         pdl.subscribed_power = parsed["subscribed_power"]
     if parsed["offpeak_hours"] is not None:
-        # Heures creuses saisonnières saisies dans l'interface : absentes du contrat, conservées
-        seasons = pdl.offpeak_hours.get("seasons") if isinstance(pdl.offpeak_hours, dict) else None
-        offpeak = parsed["offpeak_hours"]
-        pdl.offpeak_hours = {**offpeak, "seasons": seasons} if seasons and isinstance(offpeak, dict) else offpeak
+        pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, parsed["offpeak_hours"])
     if parsed["activation_date"] is not None:
         pdl.activation_date = parsed["activation_date"]
     logger.info(
