@@ -27,7 +27,31 @@ export interface TempoForecastDay {
     white_remaining: number
     red_remaining: number
     has_rte_data: boolean
+    // MED-238 : entrées du calcul (null : donnée RTE absente)
+    consumption_mw?: number | null
+    solar_mw?: number | null
+    wind_mw?: number | null
+    has_generation?: boolean
   }
+}
+
+/** Justesse mesurée d'une version du modèle à un horizon (MED-238). */
+export interface TempoAccuracyRow {
+  model_version: string
+  horizon: number
+  n: number
+  accuracy: number
+  brier: number
+  reliable: boolean
+  first_target: string
+  last_target: string
+}
+
+export interface TempoAccuracyReport {
+  min_samples: number
+  current_model_version: string
+  rows: TempoAccuracyRow[]
+  winter_rows: TempoAccuracyRow[]
 }
 
 export interface TempoForecastResponse {
@@ -92,5 +116,10 @@ export const tempoApi = {
       params.append('force_refresh', 'true')
     }
     return apiClient.get<TempoForecastResponse>(`tempo/forecast?${params.toString()}`)
+  },
+
+  // Justesse mesurée des prévisions émises (MED-238)
+  getForecastAccuracy: async () => {
+    return apiClient.get<TempoAccuracyReport>('tempo/forecast/accuracy')
   },
 }

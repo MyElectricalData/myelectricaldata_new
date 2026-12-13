@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { TempoDay, TempoForecastDay } from '@/api/tempo'
-import { applyPublishedColors } from '@/utils/tempoForecast'
+import type { TempoAccuracyReport, TempoAccuracyRow, TempoDay, TempoForecastDay } from '@/api/tempo'
+import { applyPublishedColors, measuredAccuracy } from '@/utils/tempoForecast'
 
 const prevision: TempoForecastDay = {
   date: '2026-12-14', day_in_season: 105,
@@ -32,5 +32,38 @@ describe('applyPublishedColors', () => {
     const resultat = applyPublishedColors(previsions, jours)
     expect(resultat[1]).toEqual(avant.previsions[1])
     expect({ previsions, jours }).toEqual(avant)
+  })
+})
+
+describe('measuredAccuracy (MED-238)', () => {
+  const ligne = (horizon: number, n: number, accuracy: number, model_version = '2.42.0'): TempoAccuracyRow => ({
+    model_version, horizon, n, accuracy, brier: 1 - accuracy, reliable: n >= 30,
+    first_target: '2026-12-01', last_target: '2027-01-10',
+  })
+  const rapport = (rows: TempoAccuracyRow[], winter_rows: TempoAccuracyRow[] = []): TempoAccuracyReport => ({
+    min_samples: 30, current_model_version: '2.42.0', rows, winter_rows,
+  })
+
+  // Sous le seuil de n au lendemain : rien de mesuré, la page garde la borne haute du rejeu.
+  it('rend null sous le seuil ou sans rapport', () => {
+    expect(measuredAccuracy(null)).toBeNull()
+    expect(measuredAccuracy(rapport([ligne(1, 29, 0.9), ligne(2, 100, 0.8)]))).toBeNull()
+  })
+
+  // Les mesures d'une ancienne version ne comptent pas pour le modèle courant.
+  it('ignore les autres versions du modèle', () => {
+    expect(measuredAccuracy(rapport([ligne(1, 50, 0.9, '2.41.0'), ligne(1, 10, 0.5)]))).toBeNull()
+  })
+
+  // J+2 à J+6 : moyenne pondérée par n ; hiver séparé, chacun soumis au seuil.
+  it('agrège le lendemain, J+2..6 et l hiver', () => {
+    const resultat = measuredAccuracy(rapport(
+      [ligne(1, 40, 0.9), ligne(2, 30, 0.8), ligne(3, 10, 0.6)],
+      [ligne(1, 12, 0.75)],
+    ))
+    expect(resultat?.nextDay).toEqual({ n: 40, accuracy: 0.9, brier: expect.closeTo(0.1) })
+    expect(resultat?.later?.n).toBe(40)
+    expect(resultat?.later?.accuracy).toBeCloseTo(0.75)
+    expect(resultat?.winterNextDay).toBeNull()
   })
 })
