@@ -49,6 +49,15 @@ describe('MonthlyHcHp : PDL en Base (MED-231)', () => {
     expect(container.firstChild).toBeNull()
   })
 
+  // Revue MED-231 : sans plage lisible, le calcul retombe sur 22h-6h ; la mention « plages renseignées » serait fausse
+  it.each([
+    ['liste vide', { ranges: [] }],
+    ['chaîne de contrat illisible', { default: 'illisible' }],
+  ])('reste masqué pour un PDL en Base sans plage HC lisible (%s)', (_label, offpeak_hours) => {
+    const { container } = renderWith({ pricing_option: 'BASE', offpeak_hours })
+    expect(container.firstChild).toBeNull()
+  })
+
   it('ne montre pas la mention d estimation pour un PDL réellement en HC/HP', () => {
     renderWith({ pricing_option: 'HC_HP', offpeak_hours: ['22:00-06:00'] })
     expect(screen.getByText('Consommation HC/HP par mois')).toBeTruthy()

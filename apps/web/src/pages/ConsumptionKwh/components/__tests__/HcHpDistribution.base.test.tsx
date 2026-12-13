@@ -38,6 +38,20 @@ describe('HcHpDistribution : PDL en Base (MED-231)', () => {
     expect(container.firstChild).toBeNull()
   })
 
+  // Revue MED-231 : sans plage lisible, le calcul retombe sur 22h-6h ; la mention « plages renseignées » serait fausse
+  it.each([
+    ['liste vide', { ranges: [] }],
+    ['chaîne de contrat illisible', { default: 'illisible' }],
+  ])('reste masqué pour un PDL en Base sans plage HC lisible (%s)', (_label, offpeak_hours) => {
+    const { container } = renderWith({ pricing_option: 'BASE', offpeak_hours })
+    expect(container.firstChild).toBeNull()
+  })
+
+  it('reste affiché pour un PDL en Base qui n a que des plages HC saisonnières', () => {
+    renderWith({ pricing_option: 'BASE', offpeak_hours: { ranges: [], seasons: { summer: ['13:00-15:00'], winter: ['02:00-07:00'] } } })
+    expect(screen.getByText(ESTIMATION)).toBeTruthy()
+  })
+
   it('ne montre pas la mention d estimation pour un PDL réellement en HC/HP', () => {
     renderWith({ pricing_option: 'HC/HP', offpeak_hours: { ranges: ['22:00-06:00'] } })
     expect(screen.getByText('Répartition HC/HP par année')).toBeTruthy()

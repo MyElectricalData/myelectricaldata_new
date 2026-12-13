@@ -4,6 +4,7 @@ import { Download, Info, Moon, Sun, Calendar } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
 import { BaseEstimateNotice } from './BaseEstimateNotice'
+import { hasOffpeakRanges } from '@/utils/offpeakHours'
 import type { HcHpDistributionProps, HcHpPeriodData } from '../types/consumption.types'
 
 // Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
@@ -25,10 +26,11 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistrib
   const [selectedHcHpPeriod, setSelectedHcHpPeriod] = useState(0)
 
   // Rien à montrer sans données ni plages HC. Un PDL en Base qui a des plages HC garde la répartition,
-  // présentée comme une estimation (MED-231, #274, comme en V1)
+  // présentée comme une estimation (MED-231, #274, comme en V1). En Base, la mention promet un calcul
+  // sur les plages du PDL : il en faut une lisible, sinon ce serait le défaut 22h-6h
   const isBasePricing = selectedPDLDetails?.pricing_option === 'BASE'
 
-  if (hcHpByYear.length === 0 || !selectedPDLDetails?.offpeak_hours) {
+  if (hcHpByYear.length === 0 || !selectedPDLDetails?.offpeak_hours || (isBasePricing && !hasOffpeakRanges(selectedPDLDetails.offpeak_hours))) {
     return null
   }
 
