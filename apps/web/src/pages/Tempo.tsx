@@ -6,7 +6,7 @@ import { syncApi } from '../api/sync'
 import { useAppMode } from '../hooks/useAppMode'
 import { usePermissions } from '../hooks/usePermissions'
 import { toast } from '../stores/notificationStore'
-import { applyPublishedColors, RTE_PUBLISHED } from '../utils/tempoForecast'
+import { applyPublishedColors, measuredAccuracy, RTE_PUBLISHED } from '../utils/tempoForecast'
 
 // Composant pour afficher la barre de probabilité d'une prévision
 function ForecastProbabilityBar({ forecast }: { forecast: TempoForecastDay }) {
@@ -226,6 +226,15 @@ export default function Tempo() {
     staleTime: 1000 * 60 * 5, // Cache 5 minutes (le backend gère le cache long)
     refetchInterval: 1000 * 60 * 15, // Refetch every 15 minutes
   })
+
+  // Justesse réellement mesurée des prévisions émises (MED-238) ; rafraîchie peu souvent
+  const { data: accuracyData } = useQuery({
+    queryKey: ['tempo-forecast-accuracy'],
+    queryFn: () => tempoApi.getForecastAccuracy(),
+    staleTime: 1000 * 60 * 60,
+  })
+  const measured = measuredAccuracy(accuracyData?.success ? accuracyData.data : null)
+  const percent = (value: number) => `${Math.round(value * 100)} %`
 
   if (isLoading) {
     return (
@@ -651,14 +660,29 @@ export default function Tempo() {
 
         {/* Avertissement : une prévision reste indicative (MED-235, #278) */}
         <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-900 dark:text-amber-200">
-          <p>
-            Seule la couleur publiée par RTE (vers 11 h pour le lendemain) est certaine : elle remplace alors la
-            prévision. Rejouée sur les saisons 2025-2026 et 2026-2027, la prévision du lendemain donne au mieux la
-            bonne couleur environ 9 jours sur 10, et nettement moins en hiver (environ 3 sur 4), là où se jouent
-            les jours blancs et rouges. Ce rejeu connaissait la production éolienne et solaire réelle, que la
-            prévision ignore encore la veille : la justesse réelle est un peu plus basse. Au-delà du lendemain,
-            elle est moins fiable encore.
-          </p>
+          {measured ? (
+            <p data-testid="tempo-accuracy-measured">
+              Seule la couleur publiée par RTE (vers 11 h pour le lendemain) est certaine : elle remplace alors la
+              prévision. Comparée aux couleurs publiées, la prévision du lendemain émise par ce modèle a donné la
+              bonne couleur {percent(measured.nextDay.accuracy)} du temps ({measured.nextDay.n} prévisions)
+              {measured.winterNextDay
+                ? `, ${percent(measured.winterNextDay.accuracy)} en hiver (${measured.winterNextDay.n} prévisions), là où se jouent les jours blancs et rouges`
+                : ''}
+              .
+              {measured.later
+                ? ` De J+2 à J+6 : ${percent(measured.later.accuracy)} (${measured.later.n} prévisions).`
+                : ' Au-delà du lendemain, elle est moins fiable.'}
+            </p>
+          ) : (
+            <p data-testid="tempo-accuracy-replay">
+              Seule la couleur publiée par RTE (vers 11 h pour le lendemain) est certaine : elle remplace alors la
+              prévision. Rejouée sur les saisons 2025-2026 et 2026-2027, la prévision du lendemain donne au mieux la
+              bonne couleur environ 9 jours sur 10, et nettement moins en hiver (environ 3 sur 4), là où se jouent
+              les jours blancs et rouges. Ce rejeu connaissait la production éolienne et solaire réelle, que la
+              prévision ignore encore la veille : la justesse réelle est un peu plus basse. Au-delà du lendemain,
+              elle est moins fiable encore.
+            </p>
+          )}
         </div>
 
         {/* Prévisions */}

@@ -497,6 +497,10 @@ class MyElectricalDataAdapter:
             params["force_refresh"] = "true"
         return await self._make_request("GET", "/tempo/forecast", params=params)
 
+    async def get_tempo_forecast_accuracy(self) -> dict[str, Any]:
+        """Justesse mesurée des prévisions Tempo de la passerelle (MED-238)."""
+        return await self._make_request("GET", "/tempo/forecast/accuracy")
+
     # =========================================================================
     # EcoWatt
     # =========================================================================
