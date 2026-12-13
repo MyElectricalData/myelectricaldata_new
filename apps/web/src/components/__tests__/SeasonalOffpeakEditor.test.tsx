@@ -45,4 +45,21 @@ describe('SeasonalOffpeakEditor', () => {
     expect(screen.queryByText('Aucune plage : heures creuses habituelles')).toBeNull()
     expect(screen.getAllByDisplayValue('22:00')).toHaveLength(2)
   })
+
+  // F1, RED : le dernier jour décoché doit être transmis explicitement.
+  it('enregistre une liste vide après avoir décoché le dernier jour entièrement HC', async () => {
+    renderEditor({
+      ranges: ['22:00-06:00'],
+      full_offpeak_weekdays: [2],
+      seasons: { since: null, winter: ['22:00-06:00'], summer: ['22:00-06:00'] },
+    })
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    fireEvent.click(screen.getByText('Enregistrer'))
+
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
+    expect(payload.offpeak_hours.full_offpeak_weekdays).toEqual([])
+  })
+
 })
