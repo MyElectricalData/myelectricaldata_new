@@ -11,6 +11,8 @@ import re
 from datetime import date, datetime
 from typing import Any, Optional
 
+from .exporters.tariff import FULL_OFFPEAK_KEY, SEASONS_KEY
+
 logger = logging.getLogger(__name__)
 
 # Un PRM en autoconsommation porte deux contrats : soutirage (GRD-F, segment C*)
@@ -122,24 +124,26 @@ def parse_contract(contract: dict[str, Any]) -> dict[str, Any]:
         or bool(synthese.get("generation_last_activation_date")),
     }
 
+
 def merge_offpeak_hours(current: Any, new: Any) -> Any:
     """Fusionne les plages HC issues du contrat avec les données saisies localement.
 
     Stockage canonique : {"ranges": [...], "full_offpeak_weekdays": [...], "seasons": {...}}.
-    full_offpeak_weekdays n'est jamais écrasée par une synchro Enedis ; "seasons" est
-    conservée quand seules les plages changent, et retirée par "seasons": null/vide.
+    Saisies du client, absentes du contrat Enedis : full_offpeak_weekdays est conservée
+    quand la clé manque (une liste vide, envoyée explicitement, décoche tous les jours) ;
+    "seasons" est conservée quand seules les plages changent, et retirée par "seasons": null/vide.
     """
     if isinstance(new, list):
         new = {"ranges": new}
     if not isinstance(new, dict):
         return new
-    if isinstance(current, dict) and "full_offpeak_weekdays" in current and "full_offpeak_weekdays" not in new:
-        new = {**new, "full_offpeak_weekdays": current["full_offpeak_weekdays"]}
-    old_seasons = current.get("seasons") if isinstance(current, dict) else None
-    if "seasons" not in new and old_seasons:
-        new = {**new, "seasons": old_seasons}
-    elif "seasons" in new and not new["seasons"]:
-        new = {k: v for k, v in new.items() if k != "seasons"}
+    if isinstance(current, dict) and FULL_OFFPEAK_KEY in current and FULL_OFFPEAK_KEY not in new:
+        new = {**new, FULL_OFFPEAK_KEY: current[FULL_OFFPEAK_KEY]}
+    old_seasons = current.get(SEASONS_KEY) if isinstance(current, dict) else None
+    if SEASONS_KEY not in new and old_seasons:
+        new = {**new, SEASONS_KEY: old_seasons}
+    elif SEASONS_KEY in new and not new[SEASONS_KEY]:
+        new = {k: v for k, v in new.items() if k != SEASONS_KEY}
     return new
 
 

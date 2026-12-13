@@ -49,6 +49,8 @@ def is_zen_flex_offer(offer_type: str | None, name: str | None) -> bool:
 
 
 SEASONS_KEY = "seasons"
+# Jours de semaine entièrement en heures creuses saisis dans le client (0=lundi … 6=dimanche)
+FULL_OFFPEAK_KEY = "full_offpeak_weekdays"
 # Saison estivale des heures creuses saisonnalisées : du 1er avril au 31 octobre
 SUMMER_MONTHS = frozenset(range(4, 11))
 
@@ -135,8 +137,7 @@ class TariffProfile:
     weekend_offpeak: bool = False
     full_offpeak_days: frozenset[int] = frozenset()
 
-    def is_full_offpeak_day(self, day: date) -> bool:
-        return day.weekday() in self.full_offpeak_days or (self.weekend_offpeak and day.weekday() >= 5)
+
 
 class DetailedRecord(Protocol):
     """Relevé détaillé (compatible ConsumptionData) : puissance moyenne en W sur l'intervalle"""
@@ -199,12 +200,24 @@ def _ranges_from_text(text: str) -> list[tuple[int, int]]:
             result.append((start, end))
     return result
 
+
 def parse_full_offpeak_days(raw: Any) -> frozenset[int]:
-    """Jours entièrement HC stockés dans offpeak_hours (clé full_offpeak_weekdays, 0=lundi)"""
+    """Jours entièrement HC saisis dans offpeak_hours (clé full_offpeak_weekdays, 0=lundi … 6=dimanche)
+
+    Une valeur hors 0-6 ou qui n'est pas un entier est ignorée.
+    """
     if not isinstance(raw, dict):
         return frozenset()
-    days = raw.get("full_offpeak_weekdays") or []
-    return frozenset(d for d in days if isinstance(d, int) and 0 <= d <= 6)
+    days = raw.get(FULL_OFFPEAK_KEY) or []
+    if not isinstance(days, list):
+        return frozenset()
+    return frozenset(d for d in days if isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6)
+
+
+def _is_full_offpeak_day(day: date, weekend_offpeak: bool, full_days: frozenset[int]) -> bool:
+    """Jour entièrement creux : samedi ou dimanche d'une offre weekend_offpeak, ou jour coché (full_days)"""
+    return (weekend_offpeak and day.weekday() >= 5) or day.weekday() in full_days
+
 
 def parse_offpeak_ranges(raw: Any) -> list[tuple[int, int]]:
     """Convertit offpeak_hours (tout format stocké) en plages (début, fin) en minutes depuis minuit
@@ -220,11 +233,12 @@ def parse_offpeak_ranges(raw: Any) -> list[tuple[int, int]]:
         if "start" in raw and "end" in raw:
             return _ranges_from_text(f"{raw['start']}-{raw['end']}")
         # {"ranges": [...]} d'abord ; vide ou absent : brut Enedis ({"default": "HC (...)"})
-        # ou plages par jour, on lit alors toutes les autres valeurs
+        # ou plages par jour, on lit alors toutes les autres valeurs (sauf les saisies du client :
+        # saisons et jours entièrement creux ne sont jamais des plages habituelles)
         ranges = parse_offpeak_ranges(raw.get("ranges"))
         if ranges:
             return ranges
-        return parse_offpeak_ranges([v for k, v in raw.items() if k not in ("ranges", SEASONS_KEY)])
+        return parse_offpeak_ranges([v for k, v in raw.items() if k not in ("ranges", SEASONS_KEY, FULL_OFFPEAK_KEY)])
     if isinstance(raw, list):
         result: list[tuple[int, int]] = []
         for item in raw:
@@ -234,6 +248,7 @@ def parse_offpeak_ranges(raw: Any) -> list[tuple[int, int]]:
         return result
     return []
 
+
 def is_offpeak(
     day: date,
     hour: int,
@@ -242,7 +257,12 @@ def is_offpeak(
     weekend_offpeak: bool = False,
     full_days: frozenset[int] = frozenset(),
 ) -> bool:
-    if (weekend_offpeak and day.weekday() >= 5) or day.weekday() in full_days:
+    """Indique si l'instant (day, hour:minute) tombe en heures creuses
+
+    Début de plage inclus, fin exclue. Aucune plage : jamais creux, sauf le week-end
+    pour une offre weekend_offpeak et les jours cochés entièrement creux (full_days, 0=lundi).
+    """
+    if _is_full_offpeak_day(day, weekend_offpeak, full_days):
         return True
     t = hour * 60 + minute
     for start, end in ranges_for_day(ranges, day):
@@ -253,6 +273,7 @@ def is_offpeak(
             return True
     return False
 
+
 def offpeak_fraction(
     day: date,
     start_minute: int,
@@ -261,9 +282,16 @@ def offpeak_fraction(
     weekend_offpeak: bool = False,
     full_days: frozenset[int] = frozenset(),
 ) -> float:
+    """Part (0 à 1) du créneau [start_minute, start_minute + duration[ qui tombe en heures creuses
+
+    Une plage HC peut commencer ou finir en cours de créneau (23h32-5h32 sur une courbe à 30 min) :
+    le créneau 23h30-0h00 compte alors pour 28/30 en HC et 2/30 en HP. Un jour entièrement creux
+    (week-end d'une offre weekend_offpeak, jour coché de full_days) compte en entier, y compris
+    la partie d'un créneau qui y déborde après minuit.
+    """
     if duration <= 0:
         return 1.0 if is_offpeak(day, start_minute // 60, start_minute % 60, ranges, weekend_offpeak, full_days) else 0.0
-    if (weekend_offpeak and day.weekday() >= 5) or day.weekday() in full_days:
+    if _is_full_offpeak_day(day, weekend_offpeak, full_days):
         return 1.0
     end_minute = start_minute + duration
     covered = _covered_minutes(ranges_for_day(ranges, day), start_minute, min(end_minute, 24 * 60))
@@ -271,7 +299,7 @@ def offpeak_fraction(
         # le créneau déborde après minuit (23h30 + 60 min) : la suite relève des plages du lendemain
         # (saison ou date de début différentes), pas de celles du jour de début
         next_day = day + timedelta(days=1)
-        if weekend_offpeak and next_day.weekday() >= 5:
+        if _is_full_offpeak_day(next_day, weekend_offpeak, full_days):
             covered += end_minute - 24 * 60
         else:
             covered += _covered_minutes(ranges_for_day(ranges, next_day), 0, end_minute - 24 * 60)
