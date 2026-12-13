@@ -14,7 +14,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import Select, null as sql_null, select, and_, delete, func, text, tuple_, union, update
+from sqlalchemy import Select, select, and_, delete, func, text, tuple_, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..adapters.myelectricaldata import (
@@ -415,15 +415,6 @@ class SharedPdlNotFoundError(LookupError):
 class SharedPdlAlreadyOwnedError(ValueError):
     """Le PDL est déjà un PDL du compte : il ne doit jamais devenir purgeable."""
 
-def _strip_nul(obj: Any) -> Any:
-    """Retire les caractères NUL (\x00) que PostgreSQL refuse dans les colonnes JSON."""
-    if isinstance(obj, str):
-        return obj.replace("\x00", "").replace("\\u0000", "")
-    if isinstance(obj, dict):
-        return {k: _strip_nul(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [_strip_nul(v) for v in obj]
-    return obj
 
 def _recent_first_chunks(ranges: list[tuple[date, date]], chunk_days: int) -> list[tuple[date, date]]:
     """Blocs [début, fin[ d'au plus `chunk_days` jours, du plus récent au plus ancien (MED-190).
@@ -477,7 +468,7 @@ class SyncService:
             pdl.activation_date = activation_date
         # Parse offpeak_hours (en conservant les jours HC complets saisis localement)
         offpeak = remote.get("offpeak_hours")
-        if offpeak is not None:
+        if isinstance(offpeak, (list, dict)):
             pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, offpeak)
 
     async def sync_pdl_list(self, user_id: str) -> list[dict[str, Any]]:
@@ -1186,15 +1177,10 @@ class SyncService:
         response = await self.adapter.get_contract(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; contrat Data Connect 2026 (ou v5 converti)
         contract = _strip_nul(contract_v5_to_2026(_unwrap(response)))
-
         if not isinstance(contract, dict) or "situation_contrat" not in contract:
             logger.warning(f"[SYNC] Contrat illisible pour {usage_point_id}, valeurs en base conservées")
             return
         parsed = parse_contract(contract)
-
-        import json as _json
-        logger.warning(f"[DEBUG] raw={_json.dumps(contract, ensure_ascii=True)}")
-        logger.warning(f"[DEBUG] parsed={parsed!r}")
 
         # Check if contract already exists
         result = await self.db.execute(
@@ -1207,7 +1193,8 @@ class SyncService:
             for field in ("subscribed_power", "segment"):
                 if parsed.get(field) is not None:
                     setattr(existing, field, parsed[field])
-            if parsed.get("offpeak_hours"):
+            if parsed.get("offpeak_hours") is not None:
+                # Plages du contrat fusionnées : jours entièrement HC et saisons saisis localement conservés
                 existing.offpeak_hours = merge_offpeak_hours(existing.offpeak_hours, parsed["offpeak_hours"])
             existing.raw_data = contract
             existing.last_sync_at = datetime.now(UTC)
@@ -1216,7 +1203,7 @@ class SyncService:
             new_contract = ContractData(
                 usage_point_id=usage_point_id,
                 subscribed_power=parsed.get("subscribed_power"),
-                offpeak_hours=parsed.get("offpeak_hours") if parsed.get("offpeak_hours") else sql_null(),
+                offpeak_hours=parsed.get("offpeak_hours"),
                 segment=parsed.get("segment"),
                 raw_data=contract,
                 last_sync_at=datetime.now(UTC),
