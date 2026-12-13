@@ -394,3 +394,35 @@ def test_script_fit_memes_jours_exclus():
     while jour < date(2028, 9, 1):
         assert module.is_red_excluded(jour) == tempo_forecast.is_red_excluded_day(jour), jour
         jour = date.fromordinal(jour.toordinal() + 1)
+
+
+async def test_journee_tempo_6h_6h_et_priorite_des_sources(service, monkeypatch):
+    # 14/12 : 05 h compte pour le 13 ; 15/12 03 h (D-2) compte pour le 14 ; à horodatage égal, D-1 l'emporte.
+    async def conso(*args):
+        return [
+            {"type": "D-1", "values": [
+                {"start_date": "2026-12-14T05:00:00+01:00", "value": 90000.0},
+                {"start_date": "2026-12-14T12:00:00+01:00", "value": 60000.0},
+            ]},
+            {"type": "D-2", "values": [
+                {"start_date": "2026-12-14T12:00:00+01:00", "value": 10000.0},
+                {"start_date": "2026-12-15T03:00:00+01:00", "value": 50000.0},
+                {"start_date": "2026-12-15T12:00:00+01:00", "value": 70000.0},
+            ]},
+        ]
+    monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
+    previsions = await service.get_forecasts(3, 0, 0, 0, reference_date=REFERENCE)
+    assert previsions[1].factors["consumption_mw"] == 55000.0  # (60000 + 50000) / 2
+    assert previsions[1].forecast_type in ("D-1", "D-2")
+    assert previsions[2].factors["consumption_mw"] == 70000.0
+    assert previsions[0].factors["consumption_mw"] == 90000.0
+
+
+@pytest.mark.parametrize("debut, attendu", [
+    ("2026-12-15T05:59:00+01:00", "2026-12-14"), ("2026-12-15T06:00:00+01:00", "2026-12-15"),
+    ("2026-12-15T04:30:00+00:00", "2026-12-14"), ("2026-03-29T05:00:00+02:00", "2026-03-28"),
+])
+def test_journee_tempo_d_un_horodatage(debut, attendu):
+    assert tempo_forecast.tempo_day_of(debut, 6) == attendu
+    # 0 h = jour civil de Paris (04:30 UTC = 05:30 Paris le 15)
+    assert tempo_forecast.tempo_day_of(debut, 0) == ("2026-03-29" if debut.startswith("2026-03") else "2026-12-15")
