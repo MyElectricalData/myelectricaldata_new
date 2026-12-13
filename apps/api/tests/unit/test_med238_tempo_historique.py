@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib
+import importlib.util
 from datetime import date, datetime
 from pathlib import Path
 from types import SimpleNamespace
