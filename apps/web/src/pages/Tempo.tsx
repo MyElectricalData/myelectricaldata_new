@@ -653,9 +653,11 @@ export default function Tempo() {
         <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-900 dark:text-amber-200">
           <p>
             Seule la couleur publiée par RTE (vers 11 h pour le lendemain) est certaine : elle remplace alors la
-            prévision. Rejouée sur les saisons 2025-2026 et 2026-2027, la prévision du lendemain donne la bonne
-            couleur environ 9 jours sur 10, mais nettement moins en hiver (environ 3 sur 4), là où se jouent les
-            jours blancs et rouges. Au-delà du lendemain, elle est moins fiable encore.
+            prévision. Rejouée sur les saisons 2025-2026 et 2026-2027, la prévision du lendemain donne au mieux la
+            bonne couleur environ 9 jours sur 10, et nettement moins en hiver (environ 3 sur 4), là où se jouent
+            les jours blancs et rouges. Ce rejeu connaissait la production éolienne et solaire réelle, que la
+            prévision ignore encore la veille : la justesse réelle est un peu plus basse. Au-delà du lendemain,
+            elle est moins fiable encore.
           </p>
         </div>
 

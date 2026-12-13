@@ -881,6 +881,11 @@ FORECAST_CACHE_TTL_SECONDS = 4 * 3600
 FORECAST_MAX_DAYS = 6
 
 
+# Mode client : publications connues quand la réponse de la passerelle a été mise en cache
+# (champ privé, retiré avant de répondre ; MED-235, revue Codex rv-eeh8hh59)
+PUBLISHED_AT_FETCH_KEY = "_published_at_fetch"
+
+
 def forecast_cache_key(current_date: date, days: int) -> str:
     """Clé de cache d'une réponse /tempo/forecast (partagée par la route et le scheduler)."""
     return f"tempo:forecast:{current_date.isoformat()}:{days}"

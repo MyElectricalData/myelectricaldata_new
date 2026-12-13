@@ -12,7 +12,10 @@ Sources publiques uniquement :
 
 Le rejeu appelle le VRAI TempoForecastService.get_forecasts du dossier --api-dir, sources RTE
 remplacées, date du jour figée à la date de référence (comme en prod au moment du calcul) :
-- J+1 : conso = prevision_j1 d'éCO2mix (proche de la prévision RTE D-1), éolien + solaire réalisés ;
+- J+1 : conso = prevision_j1 d'éCO2mix (proche de la prévision RTE D-1), éolien + solaire RÉALISÉS
+  (leurs prévisions D-1 ne sont pas publiées en historique) : borne haute de la justesse, à ne
+  présenter que comme telle. Sans prevision_j1, la conso réalisée la remplace : ces jours sont
+  marqués (j1_realized_consumption) et comptés dans le rapport ;
 - J+2 à J+6 : conso RÉALISÉE (l'historique des prévisions RTE D-2 et hebdo n'est pas public) :
   borne HAUTE de la justesse ; production comme le code de prod (absente au-delà de J+1).
 Stock : couleurs publiées jusqu'à la date de référence incluse (comme la route).
@@ -100,6 +103,7 @@ async def replay(api_dir: Path, data: dict, horizons: tuple[int, ...]) -> list[d
     svc = tf.TempoForecastService()
     real_date = tf.date
     results: list[dict] = []
+    realized_j1: set[str] = set()  # jours J+1 rejoués avec la conso réalisée (pas de prevision_j1)
     published = sorted(colors)
     first = dt.date.fromisoformat(published[0])
     last = dt.date.fromisoformat(published[-1])
@@ -116,8 +120,12 @@ async def replay(api_dir: Path, data: dict, horizons: tuple[int, ...]) -> list[d
 
         async def conso(start, end, _r=refc):
             j1, j2 = _r + dt.timedelta(days=1), _r + dt.timedelta(days=2)
+            j1_values = vals(series, j1, "prevision_j1")
+            if not j1_values:
+                realized_j1.add(j1.isoformat())
+                j1_values = vals(series, j1, "consommation")
             return [
-                {"type": "D-1", "values": vals(series, j1, "prevision_j1") or vals(series, j1, "consommation")},
+                {"type": "D-1", "values": j1_values},
                 {"type": "D-2", "values": vals(series, j2, "consommation")},
             ]
 
@@ -162,6 +170,7 @@ async def replay(api_dir: Path, data: dict, horizons: tuple[int, ...]) -> list[d
                 "most_likely": f.most_likely, "confidence": f.confidence,
                 "forecast_type": f.forecast_type, "norm": f.normalized_consumption,
                 "thr_wr": f.threshold_white_red, "thr_r": f.threshold_red, "factors": f.factors,
+                "j1_realized_consumption": h == 1 and f.date in realized_j1,
             })
         ref += dt.timedelta(days=1)
     return results
@@ -219,6 +228,7 @@ def metrics(rows: list[dict]) -> dict:
                                 for k, v in sorted(buckets.items())},
         "blue_95_wrong": sum(1 for r in rows if r["p"]["BLUE"] >= 94.95 and r["real"] != "BLUE"),
         "blue_95_total": sum(1 for r in rows if r["p"]["BLUE"] >= 94.95),
+        "j1_realized_consumption_days": sum(1 for r in rows if r.get("j1_realized_consumption")),
     }
 
 

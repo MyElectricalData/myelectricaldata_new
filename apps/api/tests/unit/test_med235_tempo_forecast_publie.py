@@ -165,3 +165,76 @@ async def test_publication_corrige_une_prevision_bleue_en_cache(client, environn
     cle = f"tempo:forecast:{date.today().isoformat()}:3"
     await environnement.valkey.setex(cle, 14400, json.dumps(donnees))
     verifier_blanc_publie(await client.get("/api/tempo/forecast", params={"days": 3}))
+
+
+def reponse_passerelle(demain, apres_demain_rouge, publie):
+    """Réponse /tempo/forecast d'une passerelle : J+1 puis J+2 (probabilité rouge donnée)."""
+    j1 = {"date": demain.isoformat(), "probability_blue": 95.0, "probability_white": 3.25,
+          "probability_red": 1.75, "most_likely": "BLUE", "confidence": "medium", "forecast_type": "D-1"}
+    if publie:
+        j1.update(probability_blue=0.0, probability_white=100.0, probability_red=0.0,
+                  most_likely="WHITE", confidence="high", forecast_type="RTE_PUBLISHED")
+    j2 = {"date": (demain + timedelta(days=1)).isoformat(), "probability_blue": 100.0 - apres_demain_rouge,
+          "probability_white": 0.0, "probability_red": apres_demain_rouge, "most_likely": "BLUE",
+          "confidence": "low", "forecast_type": "D-2"}
+    return {"forecasts": [j1, j2], "season_stats": {}}
+
+
+@pytest.fixture
+def passerelle(monkeypatch, environnement):
+    """Mode client : la prévision vient d'une passerelle simulée, appels comptés."""
+    from src.adapters import myelectricaldata
+
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", False)
+    etat = SimpleNamespace(appels=0, reponse=None)
+
+    class Adaptateur:
+        async def get_tempo_forecast(self, days, force_refresh=False):
+            etat.appels += 1
+            return {"success": True, "data": etat.reponse}
+
+    monkeypatch.setattr(myelectricaldata, "get_med_adapter", lambda: Adaptateur())
+    return etat
+
+
+async def test_client_relit_la_passerelle_apres_une_publication(client, environnement, passerelle):
+    """Codex rv-eeh8hh59 : une réponse de passerelle mise en cache avant la publication de J+1
+    est relue, sinon J+2 garde un stock d'avant publication."""
+    demain = date.today() + timedelta(days=1)
+    # Réponse mise en cache par une version précédente, avant la publication de J+1
+    cle = f"tempo:forecast:{date.today().isoformat()}:2"
+    await environnement.valkey.setex(cle, 14400, json.dumps(reponse_passerelle(demain, 30.0, publie=False)))
+    passerelle.reponse = reponse_passerelle(demain, 0.0, publie=True)
+
+    corps = (await client.get("/api/tempo/forecast", params={"days": 2})).json()
+    assert passerelle.appels == 1
+    assert corps["data"]["forecasts"][0]["forecast_type"] == "RTE_PUBLISHED"
+    assert corps["data"]["forecasts"][1]["probability_red"] == 0.0
+    assert "_published_at_fetch" not in corps["data"]
+
+    # Ensuite le cache sert, sans relire la passerelle
+    await client.get("/api/tempo/forecast", params={"days": 2})
+    assert passerelle.appels == 1
+
+
+async def test_client_ne_boucle_pas_sur_une_passerelle_qui_ignore_la_publication(client, environnement, passerelle):
+    """Une passerelle d'avant MED-235 ne marque pas J+1 publié : une seule relecture, puis le cache."""
+    demain = date.today() + timedelta(days=1)
+    passerelle.reponse = reponse_passerelle(demain, 30.0, publie=False)
+    for _ in range(3):
+        corps = (await client.get("/api/tempo/forecast", params={"days": 2})).json()
+        assert corps["data"]["forecasts"][0]["most_likely"] == "WHITE"
+    assert passerelle.appels == 1
+
+
+async def test_client_garde_le_cache_si_la_passerelle_tombe(client, environnement, passerelle):
+    """Relecture ratée après une publication : l'ancienne réponse recouverte plutôt qu'une erreur."""
+    demain = date.today() + timedelta(days=1)
+    cle = f"tempo:forecast:{date.today().isoformat()}:2"
+    await environnement.valkey.setex(cle, 14400, json.dumps(reponse_passerelle(demain, 30.0, publie=False)))
+    passerelle.reponse = None  # passerelle en échec (success sans data)
+
+    corps = (await client.get("/api/tempo/forecast", params={"days": 2})).json()
+    assert corps["success"] is True
+    assert corps["data"]["forecasts"][0]["forecast_type"] == "RTE_PUBLISHED"
+    assert passerelle.appels == 1

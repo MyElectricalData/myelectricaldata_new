@@ -332,6 +332,7 @@ async def get_tempo_forecast(
         from ..services.cache import cache_service
         from ..services.tempo_forecast import (
             FORECAST_CACHE_TTL_SECONDS,
+            PUBLISHED_AT_FETCH_KEY,
             apply_published_colors,
             build_forecast_payload,
             forecast_cache_key,
@@ -353,16 +354,25 @@ async def get_tempo_forecast(
             counts, published = {"BLUE": 0, "WHITE": 0, "RED": 0}, {}
 
         # Vérifier le cache local (sauf si force_refresh)
+        stale_gateway_payload: dict | None = None
         if not force_refresh:
             cached_data = await cache_service.get_raw(cache_key)
             if cached_data:
                 payload = json.loads(cached_data)
                 if settings.CLIENT_MODE:
-                    return APIResponse(success=True, data=apply_published_colors(payload, published))
-                if matches_published(payload, published):
+                    # La réponse de la passerelle garde les publications connues à sa lecture :
+                    # une publication arrivée depuis change le stock des jours suivants, donc on
+                    # relit la passerelle (une fois, même si elle ne marque pas les publiés).
+                    seen = payload.pop(PUBLISHED_AT_FETCH_KEY, None)
+                    if seen == published or matches_published(payload, published):
+                        return APIResponse(success=True, data=apply_published_colors(payload, published))
+                    logger.info("[TEMPO FORECAST] Couleur RTE publiée depuis la lecture de la passerelle : relecture")
+                    stale_gateway_payload = payload
+                elif matches_published(payload, published):
                     logger.info(f"[TEMPO FORECAST] Returning cached data for {days} days")
                     return APIResponse(success=True, data=payload)
-                logger.info("[TEMPO FORECAST] Couleur RTE publiée depuis la mise en cache : recalcul")
+                else:
+                    logger.info("[TEMPO FORECAST] Couleur RTE publiée depuis la mise en cache : recalcul")
 
         # ══════════════════════════════════════════════════════════════════════
         # MODE CLIENT : Récupérer les prévisions depuis la passerelle
@@ -384,11 +394,16 @@ async def get_tempo_forecast(
 
                     # Mettre en cache local pour éviter des appels répétés à la passerelle
                     await cache_service.set_raw(
-                        cache_key, json.dumps(response_data), ttl=FORECAST_CACHE_TTL_SECONDS
+                        cache_key,
+                        json.dumps({**response_data, PUBLISHED_AT_FETCH_KEY: published}),
+                        ttl=FORECAST_CACHE_TTL_SECONDS,
                     )
                     logger.info(f"[TEMPO FORECAST] Cached gateway forecast for {days} days")
 
                     return APIResponse(success=True, data=apply_published_colors(response_data, published))
+                elif stale_gateway_payload is not None:
+                    # Relecture ratée : l'ancienne réponse, recouverte des publications, vaut mieux qu'une erreur
+                    return APIResponse(success=True, data=apply_published_colors(stale_gateway_payload, published))
                 else:
                     error_msg = response.get("error", {}).get("message", "Erreur inconnue de la passerelle")
                     return APIResponse(
@@ -398,6 +413,8 @@ async def get_tempo_forecast(
 
             except Exception as e:
                 logger.error(f"[TEMPO FORECAST] Gateway error: {e}")
+                if stale_gateway_payload is not None:
+                    return APIResponse(success=True, data=apply_published_colors(stale_gateway_payload, published))
                 return APIResponse(
                     success=False,
                     error=ErrorDetail(
