@@ -121,22 +121,36 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     setFullDays(parseFullOffpeakDays(offpeakHours))
   }, [saved, base, offpeakHours])
 
+  // Plages habituelles et jours entièrement HC enregistrés conservés tels quels, sans les saisons
+  const current = () =>
+    Array.isArray(offpeakHours)
+      ? { ranges: offpeakHours }
+      : Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
+
   const mutation = useMutation({
-    mutationFn: (seasons: OffpeakSeasonsConfig | null) => {
-      // Plages habituelles conservées telles quelles ; « seasons »: null retire les saisons
-      const current = Array.isArray(offpeakHours)
-        ? { ranges: offpeakHours }
-        : Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
-      // Liste toujours envoyée, même vide : une clé absente garde les jours déjà enregistrés (merge_offpeak_hours)
-      const days = fullDays.slice().sort((a, b) => a - b)
-      return pdlApi.updateContract(pdlId, { offpeak_hours: { ...current, [FULL_OFFPEAK_KEY]: days, [SEASONS_KEY]: seasons } })
-    },
+    // « seasons »: null retire les saisons ; les jours entièrement HC enregistrés repartent inchangés
+    mutationFn: (seasons: OffpeakSeasonsConfig | null) =>
+      pdlApi.updateContract(pdlId, { offpeak_hours: { ...current(), [SEASONS_KEY]: seasons } }),
     onSuccess: (_data, seasons) => {
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
       queryClient.invalidateQueries({ queryKey: ['pdl'] })
       toast.success(seasons ? 'Heures creuses saisonnières enregistrées' : 'Heures creuses saisonnières désactivées')
     },
     onError: () => toast.error("Les heures creuses saisonnières n'ont pas pu être enregistrées"),
+  })
+
+  // Jours entièrement HC : indépendants des saisons (contrat HC simple compris). Sans clé « seasons »,
+  // merge_offpeak_hours garde les saisons déjà enregistrées. Liste toujours envoyée, même vide :
+  // une clé absente garderait les jours déjà enregistrés, le dernier jour ne pourrait pas être décoché.
+  const daysMutation = useMutation({
+    mutationFn: (days: number[]) =>
+      pdlApi.updateContract(pdlId, { offpeak_hours: { ...current(), [FULL_OFFPEAK_KEY]: days } }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pdls'] })
+      queryClient.invalidateQueries({ queryKey: ['pdl'] })
+      toast.success('Jours entièrement en heures creuses enregistrés')
+    },
+    onError: () => toast.error("Les jours entièrement en heures creuses n'ont pas pu être enregistrés"),
   })
 
   const update = (season: OffpeakSeason, index: number, field: keyof Range, value: string) =>
@@ -254,16 +268,6 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
             </div>
           ))}
 
-          <div className="flex flex-wrap gap-1.5">
-            <span className="text-xs text-gray-500 dark:text-gray-400 self-center">Jours entièrement HC :</span>
-            {WEEKDAYS.map(({ index, label }) => (
-              <label key={index} className="flex items-center gap-1 text-xs">
-                <input type="checkbox" checked={fullDays.includes(index)} onChange={() => toggleDay(index)} disabled={disabled} />
-                {label}
-              </label>
-            ))}
-          </div>
-
           <button
             type="button"
             onClick={save}
@@ -275,6 +279,31 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
           </button>
         </div>
       )}
+
+      <div className="space-y-2 pt-3 border-t border-gray-200 dark:border-gray-700" data-tour="pdl-offpeak-full-days">
+        <span className="block text-gray-600 dark:text-gray-400">Jours entièrement en heures creuses</span>
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          Pour une offre dont certains jours sont en heures creuses du matin au soir (week-end, mercredi…).
+          Sans effet avec une offre Tempo, dont la grille est fixée par le fournisseur.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          {WEEKDAYS.map(({ index, label }) => (
+            <label key={index} className="flex items-center gap-1 text-xs">
+              <input type="checkbox" checked={fullDays.includes(index)} onChange={() => toggleDay(index)} disabled={disabled} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => daysMutation.mutate(fullDays.slice().sort((a, b) => a - b))}
+          disabled={disabled || daysMutation.isPending}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm disabled:opacity-50 transition-all"
+        >
+          <Save size={16} />
+          <span>{daysMutation.isPending ? 'Enregistrement…' : 'Enregistrer les jours'}</span>
+        </button>
+      </div>
     </div>
   )
 }
