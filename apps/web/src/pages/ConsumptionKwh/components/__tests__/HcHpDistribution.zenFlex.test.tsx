@@ -56,3 +56,11 @@ describe('HcHpDistribution : Zen Flex', () => {
     expect(screen.queryByText(/Option Flex/i)).toBeNull()
   })
 })
+
+describe('mention Zen Flex : plages réellement appliquées (revue MED-237)', () => {
+  it('cite les horaires lisibles de l’offre, pas la grille par défaut', () => {
+    renderWith({ pricing_option: 'HC_HP', offpeak_hours: { ranges: ['22:00-06:00'] } }, { ...zen, hc_schedules: { monday: '23:00-07:00' } })
+    expect(screen.getByText(/23h-7h/)).toBeTruthy()
+    expect(screen.queryByText(/13h-18h/)).toBeNull()
+  })
+})

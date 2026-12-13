@@ -63,7 +63,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
 
       {isBasePricing && <BaseEstimateNotice />}
       {isTempoFallback && <TempoDefaultOffpeakNotice />}
-      {isZenFlex && <ZenFlexOffpeakNotice />}
+      {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
 
       {/* Tabs and export button - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">

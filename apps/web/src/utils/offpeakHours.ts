@@ -262,9 +262,10 @@ export function parseOffpeakHours(offpeakConfig?: string[] | Record<string, stri
     if (typeof range !== 'string') continue
 
     // Extract time ranges from various formats: "22h30-06h30", "22:00-06:00", "HC (22H00-6H00)", etc.
-    // Match: optional text, then first time (HH:MM or HHhMM), separator, then second time
-    const match = range.match(/(\d{1,2})[hH:](\d{0,2})\s*-\s*(\d{1,2})[hH:]?(\d{0,2})/)
-    if (match) {
+    // Match: optional text, then first time (HH:MM or HHhMM), separator, then second time.
+    // Toutes les plages d'une même chaîne (« HC (2H30-6H30;13H00-15H00) », « 13:00-18:00, 20:00-08:00 ») :
+    // les exports les lisent toutes (finditer de tariff.py), la page n'en lisait que la première (revue MED-237)
+    for (const match of range.matchAll(/(\d{1,2})[hH:](\d{0,2})\s*-\s*(\d{1,2})[hH:]?(\d{0,2})/g)) {
       const startHour = parseInt(match[1])
       const startMin = match[2] ? parseInt(match[2]) : 0
       const endHour = parseInt(match[3])
@@ -275,6 +276,13 @@ export function parseOffpeakHours(offpeakConfig?: string[] | Record<string, stri
   }
 
   return ranges
+}
+
+/** Libellé lisible de plages HC : « 13h-18h et 20h-8h », « 23h30-7h » ; vide sans plage */
+export function formatOffpeakRanges(ranges: OffpeakRange[]): string {
+  const time = (hour: number, min: number) => `${hour}h${min ? String(min).padStart(2, '0') : ''}`
+  const labels = ranges.map(r => `${time(r.startHour, r.startMin)}-${time(r.endHour, r.endMin)}`)
+  return labels.length > 1 ? `${labels.slice(0, -1).join(', ')} et ${labels[labels.length - 1]}` : labels.join('')
 }
 
 /**

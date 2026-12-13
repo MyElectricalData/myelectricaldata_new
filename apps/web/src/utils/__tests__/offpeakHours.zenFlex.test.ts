@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { effectiveOffpeakHours, offpeakRangesResolver, TEMPO_DEFAULT_OFFPEAK, ZEN_FLEX_DEFAULT_OFFPEAK } from '../offpeakHours'
+import { effectiveOffpeakHours, formatOffpeakRanges, offpeakRangesResolver, parseOffpeakHours, TEMPO_DEFAULT_OFFPEAK, ZEN_FLEX_DEFAULT_OFFPEAK } from '../offpeakHours'
 import { ZEN_FLEX_OFFPEAK_RANGES } from '../zenFlex'
 
 describe('heures creuses Zen Flex', () => {
@@ -45,5 +45,25 @@ describe('heures creuses Zen Flex', () => {
   it('préserve les règles sans troisième argument', () => {
     expect(effectiveOffpeakHours(config, 'HC_HP')).toBe(config)
     expect(effectiveOffpeakHours(null, 'TEMPO')).toBe(TEMPO_DEFAULT_OFFPEAK)
+  })
+  it('lit toutes les plages d’une même chaîne, comme les exports (revue MED-237)', () => {
+    const offer = { offer_type: 'ZEN_FLEX', hc_schedules: { monday: '13:00-18:00, 20:00-08:00' } }
+    const hours = effectiveOffpeakHours(null, 'HC_HP', offer)
+    expect(offpeakRangesResolver(hours, { ignoreSeasons: true })('2026-01-17')).toEqual(ZEN_FLEX_OFFPEAK_RANGES)
+  })
+  it('libellé des plages pour la mention', () => {
+    expect(formatOffpeakRanges(ZEN_FLEX_OFFPEAK_RANGES)).toBe('13h-18h et 20h-8h')
+    expect(formatOffpeakRanges(parseOffpeakHours({ monday: '23:30-07:00' }))).toBe('23h30-7h')
+    expect(formatOffpeakRanges(parseOffpeakHours(['01:00-02:00', '12:00-14:00', '22:00-06:00']))).toBe('1h-2h, 12h-14h et 22h-6h')
+    expect(formatOffpeakRanges([])).toBe('')
+  })
+})
+
+describe('plages Enedis à plusieurs créneaux (revue MED-237)', () => {
+  it('lit chaque créneau de la chaîne brute', () => {
+    expect(parseOffpeakHours({ default: 'HC (2H30-6H30;13H00-15H00)' })).toEqual([
+      { startHour: 2, startMin: 30, endHour: 6, endMin: 30 },
+      { startHour: 13, startMin: 0, endHour: 15, endMin: 0 },
+    ])
   })
 })
