@@ -263,9 +263,11 @@ Conséquences pour une base InfluxDB alimentée par la V1 :
 - **Historique** : les points V1 restent dans la base, intacts. La V2 peut écrire dans la même base
   ou le même bucket sans les écraser, car les noms de mesures diffèrent. Un panneau Grafana ne
   montre donc pas les deux périodes à la suite sans être réécrit.
-- **Profondeur** : chaque export V2 envoie la consommation et la production des **7 derniers
-  jours**. Les jours entre l'arrêt de la V1 et le premier export V2 ne sont rattrapés que s'ils
-  tombent dans cette fenêtre.
+- **Profondeur** : le premier export V2 envoie **tout l'historique** de la base locale (celui
+  importé de la V1 compris), les suivants les seuls relevés nouveaux ou modifiés. Les jours entre
+  l'arrêt de la V1 et le premier export V2 sont donc rattrapés sans geste particulier ; une période
+  précise se renvoie par la section **Rattrapage de l'historique** de la page VictoriaMetrics (voir
+  [Export incrémental et rattrapage](./integrations/victoriametrics.md#export-incrémental-et-rattrapage)).
 - **Garder le format V1** : le client V2 ne sait pas écrire les mesures V1. Un projet
   communautaire, [electricaldata2influxdb](https://github.com/alainvtr/electricaldata2influxdb)
   (module Home Assistant, InfluxDB 2.x seulement), lit l'API du client V2 et réécrit les mesures V1

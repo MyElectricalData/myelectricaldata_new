@@ -60,6 +60,44 @@ l'exportateur.
      Ils ne sont envoyés que si les deux sont remplis
 3. **Sauvegarder**, puis cliquer sur **Tester**
 
+## Export incrémental et rattrapage
+
+Le bouton **Lancer** et l'export planifié (intervalle de la page, et après chaque synchronisation)
+suivent le même chemin et envoient le même contenu :
+
+- **Premier export** (ou nouvelle URL, nouvelle base) : **tout l'historique** de la base locale,
+  relevés quotidiens et, si la case est cochée, courbe de charge 30 min. Une base V2 qui remplace
+  la V1 reçoit donc aussi les jours de l'interruption, sans geste particulier.
+- **Exports suivants** : seulement les relevés **nouveaux ou modifiés** depuis l'export précédent,
+  y compris un jour ancien que la synchronisation vient de compléter. Un export sans changement
+  n'envoie aucun relevé brut.
+- **Nouvelle série** (PDL ajouté, case Consommation, Production ou Données détaillées cochée) :
+  son historique complet part à l'export suivant.
+- **Statistiques, Tempo et EcoWatt** : recalculés et envoyés à chaque export.
+- **Échec d'envoi** : l'export suivant renvoie les mêmes relevés. Réécrire un point (même série,
+  même horodatage) le remplace : pas de doublon.
+
+L'envoi se fait par lots de 5000 lignes, avec une pause d'un quart de seconde entre deux lots, pour
+ne pas saturer la cible lors du premier export (environ 50 000 lignes par an de courbe et par sens).
+
+L'état de l'export (date du dernier passage réussi, séries déjà envoyées) est tenu par le serveur dans
+la configuration : l'enregistrer depuis la page le conserve, changer l'URL ou la base le remet à zéro.
+Pendant une synchronisation, l'export planifié à intervalle attend la fin de celle-ci : la synchro
+lance elle-même l'export en se terminant.
+
+### Rattrapage d'une période
+
+La section **Rattrapage de l'historique** de la page renvoie une période choisie (dates incluses ;
+vides = tout l'historique en base) : relevés quotidiens et courbe selon les cases cochées, sans
+statistiques. Elle ne change pas le suivi de l'export incrémental. Utile pour remplir une base vidée
+ou une nouvelle cible sans changer l'URL.
+
+```bash
+# Équivalent par l'API du client (start et end facultatifs)
+curl -X POST "http://localhost:8100/api/export/configs/<id>/backfill" \
+  -H "Content-Type: application/json" -d '{"start": "2026-11-01", "end": "2026-11-30"}'
+```
+
 ### Bouton Tester
 
 Il envoie une écriture **vide** au même endpoint que l'export (`POST {url}/write?db=<base>`, mêmes
@@ -134,7 +172,7 @@ electricity_consumption_value_kwh{db="myelectricaldata",granularity="daily",usag
 
 | Série (Wh et kWh) | Labels propres | Contenu |
 | --- | --- | --- |
-| `electricity_consumption_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Consommation des 7 derniers jours, horodatée à la date (ou à l'heure de début du pas de 30 min) |
+| `electricity_consumption_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Consommation (tout l'historique au premier export, puis les relevés nouveaux ou modifiés, voir [Export incrémental](#export-incrémental-et-rattrapage)), horodatée à la date (ou à l'heure de début du pas de 30 min) |
 | `electricity_production_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Production, même découpage |
 | `electricity_stats_value_wh` / `_kwh` | `usage_point_id`, `direction`, `period` | Totaux de l'année (période d'analyse, voir plus bas), du mois et de la semaine en cours |
 | `electricity_linear_value_wh` / `_kwh` | `usage_point_id`, `direction`, `offset` | Totaux sur 12 mois glissants (`year`), puis sur les 3 fenêtres de 12 mois précédentes |
@@ -217,7 +255,8 @@ Un PDL absent de la base locale garde le comportement par défaut : consommation
 ## API utilisée
 
 L'exportateur écrit en **line protocol InfluxDB** sur `POST {url}/write?db=<base>`
-(`Content-Type: text/plain`, authentification basique si configurée), par lots de 1000 lignes.
+(`Content-Type: text/plain`, authentification basique si configurée), par lots de 5000 lignes
+séparés d'une pause de 250 ms, sur une seule connexion par export.
 VictoriaMetrics accepte ce format sur `/write`, sans configuration.
 
 ```bash
@@ -375,8 +414,9 @@ bucket introuvable (404).
 - Vérifier que la datasource est configurée
 - Attendre au moins 30 secondes après l'export : par défaut, VictoriaMetrics ne rend pas aux
   requêtes les points écrits depuis moins de 30 secondes (`-search.latencyOffset`)
-- Vérifier la plage de temps dans Grafana : la consommation est horodatée à sa date (jusqu'à 7 jours
-  en arrière), pas au moment de l'export
+- Vérifier la plage de temps dans Grafana : la consommation est horodatée à sa date, pas au moment
+  de l'export
+- Un trou dans l'historique : le combler par le [Rattrapage d'une période](#rattrapage-dune-période)
 
 ### Test de l'API
 
@@ -401,7 +441,10 @@ apps/api/src/services/exporters/victoriametrics.py
 ```
 
 - `test_connection` : écriture vide de contrôle (voir [Bouton Tester](#bouton-tester))
-- `run_full_export` : construit toutes les lignes (`_build_*_lines`), puis `_send_lines` les envoie
-  par lots de 1000 sur `POST {url}/write?db=<base>`
+- `run_full_export` : brut incrémental (`_iter_raw_lines`, lecture par mois, curseur `export_state`),
+  statistiques, Tempo et EcoWatt (`_build_*_lines`), puis `_send_lines` les envoie par lots de 5000
+  sur `POST {url}/write?db=<base>`
+- `run_backfill` : brut d'une période, sans toucher au curseur (route `POST /export/configs/{id}/backfill`)
+- `store_export_state` : fusion de l'état dans la configuration, abandonnée si la cible a changé entre-temps
 - `_to_line_protocol` : une ligne `mesure,tag=valeur champ=valeur horodatage_ns`
 - `read_metrics` : relecture pour la page VictoriaMetrics (API Prometheus)

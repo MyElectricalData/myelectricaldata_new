@@ -116,6 +116,11 @@ Export vers une base de données time-series VictoriaMetrics.
 Écriture en line protocol InfluxDB sur `POST {url}/write?db=<base>`. Le bouton **Tester** fait une
 écriture vide au même endpoint : il échoue si l'export serait refusé (401, 403, 404).
 
+Le premier export envoie tout l'historique en base (par lots de 5000 lignes), les suivants les seuls
+relevés nouveaux ou modifiés ; statistiques, Tempo et EcoWatt partent à chaque export. Une période se
+renvoie par la section **Rattrapage de l'historique** (voir
+[Export incrémental et rattrapage](./integrations/victoriametrics.md#export-incrémental-et-rattrapage)).
+
 **Métriques exportées** (extrait, liste complète dans [VictoriaMetrics](./integrations/victoriametrics.md)) :
 
 ```
