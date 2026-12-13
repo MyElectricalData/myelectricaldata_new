@@ -5,7 +5,9 @@ import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
 import { BaseEstimateNotice } from './BaseEstimateNotice'
 import { TempoDefaultOffpeakNotice } from './TempoDefaultOffpeakNotice'
+import { ZenFlexOffpeakNotice } from './ZenFlexOffpeakNotice'
 import { effectiveOffpeakHours, hasOffpeakRanges, isTempoOffpeakFallback } from '@/utils/offpeakHours'
+import { isZenFlexOffer } from '@/utils/zenFlex'
 import type { HcHpDistributionProps, HcHpPeriodData } from '../types/consumption.types'
 
 // Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
@@ -23,16 +25,19 @@ const hexToRgba = (hex: string, alpha: number) => {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`
 }
 
-export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistributionProps) {
+export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer }: HcHpDistributionProps) {
   const [selectedHcHpPeriod, setSelectedHcHpPeriod] = useState(0)
 
   // Rien à montrer sans données ni plages HC. Un PDL en Base qui a des plages HC garde la répartition,
   // présentée comme une estimation (MED-231, #274, comme en V1). En Base, la mention promet un calcul
   // sur les plages du PDL : il en faut une lisible, sinon ce serait le défaut 22h-6h
-  const isBasePricing = selectedPDLDetails?.pricing_option === 'BASE'
+  // Offre Zen Flex choisie : grille EDF 13h-18h et 20h-8h, quelles que soient l'option et les plages
+  // Enedis du PDL, sans mention d'estimation Base ni de repli Tempo (MED-237)
+  const isZenFlex = isZenFlexOffer(selectedOffer)
+  const isBasePricing = !isZenFlex && selectedPDLDetails?.pricing_option === 'BASE'
   // Tempo sans plage remontée par Enedis ni saisie : 22h-6h, signalé par une mention (MED-236, #274)
-  const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
-  const isTempoFallback = isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
+  const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
+  const isTempoFallback = !isZenFlex && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
   if (hcHpByYear.length === 0 || !offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))) {
     return null
@@ -58,6 +63,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistrib
 
       {isBasePricing && <BaseEstimateNotice />}
       {isTempoFallback && <TempoDefaultOffpeakNotice />}
+      {isZenFlex && <ZenFlexOffpeakNotice />}
 
       {/* Tabs and export button - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
