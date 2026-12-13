@@ -1,5 +1,25 @@
 # Changelog
 
+## [2.40.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.39.1...2.40.0) (2026-12-13)
+
+### Features
+
+* **web:** case à cocher des jours entièrement HC dans l'éditeur saisonnier ([bb4715e](https://github.com/MyElectricalData/myelectricaldata_new/commit/bb4715e3c197ffe90d8a8b7f47194f259f449e07))
+* **web:** jours entièrement HC (full_offpeak_weekdays) dans offpeakHours + tests ([3fca26b](https://github.com/MyElectricalData/myelectricaldata_new/commit/3fca26b5cddc8f0f58782e3032a24f9280c9235d))
+* **web:** MED-230 / jours entièrement HC dans une section à part, sans les saisons ([1789405](https://github.com/MyElectricalData/myelectricaldata_new/commit/1789405b7a4b89a792449dcc8b86622ed608a07b))
+
+### Bug Fixes
+
+* **api:** applique full_offpeak_weekdays côté API ([c2a92c0](https://github.com/MyElectricalData/myelectricaldata_new/commit/c2a92c08b63889290c5318da8a152170bab3eb36))
+* **api:** MED-230 / jours entièrement HC : débordement de minuit, repli Enedis, helper unique ([48bcb28](https://github.com/MyElectricalData/myelectricaldata_new/commit/48bcb281c3444877d9ab8fe4af21df857c9eefd7))
+* **api:** MED-230 / offpeak_fraction : la suite d'un créneau qui déborde d'un jour creux suit le lendemain ([124d793](https://github.com/MyElectricalData/myelectricaldata_new/commit/124d7939cadb022cc5dafdd6d7430dd6cf025e62))
+* **api:** MED-230 / sync.py : un seul _strip_nul, sans trace DEBUG du contrat ([e923f45](https://github.com/MyElectricalData/myelectricaldata_new/commit/e923f454d0e5c5b2a5faa1147151921284208f9d)), closes [#268](https://github.com/MyElectricalData/myelectricaldata_new/issues/268)
+* **api:** MED-230 / ventilation HP/HC d'un PDL qui n'a que des jours entièrement HC ([f3d3709](https://github.com/MyElectricalData/myelectricaldata_new/commit/f3d3709789c859169e5c2d8d0ed5ce977fd3cdf3))
+* **web:** MED-230 / décocher le dernier jour entièrement HC, Tempo et courbe sans plage ([170263a](https://github.com/MyElectricalData/myelectricaldata_new/commit/170263a1786a1009de85f412ff8726d567b5a92f))
+* **web:** MED-230 / jours cochés sans plage : HP le reste du temps, et saisies saisons et jours indépendantes ([e6eae93](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6eae93fc4a5765070a59d0e7b48292480461fd6))
+* **web:** MED-230 / ratio HC/HP en Base : un PDL qui n'a que des jours entièrement HC reste affiché (interaction MED-231) ([75e9b55](https://github.com/MyElectricalData/myelectricaldata_new/commit/75e9b55a4c4898a28e0067ed357d1fc03897e091))
+* **web:** un jour coché HC (full_offpeak_weekdays) est HC toute la journée ([f5a981d](https://github.com/MyElectricalData/myelectricaldata_new/commit/f5a981d9f7d5a924cdc821b46213d54c8feb6294))
+
 ## [2.39.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.39.0...2.39.1) (2026-12-13)
 
 ### Bug Fixes
