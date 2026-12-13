@@ -130,6 +130,10 @@ class Settings(BaseSettings):
     # Part du plafond horaire que l'historique ne peut pas prendre (MED-190) : l'historique est refusé dès que le
     # total de l'heure atteint ENEDIS_HOURLY_LIMIT - cette réserve ; hors de ]0, limite[ = pas de réserve
     ENEDIS_RECENT_HOURLY_RESERVE: int = 300
+    # Heures de pointe UTC où l'historique est refusé en entier (MED-228), « début-fin », fin exclue : "4-8" laisse
+    # tout le plafond de 4 h à 8 h UTC aux jours récents (synchro du matin des clients). Une fenêtre peut passer
+    # minuit ("22-2") ; vide, illisible ou début = fin : pas de fenêtre
+    ENEDIS_PEAK_HOURS_UTC: str = "4-8"
     # Pause après un 429 d'Enedis sans heure de reprise annoncée
     ENEDIS_429_PAUSE_SECONDS: int = 60
     USER_DAILY_LIMIT_NO_CACHE: int = 50
