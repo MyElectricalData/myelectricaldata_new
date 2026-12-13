@@ -83,6 +83,7 @@ async def export_hc_hp(
     records: list[ConsumptionData],
     total_wh: int,
     full_days: frozenset[int] = frozenset(),
+    ranges: list[tuple[int, int]] = NIGHT,
 ) -> tuple[float, float]:
     """(HC, HP) kWh d'hier publiés dans `dailyweek_HC` et `dailyweek_HP` de la carte Linky"""
     session.add_all(records)
@@ -100,7 +101,7 @@ async def export_hc_hp(
 
     exporter = HomeAssistantExporter({"mqtt_broker": "mqtt.local"})
     exporter._get_pdl_contract_info = AsyncMock(  # type: ignore[method-assign]
-        return_value=(TariffProfile("HC_HP", full_offpeak_days=full_days), NIGHT, None)
+        return_value=(TariffProfile("HC_HP", full_offpeak_days=full_days), ranges, None)
     )
     published: dict[str, Any] = {}
 
@@ -207,3 +208,13 @@ async def test_autre_jour_coche_garde_la_repartition_habituelle(session: AsyncSe
     hc, hp = await export_hc_hp(session, curve(0, 1440, 30, 1000, PT30M), 24000, full_days=frozenset({2}))
 
     assert (hc, hp) == (pytest.approx(8.0), pytest.approx(16.0))
+
+
+async def test_jour_coche_sans_plage_horaire(session: AsyncSession) -> None:
+    """PDL sans plage HC, seul le mardi coché (MED-230, F4) : la ventilation HP/HC a lieu quand même
+
+    Hier (mardi) = 24 kWh en HC ; sans le jour coché dans has_offpeak, tout partait en HP.
+    """
+    hc, hp = await export_hc_hp(session, curve(0, 1440, 30, 1000, PT30M), 24000, full_days=frozenset({1}), ranges=[])
+
+    assert (hc, hp) == (pytest.approx(24.0), pytest.approx(0.0))

@@ -211,19 +211,24 @@ class BaseExporter(ABC):
         if pdl_data and profile.family == "HC_HP" and not zen_flex:
             offpeak_ranges = with_seasons(offpeak_ranges, pdl_data.offpeak_hours)
 
-        profile = dataclasses.replace(profile, full_offpeak_days=full_days)
+        # Jours entièrement creux saisis dans le client : mêmes exclusions que les saisons (grilles
+        # fournisseur fixes de Tempo et Zen Flex, une journée Tempo ne devient jamais HC entière)
+        if profile.family == "HC_HP" and not zen_flex:
+            profile = dataclasses.replace(profile, full_offpeak_days=full_days)
         return profile, offpeak_ranges, subscribed_power
 
     async def _get_hp_hc_summary(self, db: AsyncSession, pdl: str, today: date) -> dict[str, float] | None:
         """Totaux HP/HC (kWh) d'hier, de la semaine, du mois et de l'année d'un PDL
 
-        None pour un contrat BASE, sans plage HC (ni week-end creux), ou sans donnée détaillée
+        None pour un contrat BASE, sans plage HC (ni week-end creux, ni jour entièrement creux), ou sans donnée détaillée
         (30 min) : la ventilation HP/HC n'est pas calculable à partir des seuls totaux journaliers.
         """
         from ...models.client_mode import ConsumptionData, DataGranularity
 
         profile, offpeak_ranges, _ = await self._get_pdl_contract_info(db, pdl)
-        if profile.family == "BASE" or (not offpeak_ranges and not profile.weekend_offpeak):
+        if profile.family == "BASE" or (
+            not offpeak_ranges and not profile.weekend_offpeak and not profile.full_offpeak_days
+        ):
             return None
         # « Année » = période d'analyse enregistrée (MED-38), année civile sans préférence
         year_start, _ = analysis_year_window(await load_analysis_period(db, pdl), today)

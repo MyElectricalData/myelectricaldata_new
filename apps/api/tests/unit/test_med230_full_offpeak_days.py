@@ -122,3 +122,15 @@ def test_synchro_contrat_ne_journalise_pas_de_warning_debug() -> None:
         and any(isinstance(partie, ast.Constant) and isinstance(partie.value, str) and "[DEBUG]" in partie.value for partie in ast.walk(noeud))
     ]
     assert warnings_debug == []
+
+
+# Garde-fou : la grille Tempo est fixée par le fournisseur, un jour coché n'y devient jamais HC entier.
+async def test_tempo_ignore_les_jours_coches(db: AsyncSession) -> None:
+    pdl = "12345678901235"
+    db.add(PDL(usage_point_id=pdl, user_id="utilisateur-1", pricing_option="TEMPO", offpeak_hours={"ranges": ["22:00-06:00"], "full_offpeak_weekdays": [6]}))
+    await db.commit()
+    exporter = MQTTExporter.__new__(MQTTExporter)
+    exporter.config = {}
+    profil, _, _ = await exporter._get_pdl_contract_info(db, pdl)
+    assert profil.family == "TEMPO"
+    assert profil.full_offpeak_days == frozenset()

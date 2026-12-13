@@ -1712,7 +1712,7 @@ class HomeAssistantExporter(BaseExporter):
         has_detailed = len(detailed_records) > 0
         # HP/HC seulement pour un contrat à heures creuses : des plages Enedis peuvent rester
         # en base après un passage en BASE (cf. routers/pdl.py)
-        has_offpeak = tariff_info.family != "BASE" and (len(offpeak_ranges) > 0 or weekend_offpeak)
+        has_offpeak = tariff_info.family != "BASE" and (len(offpeak_ranges) > 0 or weekend_offpeak or bool(full_days))
 
         # Calculer HP/HC et max power pour chaque jour
         daily_hp: dict[date, int] = {}   # Wh
