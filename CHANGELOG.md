@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.39.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.38.0...2.39.0) (2026-12-13)
+
+### Features
+
+* **web:** MED-231 / ratio HC/HP affiché en Base avec plages HC, en estimation ([#274](https://github.com/MyElectricalData/myelectricaldata_new/issues/274)) ([bc061be](https://github.com/MyElectricalData/myelectricaldata_new/commit/bc061becf0546d728532a2ad8704ba4d96d2ecdb))
+
+### Bug Fixes
+
+* **web:** MED-231 / en Base, ratio HC/HP masqué sans plage HC lisible ([#274](https://github.com/MyElectricalData/myelectricaldata_new/issues/274)) ([4dce82f](https://github.com/MyElectricalData/myelectricaldata_new/commit/4dce82f95aed120b48c6a53df68094c1e178139e))
+
 ## [2.38.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.7...2.38.0) (2026-12-13)
 
 ### Features

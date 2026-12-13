@@ -65,6 +65,12 @@ METADATA_REFRESH_HOURS = 24
 # historiques, budget de l'historique. La mesure est différée à l'heure suivante, le reste du PDL continue ; seuls
 # le plafond horaire, le 429 d'Enedis et le quota par compte suspendent le PDL
 DEFERRED_REASONS = frozenset({"load_curve_budget", "history_budget"})
+# Refus brefs de la passerelle (MED-229, #277) : file du 5/s saturée (queue_full, MED-176) ou trop d'appels en vol
+# pour le compte (user_inflight, MED-174), avec une reprise annoncée à quelques secondes. Sur le contrat ou l'adresse
+# (métadonnées rafraîchies toutes les 24 h), ils diffèrent la seule métadonnée au lieu de suspendre tout le PDL
+SHORT_REFUSAL_REASONS = frozenset({"queue_full", "user_inflight"})
+# Au-delà de cette distance de reprise, un refus sans raison brève reste un quota qui suspend le PDL
+SHORT_REFUSAL_MAX_WAIT = timedelta(seconds=60)
 
 RESULT_KEYS = (
     "contract", "address", "consumption_daily", "consumption_detail", "max_power", "production_daily",
@@ -263,6 +269,21 @@ ECOWATT_GATEWAY_AUTH_REFUSED_MESSAGE = (
     "EcoWatt non mis à jour : passerelle MyElectricalData, identifiants refusés (HTTP 401), "
     "vérifier MED_CLIENT_ID et MED_CLIENT_SECRET"
 )
+
+
+def _is_short_refusal(error: RateLimitExceededError) -> bool:
+    """Refus bref de la passerelle (MED-229) : raison queue_full ou user_inflight, ou, sans raison, reprise à moins
+    d'une minute.
+
+    Le quota par compte (RATE_LIMIT_EXCEEDED, sans retry_at : minuit UTC), le plafond horaire et le 429 d'Enedis
+    restent des quotas qui suspendent le PDL, même reçus juste avant leur échéance (hourly_limit à hh:59:30) :
+    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison.
+    """
+    if error.reason in SHORT_REFUSAL_REASONS:
+        return True
+    if error.reason is not None:
+        return False
+    return error.retry_at is not None and error.retry_at - datetime.now(UTC) <= SHORT_REFUSAL_MAX_WAIT
 
 
 def _is_gateway_auth_refused(error: BaseException) -> bool:
@@ -965,10 +986,16 @@ class SyncService:
             else:
                 result["contract"] = "skipped (recent)"
         except RateLimitExceededError as e:
-            rate_limited = True
-            rate_limit_retry_at = e.retry_at
-            logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
-            result["contract"] = f"rate_limited: {e}"
+            if _is_short_refusal(e):
+                # Passerelle saturée un instant (MED-229) : métadonnée différée, last_sync_at inchangé, elle sera
+                # retentée à la prochaine synchro ; les mesures et les autres PDL continuent
+                logger.info(f"[SYNC] Refus bref lors de la synchro du contrat pour {usage_point_id}, différée: {e}")
+                result["contract"] = f"deferred: {e}"
+            else:
+                rate_limited = True
+                rate_limit_retry_at = e.retry_at
+                logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
+                result["contract"] = f"rate_limited: {e}"
         except Exception as e:
             auth_refused = auth_refused or _is_gateway_auth_refused(e)
             logger.warning(f"[SYNC] Failed to sync contract for {usage_point_id}: {e}")
@@ -982,10 +1009,16 @@ class SyncService:
                 else:
                     result["address"] = "skipped (recent)"
             except RateLimitExceededError as e:
-                rate_limited = True
-                rate_limit_retry_at = e.retry_at
-                logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
-                result["address"] = f"rate_limited: {e}"
+                if _is_short_refusal(e):
+                    # Passerelle saturée un instant (MED-229) : métadonnée différée, last_sync_at inchangé, elle sera
+                    # retentée à la prochaine synchro ; les mesures et les autres PDL continuent
+                    logger.info(f"[SYNC] Refus bref lors de la synchro de l'adresse pour {usage_point_id}, différée: {e}")
+                    result["address"] = f"deferred: {e}"
+                else:
+                    rate_limited = True
+                    rate_limit_retry_at = e.retry_at
+                    logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
+                    result["address"] = f"rate_limited: {e}"
             except Exception as e:
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync address for {usage_point_id}: {e}")
