@@ -31,6 +31,7 @@ import {
   Server,
   Lock,
   Tag,
+  History,
 } from 'lucide-react'
 import MetricsSection from '@/components/MetricsSection'
 import { getRuntimeDefaults } from '@/utils/runtimeDefaults'
@@ -57,6 +58,10 @@ export default function VictoriaMetrics() {
   const [formProduction, setFormProduction] = useState(true)
   const [formDetailed, setFormDetailed] = useState(false)
   const [formIntervalMinutes, setFormIntervalMinutes] = useState<number | null>(30)
+
+  // MED-233 : rattrapage d'une période (dates vides = tout l'historique en base)
+  const [backfillStart, setBackfillStart] = useState('')
+  const [backfillEnd, setBackfillEnd] = useState('')
 
   // VictoriaMetrics config
   const [vmUrl, setVmUrl] = useState(runtimeDefaults.vmUrl)
@@ -183,6 +188,25 @@ export default function VictoriaMetrics() {
       toast.error(`Erreur: ${error.message}`)
     },
   })
+
+  const backfillMutation = useMutation({
+    mutationFn: (id: string) =>
+      exportApi.backfillExport(id, { start: backfillStart || null, end: backfillEnd || null }),
+    onSuccess: (response) => {
+      const result = response.data
+      if (response.success && result?.status === 'success') {
+        const total = result.consumption_metrics + result.production_metrics
+        toast.success(`Rattrapage terminé : ${total} relevés renvoyés en ${result.batches} lot(s)`)
+      } else {
+        toast.error(`Rattrapage en échec : ${result?.errors?.join(' ; ') || response.error?.message || 'erreur inconnue'}`)
+      }
+    },
+    onError: (error: Error) => {
+      toast.error(`Erreur: ${error.message}`)
+    },
+  })
+
+  const backfillDatesInvalid = Boolean(backfillStart && backfillEnd && backfillStart > backfillEnd)
 
   // Load metrics
   const loadMetrics = async () => {
@@ -588,6 +612,65 @@ export default function VictoriaMetrics() {
           </div>
         )}
       </div>
+
+      {/* Rattrapage de l'historique (MED-233) */}
+      {existingConfig && existingConfig.is_enabled && !isEditing && (
+        <section
+          aria-labelledby="backfill-title"
+          className="mt-6 bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-300 dark:border-gray-700 p-6"
+        >
+          <h3
+            id="backfill-title"
+            className="text-lg font-medium text-gray-900 dark:text-white mb-2 flex items-center gap-2"
+          >
+            <History size={20} />
+            Rattrapage de l'historique
+          </h3>
+          <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">
+            Chaque export n'envoie que les relevés nouveaux ou modifiés ; le premier envoie tout l'historique en base.
+            Pour combler un trou dans la base cible (par exemple entre l'arrêt de la V1 et le premier export V2),
+            renvoyez une période : relevés quotidiens et courbe selon les cases cochées, sans statistiques.
+            Laissez les dates vides pour tout l'historique. Un point déjà présent est réécrit, sans doublon.
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label htmlFor="backfill-start" className="block text-sm text-gray-700 dark:text-gray-300 mb-1">
+                Du
+              </label>
+              <input
+                type="date"
+                id="backfill-start"
+                value={backfillStart}
+                onChange={(e) => setBackfillStart(e.target.value)}
+                className="px-4 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <div>
+              <label htmlFor="backfill-end" className="block text-sm text-gray-700 dark:text-gray-300 mb-1">
+                Au
+              </label>
+              <input
+                type="date"
+                id="backfill-end"
+                value={backfillEnd}
+                onChange={(e) => setBackfillEnd(e.target.value)}
+                className="px-4 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
+              />
+            </div>
+            <button
+              onClick={() => backfillMutation.mutate(existingConfig.id)}
+              disabled={backfillMutation.isPending || backfillDatesInvalid}
+              className="flex items-center gap-2 px-4 py-2 bg-primary-600 hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-600 text-white rounded-lg transition-colors disabled:opacity-50"
+            >
+              {backfillMutation.isPending ? <RefreshCw size={16} className="animate-spin" /> : <History size={16} />}
+              Renvoyer la période
+            </button>
+          </div>
+          {backfillDatesInvalid && (
+            <p className="text-sm text-red-600 dark:text-red-400 mt-2">La date de début doit précéder la date de fin.</p>
+          )}
+        </section>
+      )}
 
       {/* Metrics Section - Inline */}
       {existingConfig && existingConfig.is_enabled && (
