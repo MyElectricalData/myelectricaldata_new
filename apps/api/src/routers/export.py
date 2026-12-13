@@ -525,7 +525,9 @@ async def read_export_metrics(
         }
 
     except Exception as e:
-        logger.error(f"[EXPORT] Failed to read metrics for {config.name}: {e}")
+        # Enveloppe gardée (HTTP 200 + data.success false) : le front affiche le message,
+        # un 4xx/5xx le remplacerait par « Erreur de connexion » (MED-234)
+        logger.exception(f"[EXPORT] Failed to read metrics for {config.name}")
         return {
             "success": True,
             "data": {
