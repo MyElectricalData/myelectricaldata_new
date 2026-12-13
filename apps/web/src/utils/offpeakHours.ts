@@ -106,7 +106,8 @@ export function isTempoOption(option?: string | null): boolean {
  * début, sinon (avant cette date, ou saison non saisie) les plages habituelles.
  * Passer le jour de l'API (chaîne AAAA-MM-JJ…) pour que le 1er avril, le 1er novembre et la date
  * de début tombent au jour de Paris, comme dans les exports (backend).
- * ignoreSeasons : offre Tempo, dont les heures creuses ne changent pas avec la saison.
+ * ignoreSeasons : offre Tempo, dont les heures creuses ne changent pas avec la saison ni avec
+ * les jours cochés entièrement HC (grille fixée par le fournisseur, comme dans les exports).
  */
 export function offpeakRangesResolver(
   offpeakConfig?: unknown,
@@ -114,7 +115,7 @@ export function offpeakRangesResolver(
 ): (day: Date | string) => OffpeakRange[] {
   const base = parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0])
   const seasons = options.ignoreSeasons ? null : parseOffpeakSeasons(offpeakConfig)
-  const fullDays = parseFullOffpeakDays(offpeakConfig)
+  const fullDays = options.ignoreSeasons ? [] : parseFullOffpeakDays(offpeakConfig)
   const allDay: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 24, endMin: 0 }]
   return (day: Date | string) => {
     const key = dayKey(day)

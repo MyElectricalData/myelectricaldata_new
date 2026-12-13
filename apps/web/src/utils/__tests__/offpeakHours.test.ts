@@ -204,3 +204,18 @@ describe('jour entièrement HC (full_offpeak_weekdays)', () => {
     expect(isOffpeakTime(23, 0, at(new Date(2027, 0, 19)))).toBe(false) // 23h : HP en hiver
   })
 })
+
+describe('jour entièrement HC et offre Tempo (MED-230)', () => {
+  // 2027-01-18 est un lundi : la grille Tempo (22h-6h) ne change pas avec un jour coché
+  it('ignoreSeasons laisse le lundi coché en 22h-6h', () => {
+    const at = offpeakRangesResolver({ ranges: ['22:00-06:00'], full_offpeak_weekdays: [0] }, { ignoreSeasons: true })
+    expect(isOffpeakTime(12, 0, at('2027-01-18'))).toBe(false)
+    expect(isOffpeakTime(23, 0, at('2027-01-18'))).toBe(true)
+  })
+
+  it('sans plage, le lundi coché reste HC toute la journée', () => {
+    const at = offpeakRangesResolver({ ranges: [], full_offpeak_weekdays: [0] })
+    expect(isOffpeakTime(12, 0, at('2027-01-18'))).toBe(true)
+    expect(isOffpeakTime(12, 0, at('2027-01-19'))).toBe(false)
+  })
+})

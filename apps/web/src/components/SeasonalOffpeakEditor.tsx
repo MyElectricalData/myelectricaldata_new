@@ -127,9 +127,9 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
       const current = Array.isArray(offpeakHours)
         ? { ranges: offpeakHours }
         : Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
+      // Liste toujours envoyée, même vide : une clé absente garde les jours déjà enregistrés (merge_offpeak_hours)
       const days = fullDays.slice().sort((a, b) => a - b)
-      const withDays = days.length > 0 ? { ...current, [FULL_OFFPEAK_KEY]: days } : Object.fromEntries(Object.entries(current).filter(([k]) => k !== FULL_OFFPEAK_KEY))
-      return pdlApi.updateContract(pdlId, { offpeak_hours: { ...withDays, [SEASONS_KEY]: seasons } })
+      return pdlApi.updateContract(pdlId, { offpeak_hours: { ...current, [FULL_OFFPEAK_KEY]: days, [SEASONS_KEY]: seasons } })
     },
     onSuccess: (_data, seasons) => {
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
