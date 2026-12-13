@@ -49,6 +49,20 @@ describe('Export VictoriaMetrics et InfluxDB', () => {
     expect(lien.closest('p')).toHaveTextContent('electricity_consumption')
   })
 
+  it('dit que la relecture des métriques ne vaut que pour VictoriaMetrics', async () => {
+    vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [{
+      id: 'vm-1', name: 'Influx', export_type: 'victoriametrics', is_enabled: true,
+      config: { url: 'http://influxdb:8086', database: 'bucket' }, usage_point_ids: null,
+      export_consumption: true, export_production: true, export_detailed: false,
+      export_interval_minutes: 30, next_export_at: null, last_export_at: null,
+      last_export_status: null, last_export_error: null, export_count: 0,
+      created_at: '2026-12-04T00:00:00Z', updated_at: '2026-12-04T00:00:00Z',
+    }], count: 1 }))
+    afficherPage()
+    const titre = await screen.findByRole('heading', { name: 'Métriques VictoriaMetrics' })
+    expect(titre.parentElement).toHaveTextContent(/VictoriaMetrics seulement.*InfluxDB/)
+  })
+
   it('propose la configuration en absence d’export et affiche le libellé du champ URL', async () => {
     afficherPage()
     expect(await screen.findByText('Aucun export VictoriaMetrics ou InfluxDB configuré')).toBeInTheDocument()

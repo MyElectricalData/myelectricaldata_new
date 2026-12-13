@@ -596,7 +596,8 @@ export default function VictoriaMetrics() {
           isLoading={metricsLoading}
           onRefresh={loadMetrics}
           title="Métriques VictoriaMetrics"
-          subtitle="Données présentes dans la base time-series"
+          // MED-227 : la relecture passe par l'API de requête de VictoriaMetrics, qu'InfluxDB n'a pas (liste vide sans erreur)
+          subtitle="Relecture possible avec VictoriaMetrics seulement : avec InfluxDB, vérifiez les données dans InfluxDB ou Grafana"
           metricIdField="name"
           emptyIcon={<Database size={40} className="mx-auto text-gray-400 dark:text-gray-500 mb-3" />}
         />

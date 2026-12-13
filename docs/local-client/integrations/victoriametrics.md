@@ -104,6 +104,9 @@ relecture des points côté base).
 - Le bouton **Tester** détecte ces deux cas (401 et 404) avant le premier export.
 - Dans InfluxDB, les données gardent la forme mesure + champs (`electricity_consumption`, champ
   `value_kwh`) au lieu des noms de séries VictoriaMetrics décrits plus bas.
+- La section **Métriques VictoriaMetrics** de la page ne relit que VictoriaMetrics (elle interroge son
+  API de requête, absente d'InfluxDB) : avec InfluxDB elle reste vide même quand l'export a réussi.
+  Vérifier les données dans InfluxDB (Data Explorer) ou dans Grafana.
 - Les mesures (`electricity_*`) ne sont pas celles du client V1 (`consumption`,
   `consumption_detail`…) : les tableaux Grafana V1 ne les lisent pas. Correspondance et solutions
   dans [Migrer depuis la V1](../migration-v1.md#mqtt-influxdb-et-grafana).
