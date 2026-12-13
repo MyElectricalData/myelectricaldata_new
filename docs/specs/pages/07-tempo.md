@@ -103,6 +103,9 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   (somme sur les trois couleurs, comme le backtest), `reliable` (n >= `min_samples`, 30), sur l'année
   (`rows`) et de novembre à mars (`winter_rows`). Un jour sans couleur publiée n'est pas compté. Mode
   client : la route relaie la passerelle (le client n'enregistre rien)
+- Route publique `GET /api/tempo/forecast/history` (mode serveur seulement, `?model_version=`) : une ligne
+  par prévision émise dont la couleur réelle est publiée, au format du rejeu de `tempo_backtest.py` ;
+  elle alimente `tempo_fit.py --url` (recalibrage sur l'historique réel). Données RTE publiques seulement
 - Page : dès que la version courante a 30 prévisions du lendemain comparées, l'avertissement affiche la
   justesse mesurée (lendemain, hiver, J+2 à J+6, chacun soumis au même seuil) ; en dessous, il garde le
   texte du rejeu (borne haute)
