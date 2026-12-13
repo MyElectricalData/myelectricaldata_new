@@ -7,6 +7,7 @@ Only available when CLIENT_MODE is enabled.
 import asyncio
 import json
 import logging
+from datetime import date
 from typing import Any, AsyncGenerator, Literal, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -127,6 +128,13 @@ class ExportConfigUpdate(BaseModel):
     export_production: Optional[bool] = None
     export_detailed: Optional[bool] = None
     export_interval_minutes: Optional[int] = Field(default=None, ge=15, description="Auto-export interval in minutes (min 15, null = manual only)")
+
+
+class ExportBackfillRequest(BaseModel):
+    """Période du rattrapage VictoriaMetrics / InfluxDB (bornes incluses ; absentes = tout l'historique en base)"""
+
+    start: Optional[date] = Field(default=None, description="Premier jour (inclus), absent = premier relevé en base")
+    end: Optional[date] = Field(default=None, description="Dernier jour (inclus), absent = dernier relevé en base")
 
 
 class ExportConfigResponse(BaseModel):
@@ -258,7 +266,7 @@ async def create_export_config(
     config = ExportConfig(
         name=data.name,
         export_type=data.export_type,
-        config=data.config,
+        config=_without_server_keys(data.config),
         usage_point_ids=data.usage_point_ids,
         is_enabled=data.is_enabled,
         export_consumption=data.export_consumption,
@@ -319,7 +327,7 @@ async def update_export_config(
         config.name = data.name
     if data.config is not None:
         _validate_export_config(config.export_type, data.config)
-        config.config = data.config
+        config.config = _merge_server_keys(config.export_type, config.config, data.config)
     if data.usage_point_ids is not None:
         config.usage_point_ids = data.usage_point_ids
     if data.is_enabled is not None:
@@ -615,6 +623,64 @@ async def run_export(
     }
 
 
+@router.post("/configs/{config_id}/backfill")
+async def backfill_export(
+    config_id: str,
+    data: ExportBackfillRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """Renvoyer le brut d'une période vers VictoriaMetrics / InfluxDB (MED-233)
+
+    Rattrapage d'un trou (par exemple entre l'arrêt de la V1 et le premier export V2) : relevés
+    quotidiens et courbe selon les cases de la configuration, sans statistiques. Le curseur de l'export
+    incrémental (config["export_state"]) n'est ni lu ni déplacé.
+    """
+    from ..models.pdl import PDL
+    from ..services.exporters.victoriametrics import VictoriaMetricsExporter
+
+    result = await db.execute(select(ExportConfig).where(ExportConfig.id == config_id))
+    config = result.scalar_one_or_none()
+    if not config:
+        raise HTTPException(status_code=404, detail="Export configuration not found")
+    if config.export_type != ExportType.VICTORIAMETRICS:
+        raise HTTPException(status_code=400, detail="Le rattrapage ne vaut que pour VictoriaMetrics / InfluxDB")
+    if data.start and data.end and data.start > data.end:
+        raise HTTPException(status_code=400, detail="La date de début doit précéder la date de fin")
+    if not config.is_enabled:
+        raise HTTPException(status_code=400, detail="Export configuration is disabled")
+
+    if config.usage_point_ids:
+        pdl_stmt = select(PDL).where(PDL.usage_point_id.in_(config.usage_point_ids))
+    else:
+        pdl_stmt = select(PDL).where(PDL.is_active == True)  # noqa: E712
+    usage_point_ids = [pdl.usage_point_id for pdl in (await db.execute(pdl_stmt)).scalars().all()]
+
+    results = await VictoriaMetricsExporter(config.config).run_backfill(
+        db,
+        usage_point_ids,
+        start=data.start,
+        end=data.end,
+        export_consumption=config.export_consumption,
+        export_production=config.export_production,
+        export_detailed=config.export_detailed,
+    )
+    logger.info(f"[EXPORT] Rattrapage VictoriaMetrics '{config.name}' {data.start} → {data.end} : {results}")
+
+    return {
+        "success": not results["errors"],
+        "data": {
+            "message": f"Rattrapage '{config.name}' terminé",
+            "status": "failed" if results["errors"] else "success",
+            "start": data.start.isoformat() if data.start else None,
+            "end": data.end.isoformat() if data.end else None,
+            "consumption_metrics": results["consumption"],
+            "production_metrics": results["production"],
+            "batches": results["batches"],
+            "errors": results["errors"] or None,
+        },
+    }
+
+
 @router.get("/configs/{config_id}/run/stream")
 async def run_export_stream(
     config_id: str,
@@ -906,11 +972,19 @@ async def _run_victoriametrics_full_export(
     """
     from datetime import datetime
 
-    from ..services.exporters.victoriametrics import VictoriaMetricsExporter
+    from ..services.exporters.victoriametrics import VictoriaMetricsExporter, store_export_state
 
     try:
         exporter = VictoriaMetricsExporter(config.config)
-        export_results = await exporter.run_full_export(db, usage_point_ids)
+        export_results = await exporter.run_full_export(
+            db,
+            usage_point_ids,
+            export_consumption=config.export_consumption,
+            export_production=config.export_production,
+            export_detailed=config.export_detailed,
+            export_state=(config.config or {}).get("export_state"),
+        )
+        await store_export_state(db, config, export_results.get("export_state"))
 
         # Update export status
         config.last_export_at = datetime.now()
@@ -941,6 +1015,7 @@ async def _run_victoriametrics_full_export(
                     "stats_metrics": export_results.get("stats", 0),
                     "tempo_metrics": export_results.get("tempo", 0),
                     "ecowatt_metrics": export_results.get("ecowatt", 0),
+                    "batches": export_results.get("batches", 0),
                 },
                 "errors": export_results.get("errors") if export_results.get("errors") else None,
             },
@@ -960,6 +1035,36 @@ async def _run_victoriametrics_full_export(
                 "status": "failed",
             },
         }
+
+
+# Clés de config tenues par le serveur, jamais reçues du client : la page reconstruit `config` depuis son
+# formulaire et les effacerait (MED-233)
+SERVER_CONFIG_KEYS = ("export_state",)
+
+
+def _without_server_keys(config: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in config.items() if key not in SERVER_CONFIG_KEYS}
+
+
+def _merge_server_keys(
+    export_type: ExportType, current: dict[str, Any] | None, received: dict[str, Any]
+) -> dict[str, Any]:
+    """Config reçue d'un PUT, avec l'état d'export du serveur (MED-233)
+
+    L'état reçu est ignoré ; celui en base est gardé tant que la cible (url, base) ne change pas, sinon
+    retiré : la nouvelle cible reçoit alors tout l'historique au passage suivant.
+    """
+    from ..services.exporters.victoriametrics import same_target
+
+    merged = _without_server_keys(received)
+    current = current or {}
+    if (
+        export_type == ExportType.VICTORIAMETRICS
+        and "export_state" in current
+        and same_target(current, merged)
+    ):
+        merged["export_state"] = current["export_state"]
+    return merged
 
 
 def _validate_export_config(export_type: ExportType, config: dict[str, Any]) -> None:

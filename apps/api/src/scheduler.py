@@ -333,6 +333,16 @@ class SyncScheduler:
                 configs = result.scalars().all()
 
                 for config in configs:
+                    # VictoriaMetrics : pas de passage à intervalle pendant une synchro (MED-233). Un relevé
+                    # horodaté avant le curseur mais commité après (transaction de synchro longue) serait
+                    # sauté pour de bon ; l'export forcé de fin de synchro (force=True) le rattrape.
+                    if (
+                        config.export_type == ExportType.VICTORIAMETRICS
+                        and not force
+                        and self._sync_lock.locked()
+                    ):
+                        continue
+
                     # --- Planification MQTT (colonne DB) ---
                     mqtt_interval = config.export_interval_minutes
                     if mqtt_interval and mqtt_interval > 0:
@@ -447,20 +457,13 @@ class SyncScheduler:
             run_mqtt: Exécuter la partie MQTT Discovery
             run_energy: Exécuter la partie Energy Dashboard
         """
-        from sqlalchemy import select
-
-        from .models.client_mode import (
-            ConsumptionData,
-            ProductionData,
-            DataGranularity,
-            ExportType,
-        )
+        from .models.client_mode import ExportType
         from .services.exporters import (
             HomeAssistantExporter,
             MQTTExporter,
             VictoriaMetricsExporter,
         )
-        from .services.exporters.base import pdls_without_consumption
+        from .services.exporters.victoriametrics import store_export_state
 
         logger.info(f"[SCHEDULER] Running export: {config.name} ({config.export_type.value}) [mqtt={run_mqtt}, energy={run_energy}]")
 
@@ -498,79 +501,23 @@ class SyncScheduler:
                 logger.error(f"[SCHEDULER] Home Assistant export failed: {e}")
                 errors.append(str(e))
 
-        # VictoriaMetrics handling
+        # VictoriaMetrics / InfluxDB : même chemin que le bouton Lancer (MED-233) : brut incrémental par curseur,
+        # stats, Tempo et EcoWatt, colonnes de la configuration
         elif config.export_type == ExportType.VICTORIAMETRICS:
-            vm_exporter = VictoriaMetricsExporter(config.config)
-            # PDL production seule : pas de consommation poussée, la production reste (#234, MED-173)
-            no_consumption = await pdls_without_consumption(db, usage_point_ids)
-
-            for pdl in usage_point_ids:
-                with_consumption = pdl not in no_consumption
-                # Export consumption daily
-                if config.export_consumption and with_consumption:
-                    cons_daily_stmt = select(ConsumptionData).where(
-                        ConsumptionData.usage_point_id == pdl,
-                        ConsumptionData.granularity == DataGranularity.DAILY,
-                    )
-                    cons_daily_result = await db.execute(cons_daily_stmt)
-                    data = [
-                        {"date": r.date.isoformat(), "value": r.value}
-                        for r in cons_daily_result.scalars().all()
-                    ]
-                    if data:
-                        count = await vm_exporter.export_consumption(pdl, data, "daily")
-                        total_exported += count
-
-                # Export consumption detailed (if enabled)
-                if config.export_consumption and config.export_detailed and with_consumption:
-                    cons_detail_stmt = select(ConsumptionData).where(
-                        ConsumptionData.usage_point_id == pdl,
-                        ConsumptionData.granularity == DataGranularity.DETAILED,
-                    )
-                    cons_detail_result = await db.execute(cons_detail_stmt)
-                    data = [
-                        {
-                            "date": f"{r.date.isoformat()}T{r.interval_start}:00" if r.interval_start else r.date.isoformat(),
-                            "value": r.value,
-                        }
-                        for r in cons_detail_result.scalars().all()
-                    ]
-                    if data:
-                        count = await vm_exporter.export_consumption(pdl, data, "detailed")
-                        total_exported += count
-
-                # Export production daily
-                if config.export_production:
-                    prod_daily_stmt = select(ProductionData).where(
-                        ProductionData.usage_point_id == pdl,
-                        ProductionData.granularity == DataGranularity.DAILY,
-                    )
-                    prod_daily_result = await db.execute(prod_daily_stmt)
-                    data = [
-                        {"date": r.date.isoformat(), "value": r.value}
-                        for r in prod_daily_result.scalars().all()
-                    ]
-                    if data:
-                        count = await vm_exporter.export_production(pdl, data, "daily")
-                        total_exported += count
-
-                # Export production detailed (if enabled)
-                if config.export_production and config.export_detailed:
-                    prod_detail_stmt = select(ProductionData).where(
-                        ProductionData.usage_point_id == pdl,
-                        ProductionData.granularity == DataGranularity.DETAILED,
-                    )
-                    prod_detail_result = await db.execute(prod_detail_stmt)
-                    data = [
-                        {
-                            "date": f"{r.date.isoformat()}T{r.interval_start}:00" if r.interval_start else r.date.isoformat(),
-                            "value": r.value,
-                        }
-                        for r in prod_detail_result.scalars().all()
-                    ]
-                    if data:
-                        count = await vm_exporter.export_production(pdl, data, "detailed")
-                        total_exported += count
+            vm_results = await VictoriaMetricsExporter(config.config).run_full_export(
+                db,
+                usage_point_ids,
+                export_consumption=config.export_consumption,
+                export_production=config.export_production,
+                export_detailed=config.export_detailed,
+                export_state=(config.config or {}).get("export_state"),
+            )
+            total_exported += sum(
+                vm_results.get(key, 0) for key in ("consumption", "production", "stats", "tempo", "ecowatt")
+            )
+            if vm_results.get("errors"):
+                errors.extend(vm_results["errors"])
+            await store_export_state(db, config, vm_results.get("export_state"))
         elif config.export_type == ExportType.MQTT:
             mqtt_exporter = MQTTExporter(config.config)
             # Cases de la configuration : quotidien et courbe par PDL (MED-168)
