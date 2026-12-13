@@ -69,8 +69,8 @@ suivent le même chemin et envoient le même contenu :
   relevés quotidiens et, si la case est cochée, courbe de charge 30 min. Une base V2 qui remplace
   la V1 reçoit donc aussi les jours de l'interruption, sans geste particulier.
 - **Exports suivants** : seulement les relevés **nouveaux ou modifiés** depuis l'export précédent,
-  y compris un jour ancien que la synchronisation vient de compléter. Un export sans changement
-  n'envoie aucun relevé brut.
+  y compris un jour ancien que la synchronisation vient de compléter. Un jour que la synchronisation
+  relit avec la même valeur ne repart pas. Un export sans changement n'envoie aucun relevé brut.
 - **Nouvelle série** (PDL ajouté, case Consommation, Production ou Données détaillées cochée) :
   son historique complet part à l'export suivant.
 - **Statistiques, Tempo et EcoWatt** : recalculés et envoyés à chaque export.
@@ -86,7 +86,9 @@ ne pas saturer la cible lors du premier export (environ 50 000 lignes par an de 
 L'état de l'export (date du dernier passage réussi, séries déjà envoyées) est tenu par le serveur dans
 la configuration : l'enregistrer depuis la page le conserve, changer l'URL ou la base le remet à zéro.
 Pendant une synchronisation, l'export planifié à intervalle attend la fin de celle-ci : la synchro
-lance elle-même l'export en se terminant.
+lance elle-même l'export en se terminant. Un clic sur **Lancer** pendant une synchronisation envoie
+bien les données, mais ne déplace pas le suivi de l'export : le passage suivant renvoie aussi ces
+relevés, pour ne rien perdre de ce que la synchro écrivait au même moment.
 
 ### Rattrapage d'une période
 

@@ -972,7 +972,13 @@ async def _run_victoriametrics_full_export(
     """
     from datetime import datetime
 
+    from ..scheduler import scheduler
     from ..services.exporters.victoriametrics import VictoriaMetricsExporter, store_export_state
+
+    # Synchro en cours au départ (MED-233) : un relevé horodaté avant le nouveau curseur mais commité après
+    # (transaction de synchro encore ouverte) serait sauté pour de bon. Le passage envoie, l'ancien état reste.
+    # Une synchro lancée après ce départ écrit des updated_at postérieurs au curseur : rien à craindre.
+    sync_running = scheduler._sync_lock.locked()
 
     try:
         exporter = VictoriaMetricsExporter(config.config)
@@ -984,7 +990,10 @@ async def _run_victoriametrics_full_export(
             export_detailed=config.export_detailed,
             export_state=(config.config or {}).get("export_state"),
         )
-        await store_export_state(db, config, export_results.get("export_state"))
+        if sync_running:
+            logger.info(f"[EXPORT] '{config.name}' : synchro en cours, curseur de l'export incrémental non déplacé")
+        else:
+            await store_export_state(db, config, export_results.get("export_state"))
 
         # Update export status
         config.last_export_at = datetime.now()

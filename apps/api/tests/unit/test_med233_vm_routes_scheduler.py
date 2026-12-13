@@ -129,3 +129,26 @@ async def test_backfill_transmet_bornes_et_cases_sans_modifier_etat(monkeypatch)
     run.assert_awaited_once_with(db, [PDL], start=debut, end=fin, export_consumption=False,
                                 export_production=True, export_detailed=True)
     assert config.config == original and config.config["export_state"] == ANCIEN
+
+
+async def test_export_manuel_pendant_synchro_envoie_mais_garde_ancien_etat(monkeypatch):
+    """Revue MED-233 : le bouton Lancer pendant une synchro ne déplace pas le curseur
+
+    Une transaction de synchro encore ouverte peut porter des relevés horodatés avant le nouveau curseur
+    mais commités après : enregistrer ce curseur les sauterait pour de bon. Le passage envoie quand même,
+    et le passage suivant (hors synchro) repart de l'ancien curseur.
+    """
+    from src.scheduler import scheduler
+
+    config = configuration()
+    db = session(config)
+    run = AsyncMock(return_value=resultat())
+    monkeypatch.setattr(VictoriaMetricsExporter, "run_full_export", run)
+    await scheduler._sync_lock.acquire()
+    try:
+        reponse = await routes._run_victoriametrics_full_export(config, db, [PDL])
+    finally:
+        scheduler._sync_lock.release()
+    run.assert_awaited_once()
+    assert reponse["success"] is True
+    assert config.config["export_state"] == ANCIEN
