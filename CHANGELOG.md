@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.39.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.39.0...2.39.1) (2026-12-13)
+
+### Bug Fixes
+
+* **api:** MED-229 / un refus bref du contrat ou de l'adresse ne bloque plus la synchro ([#277](https://github.com/MyElectricalData/myelectricaldata_new/issues/277)) ([f4b3132](https://github.com/MyElectricalData/myelectricaldata_new/commit/f4b313291c3cc739ee43804ec8fee16a0e2825b9))
+* **api:** MED-229 / une raison de quota explicite reste un quota, meme proche de son echeance ([42b6315](https://github.com/MyElectricalData/myelectricaldata_new/commit/42b631553973963674c8b080a0f790413f89fef8))
+
 ## [2.39.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.38.0...2.39.0) (2026-12-13)
 
 ### Features
