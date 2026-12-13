@@ -16,8 +16,9 @@ Sources de lignes (même format) :
                       <base>/tempo/forecast/history (ex. https://www.v2.myelectricaldata.fr/api).
 
 Variantes :
-  --norm OFFSET,SCALE      renormalise la consommation (ex. 46050,2160, normalisation RTE 2016) ;
-                           --source-norm donne celle des lignes (défaut 55000,8000) ;
+  --norm OFFSET,SCALE      renormalise la consommation (ex. 55000,8000, normalisation de MED-235) ;
+                           --source-norm donne celle des lignes (défaut 46050,2160, normalisation
+                           RTE en service depuis MED-238 ; 55000,8000 pour un rejeu antérieur) ;
   --holiday-rule           pas de rouge un jour férié, ni le 24 ou le 31 décembre (CRE, dès le
                            1er novembre 2026) : appliquée à la variante seulement.
 
@@ -226,7 +227,7 @@ def main() -> None:
     ap.add_argument("--model-version", help="avec --url : une seule version du modèle")
     ap.add_argument("--train-season", type=int, default=2025)
     ap.add_argument("--test-season", type=int, default=2026)
-    ap.add_argument("--source-norm", default="55000,8000")
+    ap.add_argument("--source-norm", default="46050,2160")
     ap.add_argument("--norm", help="OFFSET,SCALE de la variante (défaut : celle des lignes)")
     ap.add_argument("--holiday-rule", action="store_true")
     ap.add_argument("--out", type=Path, help="écrit les constantes et le rapport en JSON")

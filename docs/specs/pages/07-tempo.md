@@ -78,6 +78,15 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   `/tempo/days`, ODRE éCO2mix). Limites : l'historique des prévisions RTE n'est pas public, donc J+1 est
   rejoué avec `prevision_j1` d'éCO2mix et la production réalisée, J+2 à J+6 avec la consommation réalisée :
   bornes hautes de la justesse. Hors échantillon 2026-2027, J+1 : justesse 0,894, Brier 0,134 (0,304 avant)
+- MED-238 (`MODEL_VERSION` 2026.12.13) : normalisation officielle RTE 2016, `(conso_nette - 46050) / 2160`,
+  calibrations réajustées sur 2025-2026 (`scripts/tempo_fit.py`) ; éolien terrestre et en mer additionnés
+  (ils étaient moyennés ensemble, soit environ la moitié de l'éolien) ; jamais de rouge un jour férié ni,
+  depuis le 1er novembre 2026 (CRE), le 24 ou le 31 décembre. Rejeu hors échantillon 2026-2027 :
+  J+1 0,942 / Brier 0,105 (n 104), hiver J+1 0,864 / 0,242 (n 44), J+2..6 0,881 / 0,160 (n 505), hiver
+  J+2..6 0,727 / 0,366 (n 220). Sur 2025-2026 (apprentissage), légèrement en dessous de la 2.42.0
+  (J+1 0,871 contre 0,879) : le gain hors échantillon repose sur 6 semaines d'hiver, la justesse mesurée
+  par version (`/tempo/forecast/accuracy`) tranchera. La règle des 5 rouges d'affilée est sans objet (le
+  week-end, jamais rouge, remet le compteur à zéro)
 
 ### Historique et justesse mesurée (FAIT, MED-238)
 - Mode serveur : chaque calcul de `/tempo/forecast` (route et scheduler) écrit ses prévisions dans

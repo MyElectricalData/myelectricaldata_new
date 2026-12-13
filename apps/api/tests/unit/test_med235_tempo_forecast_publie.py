@@ -83,7 +83,7 @@ async def test_dimanche_calculé_selon_la_date_de_reference(service, monkeypatch
 async def test_consommation_normalisee_nulle_est_conservee(service, monkeypatch):
     """Une consommation normalisée nulle reste une donnée RTE disponible."""
     async def conso(*args):
-        return consommation(55000)
+        return consommation(tempo_forecast.NORMALIZATION_OFFSET)
     monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
     previsions = await service.get_forecasts(1, 0, 0, 0, reference_date=date(2026, 12, 13))
     assert previsions[0].normalized_consumption == 0.0

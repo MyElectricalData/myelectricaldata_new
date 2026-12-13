@@ -33,23 +33,13 @@ logger = logging.getLogger(__name__)
 PARAMS_BLANC_ROUGE = {"A": 4.0, "B": 0.015, "C": 0.026}
 PARAMS_ROUGE = {"A": 3.15, "B": 0.01, "C": 0.031}
 
-# Paramètres de normalisation calibrés pour 2025-2026
-#
-# Les valeurs RTE 2016 (46050/2160 MW) ne sont plus adaptées car la consommation
-# française a évolué. En janvier 2026, la consommation nette moyenne est ~55-70 GW.
-#
-# Calibration actuelle (basée sur comparaison avec Selectra janvier 2026) :
-# - Consommation nette moyenne : 55 000 - 70 000 MW
-# - Seuils RTE typiques en janvier : ~0.9 (blanc+rouge) et ~1.3 (rouge)
-#
-# Formule : normalized = (conso_nette - OFFSET) / SCALE
-# Avec offset=55000 et scale=8000 :
-# - 59 000 MW → norm=0.5 (BLEU)
-# - 62 500 MW → norm=0.94 (seuil BLANC)
-# - 65 000 MW → norm=1.25 (BLANC/ROUGE)
-# - 67 500 MW → norm=1.56 (ROUGE)
-NORMALIZATION_OFFSET = 55000  # MW (calibré pour Selectra 01/2026)
-NORMALIZATION_SCALE = 8000  # MW (calibré pour Selectra 01/2026)
+# Normalisation officielle RTE 2016 (MED-238) : normalized = (conso_nette - 46050) / 2160.
+# Les seuils RTE (A - B·JourTempo - C·Stock) sont exprimés dans cette unité : l'ancienne
+# normalisation empirique (55000/8000, MED-235) écrasait d'un facteur ~3,7 le poids des seuils,
+# donc du stock restant et de l'avancée de la saison. Le décalage de niveau de la consommation
+# depuis 2016 est absorbé par la constante a des calibrations ci-dessous.
+NORMALIZATION_OFFSET = 46050  # MW
+NORMALIZATION_SCALE = 2160  # MW
 
 # Paramètres de correction de température (source: document RTE 2016)
 # γ est la sensibilité de la consommation à la température
@@ -63,26 +53,71 @@ QUOTA_BLANC = 43
 QUOTA_ROUGE = 22
 TOTAL_DAYS = 365
 
-# Probabilités calibrées (MED-235, #278) : régressions logistiques ajustées par
-# apps/api/scripts/tempo_backtest.py sur la saison 2025-2026 (couleurs publiées, éCO2mix),
-# mesurées hors échantillon sur 2026-2027. Elles remplacent les barèmes écrits à la main
+# Probabilités calibrées (MED-235, #278 ; recalibrées en MED-238 pour la normalisation RTE) :
+# régressions logistiques ajustées par apps/api/scripts/tempo_fit.py sur le rejeu
+# (scripts/tempo_backtest.py) de la saison 2025-2026 (couleurs publiées, éCO2mix), mesurées
+# hors échantillon sur 2026-2027. Elles remplacent les barèmes écrits à la main
 # (zone bleue plafonnée à 95 %), qui ne battaient pas la climatologie en hiver.
 #   P(non bleu)          = σ(a + b·(conso_norm - seuil_blanc_rouge) + c·samedi)
 #   P(rouge | non bleu)  = σ(a + b·(conso_norm - seuil_rouge) + c·5·stock_rouge/jours_jusqu'au_31_mars)
 # Deux jeux : avec production solaire/éolienne prévue (J+1, API RTE D-1) ou sans (J+2 à J+6).
-# Le décalage de la normalisation (55000/8000) est absorbé par la constante a.
-CALIBRATION_NON_BLUE = {True: (1.697, 1.576, -0.656), False: (-0.579, 1.559, -0.561)}
-CALIBRATION_RED_SHARE = {True: (-3.264, 3.584, 4.08), False: (-6.421, 4.368, 3.3)}
+CALIBRATION_NON_BLUE = {True: (-0.426, 0.46, -0.922), False: (-2.802, 0.441, -0.785)}
+CALIBRATION_RED_SHARE = {True: (-10.212, 0.895, 4.186), False: (-15.011, 1.075, 3.688)}
+
+# Types de production retranchés de la consommation (conso nette RTE)
+GENERATION_TYPES = ("SOLAR", "WIND_ONSHORE", "WIND_OFFSHORE")
+
+# Jours exclus du rouge par la CRE (décision du 21/10/2026) à partir de cette date : 24 et 31 décembre
+CHRISTMAS_RED_EXCLUSION_START = date(2026, 11, 1)
 
 # Version du modèle de prévision (MED-238) : enregistrée avec chaque prévision émise
 # (table tempo_forecast_records) pour mesurer la justesse réelle version par version.
 # À INCRÉMENTER à chaque changement de constante (normalisation, seuils, calibrations,
 # règles de calendrier) : sinon les mesures de deux modèles différents se mélangent.
-MODEL_VERSION = "2.42.0"
+MODEL_VERSION = "2026.12.13"
 
 # Couleurs publiées par RTE (MED-235) : ordre des probabilités bleu, blanc, rouge
 PUBLISHED_COLORS = ("BLUE", "WHITE", "RED")
 PUBLISHED_FORECAST_TYPE = "RTE_PUBLISHED"
+
+
+def easter_sunday(year: int) -> date:
+    """Dimanche de Pâques (algorithme de Meeus/Jones/Butcher)."""
+    a, b, c = year % 19, year // 100, year % 100
+    d, e = b // 4, b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i, k = c // 4, c % 4
+    lv = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * lv) // 451
+    month = (h + lv - 7 * m + 114) // 31
+    day = (h + lv - 7 * m + 114) % 31 + 1
+    return date(year, month, day)
+
+
+def is_red_excluded_day(day: date) -> bool:
+    """Jour jamais rouge (MED-238) : férié national, ou 24/31 décembre depuis le 1er novembre 2026 (CRE).
+
+    Seul le rouge est exclu : un férié peut être blanc (1er janvier 2026).
+    """
+    easter = easter_sunday(day.year)
+    holidays = {
+        date(day.year, 1, 1),
+        easter + timedelta(days=1),  # lundi de Pâques
+        date(day.year, 5, 1),
+        date(day.year, 5, 8),
+        easter + timedelta(days=39),  # Ascension
+        easter + timedelta(days=50),  # lundi de Pentecôte
+        date(day.year, 7, 14),
+        date(day.year, 8, 15),
+        date(day.year, 11, 1),
+        date(day.year, 11, 11),
+        date(day.year, 12, 25),
+    }
+    if day in holidays:
+        return True
+    return day >= CHRISTMAS_RED_EXCLUSION_START and day.month == 12 and day.day in (24, 31)
 
 
 def tempo_day_key(day: Any) -> str:
@@ -425,9 +460,10 @@ class TempoForecastService:
     def is_in_red_calendar(self, target_date: date) -> bool:
         """
         Vérifie si la date est dans le calendrier rouge (1er nov - 31 mars)
-        Les jours rouges ne peuvent être tirés que du 1er novembre au 31 mars.
+        Les jours rouges ne peuvent être tirés que du 1er novembre au 31 mars, jamais un jour
+        férié ni, depuis le 1er novembre 2026, le 24 ou le 31 décembre (MED-238).
         """
-        return target_date.month in [11, 12, 1, 2, 3]
+        return target_date.month in [11, 12, 1, 2, 3] and not is_red_excluded_day(target_date)
 
     def is_in_white_calendar(self, target_date: date, is_weekend: bool) -> bool:
         """
@@ -704,7 +740,8 @@ class TempoForecastService:
 
         # Structures temporaires pour accumuler les valeurs (plusieurs par jour)
         daily_consumption_values: dict[str, list[float]] = {}
-        daily_generation_values: dict[str, dict[str, list[float]]] = {}
+        # date -> type de production -> horodatage -> MW (doublons d'horodatage écrasés)
+        daily_generation_values: dict[str, dict[str, dict[str, float]]] = {}
 
         try:
             # Prévisions court terme (D-1, D-2) - valeurs horaires en MW
@@ -734,16 +771,13 @@ class TempoForecastService:
             generation = await self.fetch_generation_forecast(reference_date, end_date)
             for forecast in generation:
                 prod_type = forecast.get("production_type", "")
+                if prod_type not in GENERATION_TYPES:
+                    continue
                 for value in forecast.get("values", []):
                     dt = datetime.fromisoformat(value["start_date"])
                     date_key = dt.strftime("%Y-%m-%d")
-                    if date_key not in daily_generation_values:
-                        daily_generation_values[date_key] = {"solar": [], "wind": []}
-
-                    if prod_type == "SOLAR":
-                        daily_generation_values[date_key]["solar"].append(value.get("value", 0))
-                    elif prod_type in ["WIND_ONSHORE", "WIND_OFFSHORE"]:
-                        daily_generation_values[date_key]["wind"].append(value.get("value", 0))
+                    by_type = daily_generation_values.setdefault(date_key, {})
+                    by_type.setdefault(prod_type, {})[value["start_date"]] = value.get("value", 0)
 
             # Calculer la MOYENNE de consommation journalière (selon méthode RTE)
             # Document RTE page 2 : "La grandeur utilisée dans l'algorithme est la
@@ -759,11 +793,17 @@ class TempoForecastService:
                         f"nb_valeurs={len(values)}"
                     )
 
-            # Calculer la production moyenne journalière (solaire + éolien)
-            for date_key, values in daily_generation_values.items():
-                solar_avg = sum(values["solar"]) / len(values["solar"]) if values["solar"] else 0
-                wind_avg = sum(values["wind"]) / len(values["wind"]) if values["wind"] else 0
-                generation_data[date_key] = {"solar": solar_avg, "wind": wind_avg}
+            # Production moyenne journalière PAR TYPE, puis somme des types (MED-238) :
+            # l'éolien terrestre et en mer étaient moyennés ensemble, soit environ la moitié de
+            # l'éolien total, alors que le calibrage (rejeu) se fait sur l'éolien total.
+            for date_key, by_type in daily_generation_values.items():
+                averages = {
+                    prod_type: sum(points.values()) / len(points) for prod_type, points in by_type.items() if points
+                }
+                generation_data[date_key] = {
+                    "solar": averages.get("SOLAR", 0.0),
+                    "wind": averages.get("WIND_ONSHORE", 0.0) + averages.get("WIND_OFFSHORE", 0.0),
+                }
 
         except Exception as e:
             logger.warning(f"[TEMPO FORECAST] Error fetching RTE data: {e}")

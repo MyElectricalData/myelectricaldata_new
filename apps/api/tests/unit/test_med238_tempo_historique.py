@@ -346,3 +346,51 @@ async def test_route_historique_serveur_seulement(client, monkeypatch):
     reponse = (await client.get("/api/tempo/forecast/history", params={"model_version": "2.42.0"})).json()
     assert reponse["data"] == {"rows": [{"date": "2026-12-14"}]}
     assert lignes.await_args.args[1] == "2.42.0"
+
+
+async def test_eolien_terrestre_et_en_mer_additionnes(service, monkeypatch):
+    # Moyenne PAR type puis somme : 2000 + 500 MW, pas leur moyenne commune (1250).
+    jours = ["2026-12-14T12:00:00+01:00", "2026-12-14T13:00:00+01:00"]
+    async def production(*args):
+        return [{"production_type": type_, "values": [{"start_date": j, "value": v} for j in jours]}
+                for type_, v in [("WIND_ONSHORE", 2000.0), ("WIND_OFFSHORE", 500.0), ("SOLAR", 800.0)]]
+    async def conso(*args):
+        return [{"type": "D-1", "values": [{"start_date": j, "value": 60000.0} for j in jours]}]
+    monkeypatch.setattr(service, "fetch_generation_forecast", production)
+    monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
+    prevision = (await service.get_forecasts(2, 0, 0, 0, reference_date=REFERENCE))[1]
+    assert prevision.factors["wind_mw"] == 2500.0
+    assert prevision.factors["solar_mw"] == 800.0
+    attendu = (60000.0 - 2500.0 - 800.0 - tempo_forecast.NORMALIZATION_OFFSET) / tempo_forecast.NORMALIZATION_SCALE
+    assert prevision.normalized_consumption == pytest.approx(attendu, abs=1e-3)
+
+
+@pytest.mark.parametrize("jour, exclu", [
+    (date(2026, 12, 24), True), (date(2026, 12, 31), True), (date(2025, 12, 31), False),
+    (date(2026, 12, 25), True), (date(2027, 1, 1), True), (date(2026, 11, 11), True),
+    (date(2027, 3, 29), True), (date(2026, 12, 23), False), (date(2027, 1, 4), False),
+])
+def test_jours_jamais_rouges(jour, exclu):
+    assert tempo_forecast.is_red_excluded_day(jour) is exclu
+
+
+async def test_ferie_jamais_rouge_mais_blanc_possible(service):
+    # 24/12/2026, jeudi d'hiver, consommation très forte : ni rouge ni bleu forcé.
+    service_ = tempo_forecast.tempo_forecast_service
+    bleu, blanc, rouge = service_.calculate_probabilities(
+        3.0, 0.5, 1.0, 115, True, False, 200, 30, 20, target_date=date(2026, 12, 24), has_generation=True)
+    assert rouge == 0.0
+    assert blanc > 50.0
+    bleu, blanc, rouge = service_.calculate_probabilities(
+        3.0, 0.5, 1.0, 114, True, False, 200, 30, 20, target_date=date(2026, 12, 23), has_generation=True)
+    assert rouge > 0.0
+
+
+def test_script_fit_memes_jours_exclus():
+    spec = importlib.util.spec_from_file_location("tempo_fit", Path("scripts/tempo_fit.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    jour = date(2025, 9, 1)
+    while jour < date(2028, 9, 1):
+        assert module.is_red_excluded(jour) == tempo_forecast.is_red_excluded_day(jour), jour
+        jour = date.fromordinal(jour.toordinal() + 1)
