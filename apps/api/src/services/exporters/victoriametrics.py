@@ -757,6 +757,19 @@ class VictoriaMetricsExporter(BaseExporter):
         """Séries sans usage_point_id (Tempo, EcoWatt) : jamais filtrées par PDL"""
         return name.startswith(("tempo_", "ecowatt"))
 
+    @staticmethod
+    def _pdl_filter(usage_point_ids: list[str] | None) -> list[str] | None:
+        """PDL à garder : None = pas de filtre ; [] = aucune série par PDL.
+
+        Une liste vide (PDL configurés supprimés, aucun PDL actif) ou dont tous les
+        identifiants sont écartés ne lève jamais le filtre : sinon la relecture rendrait
+        les séries de tous les PDL de la base. PDL = 14 chiffres, seuls des identifiants
+        alphanumériques entrent dans la regex (PromQL comme InfluxQL).
+        """
+        if usage_point_ids is None:
+            return None
+        return [p for p in usage_point_ids if p.isalnum()]
+
     def _read_result(
         self,
         success: bool,
@@ -870,10 +883,13 @@ class VictoriaMetricsExporter(BaseExporter):
         """PromQL read of the listed metrics (VictoriaMetrics names: <measurement>_<field>)"""
         metrics: list[dict[str, Any]] = []
         errors: list[str] = []
+        pdls = self._pdl_filter(usage_point_ids)
         queries = [
             name for name in available
             # Préférer kWh pour la lisibilité : les _wh sont écartés si leur _kwh existe
             if not (name.endswith("_wh") and f"{name[:-3]}_kwh" in available)
+            # Filtre PDL vide : aucune série par PDL à relire
+            and not (pdls == [] and not self._is_global(name))
         ]
         logger.info(f"[VM] Found {len(queries)} metrics to query")
 
@@ -881,9 +897,8 @@ class VictoriaMetricsExporter(BaseExporter):
             async with httpx.AsyncClient(timeout=10.0) as client:
                 for base_query in queries:
                     try:
-                        if usage_point_ids and not self._is_global(base_query):
-                            pdl_filter = "|".join(usage_point_ids)
-                            query = f'{base_query}{{usage_point_id=~"{pdl_filter}"}}'
+                        if pdls and not self._is_global(base_query):
+                            query = f'{base_query}{{usage_point_id=~"{"|".join(pdls)}"}}'
                         else:
                             query = base_query
 
@@ -980,8 +995,15 @@ class VictoriaMetricsExporter(BaseExporter):
             raise _InfluxReadError(
                 self._influx_error_message(str(top_error or f"HTTP {response.status_code}")), fatal=True
             )
-        results = payload.get("results") or [{}]
-        first = results[0] if isinstance(results[0], dict) else {}
+        results = payload.get("results")
+        # InfluxDB rend toujours au moins {"results": [{"statement_id": 0}]} : sans cela,
+        # ce n'est pas une base vide mais une réponse illisible (proxy, autre service)
+        if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+            raise _InfluxReadError(
+                f"relecture InfluxDB : réponse sans résultat (HTTP {response.status_code}) de {self.url}/query.",
+                fatal=True,
+            )
+        first = results[0]
         if first.get("error"):
             error = str(first["error"])
             raise _InfluxReadError(self._influx_error_message(error), fatal="database not found" in error)
@@ -995,8 +1017,7 @@ class VictoriaMetricsExporter(BaseExporter):
         label = f"InfluxDB {version.lstrip('v')}"
         metrics: list[dict[str, Any]] = []
         errors: list[str] = []
-        # PDL = 14 chiffres : seuls des identifiants alphanumériques entrent dans la regex
-        pdls = [p for p in (usage_point_ids or []) if p.isalnum()]
+        pdls = self._pdl_filter(usage_point_ids)
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
@@ -1009,7 +1030,8 @@ class VictoriaMetricsExporter(BaseExporter):
                         # SHOW MEASUREMENTS sur une base inconnue rend un résultat vide SANS erreur
                         # (mesuré sur 1.8.10 et 2.10.3) ; un SELECT, lui, rend « database not found »
                         await self._influx_query(client, 'SELECT * FROM "electricity_consumption" LIMIT 1')
-                    per_pdl = [m for m in measurements if not self._is_global(m)]
+                    # Filtre PDL vide : aucune série par PDL à relire (jamais tout le contenu de la base)
+                    per_pdl = [] if pdls == [] else [m for m in measurements if not self._is_global(m)]
                     global_ = [m for m in measurements if self._is_global(m)]
 
                     statements = []
@@ -1070,9 +1092,11 @@ class VictoriaMetricsExporter(BaseExporter):
             # Champs texte (couleur Tempo) ou vides : pas une valeur numérique
             if isinstance(value, bool) or not isinstance(value, (int, float)):
                 continue
+            name = f"{measurement}_{field}"
             result.append({
-                "name": f"{measurement}_{field}",
-                "category": self._category_for(measurement),
+                "name": name,
+                # Sur le nom complet : la mesure « ecowatt » (champ level) donne ecowatt_level
+                "category": self._category_for(name),
                 "pdl": tags.get("usage_point_id"),
                 "value": float(value),
                 "timestamp": timestamp,

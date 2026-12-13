@@ -46,7 +46,8 @@ SERIES = [
     for pdl, value in [("11111111111111", 1.5), ("22222222222222", 2.5)]
 ] + [
     ("tempo_color", {"date": "2026-12-12"}, ["color_value"], [["2026-12-12T00:00:00Z", 1]]),
-    ("ecowatt_level", {"day": "2026-12-12"}, ["value"], [["2026-12-12T00:00:00Z", 1]]),
+    # Comme l'export : mesure « ecowatt », champ « level » (revue rv-yq76hld6)
+    ("ecowatt", {"day": "today", "date": "2026-12-12"}, ["level"], [["2026-12-12T00:00:00Z", 1]]),
 ]
 
 
@@ -157,7 +158,8 @@ async def test_influxdb_relit_series_et_globales(serveur, version, database, pas
     assert conso[0]['category'] == 'Consommation'
     assert conso[0]['tags'] == {'usage_point_id': '11111111111111', 'granularity': 'daily'}
     assert not any(m['name'].endswith('_value_wh') or m['pdl'] == '22222222222222' for m in metrics)
-    assert {'tempo_color_color_value', 'ecowatt_level_value'} <= {m['name'] for m in metrics}
+    assert {'tempo_color_color_value', 'ecowatt_level'} <= {m['name'] for m in metrics}
+    assert {m['category'] for m in metrics if m['name'] == 'ecowatt_level'} == {'EcoWatt'}
     assert len({(m['name'], tuple(sorted(m['tags'].items()))) for m in metrics}) == len(metrics)
     requetes = [r for r in serveur[1] if r.url.path == '/query']
     assert requetes
@@ -270,3 +272,47 @@ async def test_route_capture_erreur_initialisation(monkeypatch):
     assert resultat['success'] is True
     assert resultat['data']['success'] is False
     assert resultat['data']['message']
+
+
+# ----- Revue croisée Codex rv-yq76hld6 -----
+
+@pytest.mark.parametrize('pdls', [[], ['../*']], ids=['liste_vide', 'pdl_ecarte'])
+async def test_influxdb_filtre_pdl_vide_ne_rend_aucun_pdl(serveur, pdls):
+    """Liste vide ou PDL écartés : jamais les séries de tous les PDL de la base."""
+    serveur[0]['handler'] = emulateur_influx('1.8.10')
+    resultat = await exporteur(username='u', password='p').read_metrics(pdls)
+    assert resultat['success'] is True
+    assert not any(m['pdl'] for m in resultat['metrics'])
+    assert not any(m['name'].startswith('electricity_') for m in resultat['metrics'])
+    assert 'tempo_color_color_value' in {m['name'] for m in resultat['metrics']}
+    assert not any('electricity_consumption' in parametres(r).get('q', '') and 'SELECT' in parametres(r).get('q', '')
+                   for r in serveur[1] if r.url.path == '/query')
+
+
+async def test_victoriametrics_filtre_pdl_vide_ne_rend_aucun_pdl(serveur):
+    def handler(request):
+        if request.url.path.endswith('/api/v1/label/__name__/values'):
+            return httpx.Response(200, json={"status": "success", "data": ["electricity_consumption_value_kwh", "tempo_color_color_value"]})
+        return httpx.Response(200, json={"status": "success", "data": {"result": [
+            {"metric": {"__name__": request.url.params['query']}, "value": [1765497600, "1"]}]}})
+    serveur[0]['handler'] = handler
+    resultat = await exporteur(url='http://vm:8428').read_metrics([])
+    assert resultat['success'] is True
+    requetes = [r.url.params.get('query') for r in serveur[1] if r.url.path == '/api/v1/query']
+    assert requetes == ['tempo_color_color_value']
+
+
+@pytest.mark.parametrize('contenu', [{}, {"results": []}, {"results": [None]}], ids=['objet_vide', 'results_vide', 'results_null'])
+async def test_influxdb_reponse_sans_resultat_echoue(serveur, contenu):
+    """Réponse 200 JSON sans résultat : pas une base vide (échec silencieux)."""
+    headers = {"X-Influxdb-Version": "1.8.10"}
+
+    def handler(request):
+        if request.url.path == '/query':
+            return httpx.Response(200, json=contenu, headers=headers)
+        return httpx.Response(404, headers=headers)
+    serveur[0]['handler'] = handler
+    resultat = await exporteur().read_metrics(['11111111111111'])
+    assert resultat['success'] is False
+    assert 'sans résultat' in resultat['message']
+    verifier_enveloppe(resultat)
