@@ -97,14 +97,16 @@ export function parseOffpeakSeasons(offpeakConfig?: unknown): OffpeakSeasons | n
 }
 
 /**
- * Au moins une plage HC lisible, habituelle ou saisonnière. Sans elle, les calculs retombent sur
- * le défaut 22h-6h (isOffpeakTime) : `{"ranges": []}` ou une chaîne de contrat illisible
- * (`{"default": "..."}`) sont « renseignés » sans rien dire des heures creuses du PDL.
+ * Au moins une heure creuse lisible : plage habituelle ou saisonnière, ou jour coché entièrement HC
+ * (MED-230 : sans plage, le reste du temps est HP, comme dans les exports). Sans rien de cela, les
+ * calculs retombent sur le défaut 22h-6h (isOffpeakTime) : `{"ranges": []}` ou une chaîne de contrat
+ * illisible (`{"default": "..."}`) sont « renseignés » sans rien dire des heures creuses du PDL.
  */
 export function hasOffpeakRanges(offpeakConfig?: unknown): boolean {
   if (!offpeakConfig || typeof offpeakConfig !== 'object') return false
   return parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0]).length > 0
     || parseOffpeakSeasons(offpeakConfig) !== null
+    || parseFullOffpeakDays(offpeakConfig).length > 0
 }
 
 /** Option tarifaire Tempo : heures creuses fixes (22h-6h), hors réforme des heures creuses */

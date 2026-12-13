@@ -52,6 +52,18 @@ describe('HcHpDistribution : PDL en Base (MED-231)', () => {
     expect(screen.getByText(ESTIMATION)).toBeTruthy()
   })
 
+  // MED-230 (#268) : des jours cochés entièrement HC sans aucune plage sont des heures creuses lisibles
+  // (les exports les ventilent en HC pour ces jours, HP le reste du temps)
+  it('reste affiché pour un PDL en Base qui n a que des jours entièrement HC', () => {
+    renderWith({ pricing_option: 'BASE', offpeak_hours: { ranges: [], full_offpeak_weekdays: [5, 6] } })
+    expect(screen.getByText(ESTIMATION)).toBeTruthy()
+  })
+
+  it('reste masqué pour un PDL en Base dont la liste de jours entièrement HC est vide', () => {
+    const { container } = renderWith({ pricing_option: 'BASE', offpeak_hours: { ranges: [], full_offpeak_weekdays: [] } })
+    expect(container.firstChild).toBeNull()
+  })
+
   it('ne montre pas la mention d estimation pour un PDL réellement en HC/HP', () => {
     renderWith({ pricing_option: 'HC/HP', offpeak_hours: { ranges: ['22:00-06:00'] } })
     expect(screen.getByText('Répartition HC/HP par année')).toBeTruthy()
