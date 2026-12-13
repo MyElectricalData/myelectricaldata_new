@@ -177,3 +177,17 @@ async def test_contrat_refus_long_bloque_la_consommation(service, reason):
     assert resultat["consumption_daily"] == "skipped (rate limited)"
     if reprise is not None:
         assert resultat["retry_at"] == reprise.isoformat()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["hourly_limit", "enedis_429"], ids=["horaire", "enedis"])
+async def test_contrat_quota_explicite_proche_de_l_echeance_bloque(service, reason):
+    """Une raison de quota explicite l'emporte sur une reprise proche (plafond horaire reçu à hh:59:30)."""
+    reprise = datetime.now(UTC) + timedelta(seconds=30)
+    service.adapter.get_contract.side_effect = RateLimitExceededError("quota", reason=reason, retry_at=reprise)
+
+    resultat = await service.sync_pdl(PRM)
+
+    assert resultat["contract"].startswith("rate_limited:")
+    service.adapter.get_consumption_daily.assert_not_awaited()
+    assert resultat["retry_at"] == reprise.isoformat()

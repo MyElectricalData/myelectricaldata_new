@@ -273,13 +273,17 @@ ECOWATT_GATEWAY_AUTH_REFUSED_MESSAGE = (
 
 
 def _is_short_refusal(error: RateLimitExceededError) -> bool:
-    """Refus bref de la passerelle (MED-229) : raison queue_full ou user_inflight, ou reprise à moins d'une minute.
+    """Refus bref de la passerelle (MED-229) : raison queue_full ou user_inflight, ou, sans raison, reprise à moins
+    d'une minute.
 
     Le quota par compte (RATE_LIMIT_EXCEEDED, sans retry_at : minuit UTC), le plafond horaire et le 429 d'Enedis
-    (reprise lointaine) restent des quotas qui suspendent le PDL.
+    restent des quotas qui suspendent le PDL, même reçus juste avant leur échéance (hourly_limit à hh:59:30) :
+    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison.
     """
     if error.reason in SHORT_REFUSAL_REASONS:
         return True
+    if error.reason is not None:
+        return False
     return error.retry_at is not None and error.retry_at - datetime.now(UTC) <= SHORT_REFUSAL_MAX_WAIT
 
 
