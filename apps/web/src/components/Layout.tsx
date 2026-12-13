@@ -512,10 +512,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                       ? 'bg-primary-100 dark:bg-primary-900/30 text-primary-600 dark:text-primary-400'
                       : 'hover:bg-gray-100 dark:hover:bg-gray-700'
                   }`}
-                  title={sidebarCollapsed ? 'VictoriaMetrics' : ''}
+                  title={sidebarCollapsed ? 'VictoriaMetrics et InfluxDB' : ''}
                 >
                   <Database size={20} className="flex-shrink-0" />
-                  {!sidebarCollapsed && <span className="font-medium">VictoriaMetrics</span>}
+                  {/* MED-227 : InfluxDB nommé dans le menu, sinon les utilisateurs V1 croient l'export abandonné */}
+                  {!sidebarCollapsed && (
+                    <span className="flex flex-col leading-tight">
+                      <span className="font-medium">VictoriaMetrics</span>
+                      <span className="text-xs opacity-75">et InfluxDB</span>
+                    </span>
+                  )}
                 </Link>
               </>
             )}
@@ -862,7 +868,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                   }`}
                 >
                   <Database size={20} />
-                  <span className="font-medium">VictoriaMetrics</span>
+                  <span className="flex flex-col leading-tight">
+                    <span className="font-medium">VictoriaMetrics</span>
+                    <span className="text-xs opacity-75">et InfluxDB</span>
+                  </span>
                 </Link>
               </>
             )}

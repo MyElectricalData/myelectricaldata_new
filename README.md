@@ -8,7 +8,7 @@
 >
 > - 📚 [Documentation officielle](https://myelectricaldata.github.io/myelectricaldata_new/)
 > - ⚙️ [Configuration](https://myelectricaldata.github.io/myelectricaldata_new/local-client/configuration)
-> - 🏠 [Home Assistant, MQTT, VictoriaMetrics](https://myelectricaldata.github.io/myelectricaldata_new/local-client/exporters)
+> - 🏠 [Home Assistant, MQTT, VictoriaMetrics et InfluxDB](https://myelectricaldata.github.io/myelectricaldata_new/local-client/exporters)
 > - 🔁 [Migrer depuis la V1](https://myelectricaldata.github.io/myelectricaldata_new/local-client/migration-v1) ou [depuis deux conteneurs](https://myelectricaldata.github.io/myelectricaldata_new/local-client/installation/docker#passer-de-deux-conteneurs-à-un-seul)
 > - ☸️ [Autres méthodes (Kubernetes, Proxmox)](https://myelectricaldata.github.io/myelectricaldata_new/local-client/installation/)
 
@@ -227,7 +227,7 @@ Voir [SECURITY.md](apps/api/SECURITY.md) pour plus de détails.
 - [Documentation Client](docs/local-client/) : Installation locale mono-utilisateur
 - [Installation Docker](docs/local-client/installation/docker.md) : Docker Compose
 - [Installation Helm](docs/local-client/installation/helm.md) : Kubernetes/Helm
-- [Intégrations](docs/local-client/integrations/) : Home Assistant, MQTT, VictoriaMetrics
+- [Intégrations](docs/local-client/integrations/) : Home Assistant, MQTT, VictoriaMetrics et InfluxDB
 
 ### 🌐 Mode Serveur (Gateway)
 

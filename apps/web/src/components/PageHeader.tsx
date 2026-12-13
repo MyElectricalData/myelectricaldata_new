@@ -68,7 +68,7 @@ const PAGE_CONFIG: Record<string, { title: string; icon: typeof TrendingUp; subt
   // Client mode export pages
   '/home-assistant': { title: 'Home Assistant', icon: Home, subtitle: 'Exportez vos données vers Home Assistant via MQTT Discovery ou l\'API WebSocket' },
   '/mqtt': { title: 'MQTT', icon: Radio, subtitle: 'Exportez vos données vers un broker MQTT avec des topics personnalisés' },
-  '/victoriametrics': { title: 'VictoriaMetrics', icon: Database, subtitle: 'Exportez vos données vers VictoriaMetrics pour le stockage et la visualisation' },
+  '/victoriametrics': { title: 'VictoriaMetrics et InfluxDB', icon: Database, subtitle: 'Exportez vos données vers VictoriaMetrics ou InfluxDB (1.8 et 2.x) pour le stockage et la visualisation' },
 }
 
 interface PageHeaderProps {

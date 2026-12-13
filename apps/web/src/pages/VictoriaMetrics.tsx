@@ -35,6 +35,12 @@ import {
 import MetricsSection from '@/components/MetricsSection'
 import { getRuntimeDefaults } from '@/utils/runtimeDefaults'
 
+// MED-227 : la page sert aussi InfluxDB 1.8 et 2.x ; ces liens expliquent les réglages et le format, différent de la V1
+const DOCS_INFLUXDB_URL =
+  'https://myelectricaldata.github.io/myelectricaldata_new/local-client/integrations/victoriametrics/#écrire-dans-influxdb'
+const DOCS_MIGRATION_V1_URL =
+  'https://myelectricaldata.github.io/myelectricaldata_new/local-client/migration-v1/#mqtt-influxdb-et-grafana'
+
 export default function VictoriaMetrics() {
   const runtimeDefaults = getRuntimeDefaults()
   const queryClient = useQueryClient()
@@ -203,7 +209,7 @@ export default function VictoriaMetrics() {
 
   const handleSubmit = () => {
     if (!vmUrl.trim()) {
-      toast.error('Veuillez saisir l\'URL de VictoriaMetrics')
+      toast.error('Veuillez saisir l\'URL de VictoriaMetrics ou d\'InfluxDB')
       return
     }
     saveMutation.mutate()
@@ -224,9 +230,25 @@ export default function VictoriaMetrics() {
       {/* Info Box */}
       <div className="mb-6 p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg">
         <p className="text-sm text-blue-800 dark:text-blue-200">
-          <strong>VictoriaMetrics</strong> est une base de données time-series compatible InfluxDB.
+          Cet export écrit dans <strong>VictoriaMetrics</strong> ou dans <strong>InfluxDB</strong> (1.8 et 2.x).
           Les données sont envoyées via le protocole InfluxDB line protocol sur l'endpoint <code className="bg-blue-100 dark:bg-blue-800/50 px-1 rounded">/write</code>.
           Vous pouvez ensuite les visualiser dans Grafana.
+        </p>
+        <p className="text-sm text-blue-800 dark:text-blue-200 mt-2">
+          <strong>InfluxDB 2.x</strong> : URL du serveur (ex : http://influxdb:8086), nom du <strong>bucket</strong> dans
+          « Base de données » et <strong>jeton API</strong> dans « Mot de passe » (utilisateur : n'importe quelle valeur, mais non vide).{' '}
+          <a href={DOCS_INFLUXDB_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium">
+            Réglages InfluxDB
+          </a>
+        </p>
+        <p className="text-sm text-blue-800 dark:text-blue-200 mt-2">
+          <strong>Vous venez de la V1 ?</strong> Les mesures écrites ne sont pas celles de la V1
+          (<code className="bg-blue-100 dark:bg-blue-800/50 px-1 rounded">electricity_consumption</code> au lieu
+          de <code className="bg-blue-100 dark:bg-blue-800/50 px-1 rounded">consumption</code>…) : les tableaux Grafana V1
+          sont à adapter.{' '}
+          <a href={DOCS_MIGRATION_V1_URL} target="_blank" rel="noopener noreferrer" className="underline font-medium">
+            Migrer depuis la V1
+          </a>
         </p>
       </div>
 
@@ -309,13 +331,13 @@ export default function VictoriaMetrics() {
             <div>
               <h3 className="text-lg font-medium text-gray-900 dark:text-white mb-4 flex items-center gap-2">
                 <Server size={20} className="text-primary-600 dark:text-primary-400" />
-                Connexion VictoriaMetrics
+                Connexion VictoriaMetrics ou InfluxDB
               </h3>
 
               <div className="space-y-4">
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-                    URL VictoriaMetrics *
+                    URL VictoriaMetrics ou InfluxDB *
                   </label>
                   <input
                     type="url"
@@ -325,7 +347,7 @@ export default function VictoriaMetrics() {
                     className="w-full px-4 py-2 rounded-xl bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-primary-500"
                   />
                   <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-                    URL de l'instance VictoriaMetrics (ex: http://localhost:8428)
+                    Adresse du service, sans chemin : VictoriaMetrics (ex: http://localhost:8428) ou InfluxDB (ex: http://localhost:8086)
                   </p>
                 </div>
 
@@ -379,7 +401,8 @@ export default function VictoriaMetrics() {
                 </div>
               </div>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">
-                Requis uniquement si VictoriaMetrics est configuré avec authentification Basic Auth
+                VictoriaMetrics ou InfluxDB 1.8 : uniquement si l'authentification est activée.
+                InfluxDB 2.x : obligatoire, jeton API (droit d'écriture sur le bucket) dans « Mot de passe », et n'importe quelle valeur non vide dans « Utilisateur ».
               </p>
             </div>
 
@@ -554,13 +577,13 @@ export default function VictoriaMetrics() {
           <div className="text-center py-12">
             <Database size={48} className="mx-auto text-gray-400 dark:text-gray-500 mb-4" />
             <p className="text-gray-600 dark:text-gray-400 mb-4">
-              Aucune configuration VictoriaMetrics
+              Aucun export VictoriaMetrics ou InfluxDB configuré
             </p>
             <button
               onClick={() => setIsEditing(true)}
               className="px-4 py-2 bg-primary-600 hover:bg-primary-700 dark:bg-primary-500 dark:hover:bg-primary-600 text-white rounded-lg transition-colors"
             >
-              Configurer VictoriaMetrics
+              Configurer l'export
             </button>
           </div>
         )}
@@ -573,7 +596,8 @@ export default function VictoriaMetrics() {
           isLoading={metricsLoading}
           onRefresh={loadMetrics}
           title="Métriques VictoriaMetrics"
-          subtitle="Données présentes dans la base time-series"
+          // MED-227 : la relecture passe par l'API de requête de VictoriaMetrics, qu'InfluxDB n'a pas (liste vide sans erreur)
+          subtitle="Relecture possible avec VictoriaMetrics seulement : avec InfluxDB, vérifiez les données dans InfluxDB ou Grafana"
           metricIdField="name"
           emptyIcon={<Database size={40} className="mx-auto text-gray-400 dark:text-gray-500 mb-3" />}
         />
