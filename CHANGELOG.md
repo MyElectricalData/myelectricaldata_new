@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.42.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.41.0...2.42.0) (2026-12-13)
+
+### Features
+
+* **web:** MED-235 / page Tempo : prévision dite indicative, justesse mesurée et légende de confiance ([89da838](https://github.com/MyElectricalData/myelectricaldata_new/commit/89da838a181da757d732c93e3fe41fb1a91fb472)), closes [#278](https://github.com/MyElectricalData/myelectricaldata_new/issues/278)
+
+### Bug Fixes
+
+* **tempo:** MED-235 / la couleur Tempo publiée par RTE prime sur la prévision ([c23af6c](https://github.com/MyElectricalData/myelectricaldata_new/commit/c23af6cea96d5520ef9586c7d195de21cca20c70)), closes [#278](https://github.com/MyElectricalData/myelectricaldata_new/issues/278)
+* **tempo:** MED-235 / mode client : prévision de la passerelle relue après une publication RTE ([a592193](https://github.com/MyElectricalData/myelectricaldata_new/commit/a592193dfb693a08e4767c57b0b06782dc9b6b9d)), closes [#278](https://github.com/MyElectricalData/myelectricaldata_new/issues/278)
+* **tempo:** MED-235 / probabilités Tempo calibrées sur les couleurs publiées, confiance prudente ([e507c1e](https://github.com/MyElectricalData/myelectricaldata_new/commit/e507c1ee73a2980e95c5847414c3cf2dd69c96a9)), closes [#278](https://github.com/MyElectricalData/myelectricaldata_new/issues/278)
+* **web:** MED-235 / page Tempo : un jour déjà publié par RTE s'affiche en couleur réelle ([08cfcec](https://github.com/MyElectricalData/myelectricaldata_new/commit/08cfcec681bb45c50b480f41c8b07259cb8cc322)), closes [#278](https://github.com/MyElectricalData/myelectricaldata_new/issues/278)
+
 ## [2.41.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.40.0...2.41.0) (2026-12-13)
 
 ### Features
