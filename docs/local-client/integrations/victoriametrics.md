@@ -74,6 +74,9 @@ suivent le même chemin et envoient le même contenu :
 - **Nouvelle série** (PDL ajouté, case Consommation, Production ou Données détaillées cochée) :
   son historique complet part à l'export suivant.
 - **Statistiques, Tempo et EcoWatt** : recalculés et envoyés à chaque export.
+- **Cases de la page** : le bouton **Lancer** suit lui aussi les cases Consommation, Production et
+  Données détaillées. Avant cette version, il envoyait toujours la courbe de charge (7 derniers jours) :
+  cocher **Données détaillées** pour la garder dans Grafana.
 - **Échec d'envoi** : l'export suivant renvoie les mêmes relevés. Réécrire un point (même série,
   même horodatage) le remplace : pas de doublon.
 
