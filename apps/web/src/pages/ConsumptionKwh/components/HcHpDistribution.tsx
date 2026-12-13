@@ -3,6 +3,7 @@ import { PieChart, Pie, Cell, Tooltip } from 'recharts'
 import { Download, Info, Moon, Sun, Calendar } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
+import { BaseEstimateNotice } from './BaseEstimateNotice'
 import type { HcHpDistributionProps, HcHpPeriodData } from '../types/consumption.types'
 
 // Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
@@ -23,14 +24,11 @@ const hexToRgba = (hex: string, alpha: number) => {
 export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistributionProps) {
   const [selectedHcHpPeriod, setSelectedHcHpPeriod] = useState(0)
 
-  // Don't show HC/HP distribution if:
-  // - No data available
-  // - No offpeak hours configured
-  // - User has BASE pricing (no HC/HP distinction)
-  const pricingOption = selectedPDLDetails?.pricing_option
-  const isBasePricing = pricingOption === 'BASE'
+  // Rien à montrer sans données ni plages HC. Un PDL en Base qui a des plages HC garde la répartition,
+  // présentée comme une estimation (MED-231, #274, comme en V1)
+  const isBasePricing = selectedPDLDetails?.pricing_option === 'BASE'
 
-  if (hcHpByYear.length === 0 || !selectedPDLDetails?.offpeak_hours || isBasePricing) {
+  if (hcHpByYear.length === 0 || !selectedPDLDetails?.offpeak_hours) {
     return null
   }
 
@@ -51,6 +49,8 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails }: HcHpDistrib
       <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
         Répartition HC/HP par année
       </h3>
+
+      {isBasePricing && <BaseEstimateNotice />}
 
       {/* Tabs and export button - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
