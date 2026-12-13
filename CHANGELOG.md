@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.41.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.40.0...2.41.0) (2026-12-13)
+
+### Features
+
+* **web:** MED-227 / InfluxDB visible dans l'export VictoriaMetrics ([0ace8a8](https://github.com/MyElectricalData/myelectricaldata_new/commit/0ace8a8762bd190b65238711f72f9fd846d24f42))
+
+### Bug Fixes
+
+* **web:** MED-227 / relecture des métriques réservée à VictoriaMetrics, dite dans la page et la doc ([23c48e2](https://github.com/MyElectricalData/myelectricaldata_new/commit/23c48e215c21591543f1a8b3c60b7e50ccf63c91))
+
 ## [2.40.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.39.1...2.40.0) (2026-12-13)
 
 ### Features
