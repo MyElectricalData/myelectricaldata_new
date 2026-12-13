@@ -10,6 +10,29 @@ export interface OffpeakRange {
 /** Clé des heures creuses saisonnières dans offpeak_hours */
 export const SEASONS_KEY = 'seasons'
 
+/** Clé des jours entièrement en heures creuses (0 = lundi … 6 = dimanche), lue par le backend */
+export const FULL_OFFPEAK_KEY = 'full_offpeak_weekdays'
+
+/** Jours de semaine entièrement HC, filtrés comme le backend (entiers 0 à 6 uniquement) */
+export function parseFullOffpeakDays(offpeakConfig?: unknown): number[] {
+  if (!offpeakConfig || typeof offpeakConfig !== 'object' || Array.isArray(offpeakConfig)) return []
+  const raw = (offpeakConfig as Record<string, unknown>)[FULL_OFFPEAK_KEY]
+  if (!Array.isArray(raw)) return []
+  const days = raw.filter((d): d is number => typeof d === 'number' && Number.isInteger(d) && d >= 0 && d <= 6)
+  return [...new Set(days)].sort((a, b) => a - b)
+}
+
+/**
+ * Jour entièrement HC ? Date.getDay() compte dimanche = 0 : on convertit en 0 = lundi, comme le backend.
+ * Une chaîne AAAA-MM-JJ est lue à midi pour ne pas changer de jour selon le fuseau.
+ */
+export function isFullOffpeakDay(day: Date | string, offpeakConfig?: unknown): boolean {
+  const days = parseFullOffpeakDays(offpeakConfig)
+  if (days.length === 0) return false
+  const date = typeof day === 'string' ? new Date(`${day.slice(0, 10)}T12:00:00`) : day
+  return days.includes((date.getDay() + 6) % 7)
+}
+
 export type OffpeakSeason = 'summer' | 'winter'
 
 /** Plages saisies pour chaque saison (format « HH:MM-HH:MM ») et date de début (AAAA-MM-JJ) */
@@ -41,6 +64,13 @@ function dayKey(day: Date | string): string {
   return typeof day === 'string' ? day.slice(0, 10) : localDateKey(day)
 }
 
+/** Jour de la semaine d'un jour AAAA-MM-JJ, 0 = lundi, 6 = dimanche (indépendant du fuseau) */
+function weekdayIndex(key: string): number {
+  const [y, m, d] = key.split('-').map(Number)
+  const sunday0 = new Date(Date.UTC(y, m - 1, d)).getUTCDay() // 0 = dimanche
+  return (sunday0 + 6) % 7
+}
+
 /**
  * Saison des heures creuses saisonnalisées (CRE, réforme TURPE 7) :
  * été du 1er avril au 31 octobre, hiver du 1er novembre au 31 mars.
@@ -67,14 +97,16 @@ export function parseOffpeakSeasons(offpeakConfig?: unknown): OffpeakSeasons | n
 }
 
 /**
- * Au moins une plage HC lisible, habituelle ou saisonnière. Sans elle, les calculs retombent sur
- * le défaut 22h-6h (isOffpeakTime) : `{"ranges": []}` ou une chaîne de contrat illisible
- * (`{"default": "..."}`) sont « renseignés » sans rien dire des heures creuses du PDL.
+ * Au moins une heure creuse lisible : plage habituelle ou saisonnière, ou jour coché entièrement HC
+ * (MED-230 : sans plage, le reste du temps est HP, comme dans les exports). Sans rien de cela, les
+ * calculs retombent sur le défaut 22h-6h (isOffpeakTime) : `{"ranges": []}` ou une chaîne de contrat
+ * illisible (`{"default": "..."}`) sont « renseignés » sans rien dire des heures creuses du PDL.
  */
 export function hasOffpeakRanges(offpeakConfig?: unknown): boolean {
   if (!offpeakConfig || typeof offpeakConfig !== 'object') return false
   return parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0]).length > 0
     || parseOffpeakSeasons(offpeakConfig) !== null
+    || parseFullOffpeakDays(offpeakConfig).length > 0
 }
 
 /** Option tarifaire Tempo : heures creuses fixes (22h-6h), hors réforme des heures creuses */
@@ -87,7 +119,8 @@ export function isTempoOption(option?: string | null): boolean {
  * début, sinon (avant cette date, ou saison non saisie) les plages habituelles.
  * Passer le jour de l'API (chaîne AAAA-MM-JJ…) pour que le 1er avril, le 1er novembre et la date
  * de début tombent au jour de Paris, comme dans les exports (backend).
- * ignoreSeasons : offre Tempo, dont les heures creuses ne changent pas avec la saison.
+ * ignoreSeasons : offre Tempo, dont les heures creuses ne changent pas avec la saison ni avec
+ * les jours cochés entièrement HC (grille fixée par le fournisseur, comme dans les exports).
  */
 export function offpeakRangesResolver(
   offpeakConfig?: unknown,
@@ -95,12 +128,20 @@ export function offpeakRangesResolver(
 ): (day: Date | string) => OffpeakRange[] {
   const base = parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0])
   const seasons = options.ignoreSeasons ? null : parseOffpeakSeasons(offpeakConfig)
-  if (!seasons) return () => base
+  const fullDays = options.ignoreSeasons ? [] : parseFullOffpeakDays(offpeakConfig)
+  const allDay: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 24, endMin: 0 }]
+  // Plage vide (00:00-00:00, jamais HC) : isOffpeakTime lit une liste vide comme le défaut 22h-6h, alors que
+  // des jours cochés sans aucune autre plage veulent dire « HP le reste du temps », comme dans les exports
+  const never: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 0, endMin: 0 }]
+  const noneOutsideFullDays = (ranges: OffpeakRange[]) => (ranges.length === 0 && fullDays.length > 0 ? never : ranges)
   return (day: Date | string) => {
     const key = dayKey(day)
-    if (seasons.since && key < seasons.since) return base
+    // Jour coché entièrement HC : toute la journée est HC, quelle que soit la saison
+    if (fullDays.includes(weekdayIndex(key))) return allDay
+    if (!seasons) return noneOutsideFullDays(base)
+    if (seasons.since && key < seasons.since) return noneOutsideFullDays(base)
     const ranges = seasonOf(key) === 'summer' ? seasons.summer : seasons.winter
-    return ranges.length > 0 ? ranges : base
+    return noneOutsideFullDays(ranges.length > 0 ? ranges : base)
   }
 }
 

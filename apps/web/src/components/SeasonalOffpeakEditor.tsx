@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarRange, Minus, Plus, Save, Snowflake, Sun } from 'lucide-react'
 import { pdlApi } from '@/api/pdl'
 import { toast } from '@/stores/notificationStore'
-import { SEASONS_KEY, parseOffpeakHours, type OffpeakSeason, type OffpeakSeasonsConfig } from '@/utils/offpeakHours'
+import { SEASONS_KEY, FULL_OFFPEAK_KEY, parseFullOffpeakDays, parseOffpeakHours, type OffpeakSeason, type OffpeakSeasonsConfig } from '@/utils/offpeakHours'
 
 /**
  * Heures creuses saisonnières (réforme TURPE 7) : plages d'été (1er avril → 31 octobre) et
@@ -25,6 +25,11 @@ interface SeasonalOffpeakEditorProps {
 const SEASONS: Array<{ key: OffpeakSeason; label: string; period: string; Icon: typeof Sun }> = [
   { key: 'winter', label: 'Hiver', period: '1er novembre → 31 mars', Icon: Snowflake },
   { key: 'summer', label: 'Été', period: '1er avril → 31 octobre', Icon: Sun },
+]
+
+const WEEKDAYS: Array<{ index: number; label: string }> = [
+  { index: 0, label: 'Lun' }, { index: 1, label: 'Mar' }, { index: 2, label: 'Mer' }, { index: 3, label: 'Jeu' },
+  { index: 4, label: 'Ven' }, { index: 5, label: 'Sam' }, { index: 6, label: 'Dim' },
 ]
 
 const pad = (n: number) => n.toString().padStart(2, '0')
@@ -54,6 +59,12 @@ function baseRanges(offpeakHours: unknown): Range[] {
     end: `${pad(r.endHour % 24)}:${pad(r.endMin)}`,
   }))
   return parsed.length > 0 ? parsed : [{ start: '22:00', end: '06:00' }]
+}
+
+/** offpeak_hours sans la clé des jours entièrement HC (qui s'enregistre à part des saisons) */
+function withoutFullDays(offpeakHours: unknown): unknown {
+  if (!offpeakHours || typeof offpeakHours !== 'object' || Array.isArray(offpeakHours)) return offpeakHours
+  return Object.fromEntries(Object.entries(offpeakHours).filter(([key]) => key !== FULL_OFFPEAK_KEY))
 }
 
 function readSeasons(offpeakHours: unknown): { since: string; winter: Range[]; summer: Range[] } | null {
@@ -97,8 +108,10 @@ function Timeline({ ranges }: { ranges: Range[] }) {
 
 export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = false }: SeasonalOffpeakEditorProps) {
   const queryClient = useQueryClient()
-  // Clé stable : un rechargement du PDL aux mêmes valeurs ne réinitialise pas la saisie en cours
-  const savedKey = JSON.stringify(offpeakHours ?? null)
+  // Clés stables : un rechargement du PDL aux mêmes valeurs ne réinitialise pas la saisie en cours, et
+  // enregistrer les jours entièrement HC ne touche pas aux plages saisonnières en cours de saisie (ni l'inverse)
+  const savedKey = JSON.stringify(withoutFullDays(offpeakHours) ?? null)
+  const fullDaysKey = JSON.stringify(parseFullOffpeakDays(offpeakHours))
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const saved = useMemo(() => readSeasons(offpeakHours), [savedKey])
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -106,22 +119,29 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const [enabled, setEnabled] = useState(saved !== null)
   const [since, setSince] = useState(saved?.since || '')
   const [ranges, setRanges] = useState<Record<OffpeakSeason, Range[]>>(() => initialRanges(saved, base))
+  const [fullDays, setFullDays] = useState<number[]>(() => parseFullOffpeakDays(offpeakHours))
 
-  // Nouvelles valeurs du PDL (enregistrement, synchronisation)
+  // Nouvelles valeurs du PDL (enregistrement, synchronisation) : saisons et jours se réinitialisent à part
   useEffect(() => {
     setEnabled(saved !== null)
     setSince(saved?.since || '')
     setRanges(initialRanges(saved, base))
   }, [saved, base])
+  useEffect(() => {
+    setFullDays(parseFullOffpeakDays(offpeakHours))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullDaysKey])
+
+  // Plages habituelles et jours entièrement HC enregistrés conservés tels quels, sans les saisons
+  const current = () =>
+    Array.isArray(offpeakHours)
+      ? { ranges: offpeakHours }
+      : Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
 
   const mutation = useMutation({
-    mutationFn: (seasons: OffpeakSeasonsConfig | null) => {
-      // Plages habituelles conservées telles quelles ; « seasons »: null retire les saisons
-      const current = Array.isArray(offpeakHours)
-        ? { ranges: offpeakHours }
-        : Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
-      return pdlApi.updateContract(pdlId, { offpeak_hours: { ...current, [SEASONS_KEY]: seasons } })
-    },
+    // « seasons »: null retire les saisons ; les jours entièrement HC enregistrés repartent inchangés
+    mutationFn: (seasons: OffpeakSeasonsConfig | null) =>
+      pdlApi.updateContract(pdlId, { offpeak_hours: { ...current(), [SEASONS_KEY]: seasons } }),
     onSuccess: (_data, seasons) => {
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
       queryClient.invalidateQueries({ queryKey: ['pdl'] })
@@ -130,12 +150,29 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     onError: () => toast.error("Les heures creuses saisonnières n'ont pas pu être enregistrées"),
   })
 
+  // Jours entièrement HC : indépendants des saisons (contrat HC simple compris). Sans clé « seasons »,
+  // merge_offpeak_hours garde les saisons déjà enregistrées. Liste toujours envoyée, même vide :
+  // une clé absente garderait les jours déjà enregistrés, le dernier jour ne pourrait pas être décoché.
+  const daysMutation = useMutation({
+    mutationFn: (days: number[]) =>
+      pdlApi.updateContract(pdlId, { offpeak_hours: { ...current(), [FULL_OFFPEAK_KEY]: days } }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pdls'] })
+      queryClient.invalidateQueries({ queryKey: ['pdl'] })
+      toast.success('Jours entièrement en heures creuses enregistrés')
+    },
+    onError: () => toast.error("Les jours entièrement en heures creuses n'ont pas pu être enregistrés"),
+  })
+
   const update = (season: OffpeakSeason, index: number, field: keyof Range, value: string) =>
     setRanges((prev) => ({ ...prev, [season]: prev[season].map((r, i) => (i === index ? { ...r, [field]: value } : r)) }))
   const add = (season: OffpeakSeason) =>
     setRanges((prev) => ({ ...prev, [season]: [...prev[season], { start: '12:00', end: '14:00' }] }))
   const remove = (season: OffpeakSeason, index: number) =>
     setRanges((prev) => ({ ...prev, [season]: prev[season].filter((_, i) => i !== index) }))
+
+  const toggleDay = (index: number) =>
+    setFullDays((prev) => (prev.includes(index) ? prev.filter((d) => d !== index) : [...prev, index]))
 
   const save = () => {
     const clean = (list: Range[]) => list.filter((r) => r.start && r.end && r.start !== r.end).map((r) => `${r.start}-${r.end}`)
@@ -253,6 +290,31 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
           </button>
         </div>
       )}
+
+      <div className="space-y-2 pt-3 border-t border-gray-200 dark:border-gray-700" data-tour="pdl-offpeak-full-days">
+        <span className="block text-gray-600 dark:text-gray-400">Jours entièrement en heures creuses</span>
+        <p className="text-xs text-gray-500 dark:text-gray-400">
+          Pour une offre dont certains jours sont en heures creuses du matin au soir (week-end, mercredi…).
+          Sans effet avec une offre Tempo, dont la grille est fixée par le fournisseur.
+        </p>
+        <div className="flex flex-wrap gap-3">
+          {WEEKDAYS.map(({ index, label }) => (
+            <label key={index} className="flex items-center gap-1 text-xs">
+              <input type="checkbox" checked={fullDays.includes(index)} onChange={() => toggleDay(index)} disabled={disabled} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <button
+          type="button"
+          onClick={() => daysMutation.mutate(fullDays.slice().sort((a, b) => a - b))}
+          disabled={disabled || daysMutation.isPending}
+          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm disabled:opacity-50 transition-all"
+        >
+          <Save size={16} />
+          <span>{daysMutation.isPending ? 'Enregistrement…' : 'Enregistrer les jours'}</span>
+        </button>
+      </div>
     </div>
   )
 }

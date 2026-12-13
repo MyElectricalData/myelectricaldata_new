@@ -7,7 +7,7 @@ import { logger } from '@/utils/logger'
 import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
 import { getIntervalLength, getReadings, getUnit, hasReadings, resamplePowerKw } from '@/utils/enedisMeasure'
 import { detailCalendarStart } from '@/utils/historyRange'
-import { offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons } from '@/utils/offpeakHours'
+import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons } from '@/utils/offpeakHours'
 
 /**
  * Composant de bouton moderne réutilisable
@@ -133,7 +133,9 @@ export function DetailedCurve({
     [offpeakHours, ignoreSeasons]
   )
   const hasOffpeak = useMemo(
-    () => parseOffpeakHours(offpeakHours).length > 0 || (!ignoreSeasons && parseOffpeakSeasons(offpeakHours) !== null),
+    () =>
+      parseOffpeakHours(offpeakHours).length > 0 ||
+      (!ignoreSeasons && (parseOffpeakSeasons(offpeakHours) !== null || parseFullOffpeakDays(offpeakHours).length > 0)),
     [offpeakHours, ignoreSeasons]
   )
 

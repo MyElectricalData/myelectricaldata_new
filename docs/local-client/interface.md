@@ -122,6 +122,15 @@ Avec la réforme des heures creuses, les plages peuvent changer entre l'hiver (d
 - Elles servent aux pages Consommation (kWh et €), à la courbe détaillée, au simulateur et aux exports Home Assistant et MQTT pour les offres heures pleines / heures creuses.
 - Sans effet avec une offre Tempo (heures creuses de 22h à 6h toute l'année), avec l'offre EDF Zen Flex (grille du fournisseur) et avec une offre Base, sauf pour la répartition HC/HP de la page Consommation (kWh), qui reste affichée en option Base comme une estimation « si vous passiez en HC/HP ».
 
+#### Jours entièrement en heures creuses
+
+Certains contrats comptent des jours de semaine entiers en heures creuses (par exemple le mercredi). Sur la carte du PDL, la section **« Jours entièrement HC »** propose une case par jour. Elle est indépendante des saisons : un contrat heures pleines / heures creuses simple, sans plage saisonnière, peut la régler.
+
+- Un jour coché est entièrement en heures creuses, quelle que soit la saison, et prime sur les plages habituelles, les plages saisonnières et le week-end. Les autres jours gardent leurs plages ; sans aucune plage, ils sont en heures pleines (jamais le défaut 22h-6h).
+- Décocher tous les jours les retire (la liste vide est enregistrée). Ils sont conservés lors des synchronisations avec la passerelle, du rafraîchissement du contrat Enedis et de la modification des plages.
+- Ils servent aux mêmes écrans et exports que les plages saisonnières : pages Consommation (kWh et €), courbe détaillée, simulateur, exports Home Assistant et MQTT (dont la ventilation HP/HC d'un PDL qui n'a que des jours cochés). Un créneau qui déborde minuit est compté jour par jour.
+- Sans effet avec une offre Tempo, avec l'offre EDF Zen Flex et avec une offre Base, sauf pour la répartition HC/HP de la page Consommation (kWh).
+
 ### Production
 
 Comportement identique à la consommation, avec stockage local indéfini.
