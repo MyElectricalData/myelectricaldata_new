@@ -56,6 +56,27 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
 - Avantages et contraintes
 - Lien vers documentation EDF
 
+### Prévisions (FAIT, MED-235 / #278)
+- Route `GET /api/tempo/forecast?days=1..6` (publique), liste affichée sous le calendrier
+- **La couleur publiée par RTE prime** : un jour déjà publié (le lendemain, vers 10 h 40) sort à 100 % de
+  la couleur réelle, `forecast_type` = `RTE_PUBLISHED`, confiance `high`. Cette couleur décrémente aussi
+  le stock de jours restants des jours suivants
+- Sans publication : estimation d'après les seuils RTE (consommation nette moins solaire et éolien,
+  stock restant), probabilités **calibrées** sur les couleurs réelles des saisons 2025-2026 et 2026-2027
+  (`CALIBRATION_NON_BLUE`, `CALIBRATION_RED_SHARE` de `apps/api/src/services/tempo_forecast.py`), plus de
+  barème écrit à la main ni de plafond fictif à 95 %
+- Confiance : `high` = jour publié ou dimanche ; `medium` si la probabilité la plus forte atteint 80 % (J+1)
+  ou 90 % (J+2 à J+6) ; sinon `low` (toujours `low` sans donnée de consommation)
+- Cache Valkey 4 h, clé `tempo:forecast:<date>:<n>`, contrôlé à la lecture : une prévision calculée avant
+  une publication est recalculée. Mode client : la prévision vient de la passerelle, la couleur réelle déjà
+  synchronisée la recouvre côté API et côté page
+- La page affiche un avertissement « prévision indicative » (justesse mesurée) et une légende
+  Publié par RTE / Fiable / Modéré / Estimé
+- Mesure rejouable en lecture seule : `apps/api/scripts/tempo_backtest.py` (sources publiques : API
+  `/tempo/days`, ODRE éCO2mix). Limites : l'historique des prévisions RTE n'est pas public, donc J+1 est
+  rejoué avec `prevision_j1` d'éCO2mix et la production réalisée, J+2 à J+6 avec la consommation réalisée :
+  bornes hautes de la justesse. Hors échantillon 2026-2027, J+1 : justesse 0,894, Brier 0,134 (0,304 avant)
+
 ## Notes importantes
 
 - Données mises à jour quotidiennement

@@ -326,27 +326,58 @@ async def get_tempo_forecast(
     """
     from datetime import date
 
-    # Durée du cache : 4 heures (RTE met à jour les prévisions vers 11h et 19h30)
-    CACHE_TTL_SECONDS = 4 * 3600  # 4 heures
-
     try:
         import json
-        from ..services.cache import cache_service
 
-        # Clé de cache basée sur le nombre de jours et la date
+        from ..services.cache import cache_service
+        from ..services.tempo_forecast import (
+            FORECAST_CACHE_TTL_SECONDS,
+            PUBLISHED_AT_FETCH_KEY,
+            apply_published_colors,
+            build_forecast_payload,
+            forecast_cache_key,
+            load_season_days,
+            matches_published,
+        )
+
         current_date = date.today()
-        cache_key = f"tempo:forecast:{current_date.isoformat()}:{days}"
+        cache_key = forecast_cache_key(current_date, days)
+
+        # MED-235 (#278) : couleurs déjà publiées par RTE (J+1 vers 11 h), lues à CHAQUE
+        # requête (base locale, peu coûteux) pour ne jamais servir une prévision périmée.
+        try:
+            counts, published = await load_season_days(db, current_date, days)
+        except Exception as e:
+            if not settings.CLIENT_MODE:
+                raise
+            logger.warning(f"[TEMPO FORECAST] Calendrier local illisible, prévisions brutes : {e}")
+            counts, published = {"BLUE": 0, "WHITE": 0, "RED": 0}, {}
 
         # Vérifier le cache local (sauf si force_refresh)
+        stale_gateway_payload: dict | None = None
         if not force_refresh:
             cached_data = await cache_service.get_raw(cache_key)
             if cached_data:
-                logger.info(f"[TEMPO FORECAST] Returning cached data for {days} days")
-                return APIResponse(success=True, data=json.loads(cached_data))
+                payload = json.loads(cached_data)
+                if settings.CLIENT_MODE:
+                    # La réponse de la passerelle garde les publications connues à sa lecture :
+                    # une publication arrivée depuis change le stock des jours suivants, donc on
+                    # relit la passerelle (une fois, même si elle ne marque pas les publiés).
+                    seen = payload.pop(PUBLISHED_AT_FETCH_KEY, None)
+                    if seen == published or matches_published(payload, published):
+                        return APIResponse(success=True, data=apply_published_colors(payload, published))
+                    logger.info("[TEMPO FORECAST] Couleur RTE publiée depuis la lecture de la passerelle : relecture")
+                    stale_gateway_payload = payload
+                elif matches_published(payload, published):
+                    logger.info(f"[TEMPO FORECAST] Returning cached data for {days} days")
+                    return APIResponse(success=True, data=payload)
+                else:
+                    logger.info("[TEMPO FORECAST] Couleur RTE publiée depuis la mise en cache : recalcul")
 
         # ══════════════════════════════════════════════════════════════════════
         # MODE CLIENT : Récupérer les prévisions depuis la passerelle
-        # La passerelle a accès aux APIs RTE et calcule les prévisions
+        # La passerelle a accès aux APIs RTE et calcule les prévisions ; le calendrier
+        # synchronisé localement recouvre les jours déjà publiés.
         # ══════════════════════════════════════════════════════════════════════
         if settings.CLIENT_MODE:
             logger.info(f"[TEMPO FORECAST] Client mode - fetching from gateway (force={force_refresh})")
@@ -362,10 +393,17 @@ async def get_tempo_forecast(
                     response_data = response["data"]
 
                     # Mettre en cache local pour éviter des appels répétés à la passerelle
-                    await cache_service.set_raw(cache_key, json.dumps(response_data), ttl=CACHE_TTL_SECONDS)
+                    await cache_service.set_raw(
+                        cache_key,
+                        json.dumps({**response_data, PUBLISHED_AT_FETCH_KEY: published}),
+                        ttl=FORECAST_CACHE_TTL_SECONDS,
+                    )
                     logger.info(f"[TEMPO FORECAST] Cached gateway forecast for {days} days")
 
-                    return APIResponse(success=True, data=response_data)
+                    return APIResponse(success=True, data=apply_published_colors(response_data, published))
+                elif stale_gateway_payload is not None:
+                    # Relecture ratée : l'ancienne réponse, recouverte des publications, vaut mieux qu'une erreur
+                    return APIResponse(success=True, data=apply_published_colors(stale_gateway_payload, published))
                 else:
                     error_msg = response.get("error", {}).get("message", "Erreur inconnue de la passerelle")
                     return APIResponse(
@@ -375,6 +413,8 @@ async def get_tempo_forecast(
 
             except Exception as e:
                 logger.error(f"[TEMPO FORECAST] Gateway error: {e}")
+                if stale_gateway_payload is not None:
+                    return APIResponse(success=True, data=apply_published_colors(stale_gateway_payload, published))
                 return APIResponse(
                     success=False,
                     error=ErrorDetail(
@@ -386,83 +426,19 @@ async def get_tempo_forecast(
         # ══════════════════════════════════════════════════════════════════════
         # MODE SERVEUR : Calculer les prévisions localement avec les APIs RTE
         # ══════════════════════════════════════════════════════════════════════
-        from ..services.tempo_forecast import tempo_forecast_service
-
-        logger.info(f"[TEMPO FORECAST] Server mode - fetching from RTE API (force={force_refresh})")
-
-        # Récupérer les statistiques de la saison en cours
-        today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
-
-        # Déterminer la saison en cours
-        if current_date.month >= 9:
-            season_start = datetime(current_date.year, 9, 1, tzinfo=UTC)
-        else:
-            season_start = datetime(current_date.year - 1, 9, 1, tzinfo=UTC)
-
-        # Récupérer les jours Tempo de la saison
-        tempo_days = await rte_service.get_tempo_days(db, season_start, today)
-
-        # Compter les jours par couleur
-        blue_used = sum(1 for d in tempo_days if d.color.value == "BLUE")
-        white_used = sum(1 for d in tempo_days if d.color.value == "WHITE")
-        red_used = sum(1 for d in tempo_days if d.color.value == "RED")
-
         logger.info(
-            f"[TEMPO FORECAST] Season stats - Blue: {blue_used}/300, "
-            f"White: {white_used}/43, Red: {red_used}/22"
+            f"[TEMPO FORECAST] Server mode - fetching from RTE API (force={force_refresh}) - "
+            f"season Blue: {counts['BLUE']}/300, White: {counts['WHITE']}/43, Red: {counts['RED']}/22, "
+            f"published: {sorted(published)}"
         )
 
-        # Générer les prévisions
-        forecasts = await tempo_forecast_service.get_forecasts(
-            days_ahead=days,
-            blue_used=blue_used,
-            white_used=white_used,
-            red_used=red_used,
-            reference_date=current_date,
-        )
-
-        # Construire les données de réponse
-        response_data = {
-            "season": f"{season_start.year}/{season_start.year + 1}",
-            "season_stats": {
-                "blue_used": blue_used,
-                "blue_remaining": 300 - blue_used,
-                "white_used": white_used,
-                "white_remaining": 43 - white_used,
-                "red_used": red_used,
-                "red_remaining": 22 - red_used,
-            },
-            "forecasts": [
-                {
-                    "date": f.date,
-                    "day_in_season": f.day_in_season,
-                    "probability_blue": f.probability_blue,
-                    "probability_white": f.probability_white,
-                    "probability_red": f.probability_red,
-                    "most_likely": f.most_likely,
-                    "confidence": f.confidence,
-                    "threshold_white_red": f.threshold_white_red,
-                    "threshold_red": f.threshold_red,
-                    "normalized_consumption": f.normalized_consumption,
-                    "forecast_type": f.forecast_type,
-                    "factors": f.factors,
-                }
-                for f in forecasts
-            ],
-            "algorithm_info": {
-                "description": "Algorithme basé sur les seuils RTE officiels",
-                "params_blanc_rouge": {"A": 4.0, "B": 0.015, "C": 0.026},
-                "params_rouge": {"A": 3.15, "B": 0.01, "C": 0.031},
-                "formula_blanc_rouge": "Seuil = A - B × JourTempo - C × StockRestant(Blanc+Rouge)",
-                "formula_rouge": "Seuil = A' - B' × JourTempo - C' × StockRestant(Rouge)",
-            },
-            "cached_at": datetime.now(UTC).isoformat(),
-            "cache_ttl_hours": CACHE_TTL_SECONDS // 3600,
-        }
+        response_data = await build_forecast_payload(counts, published, current_date, days)
 
         # Sauvegarder dans le cache
-        await cache_service.set_raw(cache_key, json.dumps(response_data), ttl=CACHE_TTL_SECONDS)
-        logger.info(f"[TEMPO FORECAST] Cached forecast for {days} days (TTL: {CACHE_TTL_SECONDS // 3600}h)")
+        await cache_service.set_raw(cache_key, json.dumps(response_data), ttl=FORECAST_CACHE_TTL_SECONDS)
+        logger.info(
+            f"[TEMPO FORECAST] Cached forecast for {days} days (TTL: {FORECAST_CACHE_TTL_SECONDS // 3600}h)"
+        )
 
         return APIResponse(success=True, data=response_data)
 

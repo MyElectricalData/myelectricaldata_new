@@ -108,11 +108,14 @@ async def refresh_tempo_forecast_cache_task() -> None:
     import json
     from datetime import date
 
-    from sqlalchemy import func
-
-    from ..models import TempoDay
     from .cache import cache_service
-    from .tempo_forecast import tempo_forecast_service
+    from .tempo_forecast import (
+        FORECAST_CACHE_TTL_SECONDS,
+        FORECAST_MAX_DAYS,
+        build_forecast_payload,
+        forecast_cache_key,
+        load_season_days,
+    )
 
     while True:
         try:
@@ -121,77 +124,23 @@ async def refresh_tempo_forecast_cache_task() -> None:
                 if await should_refresh(db, 'tempo_forecast', 240):
                     logger.info(f"[SCHEDULER] {datetime.now(UTC).isoformat()} - Starting TEMPO forecast refresh...")
 
-                    # Récupérer les statistiques de la saison
+                    # MED-235 : même calcul que la route /tempo/forecast (stock jusqu'à
+                    # aujourd'hui, jours publiés à 100 %), sous la clé que la route lit
+                    # (6 jours : l'ancienne clé « :8 » n'était jamais lue).
                     current_date = date.today()
-                    if current_date.month >= 9:
-                        season_start = datetime(current_date.year, 9, 1, tzinfo=UTC)
-                    else:
-                        season_start = datetime(current_date.year - 1, 9, 1, tzinfo=UTC)
-
-                    # Compter les jours Tempo de la saison
-                    result = await db.execute(
-                        select(TempoDay.color, func.count(TempoDay.id))
-                        .where(TempoDay.date >= season_start.date())
-                        .group_by(TempoDay.color)
+                    counts, published = await load_season_days(db, current_date, FORECAST_MAX_DAYS)
+                    response_data = await build_forecast_payload(
+                        counts, published, current_date, FORECAST_MAX_DAYS
                     )
-                    color_counts = {row[0]: row[1] for row in result.fetchall()}
-                    blue_used = color_counts.get("BLUE", 0)
-                    white_used = color_counts.get("WHITE", 0)
-                    red_used = color_counts.get("RED", 0)
-
-                    # Générer les prévisions pour 8 jours
-                    forecasts = await tempo_forecast_service.get_forecasts(
-                        days_ahead=8,
-                        blue_used=blue_used,
-                        white_used=white_used,
-                        red_used=red_used,
-                        reference_date=current_date,
+                    cache_key = forecast_cache_key(current_date, FORECAST_MAX_DAYS)
+                    await cache_service.set_raw(
+                        cache_key, json.dumps(response_data), ttl=FORECAST_CACHE_TTL_SECONDS
                     )
 
-                    # Construire les données de cache
-                    response_data = {
-                        "season": f"{season_start.year}/{season_start.year + 1}",
-                        "season_stats": {
-                            "blue_used": blue_used,
-                            "blue_remaining": 300 - blue_used,
-                            "white_used": white_used,
-                            "white_remaining": 43 - white_used,
-                            "red_used": red_used,
-                            "red_remaining": 22 - red_used,
-                        },
-                        "forecasts": [
-                            {
-                                "date": f.date,
-                                "day_in_season": f.day_in_season,
-                                "probability_blue": f.probability_blue,
-                                "probability_white": f.probability_white,
-                                "probability_red": f.probability_red,
-                                "most_likely": f.most_likely,
-                                "confidence": f.confidence,
-                                "threshold_white_red": f.threshold_white_red,
-                                "threshold_red": f.threshold_red,
-                                "normalized_consumption": f.normalized_consumption,
-                                "forecast_type": f.forecast_type,
-                                "factors": f.factors,
-                            }
-                            for f in forecasts
-                        ],
-                        "algorithm_info": {
-                            "description": "Algorithme basé sur les seuils RTE officiels",
-                            "params_blanc_rouge": {"A": 4.0, "B": 0.015, "C": 0.026},
-                            "params_rouge": {"A": 3.15, "B": 0.01, "C": 0.031},
-                            "formula_blanc_rouge": "Seuil = A - B × JourTempo - C × StockRestant(Blanc+Rouge)",
-                            "formula_rouge": "Seuil = A' - B' × JourTempo - C' × StockRestant(Rouge)",
-                        },
-                        "cached_at": datetime.now(UTC).isoformat(),
-                        "cache_ttl_hours": 4,
-                    }
-
-                    # Sauvegarder dans le cache (clé pour 8 jours)
-                    cache_key = f"tempo:forecast:{current_date.isoformat()}:8"
-                    await cache_service.set_raw(cache_key, json.dumps(response_data), ttl=4 * 3600)
-
-                    logger.info(f"[SCHEDULER] Successfully refreshed TEMPO forecast cache ({len(forecasts)} days)")
+                    logger.info(
+                        f"[SCHEDULER] Successfully refreshed TEMPO forecast cache "
+                        f"({len(response_data['forecasts'])} days)"
+                    )
 
                     # Update last refresh time
                     await update_refresh_time(db, 'tempo_forecast')

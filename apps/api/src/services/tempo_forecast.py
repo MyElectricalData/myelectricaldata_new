@@ -63,6 +63,61 @@ QUOTA_BLANC = 43
 QUOTA_ROUGE = 22
 TOTAL_DAYS = 365
 
+# Probabilités calibrées (MED-235, #278) : régressions logistiques ajustées par
+# apps/api/scripts/tempo_backtest.py sur la saison 2025-2026 (couleurs publiées, éCO2mix),
+# mesurées hors échantillon sur 2026-2027. Elles remplacent les barèmes écrits à la main
+# (zone bleue plafonnée à 95 %), qui ne battaient pas la climatologie en hiver.
+#   P(non bleu)          = σ(a + b·(conso_norm - seuil_blanc_rouge) + c·samedi)
+#   P(rouge | non bleu)  = σ(a + b·(conso_norm - seuil_rouge) + c·5·stock_rouge/jours_jusqu'au_31_mars)
+# Deux jeux : avec production solaire/éolienne prévue (J+1, API RTE D-1) ou sans (J+2 à J+6).
+# Le décalage de la normalisation (55000/8000) est absorbé par la constante a.
+CALIBRATION_NON_BLUE = {True: (1.697, 1.576, -0.656), False: (-0.579, 1.559, -0.561)}
+CALIBRATION_RED_SHARE = {True: (-3.264, 3.584, 4.08), False: (-6.421, 4.368, 3.3)}
+
+# Couleurs publiées par RTE (MED-235) : ordre des probabilités bleu, blanc, rouge
+PUBLISHED_COLORS = ("BLUE", "WHITE", "RED")
+PUBLISHED_FORECAST_TYPE = "RTE_PUBLISHED"
+
+
+def tempo_day_key(day: Any) -> str:
+    """Date YYYY-MM-DD d'un TempoDay : son id, sinon sa date (datetime avant date)."""
+    day_id = getattr(day, "id", None)
+    if isinstance(day_id, str) and len(day_id) == 10:
+        return day_id
+    value = day.date
+    if isinstance(value, datetime):
+        return value.astimezone(ZoneInfo("Europe/Paris")).date().isoformat() if value.tzinfo else value.date().isoformat()
+    return value.isoformat()
+
+
+def tempo_day_color(day: Any) -> str:
+    """Couleur d'un TempoDay sous forme de chaîne (enum ou chaîne)."""
+    return str(getattr(day.color, "value", day.color))
+
+
+def split_season_days(days: Any, reference_date: date) -> tuple[dict[str, int], dict[str, str]]:
+    """Sépare les jours Tempo connus en stock consommé et couleurs déjà publiées.
+
+    - comptes : jours de la saison de ``reference_date``, du 1er septembre à la date de
+      référence INCLUSE (même règle pour la route et le scheduler, MED-235) ;
+    - publiés : jours strictement postérieurs à la date de référence (J+1 publié vers 11 h).
+    """
+    season_start = (
+        date(reference_date.year, 9, 1) if reference_date.month >= 9 else date(reference_date.year - 1, 9, 1)
+    ).isoformat()
+    ref = reference_date.isoformat()
+    counts = dict.fromkeys(PUBLISHED_COLORS, 0)
+    published: dict[str, str] = {}
+    for day in days:
+        key, color = tempo_day_key(day), tempo_day_color(day)
+        if color not in counts:
+            continue
+        if season_start <= key <= ref:
+            counts[color] += 1
+        elif key > ref:
+            published[key] = color
+    return counts, published
+
 
 @dataclass
 class ConsumptionForecast:
@@ -388,6 +443,8 @@ class TempoForecastService:
         white_remaining: int,
         red_remaining: int,
         is_sunday: bool = False,
+        target_date: date | None = None,
+        has_generation: bool = False,
     ) -> tuple[float, float, float]:
         """
         Calcule les probabilités de chaque couleur selon l'algorithme RTE officiel.
@@ -401,16 +458,18 @@ class TempoForecastService:
            - Sinon → BLEU
         2. Sinon → BLEU
 
-        Les probabilités sont calculées en fonction de la distance aux seuils,
-        avec une courbe progressive (sigmoïde) pour des résultats plus nuancés.
+        Avec une consommation prévue, les probabilités viennent d'une régression logistique
+        calibrée sur les couleurs publiées (MED-235, voir CALIBRATION_NON_BLUE) ; sans
+        consommation, d'une estimation par les quotas restants.
 
         Returns:
             Tuple (prob_blue, prob_white, prob_red) en pourcentages
         """
-        import math
-
         days_remaining = max(1, TOTAL_DAYS - day_in_season)
-        target_date = self.get_season_start(date.today()) + timedelta(days=day_in_season - 1)
+        # MED-235 : la date cible vient de l'appelant (rejeu, date de référence), jamais de
+        # date.today() ; à défaut, saison de la date du jour (ancien comportement).
+        if target_date is None:
+            target_date = self.get_season_start(date.today()) + timedelta(days=day_in_season - 1)
         is_sunday = target_date.weekday() == 6
 
         # ══════════════════════════════════════════════════════════════════════
@@ -428,151 +487,17 @@ class TempoForecastService:
         can_be_red = in_red_calendar and red_remaining > 0 and not is_weekend
         can_be_white = in_white_calendar and white_remaining > 0
 
-        def sigmoid_prob(distance: float, steepness: float = 2.5) -> float:
-            """
-            Calcule une probabilité progressive basée sur la distance au seuil.
-            Utilise une sigmoïde pour une transition plus douce.
-
-            Args:
-                distance: Distance au seuil (positive = au-dessus, négative = en-dessous)
-                steepness: Raideur de la courbe (plus petit = plus progressif)
-
-            Returns:
-                Probabilité entre 0 et 1
-            """
-            # Sigmoïde centrée sur 0.5, variant de ~0.12 à ~0.88 pour distance [-1, +1]
-            return 1 / (1 + math.exp(-steepness * distance))
-
         if normalized_consumption is not None:
-            # ══════════════════════════════════════════════════════════════════
-            # Algorithme RTE avec données de consommation réelles
-            #
-            # HIÉRARCHIE DES SEUILS (RTE) :
-            # - threshold_white_red (~0.9) : seuil d'entrée zone blanc/rouge
-            # - threshold_red (~1.3) : seuil d'entrée zone rouge
-            #
-            # Donc : threshold_red > threshold_white_red
-            # Échelle : BLEU < threshold_white_red < BLANC < threshold_red < ROUGE
-            # ══════════════════════════════════════════════════════════════════
-
-            # Distance relative aux seuils
-            dist_to_white_red = normalized_consumption - threshold_white_red
-            dist_to_red = normalized_consumption - threshold_red
-
-            # Écart entre les deux seuils (threshold_red > threshold_white_red)
-            threshold_gap = max(0.1, threshold_red - threshold_white_red)
-
-            # Position dans la zone intermédiaire (0 = seuil blanc, 1 = seuil rouge)
-            if threshold_gap > 0.01:
-                position_in_zone = dist_to_white_red / threshold_gap
-            else:
-                position_in_zone = 0.0
-
-            logger.debug(
-                f"[TEMPO PROB] conso_norm={normalized_consumption:.3f}, "
-                f"seuil_blanc={threshold_white_red:.3f}, seuil_rouge={threshold_red:.3f}, "
-                f"gap={threshold_gap:.3f}, position={position_in_zone:.3f}"
+            return self._calibrated_probabilities(
+                normalized_consumption,
+                threshold_white_red,
+                threshold_red,
+                target_date,
+                red_remaining,
+                can_be_white,
+                can_be_red,
+                has_generation,
             )
-
-            if can_be_red and dist_to_red > 0:
-                # ─────────────────────────────────────────────────────────────
-                # Zone ROUGE : au-dessus du seuil rouge
-                # Probabilité rouge dominante, croissante avec la distance
-                # Calibration Selectra : jusqu'à ~82% rouge observé
-                # ─────────────────────────────────────────────────────────────
-                # Distance au-dessus du seuil rouge, normalisée
-                excess = min(dist_to_red / max(0.1, threshold_gap), 3.0)
-
-                # Progression exponentielle : 70% au seuil, monte vers 92%
-                # excess=0 → 70%, excess=1 → 85%, excess=2 → 90%
-                prob_red = 70.0 + 22.0 * (1 - math.exp(-1.2 * excess))
-
-                # Blanc : probabilité résiduelle
-                prob_white = max(1.0, (100 - prob_red) * 0.7) if can_be_white else 0.0
-                prob_blue = max(0.5, 100.0 - prob_red - prob_white)
-
-            elif dist_to_white_red > 0:
-                # ─────────────────────────────────────────────────────────────
-                # Zone INTERMÉDIAIRE : entre seuil blanc+rouge et seuil rouge
-                # C'est ICI que se joue la distinction blanc/rouge
-                #
-                # L'algorithme RTE favorise le ROUGE dans cette zone quand :
-                # - On est en période rouge (nov-mars, pas weekend)
-                # - Il reste des jours rouges à placer
-                # - La pression de stock est forte (beaucoup de rouges à placer)
-                #
-                # Observation Selectra janvier 2026 :
-                # - Position ~0.07 (juste au-dessus seuil) → ~67% rouge
-                # - Position ~0.57 → ~75% rouge
-                # ─────────────────────────────────────────────────────────────
-
-                # Position dans la zone : 0 = juste au-dessus du seuil blanc
-                #                         1 = au seuil rouge
-                pos = min(position_in_zone, 1.0)
-
-                if can_be_red:
-                    # Période rouge active : favoriser le rouge dès l'entrée dans la zone
-                    #
-                    # Calcul de la pression de stock :
-                    # - Jours restants jusqu'au 31 mars (fin période rouge)
-                    # - Si red_remaining / jours_restants > 0.15, forte pression
-                    days_until_march_end = max(1, (date(target_date.year if target_date.month <= 3 else target_date.year + 1, 3, 31) - target_date).days)
-                    red_pressure = min(1.0, (red_remaining / days_until_march_end) * 5)  # Normalisé 0-1
-
-                    # Probabilité rouge de base : 55% dès l'entrée dans la zone
-                    # Augmente avec la position ET la pression de stock
-                    # pos=0, pressure=0.5 → 55 + 10 = 65%
-                    # pos=0.5, pressure=0.5 → 55 + 15 + 10 = 80%
-                    # pos=1.0, pressure=0.5 → 55 + 30 + 10 = 95% (capped à 90%)
-                    base_red = 55.0
-                    position_bonus = pos * 30.0  # 0-30% selon position
-                    pressure_bonus = red_pressure * 20.0  # 0-20% selon pression stock
-                    prob_red = min(90.0, base_red + position_bonus + pressure_bonus)
-
-                    # Probabilité blanche : résiduelle, décroissante
-                    prob_white = max(2.0, (100.0 - prob_red) * 0.8) if can_be_white else 0.0
-
-                    prob_blue = max(1.0, 100.0 - prob_white - prob_red)
-
-                    logger.debug(
-                        f"[TEMPO PROB] Zone intermédiaire: pos={pos:.2f}, "
-                        f"red_pressure={red_pressure:.2f}, prob_red={prob_red:.1f}%"
-                    )
-                else:
-                    # Hors période rouge : blanc dominant
-                    prob_red = 0.0
-                    prob_white = 60.0 + pos * 25.0 if can_be_white else 0.0  # 60% → 85%
-                    prob_blue = max(0.0, 100.0 - prob_white)
-
-            else:
-                # ─────────────────────────────────────────────────────────────
-                # Zone BLEUE : sous le seuil blanc+rouge
-                # Calibration Selectra : ~67% bleu pour jours froids mais pas critiques
-                # ─────────────────────────────────────────────────────────────
-                # Distance en dessous du seuil (positive = bien en dessous)
-                dist_below = -dist_to_white_red
-
-                # Plus on est loin en dessous, plus c'est bleu
-                # Progression linéaire : 55% (proche seuil) → 95% (loin du seuil)
-                norm_dist = min(dist_below / max(0.1, threshold_gap), 2.0)
-                prob_blue = 55.0 + 40.0 * min(1.0, norm_dist)
-
-                # Probabilités résiduelles si proche du seuil
-                remaining = 100.0 - prob_blue
-                if can_be_white and can_be_red:
-                    # Répartition : plus de blanc que de rouge
-                    prob_white = remaining * 0.65
-                    prob_red = remaining * 0.35
-                elif can_be_white:
-                    prob_white = remaining * 0.9
-                    prob_red = 0.0
-                elif can_be_red:
-                    prob_white = 0.0
-                    prob_red = remaining * 0.35
-                    prob_blue += remaining * 0.65
-                else:
-                    prob_white = remaining
-                    prob_red = 0.0
 
         else:
             # ══════════════════════════════════════════════════════════════════
@@ -659,6 +584,49 @@ class TempoForecastService:
 
         return max(0, prob_blue), max(0, prob_white), max(0, prob_red)
 
+    def _calibrated_probabilities(
+        self,
+        normalized_consumption: float,
+        threshold_white_red: float,
+        threshold_red: float,
+        target_date: date,
+        red_remaining: int,
+        can_be_white: bool,
+        can_be_red: bool,
+        has_generation: bool,
+    ) -> tuple[float, float, float]:
+        """Probabilités calibrées sur les couleurs publiées (MED-235, #278).
+
+        P(non bleu) d'après l'écart au seuil blanc+rouge (et le samedi), puis la part du rouge
+        d'après l'écart au seuil rouge et la pression du stock rouge jusqu'au 31 mars. Les
+        contraintes de calendrier et de stock restent absolues.
+        """
+        import math
+
+        def sigma(z: float) -> float:
+            return 1.0 / (1.0 + math.exp(-max(-30.0, min(30.0, z))))
+
+        a, b, c = CALIBRATION_NON_BLUE[has_generation]
+        is_saturday = 1.0 if target_date.weekday() == 5 else 0.0
+        p_non_blue = sigma(a + b * (normalized_consumption - threshold_white_red) + c * is_saturday)
+
+        red_share = 0.0
+        if can_be_red:
+            march_end = date(target_date.year if target_date.month <= 3 else target_date.year + 1, 3, 31)
+            pressure = red_remaining / max(1, (march_end - target_date).days)
+            ra, rb, rc = CALIBRATION_RED_SHARE[has_generation]
+            red_share = sigma(ra + rb * (normalized_consumption - threshold_red) + rc * 5 * pressure)
+        if not can_be_white:
+            # Plus de blanc possible : la part non bleue va au rouge s'il est permis, sinon au bleu
+            red_share = 1.0 if can_be_red else 0.0
+            if not can_be_red:
+                p_non_blue = 0.0
+
+        prob_red = round(100.0 * p_non_blue * red_share, 1)
+        prob_white = round(100.0 * p_non_blue * (1.0 - red_share), 1)
+        prob_blue = round(100.0 - prob_white - prob_red, 1)
+        return prob_blue, prob_white, prob_red
+
     def get_confidence_level(
         self,
         prob_blue: float,
@@ -668,28 +636,23 @@ class TempoForecastService:
         has_consumption_data: bool,
         is_sunday: bool = False,
     ) -> str:
-        """Détermine le niveau de confiance de la prédiction"""
-        # Dimanches : confiance maximale car c'est une contrainte RTE absolue
-        # (jamais de jour blanc ou rouge le dimanche)
+        """Détermine le niveau de confiance de la prédiction (MED-235, #278).
+
+        « high » est réservé aux certitudes : dimanche (jamais blanc ni rouge) et couleur
+        publiée par RTE (posée par get_forecasts). Une prévision reste au mieux « medium »,
+        d'après la calibration mesurée par scripts/tempo_backtest.py : à J+1, une couleur
+        donnée à 80 % ou plus s'est vérifiée 9 fois sur 10 ; de J+2 à J+6, seules les
+        prévisions à 90 % ou plus le sont (sous 90 %, moins d'une fois sur deux en hiver).
+        """
         if is_sunday:
             return "high"
+        if not has_consumption_data:
+            return "low"
 
         max_prob = max(prob_blue, prob_white, prob_red)
-
-        # Confiance plus élevée avec données RTE réelles
-        if has_consumption_data:
-            if days_ahead <= 2:
-                return "high" if max_prob >= 65 else "medium" if max_prob >= 45 else "low"
-            elif days_ahead <= 5:
-                return "high" if max_prob >= 70 else "medium" if max_prob >= 50 else "low"
-            else:
-                return "medium" if max_prob >= 60 else "low"
-        else:
-            # Sans données, confiance plus basse
-            if days_ahead <= 2:
-                return "medium" if max_prob >= 70 else "low"
-            else:
-                return "low"
+        if days_ahead <= 1:
+            return "medium" if max_prob >= 80 else "low"
+        return "medium" if max_prob >= 90 else "low"
 
     async def get_forecasts(
         self,
@@ -698,6 +661,7 @@ class TempoForecastService:
         white_used: int,
         red_used: int,
         reference_date: date | None = None,
+        published_colors: dict[str, str] | None = None,
     ) -> list[TempoDayForecast]:
         """
         Génère les prévisions Tempo pour les N prochains jours
@@ -708,6 +672,9 @@ class TempoForecastService:
             white_used: Jours blancs déjà utilisés cette saison
             red_used: Jours rouges déjà utilisés cette saison
             reference_date: Date de référence (défaut: aujourd'hui)
+            published_colors: Couleurs déjà publiées par RTE après la date de référence
+                (YYYY-MM-DD -> BLUE/WHITE/RED). Un jour publié sort à 100 % de sa couleur
+                (MED-235, #278) et décompte le stock des jours suivants.
 
         Returns:
             Liste de prévisions TempoDayForecast (J+1 à J+6)
@@ -828,29 +795,42 @@ class TempoForecastService:
                     f"normalisée={normalized_consumption:.2f}"
                 )
 
-            # Calcul des probabilités
-            prob_blue, prob_white, prob_red = self.calculate_probabilities(
-                normalized_consumption,
-                threshold_white_red,
-                threshold_red,
-                day_in_season,
-                is_winter,
-                is_weekend,
-                blue_remaining,
-                white_remaining,
-                red_remaining,
-                is_sunday,
-            )
+            published = (published_colors or {}).get(date_key)
+            if published in PUBLISHED_COLORS:
+                # Couleur publiée par RTE : elle prime sur toute prévision et toute règle
+                # de calendrier (MED-235, #278).
+                prob_blue, prob_white, prob_red = (
+                    100.0 if published == color else 0.0 for color in PUBLISHED_COLORS
+                )
+                most_likely = published
+                confidence = "high"
+                forecast_type = PUBLISHED_FORECAST_TYPE
+            else:
+                # Calcul des probabilités
+                prob_blue, prob_white, prob_red = self.calculate_probabilities(
+                    normalized_consumption,
+                    threshold_white_red,
+                    threshold_red,
+                    day_in_season,
+                    is_winter,
+                    is_weekend,
+                    blue_remaining,
+                    white_remaining,
+                    red_remaining,
+                    is_sunday,
+                    target_date=target_date,
+                    has_generation=date_key in generation_data,
+                )
 
-            # Couleur la plus probable
-            probs = {"BLUE": prob_blue, "WHITE": prob_white, "RED": prob_red}
-            most_likely = max(probs, key=lambda x: probs[x])
+                # Couleur la plus probable
+                probs = {"BLUE": prob_blue, "WHITE": prob_white, "RED": prob_red}
+                most_likely = max(probs, key=lambda x: probs[x])
 
-            # Niveau de confiance
-            # Dimanches = "high" car c'est une contrainte RTE absolue (100% bleu)
-            confidence = self.get_confidence_level(
-                prob_blue, prob_white, prob_red, i, normalized_consumption is not None, is_sunday
-            )
+                # Niveau de confiance
+                # Dimanches = "high" car c'est une contrainte RTE absolue (100% bleu)
+                confidence = self.get_confidence_level(
+                    prob_blue, prob_white, prob_red, i, normalized_consumption is not None, is_sunday
+                )
 
             # Facteurs explicatifs
             factors = {
@@ -873,7 +853,9 @@ class TempoForecastService:
                 confidence=confidence,
                 threshold_white_red=round(threshold_white_red, 3),
                 threshold_red=round(threshold_red, 3),
-                normalized_consumption=round(normalized_consumption, 3) if normalized_consumption else None,
+                normalized_consumption=(
+                    round(normalized_consumption, 3) if normalized_consumption is not None else None
+                ),
                 forecast_type=forecast_type,
                 factors=factors,
             )
@@ -893,3 +875,121 @@ class TempoForecastService:
 
 # Singleton
 tempo_forecast_service = TempoForecastService()
+
+
+FORECAST_CACHE_TTL_SECONDS = 4 * 3600
+FORECAST_MAX_DAYS = 6
+
+
+# Mode client : publications connues quand la réponse de la passerelle a été mise en cache
+# (champ privé, retiré avant de répondre ; MED-235, revue Codex rv-eeh8hh59)
+PUBLISHED_AT_FETCH_KEY = "_published_at_fetch"
+
+
+def forecast_cache_key(current_date: date, days: int) -> str:
+    """Clé de cache d'une réponse /tempo/forecast (partagée par la route et le scheduler)."""
+    return f"tempo:forecast:{current_date.isoformat()}:{days}"
+
+
+async def load_season_days(db: Any, current_date: date, days: int) -> tuple[dict[str, int], dict[str, str]]:
+    """Lit les jours Tempo de la saison et de l'horizon, et les sépare (stock, publiés).
+
+    Bornes larges d'un jour : ``TempoDay.date`` est minuit heure de Paris, soit la veille en
+    UTC ; le tri fin se fait sur l'id YYYY-MM-DD par ``split_season_days``.
+    """
+    from .rte import rte_service
+
+    paris = ZoneInfo("Europe/Paris")
+    season = tempo_forecast_service.get_season_start(current_date) - timedelta(days=1)
+    start = datetime(season.year, season.month, season.day, tzinfo=paris)
+    last = current_date + timedelta(days=days + 1)
+    end = datetime(last.year, last.month, last.day, tzinfo=paris)
+    tempo_days = await rte_service.get_tempo_days(db, start, end)
+    return split_season_days(tempo_days, current_date)
+
+
+def serialize_forecast(f: TempoDayForecast) -> dict[str, Any]:
+    return {
+        "date": f.date,
+        "day_in_season": f.day_in_season,
+        "probability_blue": f.probability_blue,
+        "probability_white": f.probability_white,
+        "probability_red": f.probability_red,
+        "most_likely": f.most_likely,
+        "confidence": f.confidence,
+        "threshold_white_red": f.threshold_white_red,
+        "threshold_red": f.threshold_red,
+        "normalized_consumption": f.normalized_consumption,
+        "forecast_type": f.forecast_type,
+        "factors": f.factors,
+    }
+
+
+async def build_forecast_payload(
+    counts: dict[str, int], published: dict[str, str], current_date: date, days: int
+) -> dict[str, Any]:
+    """Calcule la réponse /tempo/forecast (mode serveur), commune à la route et au scheduler."""
+    season_start = tempo_forecast_service.get_season_start(current_date)
+    forecasts = await tempo_forecast_service.get_forecasts(
+        days_ahead=days,
+        blue_used=counts["BLUE"],
+        white_used=counts["WHITE"],
+        red_used=counts["RED"],
+        reference_date=current_date,
+        published_colors=published,
+    )
+    return {
+        "season": f"{season_start.year}/{season_start.year + 1}",
+        "season_stats": {
+            "blue_used": counts["BLUE"],
+            "blue_remaining": QUOTA_BLEU - counts["BLUE"],
+            "white_used": counts["WHITE"],
+            "white_remaining": QUOTA_BLANC - counts["WHITE"],
+            "red_used": counts["RED"],
+            "red_remaining": QUOTA_ROUGE - counts["RED"],
+        },
+        "forecasts": [serialize_forecast(f) for f in forecasts],
+        "algorithm_info": {
+            "description": "Algorithme basé sur les seuils RTE officiels",
+            "params_blanc_rouge": dict(PARAMS_BLANC_ROUGE),
+            "params_rouge": dict(PARAMS_ROUGE),
+            "formula_blanc_rouge": "Seuil = A - B × JourTempo - C × StockRestant(Blanc+Rouge)",
+            "formula_rouge": "Seuil = A' - B' × JourTempo - C' × StockRestant(Rouge)",
+        },
+        "cached_at": datetime.now(ZoneInfo("UTC")).isoformat(),
+        "cache_ttl_hours": FORECAST_CACHE_TTL_SECONDS // 3600,
+    }
+
+
+def matches_published(payload: dict[str, Any], published: dict[str, str]) -> bool:
+    """Vrai si chaque jour publié de la réponse y figure déjà en couleur RTE publiée.
+
+    Une réponse calculée avant la publication de J+1 (vers 11 h) ne l'est pas : elle doit
+    être recalculée, pour J+1 comme pour le stock des jours suivants (MED-235, #278).
+    """
+    for forecast in payload.get("forecasts") or []:
+        color = published.get(forecast.get("date"))
+        if color and (
+            forecast.get("forecast_type") != PUBLISHED_FORECAST_TYPE or forecast.get("most_likely") != color
+        ):
+            return False
+    return True
+
+
+def apply_published_colors(payload: dict[str, Any], published: dict[str, str]) -> dict[str, Any]:
+    """Recouvre une réponse (passerelle en mode client) par les couleurs publiées connues."""
+    forecasts = []
+    for forecast in payload.get("forecasts") or []:
+        color = published.get(forecast.get("date"))
+        if color in PUBLISHED_COLORS:
+            forecast = {
+                **forecast,
+                "probability_blue": 100.0 if color == "BLUE" else 0.0,
+                "probability_white": 100.0 if color == "WHITE" else 0.0,
+                "probability_red": 100.0 if color == "RED" else 0.0,
+                "most_likely": color,
+                "confidence": "high",
+                "forecast_type": PUBLISHED_FORECAST_TYPE,
+            }
+        forecasts.append(forecast)
+    return {**payload, "forecasts": forecasts}

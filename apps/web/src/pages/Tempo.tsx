@@ -6,6 +6,7 @@ import { syncApi } from '../api/sync'
 import { useAppMode } from '../hooks/useAppMode'
 import { usePermissions } from '../hooks/usePermissions'
 import { toast } from '../stores/notificationStore'
+import { applyPublishedColors, RTE_PUBLISHED } from '../utils/tempoForecast'
 
 // Composant pour afficher la barre de probabilité d'une prévision
 function ForecastProbabilityBar({ forecast }: { forecast: TempoForecastDay }) {
@@ -21,6 +22,13 @@ function ForecastProbabilityBar({ forecast }: { forecast: TempoForecastDay }) {
   const { day, date } = formatDate(forecast.date)
 
   const getConfidenceBadge = (confidence: string) => {
+    if (forecast.forecast_type === RTE_PUBLISHED) {
+      return (
+        <span className="text-xs px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300">
+          Publié par RTE
+        </span>
+      )
+    }
     switch (confidence) {
       case 'high':
         return (
@@ -598,7 +606,7 @@ export default function Tempo() {
                 Prévisions des 6 prochains jours
               </h2>
               <p className="text-sm text-gray-600 dark:text-gray-400">
-                Estimation basée sur l'algorithme RTE officiel
+                Estimation indicative, d'après les seuils RTE et la consommation prévue
               </p>
             </div>
           </div>
@@ -641,6 +649,18 @@ export default function Tempo() {
           </div>
         )}
 
+        {/* Avertissement : une prévision reste indicative (MED-235, #278) */}
+        <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-900 dark:text-amber-200">
+          <p>
+            Seule la couleur publiée par RTE (vers 11 h pour le lendemain) est certaine : elle remplace alors la
+            prévision. Rejouée sur les saisons 2025-2026 et 2026-2027, la prévision du lendemain donne au mieux la
+            bonne couleur environ 9 jours sur 10, et nettement moins en hiver (environ 3 sur 4), là où se jouent
+            les jours blancs et rouges. Ce rejeu connaissait la production éolienne et solaire réelle, que la
+            prévision ignore encore la veille : la justesse réelle est un peu plus basse. Au-delà du lendemain,
+            elle est moins fiable encore.
+          </p>
+        </div>
+
         {/* Prévisions */}
         {forecastLoading ? (
           <div className="flex items-center justify-center py-8">
@@ -648,7 +668,7 @@ export default function Tempo() {
           </div>
         ) : forecastData?.success && forecastData.data?.forecasts ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {forecastData.data.forecasts.map((forecast) => (
+            {applyPublishedColors(forecastData.data.forecasts, allDays).map((forecast) => (
               <ForecastProbabilityBar key={forecast.date} forecast={forecast} />
             ))}
           </div>
@@ -663,22 +683,28 @@ export default function Tempo() {
         {/* Légende des niveaux de confiance */}
         <div className="mt-4 flex gap-4 flex-wrap text-xs text-gray-600 dark:text-gray-400">
           <span className="flex items-center gap-1">
+            <span className="px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300">
+              Publié par RTE
+            </span>
+            = Couleur officielle, certaine
+          </span>
+          <span className="flex items-center gap-1">
             <span className="px-1.5 py-0.5 rounded bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300">
               Fiable
             </span>
-            = Données RTE disponibles
+            = Dimanche (toujours bleu)
           </span>
           <span className="flex items-center gap-1">
             <span className="px-1.5 py-0.5 rounded bg-yellow-100 dark:bg-yellow-900/30 text-yellow-700 dark:text-yellow-300">
               Modéré
             </span>
-            = Estimation avec historique
+            = Prévision nette, le plus souvent juste
           </span>
           <span className="flex items-center gap-1">
             <span className="px-1.5 py-0.5 rounded bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-400">
               Estimé
             </span>
-            = Projection statistique
+            = Prévision incertaine
           </span>
         </div>
       </div>
