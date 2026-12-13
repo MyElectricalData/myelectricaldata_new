@@ -6,6 +6,7 @@ import { syncApi } from '../api/sync'
 import { useAppMode } from '../hooks/useAppMode'
 import { usePermissions } from '../hooks/usePermissions'
 import { toast } from '../stores/notificationStore'
+import { applyPublishedColors, RTE_PUBLISHED } from '../utils/tempoForecast'
 
 // Composant pour afficher la barre de probabilité d'une prévision
 function ForecastProbabilityBar({ forecast }: { forecast: TempoForecastDay }) {
@@ -21,6 +22,13 @@ function ForecastProbabilityBar({ forecast }: { forecast: TempoForecastDay }) {
   const { day, date } = formatDate(forecast.date)
 
   const getConfidenceBadge = (confidence: string) => {
+    if (forecast.forecast_type === RTE_PUBLISHED) {
+      return (
+        <span className="text-xs px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/30 text-indigo-700 dark:text-indigo-300">
+          Publié par RTE
+        </span>
+      )
+    }
     switch (confidence) {
       case 'high':
         return (
@@ -648,7 +656,7 @@ export default function Tempo() {
           </div>
         ) : forecastData?.success && forecastData.data?.forecasts ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {forecastData.data.forecasts.map((forecast) => (
+            {applyPublishedColors(forecastData.data.forecasts, allDays).map((forecast) => (
               <ForecastProbabilityBar key={forecast.date} forecast={forecast} />
             ))}
           </div>
