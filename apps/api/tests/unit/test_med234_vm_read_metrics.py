@@ -218,6 +218,36 @@ async def test_vminsert_indique_vmselect(serveur):
     verifier_enveloppe(resultat)
 
 
+def influx_base_sans_mesure(erreur_select=None):
+    """Comportement réel (1.8.10, 2.10.3) : SHOW MEASUREMENTS d'une base inconnue est vide, sans erreur."""
+    headers = {"X-Influxdb-Version": "1.8.10"}
+
+    def handler(request):
+        if request.url.path != '/query':
+            return httpx.Response(404, text='not found', headers=headers)
+        q = parametres(request).get('q', '')
+        if re.match(r'^\s*SHOW\s+MEASUREMENTS', q, re.I) or not erreur_select:
+            return httpx.Response(200, json={"results": [{"statement_id": 0}]}, headers=headers)
+        return httpx.Response(200, json={"results": [{"statement_id": 0, "error": erreur_select}]}, headers=headers)
+    return handler
+
+
+async def test_influxdb_base_inconnue_show_vide_signale_erreur(serveur):
+    serveur[0]['handler'] = influx_base_sans_mesure('database not found: nope')
+    resultat = await exporteur(database='nope').read_metrics(['11111111111111'])
+    assert resultat['success'] is False
+    assert 'nope' in resultat['message']
+    verifier_enveloppe(resultat)
+
+
+async def test_influxdb_base_vide_reussit_a_zero(serveur):
+    serveur[0]['handler'] = influx_base_sans_mesure()
+    resultat = await exporteur().read_metrics(['11111111111111'])
+    assert resultat['success'] is True
+    assert resultat['metrics'] == [] and resultat['errors'] == []
+    assert resultat['target'] == 'influxdb'
+
+
 class FakeSession:
     async def execute(self, stmt):
         config = SimpleNamespace(name='Influx', export_type=ExportType.VICTORIAMETRICS, config={'url': 'http://influxdb:8086', 'database': 'bucket'}, usage_point_ids=['11111111111111'])

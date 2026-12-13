@@ -1005,6 +1005,10 @@ class VictoriaMetricsExporter(BaseExporter):
                     measurements = [
                         str(row[0]) for s in series for row in (s.get("values") or []) if row
                     ]
+                    if not measurements:
+                        # SHOW MEASUREMENTS sur une base inconnue rend un résultat vide SANS erreur
+                        # (mesuré sur 1.8.10 et 2.10.3) ; un SELECT, lui, rend « database not found »
+                        await self._influx_query(client, 'SELECT * FROM "electricity_consumption" LIMIT 1')
                     per_pdl = [m for m in measurements if not self._is_global(m)]
                     global_ = [m for m in measurements if self._is_global(m)]
 
