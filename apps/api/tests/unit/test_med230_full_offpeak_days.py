@@ -39,6 +39,22 @@ def test_creneau_debordant_sur_un_jour_coche() -> None:
     assert offpeak_fraction(date(2026, 10, 5), 23 * 60 + 30, 60, [(720, 840)], full_days=frozenset({1})) == pytest.approx(0.5)
 
 
+# Revue Codex : un jour coché qui déborde sur un lendemain non coché ne prolonge pas sa nature creuse.
+def test_creneau_debordant_depuis_un_jour_coche_vers_un_jour_ordinaire() -> None:
+    lundi_coche = frozenset({0})
+    # 23h30 + 60 min : 30 min lundi (entièrement HC), 30 min mardi hors plage (HP)
+    assert offpeak_fraction(date(2026, 10, 5), 23 * 60 + 30, 60, [(720, 840)], full_days=lundi_coche) == pytest.approx(0.5)
+    # La suite suit les plages du mardi : 0h-0h30 en HC si une plage de nuit les couvre
+    assert offpeak_fraction(date(2026, 10, 5), 23 * 60 + 30, 60, [(1320, 360)], full_days=lundi_coche) == pytest.approx(1.0)
+    # Un créneau entièrement dans le jour coché reste à 1
+    assert offpeak_fraction(date(2026, 10, 5), 23 * 60, 30, [(720, 840)], full_days=lundi_coche) == 1.0
+
+
+def test_creneau_debordant_du_dimanche_vers_un_lundi_ordinaire_week_end_creux() -> None:
+    # weekend_offpeak : le dimanche 23h30 + 60 min, la suite est celle du lundi (HP hors plage)
+    assert offpeak_fraction(date(2026, 10, 11), 23 * 60 + 30, 60, [(720, 840)], weekend_offpeak=True) == pytest.approx(0.5)
+
+
 # Garde-fou vert : le passage du vendredi au week-end est déjà géré.
 def test_creneau_debordant_sur_un_weekend_creux() -> None:
     assert offpeak_fraction(date(2026, 10, 9), 23 * 60 + 30, 60, [(720, 840)], weekend_offpeak=True) == pytest.approx(0.5)

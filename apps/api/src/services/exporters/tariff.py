@@ -138,7 +138,6 @@ class TariffProfile:
     full_offpeak_days: frozenset[int] = frozenset()
 
 
-
 class DetailedRecord(Protocol):
     """Relevé détaillé (compatible ConsumptionData) : puissance moyenne en W sur l'intervalle"""
 
@@ -286,18 +285,20 @@ def offpeak_fraction(
 
     Une plage HC peut commencer ou finir en cours de créneau (23h32-5h32 sur une courbe à 30 min) :
     le créneau 23h30-0h00 compte alors pour 28/30 en HC et 2/30 en HP. Un jour entièrement creux
-    (week-end d'une offre weekend_offpeak, jour coché de full_days) compte en entier, y compris
-    la partie d'un créneau qui y déborde après minuit.
+    (week-end d'une offre weekend_offpeak, jour coché de full_days) compte en entier pour la partie
+    du créneau qui lui appartient : la suite d'un créneau qui déborde après minuit suit le lendemain.
     """
     if duration <= 0:
         return 1.0 if is_offpeak(day, start_minute // 60, start_minute % 60, ranges, weekend_offpeak, full_days) else 0.0
-    if _is_full_offpeak_day(day, weekend_offpeak, full_days):
-        return 1.0
     end_minute = start_minute + duration
-    covered = _covered_minutes(ranges_for_day(ranges, day), start_minute, min(end_minute, 24 * 60))
+    day_end = min(end_minute, 24 * 60)
+    if _is_full_offpeak_day(day, weekend_offpeak, full_days):
+        covered = day_end - start_minute
+    else:
+        covered = _covered_minutes(ranges_for_day(ranges, day), start_minute, day_end)
     if end_minute > 24 * 60:
-        # le créneau déborde après minuit (23h30 + 60 min) : la suite relève des plages du lendemain
-        # (saison ou date de début différentes), pas de celles du jour de début
+        # le créneau déborde après minuit (23h30 + 60 min) : la suite relève du lendemain (jour entièrement
+        # creux ou non, plages de sa saison ou de sa date de début), pas de ce qui vaut pour le jour de début
         next_day = day + timedelta(days=1)
         if _is_full_offpeak_day(next_day, weekend_offpeak, full_days):
             covered += end_minute - 24 * 60
