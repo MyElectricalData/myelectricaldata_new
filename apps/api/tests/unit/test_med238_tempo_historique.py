@@ -208,6 +208,7 @@ async def client(app):
 
 async def test_route_accuracy_publique(client, monkeypatch):
     history = importlib.import_module("src.services.tempo_forecast_history")
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", True)
     rapport = {"min_samples": 30, "rows": []}
     calcul = AsyncMock(return_value=rapport)
     monkeypatch.setattr(history, "accuracy_report", calcul)
@@ -216,6 +217,21 @@ async def test_route_accuracy_publique(client, monkeypatch):
     assert reponse.json()["success"] is True
     assert reponse.json()["data"] == rapport
     calcul.assert_awaited_once()
+
+
+async def test_route_accuracy_client_relaie_la_passerelle(client, monkeypatch):
+    # Le client n'enregistre rien : sa mesure locale serait toujours vide, il lit celle de la passerelle.
+    from src.adapters import myelectricaldata
+    history = importlib.import_module("src.services.tempo_forecast_history")
+    monkeypatch.setattr(tempo.settings, "SERVER_MODE", False)
+    calcul = AsyncMock()
+    monkeypatch.setattr(history, "accuracy_report", calcul)
+    rapport = {"min_samples": 30, "rows": [{"model_version": "2.42.0", "horizon": 1, "n": 40}]}
+    adapter = SimpleNamespace(get_tempo_forecast_accuracy=AsyncMock(return_value={"success": True, "data": rapport}))
+    monkeypatch.setattr(myelectricaldata, "get_med_adapter", lambda: adapter)
+    reponse = (await client.get("/api/tempo/forecast/accuracy")).json()
+    assert reponse == {**reponse, "success": True, "data": rapport}
+    calcul.assert_not_awaited()
 
 
 @pytest.mark.parametrize("erreur", [False, True])

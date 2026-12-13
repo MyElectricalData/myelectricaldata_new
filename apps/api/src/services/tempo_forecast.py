@@ -74,6 +74,12 @@ TOTAL_DAYS = 365
 CALIBRATION_NON_BLUE = {True: (1.697, 1.576, -0.656), False: (-0.579, 1.559, -0.561)}
 CALIBRATION_RED_SHARE = {True: (-3.264, 3.584, 4.08), False: (-6.421, 4.368, 3.3)}
 
+# Version du modèle de prévision (MED-238) : enregistrée avec chaque prévision émise
+# (table tempo_forecast_records) pour mesurer la justesse réelle version par version.
+# À INCRÉMENTER à chaque changement de constante (normalisation, seuils, calibrations,
+# règles de calendrier) : sinon les mesures de deux modèles différents se mélangent.
+MODEL_VERSION = "2.42.0"
+
 # Couleurs publiées par RTE (MED-235) : ordre des probabilités bleu, blanc, rouge
 PUBLISHED_COLORS = ("BLUE", "WHITE", "RED")
 PUBLISHED_FORECAST_TYPE = "RTE_PUBLISHED"
@@ -832,7 +838,9 @@ class TempoForecastService:
                     prob_blue, prob_white, prob_red, i, normalized_consumption is not None, is_sunday
                 )
 
-            # Facteurs explicatifs
+            # Facteurs explicatifs ; entrées du calcul gardées pour l'historique (MED-238)
+            consumption = consumption_data.get(date_key, {}).get("consumption_mw")
+            generation_day = generation_data.get(date_key)
             factors = {
                 "is_winter": is_winter,
                 "is_weekend": is_weekend,
@@ -841,6 +849,10 @@ class TempoForecastService:
                 "white_remaining": white_remaining,
                 "red_remaining": red_remaining,
                 "has_rte_data": normalized_consumption is not None,
+                "consumption_mw": round(consumption, 1) if consumption is not None else None,
+                "solar_mw": round(generation_day["solar"], 1) if generation_day is not None else None,
+                "wind_mw": round(generation_day["wind"], 1) if generation_day is not None else None,
+                "has_generation": generation_day is not None,
             }
 
             forecast = TempoDayForecast(

@@ -434,6 +434,15 @@ async def get_tempo_forecast(
 
         response_data = await build_forecast_payload(counts, published, current_date, days)
 
+        # MED-238 : historique des prévisions émises (justesse réelle mesurée ensuite) ;
+        # un échec d'écriture ne doit jamais priver l'utilisateur de sa prévision.
+        try:
+            from ..services import tempo_forecast_history
+
+            await tempo_forecast_history.record_forecasts(db, response_data, current_date)
+        except Exception as e:
+            logger.warning(f"[TEMPO FORECAST] Historique non enregistré : {e}")
+
         # Sauvegarder dans le cache
         await cache_service.set_raw(cache_key, json.dumps(response_data), ttl=FORECAST_CACHE_TTL_SECONDS)
         logger.info(
@@ -447,6 +456,35 @@ async def get_tempo_forecast(
         import traceback
         traceback.print_exc()
         return APIResponse(success=False, error=ErrorDetail(code="FORECAST_ERROR", message=str(e)))
+
+
+@router.get("/forecast/accuracy", response_model=APIResponse)
+async def get_tempo_forecast_accuracy(db: AsyncSession = Depends(get_db)) -> APIResponse:
+    """Justesse mesurée des prévisions Tempo émises (public, MED-238).
+
+    Par version du modèle et par horizon (J+1 à J+6) : nombre de prévisions comparées à la couleur
+    publiée par RTE (``n``), part de couleurs justes (``accuracy``) et score de Brier (``brier``,
+    somme sur les trois couleurs, 0 = parfait). ``reliable`` passe à vrai à partir de
+    ``min_samples`` prévisions. ``winter_rows`` : mêmes mesures, novembre à mars seulement.
+
+    En mode client, la mesure vient de la passerelle (seule à enregistrer ses prévisions).
+    """
+    try:
+        if settings.CLIENT_MODE:
+            from ..adapters.myelectricaldata import get_med_adapter
+
+            response = await get_med_adapter().get_tempo_forecast_accuracy()
+            if response.get("success") and response.get("data") is not None:
+                return APIResponse(success=True, data=response["data"])
+            error_msg = (response.get("error") or {}).get("message", "Erreur inconnue de la passerelle")
+            return APIResponse(success=False, error=ErrorDetail(code="GATEWAY_ERROR", message=error_msg))
+
+        from ..services import tempo_forecast_history
+
+        return APIResponse(success=True, data=await tempo_forecast_history.accuracy_report(db))
+    except Exception as e:
+        logger.error(f"[TEMPO FORECAST ACCURACY ERROR] {e}")
+        return APIResponse(success=False, error=ErrorDetail(code="ACCURACY_ERROR", message=str(e)))
 
 
 @router.delete("/clear-old", response_model=APIResponse)
