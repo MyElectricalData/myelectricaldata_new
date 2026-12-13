@@ -120,7 +120,7 @@ Avec la réforme des heures creuses, les plages peuvent changer entre l'hiver (d
 - Avant cette date, et pour une saison laissée vide, les heures creuses habituelles s'appliquent : l'historique garde ses anciennes plages.
 - Les plages saisonnières sont conservées lors des synchronisations avec la passerelle, du rafraîchissement du contrat Enedis et de la modification des heures creuses habituelles. Désactiver le bloc les retire.
 - Elles servent aux pages Consommation (kWh et €), à la courbe détaillée, au simulateur et aux exports Home Assistant et MQTT pour les offres heures pleines / heures creuses.
-- Sans effet avec une offre Tempo (heures creuses de 22h à 6h toute l'année), avec l'offre EDF Zen Flex (grille du fournisseur) et avec une offre Base.
+- Sans effet avec une offre Tempo (heures creuses de 22h à 6h toute l'année), avec l'offre EDF Zen Flex (grille du fournisseur) et avec une offre Base, sauf pour la répartition HC/HP de la page Consommation (kWh), qui reste affichée en option Base comme une estimation « si vous passiez en HC/HP ».
 
 ### Production
 
