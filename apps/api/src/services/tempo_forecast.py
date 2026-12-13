@@ -63,6 +63,50 @@ QUOTA_BLANC = 43
 QUOTA_ROUGE = 22
 TOTAL_DAYS = 365
 
+# Couleurs publiées par RTE (MED-235) : ordre des probabilités bleu, blanc, rouge
+PUBLISHED_COLORS = ("BLUE", "WHITE", "RED")
+PUBLISHED_FORECAST_TYPE = "RTE_PUBLISHED"
+
+
+def tempo_day_key(day: Any) -> str:
+    """Date YYYY-MM-DD d'un TempoDay : son id, sinon sa date (datetime avant date)."""
+    day_id = getattr(day, "id", None)
+    if isinstance(day_id, str) and len(day_id) == 10:
+        return day_id
+    value = day.date
+    if isinstance(value, datetime):
+        return value.astimezone(ZoneInfo("Europe/Paris")).date().isoformat() if value.tzinfo else value.date().isoformat()
+    return value.isoformat()
+
+
+def tempo_day_color(day: Any) -> str:
+    """Couleur d'un TempoDay sous forme de chaîne (enum ou chaîne)."""
+    return str(getattr(day.color, "value", day.color))
+
+
+def split_season_days(days: Any, reference_date: date) -> tuple[dict[str, int], dict[str, str]]:
+    """Sépare les jours Tempo connus en stock consommé et couleurs déjà publiées.
+
+    - comptes : jours de la saison de ``reference_date``, du 1er septembre à la date de
+      référence INCLUSE (même règle pour la route et le scheduler, MED-235) ;
+    - publiés : jours strictement postérieurs à la date de référence (J+1 publié vers 11 h).
+    """
+    season_start = (
+        date(reference_date.year, 9, 1) if reference_date.month >= 9 else date(reference_date.year - 1, 9, 1)
+    ).isoformat()
+    ref = reference_date.isoformat()
+    counts = dict.fromkeys(PUBLISHED_COLORS, 0)
+    published: dict[str, str] = {}
+    for day in days:
+        key, color = tempo_day_key(day), tempo_day_color(day)
+        if color not in counts:
+            continue
+        if season_start <= key <= ref:
+            counts[color] += 1
+        elif key > ref:
+            published[key] = color
+    return counts, published
+
 
 @dataclass
 class ConsumptionForecast:
@@ -388,6 +432,7 @@ class TempoForecastService:
         white_remaining: int,
         red_remaining: int,
         is_sunday: bool = False,
+        target_date: date | None = None,
     ) -> tuple[float, float, float]:
         """
         Calcule les probabilités de chaque couleur selon l'algorithme RTE officiel.
@@ -410,7 +455,10 @@ class TempoForecastService:
         import math
 
         days_remaining = max(1, TOTAL_DAYS - day_in_season)
-        target_date = self.get_season_start(date.today()) + timedelta(days=day_in_season - 1)
+        # MED-235 : la date cible vient de l'appelant (rejeu, date de référence), jamais de
+        # date.today() ; à défaut, saison de la date du jour (ancien comportement).
+        if target_date is None:
+            target_date = self.get_season_start(date.today()) + timedelta(days=day_in_season - 1)
         is_sunday = target_date.weekday() == 6
 
         # ══════════════════════════════════════════════════════════════════════
@@ -698,6 +746,7 @@ class TempoForecastService:
         white_used: int,
         red_used: int,
         reference_date: date | None = None,
+        published_colors: dict[str, str] | None = None,
     ) -> list[TempoDayForecast]:
         """
         Génère les prévisions Tempo pour les N prochains jours
@@ -708,6 +757,9 @@ class TempoForecastService:
             white_used: Jours blancs déjà utilisés cette saison
             red_used: Jours rouges déjà utilisés cette saison
             reference_date: Date de référence (défaut: aujourd'hui)
+            published_colors: Couleurs déjà publiées par RTE après la date de référence
+                (YYYY-MM-DD -> BLUE/WHITE/RED). Un jour publié sort à 100 % de sa couleur
+                (MED-235, #278) et décompte le stock des jours suivants.
 
         Returns:
             Liste de prévisions TempoDayForecast (J+1 à J+6)
@@ -828,29 +880,41 @@ class TempoForecastService:
                     f"normalisée={normalized_consumption:.2f}"
                 )
 
-            # Calcul des probabilités
-            prob_blue, prob_white, prob_red = self.calculate_probabilities(
-                normalized_consumption,
-                threshold_white_red,
-                threshold_red,
-                day_in_season,
-                is_winter,
-                is_weekend,
-                blue_remaining,
-                white_remaining,
-                red_remaining,
-                is_sunday,
-            )
+            published = (published_colors or {}).get(date_key)
+            if published in PUBLISHED_COLORS:
+                # Couleur publiée par RTE : elle prime sur toute prévision et toute règle
+                # de calendrier (MED-235, #278).
+                prob_blue, prob_white, prob_red = (
+                    100.0 if published == color else 0.0 for color in PUBLISHED_COLORS
+                )
+                most_likely = published
+                confidence = "high"
+                forecast_type = PUBLISHED_FORECAST_TYPE
+            else:
+                # Calcul des probabilités
+                prob_blue, prob_white, prob_red = self.calculate_probabilities(
+                    normalized_consumption,
+                    threshold_white_red,
+                    threshold_red,
+                    day_in_season,
+                    is_winter,
+                    is_weekend,
+                    blue_remaining,
+                    white_remaining,
+                    red_remaining,
+                    is_sunday,
+                    target_date=target_date,
+                )
 
-            # Couleur la plus probable
-            probs = {"BLUE": prob_blue, "WHITE": prob_white, "RED": prob_red}
-            most_likely = max(probs, key=lambda x: probs[x])
+                # Couleur la plus probable
+                probs = {"BLUE": prob_blue, "WHITE": prob_white, "RED": prob_red}
+                most_likely = max(probs, key=lambda x: probs[x])
 
-            # Niveau de confiance
-            # Dimanches = "high" car c'est une contrainte RTE absolue (100% bleu)
-            confidence = self.get_confidence_level(
-                prob_blue, prob_white, prob_red, i, normalized_consumption is not None, is_sunday
-            )
+                # Niveau de confiance
+                # Dimanches = "high" car c'est une contrainte RTE absolue (100% bleu)
+                confidence = self.get_confidence_level(
+                    prob_blue, prob_white, prob_red, i, normalized_consumption is not None, is_sunday
+                )
 
             # Facteurs explicatifs
             factors = {
@@ -873,7 +937,9 @@ class TempoForecastService:
                 confidence=confidence,
                 threshold_white_red=round(threshold_white_red, 3),
                 threshold_red=round(threshold_red, 3),
-                normalized_consumption=round(normalized_consumption, 3) if normalized_consumption else None,
+                normalized_consumption=(
+                    round(normalized_consumption, 3) if normalized_consumption is not None else None
+                ),
                 forecast_type=forecast_type,
                 factors=factors,
             )
@@ -893,3 +959,116 @@ class TempoForecastService:
 
 # Singleton
 tempo_forecast_service = TempoForecastService()
+
+
+FORECAST_CACHE_TTL_SECONDS = 4 * 3600
+FORECAST_MAX_DAYS = 6
+
+
+def forecast_cache_key(current_date: date, days: int) -> str:
+    """Clé de cache d'une réponse /tempo/forecast (partagée par la route et le scheduler)."""
+    return f"tempo:forecast:{current_date.isoformat()}:{days}"
+
+
+async def load_season_days(db: Any, current_date: date, days: int) -> tuple[dict[str, int], dict[str, str]]:
+    """Lit les jours Tempo de la saison et de l'horizon, et les sépare (stock, publiés).
+
+    Bornes larges d'un jour : ``TempoDay.date`` est minuit heure de Paris, soit la veille en
+    UTC ; le tri fin se fait sur l'id YYYY-MM-DD par ``split_season_days``.
+    """
+    from .rte import rte_service
+
+    paris = ZoneInfo("Europe/Paris")
+    season = tempo_forecast_service.get_season_start(current_date) - timedelta(days=1)
+    start = datetime(season.year, season.month, season.day, tzinfo=paris)
+    last = current_date + timedelta(days=days + 1)
+    end = datetime(last.year, last.month, last.day, tzinfo=paris)
+    tempo_days = await rte_service.get_tempo_days(db, start, end)
+    return split_season_days(tempo_days, current_date)
+
+
+def serialize_forecast(f: TempoDayForecast) -> dict[str, Any]:
+    return {
+        "date": f.date,
+        "day_in_season": f.day_in_season,
+        "probability_blue": f.probability_blue,
+        "probability_white": f.probability_white,
+        "probability_red": f.probability_red,
+        "most_likely": f.most_likely,
+        "confidence": f.confidence,
+        "threshold_white_red": f.threshold_white_red,
+        "threshold_red": f.threshold_red,
+        "normalized_consumption": f.normalized_consumption,
+        "forecast_type": f.forecast_type,
+        "factors": f.factors,
+    }
+
+
+async def build_forecast_payload(
+    counts: dict[str, int], published: dict[str, str], current_date: date, days: int
+) -> dict[str, Any]:
+    """Calcule la réponse /tempo/forecast (mode serveur), commune à la route et au scheduler."""
+    season_start = tempo_forecast_service.get_season_start(current_date)
+    forecasts = await tempo_forecast_service.get_forecasts(
+        days_ahead=days,
+        blue_used=counts["BLUE"],
+        white_used=counts["WHITE"],
+        red_used=counts["RED"],
+        reference_date=current_date,
+        published_colors=published,
+    )
+    return {
+        "season": f"{season_start.year}/{season_start.year + 1}",
+        "season_stats": {
+            "blue_used": counts["BLUE"],
+            "blue_remaining": QUOTA_BLEU - counts["BLUE"],
+            "white_used": counts["WHITE"],
+            "white_remaining": QUOTA_BLANC - counts["WHITE"],
+            "red_used": counts["RED"],
+            "red_remaining": QUOTA_ROUGE - counts["RED"],
+        },
+        "forecasts": [serialize_forecast(f) for f in forecasts],
+        "algorithm_info": {
+            "description": "Algorithme basé sur les seuils RTE officiels",
+            "params_blanc_rouge": dict(PARAMS_BLANC_ROUGE),
+            "params_rouge": dict(PARAMS_ROUGE),
+            "formula_blanc_rouge": "Seuil = A - B × JourTempo - C × StockRestant(Blanc+Rouge)",
+            "formula_rouge": "Seuil = A' - B' × JourTempo - C' × StockRestant(Rouge)",
+        },
+        "cached_at": datetime.now(ZoneInfo("UTC")).isoformat(),
+        "cache_ttl_hours": FORECAST_CACHE_TTL_SECONDS // 3600,
+    }
+
+
+def matches_published(payload: dict[str, Any], published: dict[str, str]) -> bool:
+    """Vrai si chaque jour publié de la réponse y figure déjà en couleur RTE publiée.
+
+    Une réponse calculée avant la publication de J+1 (vers 11 h) ne l'est pas : elle doit
+    être recalculée, pour J+1 comme pour le stock des jours suivants (MED-235, #278).
+    """
+    for forecast in payload.get("forecasts") or []:
+        color = published.get(forecast.get("date"))
+        if color and (
+            forecast.get("forecast_type") != PUBLISHED_FORECAST_TYPE or forecast.get("most_likely") != color
+        ):
+            return False
+    return True
+
+
+def apply_published_colors(payload: dict[str, Any], published: dict[str, str]) -> dict[str, Any]:
+    """Recouvre une réponse (passerelle en mode client) par les couleurs publiées connues."""
+    forecasts = []
+    for forecast in payload.get("forecasts") or []:
+        color = published.get(forecast.get("date"))
+        if color in PUBLISHED_COLORS:
+            forecast = {
+                **forecast,
+                "probability_blue": 100.0 if color == "BLUE" else 0.0,
+                "probability_white": 100.0 if color == "WHITE" else 0.0,
+                "probability_red": 100.0 if color == "RED" else 0.0,
+                "most_likely": color,
+                "confidence": "high",
+                "forecast_type": PUBLISHED_FORECAST_TYPE,
+            }
+        forecasts.append(forecast)
+    return {**payload, "forecasts": forecasts}
