@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarRange, Minus, Plus, Save, Snowflake, Sun } from 'lucide-react'
 import { pdlApi } from '@/api/pdl'
 import { toast } from '@/stores/notificationStore'
-import { SEASONS_KEY, parseOffpeakHours, type OffpeakSeason, type OffpeakSeasonsConfig } from '@/utils/offpeakHours'
+import { SEASONS_KEY, FULL_OFFPEAK_KEY, parseFullOffpeakDays, parseOffpeakHours, type OffpeakSeason, type OffpeakSeasonsConfig } from '@/utils/offpeakHours'
 
 /**
  * Heures creuses saisonnières (réforme TURPE 7) : plages d'été (1er avril → 31 octobre) et
@@ -25,6 +25,11 @@ interface SeasonalOffpeakEditorProps {
 const SEASONS: Array<{ key: OffpeakSeason; label: string; period: string; Icon: typeof Sun }> = [
   { key: 'winter', label: 'Hiver', period: '1er novembre → 31 mars', Icon: Snowflake },
   { key: 'summer', label: 'Été', period: '1er avril → 31 octobre', Icon: Sun },
+]
+
+const WEEKDAYS: Array<{ index: number; label: string }> = [
+  { index: 0, label: 'Lun' }, { index: 1, label: 'Mar' }, { index: 2, label: 'Mer' }, { index: 3, label: 'Jeu' },
+  { index: 4, label: 'Ven' }, { index: 5, label: 'Sam' }, { index: 6, label: 'Dim' },
 ]
 
 const pad = (n: number) => n.toString().padStart(2, '0')
@@ -106,13 +111,15 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const [enabled, setEnabled] = useState(saved !== null)
   const [since, setSince] = useState(saved?.since || '')
   const [ranges, setRanges] = useState<Record<OffpeakSeason, Range[]>>(() => initialRanges(saved, base))
+  const [fullDays, setFullDays] = useState<number[]>(() => parseFullOffpeakDays(offpeakHours))
 
   // Nouvelles valeurs du PDL (enregistrement, synchronisation)
   useEffect(() => {
     setEnabled(saved !== null)
     setSince(saved?.since || '')
     setRanges(initialRanges(saved, base))
-  }, [saved, base])
+    setFullDays(parseFullOffpeakDays(offpeakHours))
+  }, [saved, base, offpeakHours])
 
   const mutation = useMutation({
     mutationFn: (seasons: OffpeakSeasonsConfig | null) => {
@@ -120,7 +127,9 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
       const current = Array.isArray(offpeakHours)
         ? { ranges: offpeakHours }
         : Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
-      return pdlApi.updateContract(pdlId, { offpeak_hours: { ...current, [SEASONS_KEY]: seasons } })
+      const days = fullDays.slice().sort((a, b) => a - b)
+      const withDays = days.length > 0 ? { ...current, [FULL_OFFPEAK_KEY]: days } : Object.fromEntries(Object.entries(current).filter(([k]) => k !== FULL_OFFPEAK_KEY))
+      return pdlApi.updateContract(pdlId, { offpeak_hours: { ...withDays, [SEASONS_KEY]: seasons } })
     },
     onSuccess: (_data, seasons) => {
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
@@ -136,6 +145,9 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     setRanges((prev) => ({ ...prev, [season]: [...prev[season], { start: '12:00', end: '14:00' }] }))
   const remove = (season: OffpeakSeason, index: number) =>
     setRanges((prev) => ({ ...prev, [season]: prev[season].filter((_, i) => i !== index) }))
+
+  const toggleDay = (index: number) =>
+    setFullDays((prev) => (prev.includes(index) ? prev.filter((d) => d !== index) : [...prev, index]))
 
   const save = () => {
     const clean = (list: Range[]) => list.filter((r) => r.start && r.end && r.start !== r.end).map((r) => `${r.start}-${r.end}`)
@@ -241,6 +253,16 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
               )}
             </div>
           ))}
+
+          <div className="flex flex-wrap gap-1.5">
+            <span className="text-xs text-gray-500 dark:text-gray-400 self-center">Jours entièrement HC :</span>
+            {WEEKDAYS.map(({ index, label }) => (
+              <label key={index} className="flex items-center gap-1 text-xs">
+                <input type="checkbox" checked={fullDays.includes(index)} onChange={() => toggleDay(index)} disabled={disabled} />
+                {label}
+              </label>
+            ))}
+          </div>
 
           <button
             type="button"

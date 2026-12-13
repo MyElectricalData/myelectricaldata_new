@@ -128,11 +128,15 @@ class TariffProfile:
 
     family: BASE, HC_HP ou TEMPO
     weekend_offpeak: True si le samedi et le dimanche sont entièrement en heures creuses
+    full_offpeak_days: jours de semaine (0=lundi … 6=dimanche) entièrement en heures creuses
     """
 
     family: TariffFamily
     weekend_offpeak: bool = False
+    full_offpeak_days: frozenset[int] = frozenset()
 
+    def is_full_offpeak_day(self, day: date) -> bool:
+        return day.weekday() in self.full_offpeak_days or (self.weekend_offpeak and day.weekday() >= 5)
 
 class DetailedRecord(Protocol):
     """Relevé détaillé (compatible ConsumptionData) : puissance moyenne en W sur l'intervalle"""
@@ -195,6 +199,12 @@ def _ranges_from_text(text: str) -> list[tuple[int, int]]:
             result.append((start, end))
     return result
 
+def parse_full_offpeak_days(raw: Any) -> frozenset[int]:
+    """Jours entièrement HC stockés dans offpeak_hours (clé full_offpeak_weekdays, 0=lundi)"""
+    if not isinstance(raw, dict):
+        return frozenset()
+    days = raw.get("full_offpeak_weekdays") or []
+    return frozenset(d for d in days if isinstance(d, int) and 0 <= d <= 6)
 
 def parse_offpeak_ranges(raw: Any) -> list[tuple[int, int]]:
     """Convertit offpeak_hours (tout format stocké) en plages (début, fin) en minutes depuis minuit
@@ -224,20 +234,15 @@ def parse_offpeak_ranges(raw: Any) -> list[tuple[int, int]]:
         return result
     return []
 
-
 def is_offpeak(
     day: date,
     hour: int,
     minute: int,
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
+    full_days: frozenset[int] = frozenset(),
 ) -> bool:
-    """Indique si l'instant (day, hour:minute) tombe en heures creuses
-
-    Début de plage inclus, fin exclue. Aucune plage : jamais creux, sauf le week-end
-    pour une offre weekend_offpeak.
-    """
-    if weekend_offpeak and day.weekday() >= 5:
+    if (weekend_offpeak and day.weekday() >= 5) or day.weekday() in full_days:
         return True
     t = hour * 60 + minute
     for start, end in ranges_for_day(ranges, day):
@@ -248,22 +253,17 @@ def is_offpeak(
             return True
     return False
 
-
 def offpeak_fraction(
     day: date,
     start_minute: int,
     duration: int,
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
+    full_days: frozenset[int] = frozenset(),
 ) -> float:
-    """Part (0 à 1) du créneau [start_minute, start_minute + duration[ qui tombe en heures creuses
-
-    Une plage HC peut commencer ou finir en cours de créneau (23h32-5h32 sur une courbe à 30 min) :
-    le créneau 23h30-0h00 compte alors pour 28/30 en HC et 2/30 en HP.
-    """
     if duration <= 0:
-        return 1.0 if is_offpeak(day, start_minute // 60, start_minute % 60, ranges, weekend_offpeak) else 0.0
-    if weekend_offpeak and day.weekday() >= 5:
+        return 1.0 if is_offpeak(day, start_minute // 60, start_minute % 60, ranges, weekend_offpeak, full_days) else 0.0
+    if (weekend_offpeak and day.weekday() >= 5) or day.weekday() in full_days:
         return 1.0
     end_minute = start_minute + duration
     covered = _covered_minutes(ranges_for_day(ranges, day), start_minute, min(end_minute, 24 * 60))
@@ -345,6 +345,7 @@ def is_offpeak_slot(
     interval_start: str | None,
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
+    full_days: frozenset[int] = frozenset(),
 ) -> bool | None:
     """is_offpeak pour un créneau détaillé "HH:MM" ; None si l'heure est absente ou illisible"""
     if not interval_start:
@@ -354,7 +355,7 @@ def is_offpeak_slot(
         hour, minute = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
     except ValueError:
         return None
-    return is_offpeak(day, hour, minute, ranges, weekend_offpeak)
+    return is_offpeak(day, hour, minute, ranges, weekend_offpeak, full_days)
 
 
 def offpeak_slot_fraction(
@@ -363,6 +364,7 @@ def offpeak_slot_fraction(
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
     minutes: int = _DEFAULT_INTERVAL_MINUTES,
+    full_days: frozenset[int] = frozenset(),
 ) -> float | None:
     """offpeak_fraction pour un créneau détaillé "HH:MM" ; None si l'heure est absente ou illisible"""
     if not interval_start:
@@ -372,13 +374,18 @@ def offpeak_slot_fraction(
         hour, minute = int(parts[0]), int(parts[1]) if len(parts) > 1 else 0
     except ValueError:
         return None
-    return offpeak_fraction(day, hour * 60 + minute, minutes, ranges, weekend_offpeak)
+    return offpeak_fraction(day, hour * 60 + minute, minutes, ranges, weekend_offpeak, full_days)
 
 
-def _record_hc_fraction(record: DetailedRecord, ranges: list[tuple[int, int]], weekend_offpeak: bool) -> float | None:
+def _record_hc_fraction(
+    record: DetailedRecord,
+    ranges: list[tuple[int, int]],
+    weekend_offpeak: bool,
+    full_days: frozenset[int] = frozenset(),
+) -> float | None:
     """Part HC d'un relevé détaillé (0 à 1), None s'il n'est pas ventilable"""
     return offpeak_slot_fraction(
-        record.date, record.interval_start, ranges, weekend_offpeak, interval_minutes(record.raw_data)
+        record.date, record.interval_start, ranges, weekend_offpeak, interval_minutes(record.raw_data), full_days
     )
 
 
@@ -386,11 +393,12 @@ def split_hp_hc_wh(
     records: Iterable[DetailedRecord],
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
+    full_days: frozenset[int] = frozenset(),
 ) -> dict[str, float]:
     """Ventile des relevés détaillés en {"hp": Wh, "hc": Wh} (relevés sans interval_start ignorés)"""
     totals = {"hp": 0.0, "hc": 0.0}
     for record in records:
-        fraction = _record_hc_fraction(record, ranges, weekend_offpeak)
+        fraction = _record_hc_fraction(record, ranges, weekend_offpeak, full_days)
         if fraction is not None and record.value:
             value = interval_wh(record.value, record.raw_data)
             totals["hc"] += value * fraction
@@ -413,6 +421,7 @@ def summarize_hp_hc_kwh(
     today: date,
     ranges: list[tuple[int, int]],
     weekend_offpeak: bool = False,
+    full_days: frozenset[int] = frozenset(),
     year_start: date | None = None,
 ) -> dict[str, float]:
     """Totaux HP/HC en kWh (arrondis à 2 décimales) pour hier, la semaine, le mois et l'année en cours
@@ -429,7 +438,7 @@ def summarize_hp_hc_kwh(
     wh = {f"{p}_{t}": 0.0 for p in ("yesterday", *starts) for t in ("hp", "hc")}
 
     for record in records:
-        fraction = _record_hc_fraction(record, ranges, weekend_offpeak)
+        fraction = _record_hc_fraction(record, ranges, weekend_offpeak, full_days)
         if fraction is None or not record.value or record.date > today:
             continue
         value = interval_wh(record.value, record.raw_data)

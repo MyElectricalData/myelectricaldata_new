@@ -4,6 +4,7 @@ Abstract base class for all exporters.
 """
 
 import logging
+import dataclasses
 from abc import ABC, abstractmethod
 from datetime import date
 from typing import Any
@@ -18,6 +19,7 @@ from .tariff import (
     TariffProfile,
     hp_hc_window_start,
     is_zen_flex_offer,
+    parse_full_offpeak_days,
     parse_offpeak_ranges,
     summarize_hp_hc_kwh,
     tariff_profile,
@@ -165,6 +167,11 @@ class BaseExporter(ABC):
         offpeak_ranges = parse_offpeak_ranges(contract.offpeak_hours) if contract else []
         if not offpeak_ranges and pdl_data:
             offpeak_ranges = parse_offpeak_ranges(pdl_data.offpeak_hours)
+        full_days: frozenset[int] = frozenset()
+        if contract and contract.offpeak_hours:
+            full_days = parse_full_offpeak_days(contract.offpeak_hours)
+        if not full_days and pdl_data:
+            full_days = parse_full_offpeak_days(pdl_data.offpeak_hours)
         subscribed_power = (contract and contract.subscribed_power) or (pdl_data and pdl_data.subscribed_power) or None
 
         offer = None
@@ -204,6 +211,7 @@ class BaseExporter(ABC):
         if pdl_data and profile.family == "HC_HP" and not zen_flex:
             offpeak_ranges = with_seasons(offpeak_ranges, pdl_data.offpeak_hours)
 
+        profile = dataclasses.replace(profile, full_offpeak_days=full_days)
         return profile, offpeak_ranges, subscribed_power
 
     async def _get_hp_hc_summary(self, db: AsyncSession, pdl: str, today: date) -> dict[str, float] | None:
@@ -235,7 +243,14 @@ class BaseExporter(ABC):
         detailed = result.all()
         if not detailed:
             return None
-        return summarize_hp_hc_kwh(detailed, today, offpeak_ranges, profile.weekend_offpeak, year_start)
+        return summarize_hp_hc_kwh(
+            detailed,
+            today,
+            offpeak_ranges,
+            profile.weekend_offpeak,
+            full_days=profile.full_offpeak_days,
+            year_start=year_start,
+        )
 
     async def close(self) -> None:
         """Close any open connections"""

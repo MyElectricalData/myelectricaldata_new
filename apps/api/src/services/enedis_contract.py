@@ -122,6 +122,26 @@ def parse_contract(contract: dict[str, Any]) -> dict[str, Any]:
         or bool(synthese.get("generation_last_activation_date")),
     }
 
+def merge_offpeak_hours(current: Any, new: Any) -> Any:
+    """Fusionne les plages HC issues du contrat avec les données saisies localement.
+
+    Stockage canonique : {"ranges": [...], "full_offpeak_weekdays": [...], "seasons": {...}}.
+    full_offpeak_weekdays n'est jamais écrasée par une synchro Enedis ; "seasons" est
+    conservée quand seules les plages changent, et retirée par "seasons": null/vide.
+    """
+    if isinstance(new, list):
+        new = {"ranges": new}
+    if not isinstance(new, dict):
+        return new
+    if isinstance(current, dict) and "full_offpeak_weekdays" in current and "full_offpeak_weekdays" not in new:
+        new = {**new, "full_offpeak_weekdays": current["full_offpeak_weekdays"]}
+    old_seasons = current.get("seasons") if isinstance(current, dict) else None
+    if "seasons" not in new and old_seasons:
+        new = {**new, "seasons": old_seasons}
+    elif "seasons" in new and not new["seasons"]:
+        new = {k: v for k, v in new.items() if k != "seasons"}
+    return new
+
 
 def apply_contract_to_pdl(pdl: Any, contract: dict[str, Any], log_prefix: str = "[CONTRAT]") -> dict[str, Any]:
     """Reporte puissance, heures creuses et date de mise en service sur le PDL.
@@ -133,10 +153,7 @@ def apply_contract_to_pdl(pdl: Any, contract: dict[str, Any], log_prefix: str = 
     if parsed["subscribed_power"] is not None:
         pdl.subscribed_power = parsed["subscribed_power"]
     if parsed["offpeak_hours"] is not None:
-        # Heures creuses saisonnières saisies dans l'interface : absentes du contrat, conservées
-        seasons = pdl.offpeak_hours.get("seasons") if isinstance(pdl.offpeak_hours, dict) else None
-        offpeak = parsed["offpeak_hours"]
-        pdl.offpeak_hours = {**offpeak, "seasons": seasons} if seasons and isinstance(offpeak, dict) else offpeak
+        pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, parsed["offpeak_hours"])
     if parsed["activation_date"] is not None:
         pdl.activation_date = parsed["activation_date"]
     logger.info(

@@ -78,7 +78,12 @@ def curve(first_minute: int, last_minute: int, step: int, watts: int, raw_data: 
     ]
 
 
-async def export_hc_hp(session: AsyncSession, records: list[ConsumptionData], total_wh: int) -> tuple[float, float]:
+async def export_hc_hp(
+    session: AsyncSession,
+    records: list[ConsumptionData],
+    total_wh: int,
+    full_days: frozenset[int] = frozenset(),
+) -> tuple[float, float]:
     """(HC, HP) kWh d'hier publiés dans `dailyweek_HC` et `dailyweek_HP` de la carte Linky"""
     session.add_all(records)
     session.add(
@@ -94,7 +99,9 @@ async def export_hc_hp(session: AsyncSession, records: list[ConsumptionData], to
     await session.commit()
 
     exporter = HomeAssistantExporter({"mqtt_broker": "mqtt.local"})
-    exporter._get_pdl_contract_info = AsyncMock(return_value=(TariffProfile("HC_HP"), NIGHT, None))  # type: ignore[method-assign]
+    exporter._get_pdl_contract_info = AsyncMock(  # type: ignore[method-assign]
+        return_value=(TariffProfile("HC_HP", full_offpeak_days=full_days), NIGHT, None)
+    )
     published: dict[str, Any] = {}
 
     async def capture(client: Any, *, attributes: dict[str, Any] | None = None, **kwargs: Any) -> None:
@@ -172,5 +179,31 @@ async def test_pas_mixte_matin_sans_pas_declare(session: AsyncSession) -> None:
     records = curve(0, 720, 30, 1000, {}) + curve(720, 1440, 10, 1000, PT10M)
 
     hc, hp = await export_hc_hp(session, records, 24000)
+
+    assert (hc, hp) == (pytest.approx(8.0), pytest.approx(16.0))
+
+
+# =============================================================================
+# Jours entièrement HC (full_offpeak_weekdays) : hier = mardi 27 octobre 2026 (weekday 1)
+# =============================================================================
+
+
+async def test_jour_coche_entierement_hc(session: AsyncSession) -> None:
+    """Hier (mardi) coché « entièrement HC » : 24 kWh en HC, 0 en HP malgré les plages 22h-6h"""
+    hc, hp = await export_hc_hp(session, curve(0, 1440, 30, 1000, PT30M), 24000, full_days=frozenset({1}))
+
+    assert (hc, hp) == (pytest.approx(24.0), pytest.approx(0.0))
+
+
+async def test_jour_coche_entierement_hc_au_pas_de_15_min(session: AsyncSession) -> None:
+    """Même résultat à 15 min : la bascule en HC ne casse pas la conversion W -> Wh du pas"""
+    hc, hp = await export_hc_hp(session, curve(0, 1440, 15, 1000, PT15M), 24000, full_days=frozenset({1}))
+
+    assert (hc, hp) == (pytest.approx(24.0), pytest.approx(0.0))
+
+
+async def test_autre_jour_coche_garde_la_repartition_habituelle(session: AsyncSession) -> None:
+    """Seul le mercredi (2) est coché : hier (mardi) garde 8 kWh de HC et 16 kWh de HP"""
+    hc, hp = await export_hc_hp(session, curve(0, 1440, 30, 1000, PT30M), 24000, full_days=frozenset({2}))
 
     assert (hc, hp) == (pytest.approx(8.0), pytest.approx(16.0))

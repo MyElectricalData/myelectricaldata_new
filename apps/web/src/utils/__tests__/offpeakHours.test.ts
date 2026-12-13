@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { isOffpeakHourInConfig, isOffpeakTime, isTempoOption, offpeakConfigResolver, offpeakFraction, offpeakRangesResolver, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
+import { isFullOffpeakDay, isOffpeakHourInConfig, isOffpeakTime, isTempoOption, offpeakConfigResolver, offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons, seasonOf } from '../offpeakHours'
 
 // Contrat dont les plages HC ne tombent pas sur la demi-heure (cas réel comparé au ZLinky)
 const DECALEES = parseOffpeakHours({ ranges: ['23:32-05:32', '14:32-16:32'] })
@@ -154,5 +154,53 @@ describe('isOffpeakHourInConfig (simulateur, classement par heure entière)', ()
     expect(isOffpeakHourInConfig(2, { default: 'HC (2H30-6H30;13H00-15H00)' })).toBe(true)
     expect(isOffpeakHourInConfig(23, { default: 'HC (22H00-6H00)', seasons: { winter: ['13:00-15:00'] } } as never)).toBe(true)
     expect(isOffpeakHourInConfig(14, { ranges: ['22:00-06:00'], seasons: { winter: ['13:00-15:00'] } } as never)).toBe(false)
+  })
+})
+
+describe('jours entièrement HC (full_offpeak_weekdays, 0 = lundi)', () => {
+  it('ne garde que les entiers 0 à 6, sans doublon, triés', () => {
+    expect(parseFullOffpeakDays({ full_offpeak_weekdays: [6, 0, 9, -1, 2.5, 'x', 2, 2] })).toEqual([0, 2, 6])
+  })
+
+  it('sans champ ou liste invalide : aucun jour entier', () => {
+    expect(parseFullOffpeakDays({ ranges: ['22:00-06:00'] })).toEqual([])
+    expect(parseFullOffpeakDays({ full_offpeak_weekdays: 'lundi' })).toEqual([])
+    expect(parseFullOffpeakDays(undefined)).toEqual([])
+  })
+
+  it('lundi vaut 0 et dimanche vaut 6 (et non 0)', () => {
+    // 2026-12-07 est un lundi, 2026-12-06 un dimanche
+    expect(isFullOffpeakDay('2026-12-07', { full_offpeak_weekdays: [0] })).toBe(true)
+    expect(isFullOffpeakDay('2026-12-06', { full_offpeak_weekdays: [0] })).toBe(false)
+    expect(isFullOffpeakDay('2026-12-06', { full_offpeak_weekdays: [6] })).toBe(true)
+    expect(isFullOffpeakDay('2026-12-07', { full_offpeak_weekdays: [6] })).toBe(false)
+  })
+
+  it('une chaîne AAAA-MM-JJT00:30 garde le jour de Paris', () => {
+    expect(isFullOffpeakDay('2026-12-07T00:30:00', { full_offpeak_weekdays: [0] })).toBe(true)
+  })
+})
+
+describe('jour entièrement HC (full_offpeak_weekdays)', () => {
+  // 2027-01-18 et 2027-07-19 sont des lundis ; 2027-01-19 est un mardi
+  const cfg = {
+    ranges: ['22:00-06:00'],
+    seasons: { summer: ['11:00-17:00'], winter: ['13:00-15:00'] },
+    full_offpeak_weekdays: [0],
+  }
+  const at = offpeakRangesResolver(cfg)
+
+  it('un lundi coché est HC toute la journée, en hiver comme en été', () => {
+    for (const d of [new Date(2027, 0, 18), new Date(2027, 6, 19)]) {
+      expect(isOffpeakTime(12, 0, at(d))).toBe(true)
+      expect(isOffpeakTime(3, 30, at(d))).toBe(true)
+      expect(offpeakFraction(9, 0, 30, at(d))).toBe(1)
+    }
+  })
+
+  it('un mardi non coché garde ses plages saisonnières', () => {
+    expect(isOffpeakTime(12, 0, at(new Date(2027, 0, 19)))).toBe(false)
+    expect(isOffpeakTime(14, 0, at(new Date(2027, 0, 19)))).toBe(true) // HC hiver 13h-15h
+    expect(isOffpeakTime(23, 0, at(new Date(2027, 0, 19)))).toBe(false) // 23h : HP en hiver
   })
 })
