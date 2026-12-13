@@ -104,9 +104,12 @@ relecture des points côté base).
 - Le bouton **Tester** détecte ces deux cas (401 et 404) avant le premier export.
 - Dans InfluxDB, les données gardent la forme mesure + champs (`electricity_consumption`, champ
   `value_kwh`) au lieu des noms de séries VictoriaMetrics décrits plus bas.
-- La section **Métriques VictoriaMetrics** de la page ne relit que VictoriaMetrics (elle interroge son
-  API de requête, absente d'InfluxDB) : avec InfluxDB elle reste vide même quand l'export a réussi.
-  Vérifier les données dans InfluxDB (Data Explorer) ou dans Grafana.
+- La section **Métriques VictoriaMetrics** de la page relit aussi InfluxDB 1.8 et 2.x : elle reconnaît
+  InfluxDB à l'en-tête `X-Influxdb-Version` et l'interroge en InfluxQL (`/query`, même base ou bucket,
+  mêmes identifiants ; en 2.x, le jeton doit avoir le droit de **lecture** sur le bucket). Elle affiche
+  le dernier point de chaque série, sous les mêmes noms que VictoriaMetrics (`electricity_consumption_value_kwh`).
+  Un refus (jeton, base inconnue, serveur injoignable) s'affiche en erreur avec le geste à faire,
+  jamais en liste vide.
 - Les mesures (`electricity_*`) ne sont pas celles du client V1 (`consumption`,
   `consumption_detail`…) : les tableaux Grafana V1 ne les lisent pas. Correspondance et solutions
   dans [Migrer depuis la V1](../migration-v1.md#mqtt-influxdb-et-grafana).
@@ -228,7 +231,9 @@ curl -X POST "http://localhost:8428/write?db=myelectricaldata" \
 ```
 
 La page **VictoriaMetrics** relit ensuite les séries par l'API Prometheus de VictoriaMetrics
-(`/api/v1/label/__name__/values`, puis `/api/v1/query`).
+(`/api/v1/label/__name__/values`, puis `/api/v1/query`). Une réponse qui porte l'en-tête
+`X-Influxdb-Version` désigne InfluxDB, relu en InfluxQL (`SHOW MEASUREMENTS`, puis le dernier point
+de chaque série). Un listage illisible ou refusé est une erreur affichée, jamais une liste vide.
 
 ---
 
@@ -347,7 +352,8 @@ Pour une haute disponibilité :
 En cluster, l'écriture passe par vminsert, qui reçoit le line protocol sous
 `/insert/<compte>/influx/write` : renseigner l'URL `http://<vminsert>:8480/insert/0/influx`
 (l'exportateur y ajoute `/write`). La page VictoriaMetrics relit les séries sous `{url}/api/v1/...`,
-chemin que vminsert ne sert pas : la relecture se fait alors dans Grafana, branché sur vmselect
+chemin que vminsert ne sert pas : la section Métriques affiche alors une erreur qui renvoie vers
+vmselect, et la relecture se fait dans Grafana, branché sur vmselect
 (`http://<vmselect>:8481/select/0/prometheus`).
 
 ---
@@ -404,4 +410,6 @@ apps/api/src/services/exporters/victoriametrics.py
 - `run_full_export` : construit toutes les lignes (`_build_*_lines`), puis `_send_lines` les envoie
   par lots de 1000 sur `POST {url}/write?db=<base>`
 - `_to_line_protocol` : une ligne `mesure,tag=valeur champ=valeur horodatage_ns`
-- `read_metrics` : relecture pour la page VictoriaMetrics (API Prometheus)
+- `read_metrics` : relecture pour la page VictoriaMetrics ; détecte InfluxDB (`X-Influxdb-Version`),
+  relit VictoriaMetrics en PromQL et InfluxDB en InfluxQL (`_read_influx_metrics`) ; 0 métrique avec
+  une erreur = `success: false`
