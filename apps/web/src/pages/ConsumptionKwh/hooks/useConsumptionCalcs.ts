@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { isTempoOption, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
+import { effectiveOffpeakHours, isTempoOption, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
@@ -500,9 +500,11 @@ export function useConsumptionCalcs({
       return []
     }
 
-    const offpeakRangesAt = offpeakRangesResolver(selectedPDLDetails?.offpeak_hours, {
-      ignoreSeasons: isTempoOption(selectedPDLDetails?.pricing_option),
-    })
+    // Tempo sans plage remontée : 22h-6h (MED-236, #274)
+    const offpeakRangesAt = offpeakRangesResolver(
+      effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option),
+      { ignoreSeasons: isTempoOption(selectedPDLDetails?.pricing_option) },
+    )
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
       queryKey: ['consumptionDetail', selectedPDL],
@@ -597,12 +599,14 @@ export function useConsumptionCalcs({
 
   // Calculate monthly HC/HP data for each analysis period
   const monthlyHcHpByYear = useMemo(() => {
-    if (!selectedPDL || !selectedPDLDetails?.offpeak_hours) {
+    // Tempo sans plage remontée : 22h-6h (MED-236, #274) ; les autres options sans plage restent sans répartition
+    const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
+    if (!selectedPDL || !offpeakHours) {
       return []
     }
 
-    const offpeakRangesAt = offpeakRangesResolver(selectedPDLDetails.offpeak_hours, {
-      ignoreSeasons: isTempoOption(selectedPDLDetails.pricing_option),
+    const offpeakRangesAt = offpeakRangesResolver(offpeakHours, {
+      ignoreSeasons: isTempoOption(selectedPDLDetails?.pricing_option),
     })
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({

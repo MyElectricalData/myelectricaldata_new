@@ -4,7 +4,8 @@ import { Download, ZoomOut, Calendar } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { ModernButton } from './ModernButton'
 import { BaseEstimateNotice } from './BaseEstimateNotice'
-import { hasOffpeakRanges } from '@/utils/offpeakHours'
+import { TempoDefaultOffpeakNotice } from './TempoDefaultOffpeakNotice'
+import { effectiveOffpeakHours, hasOffpeakRanges, isTempoOffpeakFallback } from '@/utils/offpeakHours'
 
 // Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
 const formatDay = (date: Date) =>
@@ -72,8 +73,11 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
   // présentée comme une estimation (MED-231, #274, comme en V1). En Base, la mention promet un calcul
   // sur les plages du PDL : il en faut une lisible, sinon ce serait le défaut 22h-6h
   const isBasePricing = selectedPDLDetails?.pricing_option === 'BASE'
+  // Tempo sans plage remontée par Enedis ni saisie : 22h-6h, signalé par une mention (MED-236, #274)
+  const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
+  const isTempoFallback = isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
-  if (monthlyHcHpByYear.length === 0 || !selectedPDLDetails?.offpeak_hours || (isBasePricing && !hasOffpeakRanges(selectedPDLDetails.offpeak_hours))) {
+  if (monthlyHcHpByYear.length === 0 || !offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))) {
     return null
   }
 
@@ -179,6 +183,7 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, isDarkMode 
       </h3>
 
       {isBasePricing && <BaseEstimateNotice />}
+      {isTempoFallback && <TempoDefaultOffpeakNotice />}
 
       {/* Tabs and buttons - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">

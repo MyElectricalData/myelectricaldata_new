@@ -114,6 +114,28 @@ export function isTempoOption(option?: string | null): boolean {
   return (option || '').toUpperCase().includes('TEMPO')
 }
 
+/** Heures creuses Tempo fixées au niveau national, quand Enedis ne remonte aucune plage (MED-236, #274) */
+export const TEMPO_DEFAULT_OFFPEAK: { ranges: string[] } = Object.freeze({ ranges: Object.freeze(['22:00-06:00']) as string[] })
+
+/**
+ * Offre Tempo sans plage HC lisible (ni saisie de l'utilisateur, ni plage Enedis) : les calculs
+ * prennent alors 22h-6h. Saisons et jours entiers HC ne comptent pas, Tempo les ignore (ignoreSeasons).
+ */
+export function isTempoOffpeakFallback(offpeakConfig: unknown, option?: string | null): boolean {
+  if (!isTempoOption(option)) return false
+  if (!offpeakConfig || typeof offpeakConfig !== 'object') return true
+  return parseOffpeakHours(offpeakConfig as Parameters<typeof parseOffpeakHours>[0]).length === 0
+}
+
+/**
+ * Configuration HC à utiliser pour les calculs et l'affichage : celle du PDL, ou 22h-6h pour une offre
+ * Tempo qui n'en a pas. Calcul seul : jamais écrit dans pdl.offpeak_hours, pour ne pas se confondre avec
+ * une saisie ni survivre à un changement d'offre. Rend la même référence hors repli (dépendances de hooks).
+ */
+export function effectiveOffpeakHours<T>(offpeakConfig: T, option?: string | null): T | typeof TEMPO_DEFAULT_OFFPEAK {
+  return isTempoOffpeakFallback(offpeakConfig, option) ? TEMPO_DEFAULT_OFFPEAK : offpeakConfig
+}
+
 /**
  * Plages HC à appliquer selon le jour du relevé : plages de la saison à partir de la date de
  * début, sinon (avant cette date, ou saison non saisie) les plages habituelles.

@@ -269,3 +269,17 @@ def test_releve_a_cheval_sur_minuit_suit_les_plages_du_lendemain():
     assert offpeak_fraction(date(2027, 10, 31), 23 * 60 + 30, 60, ranges) == pytest.approx(0.5)
     # même saison des deux côtés : inchangé
     assert offpeak_fraction(date(2027, 12, 10), 23 * 60 + 30, 60, ranges) == 1.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("option", ["TEMPO", "HC_HP"])
+async def test_export_sans_plages_selon_option(option):
+    # MED-236 (#274) : Tempo utilise 22 h-6 h, HC_HP conserve une liste vide.
+    pdl = SimpleNamespace(pricing_option=option, offpeak_hours=None, subscribed_power=6, selected_offer_id=None)
+    _, ranges, _ = await _exporter()._get_pdl_contract_info(_fake_db(pdl, None, None), "123")
+    if option == "TEMPO":
+        assert ranges == list(DEFAULT_OFFPEAK_RANGES)
+        assert is_offpeak(date(2027, 7, 14), 23, 0, ranges)
+        assert not is_offpeak(date(2027, 7, 14), 12, 0, ranges)
+    else:
+        assert ranges == []

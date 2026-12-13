@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { DetailedCurve } from '../DetailedCurve'
+import { effectiveOffpeakHours } from '@/utils/offpeakHours'
 
 // recharts ne dessine rien sous jsdom : on capte les données du graphe et les zones de fond
 const chart = vi.hoisted(() => ({
@@ -166,4 +167,11 @@ describe('DetailedCurve : heures creuses saisonnières', () => {
     ])
     expect(screen.getByText(/HC\s*1[.,]60\s*kWh/)).toBeInTheDocument()
   })
+})
+
+// MED-236 (#274) : le repli Tempo ombre exactement les créneaux de 22 h à 6 h.
+it('ombre les 16 créneaux du repli Tempo', () => {
+  renderCurve(effectiveOffpeakHours(null, 'TEMPO') as any, { ignoreSeasons: true })
+  expect(shadedTimes()).toEqual(new Set(times.filter(isHc)))
+  expect(shadedTimes().size).toBe(16)
 })
