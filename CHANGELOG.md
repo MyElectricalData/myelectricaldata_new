@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.38.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.7...2.38.0) (2026-12-13)
+
+### Features
+
+* **helm:** MED-216 / workers uvicorn et pool PostgreSQL par process dans le chart serveur ([cec4b65](https://github.com/MyElectricalData/myelectricaldata_new/commit/cec4b65900db513093dfa10442acb2c930ace007))
+
 ## [2.37.7](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.6...2.37.7) (2026-12-13)
 
 ### Performance
