@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.37.7](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.6...2.37.7) (2026-12-13)
+
+### Performance
+
+* **api:** MED-216 / cache court de l'auth par client_secret, logs alleges vers Valkey, workers uvicorn ([b5180b1](https://github.com/MyElectricalData/myelectricaldata_new/commit/b5180b108db30329adedec440f272bd2b5f893f1))
+* **api:** MED-216 / cache d'auth : epoque globale lue avant la requete SQL ([833114e](https://github.com/MyElectricalData/myelectricaldata_new/commit/833114e66ad2e4eeb3dd6776241a98be1f78131d))
+* **api:** MED-216 / cache d'auth reserve aux lectures (GET, HEAD) ([517bd37](https://github.com/MyElectricalData/myelectricaldata_new/commit/517bd3700ab6e673556785b72a767f6df9472be0))
+
 ## [2.37.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.37.5...2.37.6) (2026-12-12)
 
 ### Bug Fixes
