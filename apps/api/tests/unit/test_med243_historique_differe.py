@@ -130,10 +130,10 @@ async def test_quota_global_sur_jour_ancien_reste_en_echec(db, nature, raison):
     assert statut.status == SyncStatusType.FAILED
 
 
-@pytest.mark.parametrize("nature", ["quotidien", "puissance"])
+@pytest.mark.parametrize("nature", ["quotidien", "courbe", "puissance"])
 @pytest.mark.parametrize("raison", ["history_budget", "load_curve_budget"])
 async def test_budget_sur_jour_recent_reste_en_echec(db, nature, raison):
-    """Un refus de budget sur J-1 reste un échec et se propage."""
+    """Un refus de budget sur J-1 reste un échec et se propage (heures de pointe MED-228 : courbe récente refusée)."""
     jour = date.today() - timedelta(days=1)
     service, statut, granularite = await preparer_synchronisation(db, nature, {jour})
     refus = RateLimitExceededError("budget", reason=raison, retry_at=datetime.now(UTC) + timedelta(hours=1))
@@ -145,3 +145,22 @@ async def test_budget_sur_jour_recent_reste_en_echec(db, nature, raison):
     assert exception.value is refus
     fetch.assert_awaited_once_with(PRM, jour.isoformat(), (jour + timedelta(days=1)).isoformat())
     assert statut.status == SyncStatusType.FAILED
+
+
+@pytest.mark.parametrize(
+    ("recul", "attendu"),
+    [(4, SyncStatusType.SUCCESS), (3, SyncStatusType.FAILED)],
+    ids=["fin-J-3-ancien", "fin-J-2-recent"],
+)
+async def test_frontiere_j3_du_report_historique(db, recul, attendu):
+    """Ancien = fin exclue <= aujourd'hui - 3 (classe de la passerelle, ENEDIS_RECENT_DAYS) ; au-delà, échec."""
+    jour = date.today() - timedelta(days=recul)
+    service, statut, granularite = await preparer_synchronisation(db, "quotidien", {jour})
+    refus = RateLimitExceededError("budget", reason="history_budget", retry_at=datetime.now(UTC) + timedelta(hours=1))
+    fetch = AsyncMock(side_effect=refus)
+
+    with pytest.raises(RateLimitExceededError):
+        await lancer_synchronisation(service, "quotidien", granularite, fetch)
+
+    fetch.assert_awaited_once_with(PRM, jour.isoformat(), (jour + timedelta(days=1)).isoformat())
+    assert statut.status == attendu
