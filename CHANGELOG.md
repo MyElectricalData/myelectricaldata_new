@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.46.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.45.0...2.46.0) (2026-12-14)
+
+### Features
+
+* **web:** MED-234 / page VictoriaMetrics : relecture annoncée pour InfluxDB 1.8 et 2.x ([091be1d](https://github.com/MyElectricalData/myelectricaldata_new/commit/091be1d6ab08f111465907c859067728e8785610))
+
+### Bug Fixes
+
+* **api:** MED-234 / base ou bucket InfluxDB inconnu : erreur, pas une liste vide ([beb468f](https://github.com/MyElectricalData/myelectricaldata_new/commit/beb468f0831792e7b281089e3fd18e14b9c620d5))
+* **api:** MED-234 / relecture VictoriaMetrics et InfluxDB sans succès silencieux ([45c0b90](https://github.com/MyElectricalData/myelectricaldata_new/commit/45c0b90fe2b97d17bc673573711db6c62b9c3fe7))
+* **api:** MED-234 / revue : filtre PDL vide, réponse InfluxDB sans résultat, catégorie EcoWatt ([8d2b9a3](https://github.com/MyElectricalData/myelectricaldata_new/commit/8d2b9a362ce895b817ebd9967364b7d9a492b695))
+
 ## [2.45.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.44.0...2.45.0) (2026-12-14)
 
 ### Features
