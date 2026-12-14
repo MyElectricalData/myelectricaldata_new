@@ -19,7 +19,15 @@ vi.mock('@/api/enedis', () => ({ enedisApi: { getConsumptionDaily: vi.fn(), getM
 vi.mock('@/api/admin', () => ({ adminApi: { clearAllConsumptionCache: vi.fn() } }))
 vi.mock('@/stores/notificationStore', () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), loading: vi.fn(), dismiss: vi.fn() } }))
 vi.mock('../components/HcHpDistribution', () => ({ HcHpDistribution: ({ hcHpByYear }: { hcHpByYear: unknown[] }) => <div data-testid="annual-hchp">{hcHpByYear.length}</div> }))
-vi.mock('../components/MonthlyHcHp', () => ({ MonthlyHcHp: ({ monthlyHcHpByYear }: { monthlyHcHpByYear: unknown[] }) => <div data-testid="monthly-hchp">{monthlyHcHpByYear.length}</div> }))
+// data-at-mount : ce que voit l'initialiseur de selectedYears du vrai composant, qui ne se refait pas ensuite.
+// Monté vide puis rempli, il garderait la sélection par défaut (indice 0) au lieu de la période complète.
+vi.mock('../components/MonthlyHcHp', async () => {
+  const { useState } = await vi.importActual<typeof import('react')>('react')
+  return { MonthlyHcHp: ({ monthlyHcHpByYear }: { monthlyHcHpByYear: unknown[] }) => {
+    const [atMount] = useState(monthlyHcHpByYear.length)
+    return <div data-testid="monthly-hchp" data-at-mount={atMount}>{monthlyHcHpByYear.length}</div>
+  } }
+})
 vi.mock('../components/YearlyConsumption', () => ({ YearlyConsumption: () => <div data-testid="yearly-consumption" /> }))
 vi.mock('../components/AnnualCurve', () => ({ AnnualCurve: () => <div /> }))
 vi.mock('../components/PowerPeaks', () => ({ PowerPeaks: () => <div /> }))
@@ -56,6 +64,7 @@ const open = (client: QueryClient) => render(<QueryClientProvider client={client
 const expectDistribution = () => {
   expect(Number(screen.getByTestId('annual-hchp').textContent)).toBeGreaterThan(0)
   expect(Number(screen.getByTestId('monthly-hchp').textContent)).toBeGreaterThan(0)
+  expect(Number(screen.getByTestId('monthly-hchp').dataset.atMount)).toBeGreaterThan(0)
 }
 describe('ConsumptionKwh : récupération tardive (MED-239)', () => {
   const originalPdl = usePdlStore.getState().selectedPdl
