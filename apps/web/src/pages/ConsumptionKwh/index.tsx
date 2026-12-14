@@ -26,7 +26,7 @@ import { DetailedCurve } from '@/components/DetailedCurve'
 import { MonthlyHcHp } from './components/MonthlyHcHp'
 import { PowerPeaks } from './components/PowerPeaks'
 import { useAllPdls } from '@/hooks/useAllPdls'
-import { effectiveOffpeakHours, isTempoOption } from '@/utils/offpeakHours'
+import { useKwhOffpeak } from './hooks/useKwhOffpeak'
 
 // Renamed from Consumption to ConsumptionKwh
 export default function ConsumptionKwh() {
@@ -166,6 +166,9 @@ export default function ConsumptionKwh() {
     return allActivePdls.filter(pdl => pdl.has_consumption === true)
   }, [allActivePdls])
 
+  // Heures creuses de la page : offre Zen Flex choisie (grille EDF, MED-237), repli Tempo, plages du PDL
+  const { selectedOffer, offpeakHours, curveOffpeakHours, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
+
   const {
     chartData,
     powerByYearData,
@@ -178,6 +181,7 @@ export default function ConsumptionKwh() {
     detailData,
     selectedPDL,
     selectedPDLDetails,
+    selectedOffer,
     hcHpCalculationTrigger,
     detailDateRange
   })
@@ -355,12 +359,13 @@ export default function ConsumptionKwh() {
 
   // Trigger HC/HP calculation
   useEffect(() => {
-    if (hcHpCalculationTrigger > 0 && effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)) {
+    // offpeakHours en dépendance : le catalogue des offres (Zen Flex) peut arriver après les relevés
+    if (hcHpCalculationTrigger > 0 && offpeakHours) {
       setTimeout(() => {
         setHcHpCalculationComplete(true)
       }, 500)
     }
-  }, [hcHpCalculationTrigger, selectedPDLDetails])
+  }, [hcHpCalculationTrigger, offpeakHours])
 
   // Auto-load dateRange from cache when page loads (ALWAYS if cache exists)
   // This runs when cache is detected OR when new data arrives
@@ -609,6 +614,7 @@ export default function ConsumptionKwh() {
               <HcHpDistribution
                 hcHpByYear={hcHpByYear}
                 selectedPDLDetails={selectedPDLDetails}
+                selectedOffer={selectedOffer}
               />
             </div>
           )}
@@ -731,14 +737,15 @@ export default function ConsumptionKwh() {
                 detailDateRange={detailDateRange}
                 onWeekOffsetChange={setDetailWeekOffset}
                 detailWeekOffset={detailWeekOffset}
-                offpeakHours={selectedPDLDetails?.pricing_option === 'BASE' ? undefined : effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)}
-                ignoreSeasons={isTempoOption(selectedPDLDetails?.pricing_option)}
+                offpeakHours={curveOffpeakHours}
+                ignoreSeasons={ignoreSeasons}
               />
 
               {/* Monthly HC/HP */}
               <MonthlyHcHp
                 monthlyHcHpByYear={monthlyHcHpByYear}
                 selectedPDLDetails={selectedPDLDetails}
+                selectedOffer={selectedOffer}
                 isDarkMode={isDarkMode}
               />
 
