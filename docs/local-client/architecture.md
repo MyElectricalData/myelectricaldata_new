@@ -417,6 +417,21 @@ raison explicite l'emporte toujours sur la distance de reprise (un `hourly_limit
 Limite connue : un `queue_full` reçu sur une **mesure** (et non sur le contrat ou l'adresse) pose toujours
 `rate_limited` (délestage voulu de la file, MED-176) jusqu'à son `retry_at`, sauf si le réessai ci-dessous est allumé.
 
+#### Historique ancien refusé par le budget de la passerelle (#249, MED-243)
+
+En local-first, les jours récents déjà en base ne sont pas redemandés : seul un vieux jour manquant (ex. un trou de
+janvier 2025) part à la passerelle, et il est refusé par le budget d'historique (`reason: history_budget` ou
+`load_curve_budget`, MED-190, MED-228). Comme rien d'autre n'était demandé, la mesure restait en `failed` alors que la
+courbe récente était à jour. Désormais, un refus **différé** (`DEFERRED_REASONS`) sur un bloc **entièrement ancien**
+(fin exclue <= J-3, la même coupure que la passerelle) garde le statut de la mesure (`success`), consigne
+« Historique différé (budget de la passerelle) : <plage> » dans `error_message` et pose `next_sync_at` au prochain
+passage planifié : le jour est redemandé aux synchros suivantes, refusé tant que le budget n'est pas rouvert. Même règle
+pour le quotidien, la courbe, la puissance max et la production (`_sync_energy_data`, `_sync_consumption_max_power`).
+Restent en `failed` : un refus sans raison ou `hourly_limit` (quota), le quota du compte, et un bloc qui touche J-3 à J-1
+(courbe refusée aux heures de pointe, MED-228). Le statut dit si la synchro échoue, `oldest_data_date` et
+`newest_data_date` disent ce qui est en base. Livré dans l'image client : les clients restés sur une version antérieure
+gardent l'ancien statut.
+
 #### Réessai unique d'une mesure après un refus bref (MED-232)
 
 Avec `SYNC_SHORT_REFUSAL_RETRY=true` (faux par défaut), un refus bref sur une **mesure** (quotidien, courbe, puissance
