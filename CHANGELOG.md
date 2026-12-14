@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.49.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.1...2.49.2) (2026-12-14)
+
+### Bug Fixes
+
+* **web:** MED-242 / revue : année glissante de février à 12 mois, prix mensuel jusqu'à 5 décimales ([f03adf7](https://github.com/MyElectricalData/myelectricaldata_new/commit/f03adf7acac88e8478d402086cbebe774c669caa))
+* **web:** MED-242 / simulateur, abonnement au nombre reel de mois et libelles de periode ([#279](https://github.com/MyElectricalData/myelectricaldata_new/issues/279)) ([46fc126](https://github.com/MyElectricalData/myelectricaldata_new/commit/46fc126ee354cb05686d38311233157b63a94b3e))
+
+### Refactoring
+
+* **web:** MED-242 / utilitaire de proratisation de l'abonnement au mois calendaire ([32a67f1](https://github.com/MyElectricalData/myelectricaldata_new/commit/32a67f14a0dcc224112481d4a45e3e311ea82f1b))
+
 ## [2.49.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.0...2.49.1) (2026-12-14)
 
 ### Bug Fixes
