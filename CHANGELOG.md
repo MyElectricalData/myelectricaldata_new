@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.47.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.46.0...2.47.0) (2026-12-14)
+
+### Features
+
+* **api:** MED-233 / export VictoriaMetrics/InfluxDB incrémental et rattrapage de l'historique ([3ede683](https://github.com/MyElectricalData/myelectricaldata_new/commit/3ede683dd5586b67ee10c5e4790cc98fd96ff56f))
+* **web:** MED-233 / section « Rattrapage de l'historique » de la page VictoriaMetrics ([59b4aa4](https://github.com/MyElectricalData/myelectricaldata_new/commit/59b4aa45c41ec5e9d167683afaa5c6204fd40e33))
+
+### Bug Fixes
+
+* **api:** MED-233 / le bouton Lancer pendant une synchro ne déplace pas le curseur de l'export ([b47c466](https://github.com/MyElectricalData/myelectricaldata_new/commit/b47c4664d44217d010a06ce8429c761e8ef0bd8a))
+* **api:** MED-233 / un relevé relu à l'identique par la synchro ne repousse plus son updated_at ([d77cfbe](https://github.com/MyElectricalData/myelectricaldata_new/commit/d77cfbea09f688f7a59cae6f5b70ae92b89407fe))
+
 ## [2.46.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.45.0...2.46.0) (2026-12-14)
 
 ### Features
