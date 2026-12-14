@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.49.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.2...2.49.3) (2026-12-14)
+
+### Bug Fixes
+
+* **api:** MED-243 / refus de budget sur un historique ancien : statut retenu, reprise reportee ([6950f4b](https://github.com/MyElectricalData/myelectricaldata_new/commit/6950f4b5e9f99575c1ff3545a1ca49a57ee1b969)), closes [#249](https://github.com/MyElectricalData/myelectricaldata_new/issues/249)
+* **api:** MED-243 / revue : next_sync_at = passage planifié suivant, message sans reprise promise ([b7ee637](https://github.com/MyElectricalData/myelectricaldata_new/commit/b7ee63707b9582a5be4200534e9fc67147f93f1c))
+
 ## [2.49.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.1...2.49.2) (2026-12-14)
 
 ### Bug Fixes
