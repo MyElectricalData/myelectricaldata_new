@@ -598,7 +598,9 @@ export function useConsumptionCalcs({
     }).filter(p => p.totalKwh > 0)
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, queryClient, preset, customDate])
+    // detailData : le cache est lu par findAll, mais la courbe arrivée après le premier rendu
+    // (« Récupérer » sur un navigateur vierge, MED-239) doit refaire le calcul
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, detailData, queryClient, preset, customDate])
 
   // Calculate monthly HC/HP data for each analysis period
   const monthlyHcHpByYear = useMemo(() => {
@@ -721,7 +723,9 @@ export function useConsumptionCalcs({
     }).filter((p, index) => p.months.length >= 12 || (index === 0 && p.months.length > 0 && isReferencePreset))
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, queryClient, preset, customDate])
+    // detailData : le cache est lu par findAll, mais la courbe arrivée après le premier rendu
+    // (« Récupérer » sur un navigateur vierge, MED-239) doit refaire le calcul
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, detailData, queryClient, preset, customDate])
 
   return {
     chartData,
