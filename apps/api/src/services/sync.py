@@ -526,6 +526,25 @@ def _recent_first_chunks(ranges: list[tuple[date, date]], chunk_days: int) -> li
     return chunks
 
 
+def _is_deferred_history(error: RateLimitExceededError, chunk_end: date, today: date) -> bool:
+    """Refus de budget (MED-131, MED-190) sur un bloc entièrement historique (MED-243, #249).
+
+    Même classe que la passerelle : fin exclue <= aujourd'hui - ENEDIS_RECENT_DAYS. Les blocs partent du plus récent
+    et la boucle s'arrête au premier refus : tout ce qui est plus récent que ce bloc est déjà en base ou vient
+    d'arriver, la mesure est à jour et seule la reprise de l'historique est reportée. Un bloc qui touche les jours
+    récents (courbe refusée aux heures de pointe, MED-228) reste un échec.
+    """
+    return error.reason in DEFERRED_REASONS and chunk_end <= today - timedelta(days=settings.ENEDIS_RECENT_DAYS)
+
+
+def _deferred_history_message(error: RateLimitExceededError, chunk_start: date, chunk_end: date) -> str:
+    """Message du statut pour un historique reporté : plage inclusive et reprise annoncée."""
+    resume = error.retry_at or _next_midnight_utc()
+    last_day = chunk_end - timedelta(days=1)
+    span = chunk_start.isoformat() if last_day <= chunk_start else f"{chunk_start.isoformat()} au {last_day.isoformat()}"
+    return f"Historique différé (budget de la passerelle) : {span}, reprise à {resume.isoformat()}"
+
+
 class SyncService:
     """Service to sync data from MyElectricalData API to the local database (PostgreSQL or SQLite)"""
 
@@ -1631,12 +1650,15 @@ class SyncService:
 
         total_synced = 0
         rate_limit_error: RateLimitExceededError | None = None
+        # Refus de budget sur l'historique seul (MED-243) : la mesure reste à jour, la reprise est reportée
+        deferred_error: RateLimitExceededError | None = None
+        deferred_message: str | None = None
         gateway_error: Exception | None = None
         errors: list[str] = []
 
         # Du plus récent au plus ancien (MED-190) : J-1 passe avant un refus de l'historique
         for current_start, current_end in _recent_first_chunks(missing_ranges, 365):
-            if rate_limit_error or gateway_error:
+            if rate_limit_error or deferred_error or gateway_error:
                 break
             try:
                 response = await self._fetch_with_short_retry(
@@ -1652,6 +1674,11 @@ class SyncService:
             except RateLimitExceededError as e:
                 await self.db.rollback()
                 await self.db.refresh(sync_status)
+                if _is_deferred_history(e, current_end, end_date):
+                    deferred_error = e
+                    deferred_message = _deferred_history_message(e, current_start, current_end)
+                    logger.info(f"[SYNC] max_power pour {usage_point_id} : {deferred_message}")
+                    break
                 rate_limit_error = e
                 logger.warning(
                     f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} (max_power) : {e}. "
@@ -1681,8 +1708,10 @@ class SyncService:
                 sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
             else:
                 sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
-            sync_status.error_message = "; ".join(errors[:5]) if errors else None
-            sync_status.next_sync_at = self._next_planned_sync_at()
+            sync_status.error_message = "; ".join([*errors[:5], *([deferred_message] if deferred_message else [])]) or None
+            sync_status.next_sync_at = (
+                (deferred_error.retry_at or _next_midnight_utc()) if deferred_error else self._next_planned_sync_at()
+            )
 
         sync_status.error_count = (sync_status.error_count or 0) + len(errors)
         sync_status.records_synced_last_run = total_synced
@@ -1703,6 +1732,9 @@ class SyncService:
         if gateway_error:
             # Statut déjà enregistré : sync_pdl le range en « error: » plutôt qu'en « synced 0 days » (MED-153)
             raise gateway_error
+        if deferred_error:
+            # Inchangé pour sync_pdl : « deferred: », le PDL continue (MED-131, MED-190)
+            raise deferred_error
         return total_synced
 
     async def _sync_energy_data(
@@ -1784,6 +1816,9 @@ class SyncService:
         # Clé du bilan de sync_pdl (consumption_daily, production_detail…) pour le réessai après refus bref
         measure = f"{data_type}_{'daily' if granularity == DataGranularity.DAILY else 'detail'}"
         rate_limit_error: RateLimitExceededError | None = None
+        # Refus de budget sur l'historique seul (MED-243) : la mesure reste à jour, la reprise est reportée
+        deferred_error: RateLimitExceededError | None = None
+        deferred_message: str | None = None
         gateway_error: Exception | None = None
 
         try:
@@ -1834,6 +1869,13 @@ class SyncService:
                     await self.db.rollback()
                     # Le rollback expire sync_status : le relire avant d'en lire error_count (MissingGreenlet sinon)
                     await self.db.refresh(sync_status)
+                    if _is_deferred_history(e, current_end, end_date):
+                        deferred_error = e
+                        deferred_message = _deferred_history_message(e, current_start, current_end)
+                        logger.info(
+                            f"[SYNC] {data_type}/{granularity.value} pour {usage_point_id} : {deferred_message}"
+                        )
+                        break
                     rate_limit_error = e
                     logger.warning(
                         f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} "
@@ -1872,6 +1914,11 @@ class SyncService:
                 sync_status.status = SyncStatusType.SUCCESS
                 sync_status.error_message = None
                 sync_status.next_sync_at = self._next_planned_sync_at()
+            if deferred_error:
+                # Exclut quota et panne (break au premier refus) : statut SUCCESS, ou PARTIAL d'une erreur antérieure ;
+                # seule la reprise de l'historique est avancée à l'heure annoncée
+                sync_status.error_message = "; ".join([*errors[:5], deferred_message or ""])
+                sync_status.next_sync_at = deferred_error.retry_at or _next_midnight_utc()
             if no_service_before:
                 # Mémorisé dans le message (pas de migration) ; last_error_at date la constatation
                 sync_status.error_message = f"{NO_SERVICE_MARKER}{no_service_before.isoformat()}" + (
@@ -1917,6 +1964,9 @@ class SyncService:
         if gateway_error:
             # Statut déjà enregistré : sync_pdl le range en « error: », le bilan de sync_all n'est plus un succès (MED-153)
             raise gateway_error
+        if deferred_error:
+            # Inchangé pour sync_pdl : « deferred: », le PDL continue (MED-131, MED-190)
+            raise deferred_error
         return total_synced
 
     def _parse_meter_reading(
