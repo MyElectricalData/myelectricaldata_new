@@ -260,3 +260,29 @@ async def test_succes_sync_all_ne_bloque_pas_le_quota_et_journalise(service, att
     assert not sync_mod._quota_blocked()
     verifier_bilan(resultat, PRM, "consumption_daily", "queue_full", "success")
     assert any("Refus bref" in ligne.message and "réessai unique" in ligne.message for ligne in caplog.records)
+
+
+def test_reessai_desactive_par_defaut(monkeypatch):
+    """Porte MED-228 (capture du 14/12, 04-07 h UTC) : queue_full > 65 % des appels admis et plafond horaire atteint,
+    le réessai est coupé par défaut et ne s'allume qu'avec SYNC_SHORT_REFUSAL_RETRY=true."""
+    from src.config.settings import Settings
+
+    monkeypatch.delenv("SYNC_SHORT_REFUSAL_RETRY", raising=False)
+    assert Settings.model_fields["SYNC_SHORT_REFUSAL_RETRY"].default is False
+    assert Settings().SYNC_SHORT_REFUSAL_RETRY is False
+    monkeypatch.setenv("SYNC_SHORT_REFUSAL_RETRY", "true")
+    assert Settings().SYNC_SHORT_REFUSAL_RETRY is True
+
+
+async def test_defaut_sans_reessai_comportement_2_42(service, monkeypatch):
+    """Sans réglage, un queue_full sur une mesure garde le comportement d'avant : aucun sommeil, rate_limited."""
+    monkeypatch.setattr(settings, "SYNC_SHORT_REFUSAL_RETRY", False)
+    sommeil = AsyncMock()
+    monkeypatch.setattr(sync_mod, "_short_refusal_sleep", sommeil)
+    service.adapter.get_consumption_daily.side_effect = [refus(), SUCCES]
+
+    resultat = await service.sync_pdl(PRM)
+
+    sommeil.assert_not_awaited()
+    service.adapter.get_consumption_daily.assert_awaited_once()
+    assert resultat["consumption_daily"].startswith("rate_limited:")
