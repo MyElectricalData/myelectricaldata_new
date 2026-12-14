@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.48.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.47.1...2.48.0) (2026-12-14)
+
+### Features
+
+* **api:** MED-228 / historique refuse aux heures de pointe UTC (ENEDIS_PEAK_HOURS_UTC) ([4ff5aca](https://github.com/MyElectricalData/myelectricaldata_new/commit/4ff5acaa157c1e1e0fb3af22722b60bf6cebd930))
+* **client:** MED-228 / premier passage du matin etale par PDL de 6 h a 8 h 30 ([7524b12](https://github.com/MyElectricalData/myelectricaldata_new/commit/7524b12d41326847b4d57380b19654a6bb191a67))
+
+### Bug Fixes
+
+* **api:** MED-228 / en pointe, une courbe d'historique refusee garde load_curve_budget ([9ce9f43](https://github.com/MyElectricalData/myelectricaldata_new/commit/9ce9f4371868cd13a477e3bb2d4daab5830f5d84))
+* **api:** MED-228 / revue Codex : quotidien en pointe repris a l'heure suivante, courbes non-batch du plus recent ([ff9d06e](https://github.com/MyElectricalData/myelectricaldata_new/commit/ff9d06e5c3bf212a7d6207f15d91bad494a0ae55))
+
+### Refactoring
+
+* **client:** MED-228 / constantes de rafraichissement regroupees et chiffres du pic corriges ([f0e6bf1](https://github.com/MyElectricalData/myelectricaldata_new/commit/f0e6bf126cc4947ee75de12ac6ad6e68187b2f83))
+
 ## [2.47.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.47.0...2.47.1) (2026-12-14)
 
 ### Bug Fixes
