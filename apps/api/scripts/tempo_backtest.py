@@ -20,6 +20,12 @@ remplacées, date du jour figée à la date de référence (comme en prod au mom
   borne HAUTE de la justesse ; production comme le code de prod (absente au-delà de J+1).
 Stock : couleurs publiées jusqu'à la date de référence incluse (comme la route).
 
+Journée Tempo (MED-238, --tempo-day-start, défaut : celle du service, 6 h) : la journée J+1 court
+jusqu'à 6 h de J+2. En prod, ses heures 0-6 h de J+2 viennent de la prévision D-2, publiée le jour
+du calcul ; ici la conso RÉALISÉE de ces heures serait une fuite : elles sont remplacées par la
+persistance de prevision_j1 sur 0-6 h de J+1 (connue le jour du calcul). --tempo-day-start 0 rejoue
+le jour civil (modèle d'avant MED-238).
+
 Usage : python tempo_backtest.py --api-dir <apps/api> --cache <data.json> [--out <rapport.json>]
 """
 
@@ -94,9 +100,25 @@ def vals(series, day: dt.date, field: str) -> list[dict]:
     return [{"start_date": s, "value": v} for s, v in series.get(day.isoformat(), {}).get(field, [])]
 
 
-async def replay(api_dir: Path, data: dict, horizons: tuple[int, ...]) -> list[dict]:
+def shift_day(values: list[dict], days: int) -> list[dict]:
+    """Mêmes valeurs, horodatages décalés de N jours (persistance)."""
+    out = []
+    for v in values:
+        start = dt.datetime.fromisoformat(v["start_date"])
+        moved = (start.replace(tzinfo=None) + dt.timedelta(days=days)).replace(tzinfo=PARIS)
+        out.append({"start_date": moved.isoformat(), "value": v["value"]})
+    return out
+
+
+async def replay(
+    api_dir: Path, data: dict, horizons: tuple[int, ...], tempo_day_start: int | None = None
+) -> list[dict]:
     sys.path.insert(0, str(api_dir))
     import src.services.tempo_forecast as tf  # type: ignore[import-not-found]
+
+    if tempo_day_start is not None and hasattr(tf, "TEMPO_DAY_START_HOUR"):
+        tf.TEMPO_DAY_START_HOUR = tempo_day_start
+    day_start = getattr(tf, "TEMPO_DAY_START_HOUR", 0)
 
     colors: dict[str, str] = data["colors"]
     series = build_series(data["eco2mix"])
@@ -124,9 +146,16 @@ async def replay(api_dir: Path, data: dict, horizons: tuple[int, ...]) -> list[d
             if not j1_values:
                 realized_j1.add(j1.isoformat())
                 j1_values = vals(series, j1, "consommation")
+            j2_values = vals(series, j2, "consommation")
+            if day_start:
+                # Pas de fuite : 0-6 h de J+2 = persistance de la prévision de 0-6 h de J+1
+                night = [v for v in j1_values if dt.datetime.fromisoformat(v["start_date"]).hour < day_start]
+                j2_values = shift_day(night, 1) + [
+                    v for v in j2_values if dt.datetime.fromisoformat(v["start_date"]).hour >= day_start
+                ]
             return [
                 {"type": "D-1", "values": j1_values},
-                {"type": "D-2", "values": vals(series, j2, "consommation")},
+                {"type": "D-2", "values": j2_values},
             ]
 
         async def weekly(_r=refc):
@@ -240,6 +269,7 @@ def main() -> None:
     ap.add_argument("--first", default="2025-09-01")
     ap.add_argument("--last", default=dt.date.today().isoformat())
     ap.add_argument("--horizons", default="1,2,3,6")
+    ap.add_argument("--tempo-day-start", type=int, help="heure de début de la journée Tempo (0 = jour civil)")
     a = ap.parse_args()
     if a.cache.exists():
         data = json.loads(a.cache.read_text())
@@ -249,7 +279,7 @@ def main() -> None:
     horizons = tuple(int(x) for x in a.horizons.split(","))
     import logging
     logging.disable(logging.CRITICAL)
-    rows = asyncio.run(replay(a.api_dir.resolve(), data, horizons))
+    rows = asyncio.run(replay(a.api_dir.resolve(), data, horizons, a.tempo_day_start))
     report: dict = {}
     for season in sorted({season_of(r["date"]) for r in rows}):
         for h in horizons:
@@ -262,7 +292,15 @@ def main() -> None:
             report[f"{season} hiver J+{h}"] = metrics(sel)
     print(json.dumps(report, indent=1, ensure_ascii=False))
     if a.out:
-        a.out.write_text(json.dumps({"report": report, "rows": rows}, indent=1))
+        import src.services.tempo_forecast as tf  # type: ignore[import-not-found]
+
+        # Échelle et version du rejeu : tempo_fit.py les relit (MED-238)
+        meta = {
+            "normalization": [tf.NORMALIZATION_OFFSET, tf.NORMALIZATION_SCALE],
+            "model_version": getattr(tf, "MODEL_VERSION", None),
+            "tempo_day_start": getattr(tf, "TEMPO_DAY_START_HOUR", 0),
+        }
+        a.out.write_text(json.dumps({**meta, "report": report, "rows": rows}, indent=1))
 
 
 if __name__ == "__main__":

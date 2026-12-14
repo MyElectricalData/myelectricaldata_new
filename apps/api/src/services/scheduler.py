@@ -132,6 +132,11 @@ async def refresh_tempo_forecast_cache_task() -> None:
                     response_data = await build_forecast_payload(
                         counts, published, current_date, FORECAST_MAX_DAYS
                     )
+                    # MED-238 : historique des prévisions émises (erreur avalée et journalisée)
+                    from . import tempo_forecast_history
+
+                    await tempo_forecast_history.record_forecasts(db, response_data, current_date)
+
                     cache_key = forecast_cache_key(current_date, FORECAST_MAX_DAYS)
                     await cache_service.set_raw(
                         cache_key, json.dumps(response_data), ttl=FORECAST_CACHE_TTL_SECONDS
