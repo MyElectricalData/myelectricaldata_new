@@ -15,8 +15,9 @@ est tenu par `RateLimiter` (adapters/enedis.py, file bornée MED-176) et le cré
 - des heures de pointe UTC (`ENEDIS_PEAK_HOURS_UTC`, MED-228) où l'historique est refusé en entier, jusqu'à la fin
   de la fenêtre : la demande des jours récents sature seule le plafond le matin. Le refus garde une raison que
   les clients diffèrent sans suspendre leur synchro : `load_curve_budget` pour une courbe (comprise depuis 2.17),
-  `history_budget` pour le reste (les clients 2.17 à 2.36 la lisent comme un refus de quota, mais ces appels sont
-  rares), et se compte à part (`refused_peak_hours`) ;
+  `history_budget` pour le reste (les clients 2.17 à 2.36 la lisent comme un refus de quota : son `retry_at` reste
+  l'heure suivante, pour ne pas les suspendre jusqu'à la fin de la fenêtre), et se compte à part
+  (`refused_peak_hours`) ;
 - une pause après un 429 d'Enedis : jusqu'à l'heure annoncée (en-tête Retry-After, ou « Call threshold
   allowed on HH:MM:SS » dans le corps, heure de Paris), sinon ENEDIS_429_PAUSE_SECONDS ;
 - une mesure durable : synthèse de l'heure écoulée (`[ENEDIS STATS]`) et corps du premier 429 de l'heure
@@ -388,15 +389,17 @@ def _peak_end(current: datetime) -> datetime | None:
 def _check_peak(api: str, url: str, current: datetime, call_class: str) -> None:
     """Refuse l'historique pendant les heures de pointe (MED-228), sans lire ni toucher aux compteurs.
 
-    Une courbe garde la raison `load_curve_budget` : les clients 2.17 à 2.36 (MED-131) ne diffèrent que celle-ci
-    et suspendraient tout le PDL jusqu'à la fin de la fenêtre sur `history_budget`. Le reste de l'historique
-    (quotidien, puissance max) garde `history_budget`, différé par les clients depuis MED-190.
+    Une courbe garde la raison `load_curve_budget`, différée par tous les clients depuis 2.17, et `retry_at` = fin
+    de la fenêtre. Le reste de l'historique (quotidien, puissance max) garde `history_budget`, différé depuis
+    MED-190 ; mais les clients 2.17 à 2.36 suspendent toute leur synchro jusqu'au `retry_at` de ce refus (revue
+    Codex) : il reste donc l'heure suivante, comme un refus de réserve avant MED-228, jamais la fin de fenêtre.
     """
     if call_class != HISTORY:
         return
     if (end := _peak_end(current)) is not None:
-        reason = "load_curve_budget" if is_load_curve(url) else "history_budget"
-        _refuse(api, reason, end, stat="peak_hours")
+        if is_load_curve(url):
+            _refuse(api, "load_curve_budget", end, stat="peak_hours")
+        _refuse(api, "history_budget", min(end, _hour_start(current) + timedelta(hours=1)), stat="peak_hours")
 
 
 def _history_cap(limit: int) -> tuple[int, str]:
