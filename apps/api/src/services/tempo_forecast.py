@@ -69,6 +69,10 @@ CALIBRATION_RED_SHARE = {True: (-10.211, 0.895, 4.186), False: (-18.147, 1.32, 4
 TEMPO_DAY_START_HOUR = 6
 # Priorité des sources de consommation pour un même horodatage : la plus récente d'abord
 CONSUMPTION_SOURCE_PRIORITY = ("D-1", "D-2", "WEEKLY")
+# Heures distinctes du jour lui-même (6 h-24 h) exigées pour calculer une journée Tempo (2.44.1) :
+# la nuit, avant publication RTE, D-1 n'a qu'un point et D-2 est vide ; sans ce seuil, J+2 était
+# moyenné sur les seules heures 0-6 h du lendemain (6 points de nuit, biais vers le bleu).
+MIN_TEMPO_DAY_HOURS = 12
 
 # Types de production retranchés de la consommation (conso nette RTE)
 GENERATION_TYPES = ("SOLAR", "WIND_ONSHORE", "WIND_OFFSHORE")
@@ -812,14 +816,25 @@ class TempoForecastService:
             by_day: dict[str, list[tuple[str, float]]] = {}
             # Heures 0-6 h de chaque jour civil (valeurs horaires) : fin de la journée Tempo de la veille
             nights: dict[str, list[tuple[str, float]]] = {}
+            # Couverture du jour lui-même : heures distinctes de 6 h-24 h (quel que soit le pas), ou
+            # valeur journalière ; une journée faite de la seule nuit du lendemain n'est pas calculée.
+            own_hours: dict[str, set[str]] = {}
+            whole_days: set[str] = set()
             for start, (_, source, mw, whole_day) in consumption_points.items():
                 # Une valeur journalière (pas d'un jour) garde son jour civil : décalée de 6 h,
                 # elle tomberait sur la veille
                 day_key = tempo_day_of(start, 0 if whole_day else TEMPO_DAY_START_HOUR)
                 by_day.setdefault(day_key, []).append((source, mw))
                 civil_day = tempo_day_of(start, 0)
-                if not whole_day and civil_day != day_key:
+                if whole_day:
+                    whole_days.add(day_key)
+                elif civil_day != day_key:
                     nights.setdefault(civil_day, []).append((source, mw))
+                else:
+                    moment = datetime.fromisoformat(start)
+                    if moment.tzinfo is not None:
+                        moment = moment.astimezone(ZoneInfo("Europe/Paris"))
+                    own_hours.setdefault(day_key, set()).add(moment.strftime("%H"))
             # Nuit du lendemain sans valeur horaire (source suivante journalière, ou absente) :
             # persistance de la nuit du jour même, comme le rejeu, plutôt qu'une moyenne sur 6 h-24 h
             # seulement, sans les heures creuses (biais vers le blanc et le rouge).
@@ -828,6 +843,8 @@ class TempoForecastService:
                 if next_day not in nights and date_key in nights:
                     points.extend(nights[date_key])
             for date_key, points in by_day.items():
+                if date_key not in whole_days and len(own_hours.get(date_key, ())) < MIN_TEMPO_DAY_HOURS:
+                    continue
                 sources = [source for source, _ in points]
                 consumption_data[date_key] = {
                     "forecast_type": max(set(sources), key=sources.count),
