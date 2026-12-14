@@ -856,6 +856,14 @@ async def get_global_client_token(db: AsyncSession) -> str | TokenError:
 # Renouvellement du jeton global en cours dans ce process (MED-240) : au :00/:30, les clients < 2.30 arrivent
 # ensemble sur un jeton expiré ; un seul appel Enedis par process, les autres attendent son résultat.
 _global_token_renewal: "asyncio.Task[dict[str, Any]] | None" = None
+GLOBAL_TOKEN_REUSE_MARGIN = timedelta(seconds=60)
+
+
+async def _fetch_global_token() -> dict[str, Any]:
+    """Appel Enedis (file 5/s) ; l'échéance est fixée à la réponse, commune au meneur et aux requêtes en attente."""
+    token_data = await enedis_adapter.get_client_credentials_token()
+    expires_at = datetime.now(UTC) + timedelta(seconds=token_data.get("expires_in", 3600))
+    return {**token_data, "expires_at": expires_at}
 
 
 async def _read_global_token(db: AsyncSession) -> Token | None:
@@ -882,28 +890,28 @@ def _renewal_in_progress() -> "asyncio.Task[dict[str, Any]] | None":
     task = _global_token_renewal
     if task is None or task.get_loop() is not asyncio.get_running_loop():
         return None
-    # Une tâche finie avec succès reste publiée jusqu'à l'écriture en base par son meneur : une requête arrivée
-    # entre la réponse d'Enedis et le commit reprend ce jeton au lieu d'en redemander un.
+    if task.done():
+        if task.cancelled() or task.exception() is not None:
+            return None
+        # Un renouvellement réussi reste publié tant que son jeton vit : une requête qui a lu le jeton expiré
+        # juste avant l'écriture du meneur le reprend au lieu d'en redemander un.
+        if task.result()["expires_at"] <= datetime.now(UTC) + GLOBAL_TOKEN_REUSE_MARGIN:
+            return None
     return task
-
-
-def _forget_renewal(task: "asyncio.Task[dict[str, Any]] | None") -> None:
-    global _global_token_renewal
-    if task is not None and _global_token_renewal is task:
-        _global_token_renewal = None
 
 
 def _forget_failed_renewal(task: "asyncio.Task[dict[str, Any]]") -> None:
     """Un échec n'est jamais mémorisé : la requête suivante relance un renouvellement."""
-    if task.cancelled() or task.exception() is not None:  # exception() la marque aussi comme lue
-        _forget_renewal(task)
+    global _global_token_renewal
+    if (task.cancelled() or task.exception() is not None) and _global_token_renewal is task:
+        _global_token_renewal = None  # exception() la marque aussi comme lue
 
 
 async def _store_global_token(db: AsyncSession, token: Token | None, token_data: dict[str, Any]) -> Token | None:
     """Écrire le jeton renouvelé ; un autre process a pu le créer entre-temps (IntegrityError)."""
     from sqlalchemy.exc import IntegrityError
 
-    expires_at = datetime.now(UTC) + timedelta(seconds=token_data.get("expires_in", 3600))
+    expires_at = token_data["expires_at"]
     if token:
         token.access_token = token_data["access_token"]
         token.refresh_token = None
@@ -953,15 +961,11 @@ async def _resolve_global_token(db: AsyncSession) -> str | TokenError:
     renewal = _renewal_in_progress()
     leader = renewal is None
     if renewal is None:
-        renewal = asyncio.ensure_future(enedis_adapter.get_client_credentials_token())
+        renewal = asyncio.ensure_future(_fetch_global_token())
         _global_token_renewal = renewal
         renewal.add_done_callback(_forget_failed_renewal)
 
-    try:
-        return await _await_global_token_renewal(db, renewal, leader)
-    finally:
-        if leader:
-            _forget_renewal(renewal)
+    return await _await_global_token_renewal(db, renewal, leader)
 
 
 async def _await_global_token_renewal(
