@@ -435,7 +435,7 @@ async def test_une_seule_sync_a_la_fois():
     started, release = asyncio.Event(), asyncio.Event()
     runs = 0
 
-    async def lente():
+    async def lente(morning=False):
         nonlocal runs
         runs += 1
         started.set()

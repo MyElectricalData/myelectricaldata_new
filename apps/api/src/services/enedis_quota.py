@@ -12,6 +12,12 @@ est tenu par `RateLimiter` (adapters/enedis.py, file bornée MED-176) et le cré
   bloque plus la synchro du matin ;
 - une part du plafond ouverte aux courbes de charge historiques (`load_curve_budget`), pour qu'un premier import
   ne vide pas l'heure ; les courbes récentes n'y sont pas comptées ;
+- des heures de pointe UTC (`ENEDIS_PEAK_HOURS_UTC`, MED-228) où l'historique est refusé en entier, jusqu'à la fin
+  de la fenêtre : la demande des jours récents sature seule le plafond le matin. Le refus garde une raison que
+  les clients diffèrent sans suspendre leur synchro : `load_curve_budget` pour une courbe (comprise depuis 2.17),
+  `history_budget` pour le reste (les clients 2.17 à 2.36 la lisent comme un refus de quota : son `retry_at` reste
+  l'heure suivante, pour ne pas les suspendre jusqu'à la fin de la fenêtre), et se compte à part
+  (`refused_peak_hours`) ;
 - une pause après un 429 d'Enedis : jusqu'à l'heure annoncée (en-tête Retry-After, ou « Call threshold
   allowed on HH:MM:SS » dans le corps, heure de Paris), sinon ENEDIS_429_PAUSE_SECONDS ;
 - une mesure durable : synthèse de l'heure écoulée (`[ENEDIS STATS]`) et corps du premier 429 de l'heure
@@ -342,11 +348,58 @@ async def _publish_stats(
         _store_failed(f"écriture de {STATS_HISTORY_KEY}", e)
 
 
-def _refuse(api: str, reason: str, retry_at: datetime) -> None:
-    """Refus local compté dans la synthèse (`refused_<raison>` en plus de `short_circuit`), puis levé."""
+def _refuse(api: str, reason: str, retry_at: datetime, stat: str | None = None) -> None:
+    """Refus local compté dans la synthèse (`refused_<stat ou raison>` en plus de `short_circuit`), puis levé."""
     _stat(api, "short_circuit")
-    _stat(api, f"refused_{reason}")
+    _stat(api, f"refused_{stat or reason}")
     raise EnedisRateLimited(retry_at, reason=reason)
+
+
+def _peak_window() -> tuple[int, int] | None:
+    """Fenêtre de pointe (heure de début, heure de fin exclue) lue dans ENEDIS_PEAK_HOURS_UTC, None sans fenêtre."""
+    raw = str(settings.ENEDIS_PEAK_HOURS_UTC or "").strip()
+    start, sep, end = raw.partition("-")
+    if not sep:
+        return None
+    try:
+        first, last = int(start), int(end)
+    except ValueError:
+        return None
+    if not (0 <= first <= 23 and 0 <= last <= 23) or first == last:
+        return None
+    return first, last
+
+
+def _peak_end(current: datetime) -> datetime | None:
+    """Fin de la fenêtre de pointe qui contient `current` (UTC), None hors fenêtre."""
+    window = _peak_window()
+    if window is None:
+        return None
+    first, last = window
+    instant = current.astimezone(UTC)
+    end = instant.replace(hour=last, minute=0, second=0, microsecond=0)
+    if first < last:
+        return end if first <= instant.hour < last else None
+    # Fenêtre qui passe minuit : du soir (fin le lendemain) ou du petit matin (fin le jour même)
+    if instant.hour >= first:
+        return end + timedelta(days=1)
+    return end if instant.hour < last else None
+
+
+def _check_peak(api: str, url: str, current: datetime, call_class: str) -> None:
+    """Refuse l'historique pendant les heures de pointe (MED-228), sans lire ni toucher aux compteurs.
+
+    Une courbe garde la raison `load_curve_budget`, différée par tous les clients depuis 2.17, et `retry_at` = fin
+    de la fenêtre. Le reste de l'historique (quotidien, puissance max) garde `history_budget`, différé depuis
+    MED-190 ; mais les clients 2.17 à 2.36 suspendent toute leur synchro jusqu'au `retry_at` de ce refus (revue
+    Codex) : il reste donc l'heure suivante, comme un refus de réserve avant MED-228, jamais la fin de fenêtre.
+    """
+    if call_class != HISTORY:
+        return
+    if (end := _peak_end(current)) is not None:
+        if is_load_curve(url):
+            _refuse(api, "load_curve_budget", end, stat="peak_hours")
+        _refuse(api, "history_budget", min(end, _hour_start(current) + timedelta(hours=1)), stat="peak_hours")
 
 
 def _history_cap(limit: int) -> tuple[int, str]:
@@ -406,6 +459,7 @@ async def _count(api: str, url: str, current: datetime, call_class: str = RECENT
         key = _counter_key(hour, api)
         curve_key = f"{key}:load_curve"
         budget, cap, reason = _caps(limit, url, call_class)
+        _check_peak(api, url, current, call_class)
         if call_class == HISTORY:
             # Lecture d'abord (revue MED-190) : un historique arrivé de la file quand son plafond est déjà atteint ne
             # touche pas aux compteurs. Ses incréments provisoires (INCR puis DECR) feraient sinon dépasser la limite
@@ -444,6 +498,7 @@ async def precheck(url: str, call_class: str = RECENT) -> None:
     hour = _hour_start(current)
     next_hour = hour + timedelta(hours=1)
     key = _counter_key(hour, api)
+    _check_peak(api, url, current, call_class)
     budget, cap, reason = _caps(limit, url, call_class)
     if budget is not None and await _get_int(f"{key}:load_curve", _mirror) >= budget:
         _refuse(api, "load_curve_budget", next_hour)

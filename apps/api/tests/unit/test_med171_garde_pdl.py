@@ -150,4 +150,4 @@ async def test_planificateur_transmet_la_duree_maximale(monkeypatch):
     planificateur = module_scheduler.SyncScheduler()
     monkeypatch.setattr(planificateur, "_run_scheduled_exports", AsyncMock())
     await planificateur._run_sync_locked()
-    assert sync_all.await_args_list == [call(max_pdl_list_age=module_sync.PDL_LIST_MAX_AGE)]
+    assert sync_all.await_args_list == [call(max_pdl_list_age=module_sync.PDL_LIST_MAX_AGE, morning_now=None)]

@@ -84,7 +84,7 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 
 | Synchronisation | Quand |
 | --- | --- |
-| Données des PDL (conso, production, puissance max, contrat, adresse) | au démarrage, toutes les 30 min de 6h à 9h30, puis 12h et 18h |
+| Données des PDL (conso, production, puissance max, contrat, adresse) | au démarrage, toutes les 30 min de 6h à 9h30 (chaque PDL à partir de son créneau du matin, de 6h à 8h30), puis 12h et 18h |
 | Exports planifiés (Home Assistant, MQTT, VictoriaMetrics) | après chaque synchronisation des PDL, et à leur propre intervalle |
 | Tempo | toutes les heures de 7h à 23h, tant que la couleur du lendemain est inconnue |
 | Zen Flex | toutes les 15 min de 6h à 23h, tant que le lendemain est inconnu ou que l'historique a des trous |
@@ -122,6 +122,12 @@ il répond `already_running` au lieu d'en lancer une seconde.
 
 Le planificateur n'a pas de fuseau propre : il suit `TZ` (voir plus haut). Avec `TZ=UTC`, les créneaux
 « 6h à 9h30 » tombent de 7h à 10h30 à Paris ; le compose et le chart client fixent `Europe/Paris`.
+
+Créneau du matin (MED-228) : à 6h, quelques centaines de clients démarraient ensemble leur synchro du jour et
+dépassaient le plafond horaire d'Enedis partagé par toute la passerelle (1000 appels de mesure par heure). Chaque PDL
+reçoit un créneau fixe, tiré de son numéro, parmi 6h, 6h30, 7h, 7h30, 8h et 8h30 : les passages du matin ne le
+synchronisent qu'à partir de ce créneau (bilan `skipped: morning slot HH:MM` avant). Le passage du démarrage, ceux
+de 12h et 18h et le déclenchement manuel synchronisent tous les PDL.
 
 Reprise après un incident :
 

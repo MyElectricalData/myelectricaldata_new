@@ -1312,8 +1312,10 @@ async def get_consumption_detail(
         # Group consecutive missing dates into ranges [first, last + 1[ to minimize API calls
         date_ranges = missing_ranges(missing_dates)
 
-        # Fetch each range from Enedis
-        for range_start, range_end in date_ranges:
+        # Du plus récent au plus ancien (MED-228), comme le quotidien et le batch : le premier refus de quota
+        # arrête les plages restantes, et en heures de pointe l'historique est toujours refusé ; un vieux trou
+        # demandé d'abord masquerait J-1. Les points sont triés à la sortie (_load_curve)
+        for range_start, range_end in reversed(date_ranges):
             error_key = range_error_key("consumption:detail:daily", usage_point_id, range_start, range_end)
             if use_cache and (cached_error := ((await cache_service.get(error_key, encryption_key)) or {}).get("error")):
                 api_errors.append(f"{cached_error} for {range_start} to {range_end}")
@@ -2140,7 +2142,8 @@ async def get_production_detail(
         "production:detail:daily", usage_point_id, missing_dates, encryption_key
     )
     refusal: BaseException | None = None  # MED-131 : refus 401/403/429 qui arrête les plages restantes
-    for api_start, api_end in missing_ranges(missing_dates):
+    # Du plus récent au plus ancien (MED-228) : un vieux trou refusé en heures de pointe ne masque plus J-1
+    for api_start, api_end in reversed(missing_ranges(missing_dates)):
         if refusal is not None:
             break
         error_key = range_error_key("production:detail:daily", usage_point_id, api_start, api_end)
