@@ -82,6 +82,9 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   calibrations réajustées sur 2025-2026 (`scripts/tempo_fit.py`) ; éolien terrestre et en mer additionnés
   (ils étaient moyennés ensemble, soit environ la moitié de l'éolien) ; consommation moyennée sur la
   journée Tempo 6 h-6 h (heures 0-6 h de J+2 prises dans la prévision D-2, production en jour civil) ;
+  une journée n'est calculée que si ses valeurs couvrent au moins 12 heures de son propre jour
+  (6 h-24 h, durée lue sur `end_date`, au quart d'heure) ou si elle a une valeur journalière (MED-238 : la nuit, avant publication RTE, D-1 n'a qu'un point et D-2 est vide,
+  J+2 était moyenné sur les seules heures 0-6 h du lendemain) ; sinon prévision estimée par le stock ;
   jamais de rouge un jour férié ni,
   depuis le 1er novembre 2026 (CRE), le 24 ou le 31 décembre. Rejeu hors échantillon 2026-2027 :
   J+1 0,942 / Brier 0,105 (n 104), hiver J+1 0,864 / 0,242 (n 44), J+2..6 0,881 / 0,155 (n 505), hiver

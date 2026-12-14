@@ -2,7 +2,8 @@
 
 Runs background tasks (Europe/Paris, ~20 gateway calls a day):
 - Startup runs are delayed by a random 0-5 min, crons by a random 0-10 min (MED-164, MED-171)
-- Sync PDL data at startup, every 30 min from 6h to 9h30, then 12h and 18h
+- Sync PDL data at startup, every 30 min from 6h to 9h30 (each PDL from its own slot, 6h to 8h30, MED-228),
+  then 12h and 18h
 - Run scheduled exports after each sync, and every minute when due
 - Sync Tempo every hour from 7h to 23h, only while tomorrow's color is unknown
 - Sync EcoWatt at 12h15 (friday) and 17h (daily) if J+3 is incomplete
@@ -114,7 +115,7 @@ class SyncScheduler:
             next_run_time=_startup_run_time(),
         )
         self._scheduler.add_job(
-            self._run_sync,
+            self._run_morning_sync,
             trigger=CronTrigger(hour="6-9", minute="*/30", jitter=GATEWAY_JITTER_SECONDS),
             id="sync_all_morning",
             **SYNC_JOB_OPTIONS,
@@ -259,15 +260,19 @@ class SyncScheduler:
             self._running = False
             logger.info("[SCHEDULER] Stopped")
 
-    async def _run_sync(self) -> None:
+    async def _run_sync(self, morning: bool = False) -> None:
         """Run sync job, then the scheduled exports (fresh data, even after a partial sync)"""
         if self._sync_lock.locked():
             logger.info("[SCHEDULER] Sync already running, skipping this run")
             return
         async with self._sync_lock:
-            await self._run_sync_locked()
+            await self._run_sync_locked(morning)
 
-    async def _run_sync_locked(self) -> None:
+    async def _run_morning_sync(self) -> None:
+        """Passage planifié du matin : chaque PDL à partir de son créneau, de 6 h à 8 h 30 (MED-228)."""
+        await self._run_sync(morning=True)
+
+    async def _run_sync_locked(self, morning: bool = False) -> None:
         logger.info("[SCHEDULER] Starting scheduled sync...")
         run: dict[str, Any] = {
             "started_at": datetime.now(UTC).isoformat(),
@@ -284,7 +289,9 @@ class SyncScheduler:
             async with async_session_maker() as db:
                 sync_service = SyncService(db)
                 # Liste des PDL relue au plus une fois par heure par le planificateur (MED-171)
-                result = await sync_service.sync_all(max_pdl_list_age=PDL_LIST_MAX_AGE)
+                # Heure LOCALE du conteneur, celle du cron, pour le créneau du matin de chaque PDL (MED-228)
+                morning_now = datetime.now().astimezone() if morning else None
+                result = await sync_service.sync_all(max_pdl_list_age=PDL_LIST_MAX_AGE, morning_now=morning_now)
 
                 if result.get("success"):
                     run["success"] = True

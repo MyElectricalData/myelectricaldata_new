@@ -601,7 +601,7 @@ class SyncScheduler:
 
     def start(self):
         # Sync données PDL : au démarrage, toutes les 30 min de 6h à 9h30 (publication de J-1
-        # par Enedis), puis 12h et 18h ; une seule sync à la fois (verrou, partagé avec
+        # par Enedis ; chaque PDL à partir de son créneau du matin, 6h à 8h30, MED-228), puis 12h et 18h ; une seule sync à la fois (verrou, partagé avec
         # POST /sync/trigger) ; coalesce + misfire_grace_time de 25 min : un passage en retard est
         # rattrapé une seule fois (SYNC_JOB_OPTIONS) ; fuseau = TZ du conteneur.
         # Les passages « au démarrage » (ici et plus bas) partent après un délai aléatoire de 0 à 5 min
