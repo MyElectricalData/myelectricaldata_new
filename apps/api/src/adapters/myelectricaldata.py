@@ -34,6 +34,7 @@ class RateLimitExceededError(Exception):
         retry_after: int | None = None,
         retry_at: datetime | None = None,
         reason: str | None = None,
+        retry_at_estimated: bool = False,
     ) -> None:
         super().__init__(message)
         self.message = message
@@ -44,6 +45,9 @@ class RateLimitExceededError(Exception):
         self.reason = reason
         # Heure de reprise annoncée par la passerelle (quota horaire Enedis, MED-131) ; None : minuit UTC
         self.retry_at = retry_at
+        # Vrai quand retry_at n'a pas été annoncé par la passerelle mais estimé par le client (heure pleine pour un
+        # ENEDIS_RATE_LIMITED d'avant MED-131) : ce n'est jamais un refus bref, même à moins d'une minute (MED-232)
+        self.retry_at_estimated = retry_at_estimated
 
 
 # Refus de quota portés par une réponse 200 de la passerelle : son quota par compte (journalier) et le
@@ -61,8 +65,9 @@ def _parse_retry_at(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
 
 
-def _quota_refusal(body: Any) -> tuple[str, datetime | None, str | None] | None:
-    """Message et heure de reprise du refus de quota porté par une réponse 200 de la passerelle, None sinon.
+def _quota_refusal(body: Any) -> tuple[str, datetime | None, str | None, bool] | None:
+    """Message, heure de reprise, raison et reprise estimée du refus de quota porté par une réponse 200 de la
+    passerelle, None sinon.
 
     Sur /api/enedis/*, check_rate_limit (routers/enedis.py) ne lève pas de 429 : il répond 200 avec
     {"success": false, "error": {"code": "RATE_LIMIT_EXCEEDED", "message": ...}}. Les routes à cache
@@ -80,15 +85,18 @@ def _quota_refusal(body: Any) -> tuple[str, datetime | None, str | None] | None:
         return None
     reason = error.get("reason")
     retry_at = _parse_retry_at(error.get("retry_at"))
+    estimated = False
     if retry_at is None and error["code"] == "ENEDIS_RATE_LIMITED":
         # Passerelle d'avant MED-131 (2.15.2 à 2.16.x) : ce code arrive sans heure de reprise. Le quota
         # horaire d'Enedis se lève à l'heure pleine : sans cette borne, la synchro serait suspendue
         # jusqu'à minuit UTC (jusqu'à 24 h) pour un refus qui vaut au plus 1 h
         retry_at = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        estimated = True
     return (
         str(error.get("message") or error["code"]),
         retry_at,
         reason if isinstance(reason, str) else None,
+        estimated,
     )
 
 
@@ -288,13 +296,16 @@ class MyElectricalDataAdapter:
         # Hors du try : le refus de quota ne doit pas être journalisé comme une erreur de requête
         refusal = _quota_refusal(data)
         if refusal:
-            quota_message, retry_at, reason = refusal
+            quota_message, retry_at, reason, estimated = refusal
             logger.warning(
                 f"[MED] Quota d'appels atteint : {quota_message}"
                 + (f" (reprise à {retry_at.isoformat()})" if retry_at else "")
             )
             raise RateLimitExceededError(
-                message=f"Rate limit exceeded: {quota_message}", retry_at=retry_at, reason=reason
+                message=f"Rate limit exceeded: {quota_message}",
+                retry_at=retry_at,
+                reason=reason,
+                retry_at_estimated=estimated,
             )
         return data
 

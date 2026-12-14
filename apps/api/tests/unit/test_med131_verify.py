@@ -19,7 +19,8 @@ def test_enedis_rate_limited_sans_retry_at_reprend_a_l_heure_pleine() -> None:
     before = datetime.now(UTC)
     refusal = _quota_refusal(_body("ENEDIS_RATE_LIMITED"))
     assert refusal is not None
-    _, retry_at, _ = refusal
+    _, retry_at, _, estimated = refusal
+    assert estimated is True
     assert retry_at is not None
     assert retry_at.tzinfo is not None
     next_hour = before.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
