@@ -553,19 +553,40 @@ async def test_nuit_avant_publication_rte_journees_partielles_estimees(service, 
 
 
 async def test_journee_tempo_avec_trop_peu_d_heures_du_jour_estimee(service, monkeypatch):
-    # Publication partielle : moins de 12 heures du jour lui-même (6 h-24 h) -> pas de consommation ;
-    # 12 heures distinctes suffisent, quel que soit le pas (heure ou demi-heure).
-    def horaires(jour: str, heures) -> list[dict]:
-        return [{"start_date": f"{jour}T{h:02d}:00:00+01:00", "end_date": f"{jour}T{h:02d}:30:00+01:00",
-                 "value": 60000.0} for h in heures]
+    # Publication partielle : moins de 12 heures COUVERTES du jour lui-même (6 h-24 h) -> pas de
+    # consommation. La couverture suit end_date : 12 demi-heures éparses (une par heure de 6 h à 18 h)
+    # ne couvrent que 6 h (revue Codex) ; 24 demi-heures contiguës de 6 h à 18 h en couvrent 12.
+    def valeurs(jour: str, debuts, minutes: int) -> list[dict]:
+        resultat = []
+        for debut in debuts:
+            instant = datetime.fromisoformat(f"{jour}T06:00:00+01:00") + timedelta(minutes=debut)
+            resultat.append({"start_date": instant.isoformat(),
+                             "end_date": (instant + timedelta(minutes=minutes)).isoformat(), "value": 60000.0})
+        return resultat
     async def conso(*args):
         return [
-            {"type": "D-1", "values": horaires("2026-12-13", range(6, 17))},  # 11 heures : partielle
-            {"type": "D-2", "values": horaires("2026-12-14", range(6, 18))},  # 12 heures : retenue
+            {"type": "D-1", "values": [
+                *valeurs("2026-12-13", range(0, 11 * 60, 60), 60),  # 11 heures pleines : partielle
+                *valeurs("2026-12-14", range(0, 12 * 60, 60), 30),  # 12 demi-heures éparses = 6 h : partielle
+                *valeurs("2026-12-16", range(0, 12 * 60, 60), 60),  # 12 heures pleines : retenue
+            ]},
+            {"type": "D-2", "values": valeurs("2026-12-15", range(0, 12 * 60, 30), 30)},  # 24 demi-heures = 12 h
         ]
     monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
-    previsions = await service.get_forecasts(2, 0, 0, 0, reference_date=REFERENCE)
-    assert previsions[0].factors["consumption_mw"] is None
-    assert previsions[0].forecast_type == "ESTIMATED"
-    assert previsions[1].factors["consumption_mw"] == 60000.0
-    assert previsions[1].forecast_type == "D-2"
+    previsions = await service.get_forecasts(4, 0, 0, 0, reference_date=REFERENCE)
+    for jour in previsions[:2]:
+        assert jour.factors["consumption_mw"] is None
+        assert jour.forecast_type == "ESTIMATED"
+    assert previsions[2].factors["consumption_mw"] == 60000.0
+    assert previsions[2].forecast_type == "D-2"
+    assert previsions[3].factors["consumption_mw"] == 60000.0
+    assert previsions[3].forecast_type == "D-1"
+
+
+def test_couverture_en_quarts_d_heure():
+    # end_date absente : une heure ; pas de 15 min : un quart d'heure ; heure d'hiver/été sans effet.
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", None)) == 4
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", "2026-12-14T06:15:00+01:00")) == 1
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", "2026-12-14T06:30:00+01:00")) == 2
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", "illisible")) == 4
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00", "2026-12-14T08:00:00")) == 8
