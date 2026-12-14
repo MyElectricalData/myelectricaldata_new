@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.47.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.47.0...2.47.1) (2026-12-14)
+
+### Bug Fixes
+
+* **tempo:** MED-238 / journée Tempo calculée seulement avec 12 heures de son propre jour ([b6668d5](https://github.com/MyElectricalData/myelectricaldata_new/commit/b6668d5eb2f6f6e7a1c733e1a6fa1f6f0e28dabf))
+* **tempo:** MED-238 / revue : couverture de la journée Tempo mesurée sur end_date ([0683308](https://github.com/MyElectricalData/myelectricaldata_new/commit/068330862b140953702588e2e1192f3a2ff1bfc6))
+
 ## [2.47.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.46.0...2.47.0) (2026-12-14)
 
 ### Features
