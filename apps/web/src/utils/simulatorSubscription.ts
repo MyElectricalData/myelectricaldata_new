@@ -17,6 +17,7 @@ const daysInMonth = (year: number, month: number): number => new Date(Date.UTC(y
  */
 export function billedMonthsFromDays(days: Iterable<string>): number {
   const unique = new Set(days)
+  const valid: string[] = []
   let months = 0
   for (const day of unique) {
     const match = DAY_RE.exec(day)
@@ -28,8 +29,37 @@ export function billedMonthsFromDays(days: Iterable<string>): number {
     const length = daysInMonth(year, month)
     if (dayOfMonth < 1 || dayOfMonth > length) continue
     months += 1 / length
+    valid.push(day)
   }
+  // Une année glissante sans trou vaut 12 mois pile, même quand ses deux bouts tombent dans des
+  // février de durées différentes (15/29 + 14/28 donnerait 12,02 mois).
+  if (isContiguousYear(valid)) return 12
   return months
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** Les jours (valides, sans doublon) couvrent sans trou une année glissante : du J au J-1 un an plus tard. */
+function isContiguousYear(days: string[]): boolean {
+  if (days.length < 365 || days.length > 366) return false
+  const sorted = [...days].sort()
+  const first = sorted[0]
+  const last = sorted[sorted.length - 1]
+  const [year, month, day] = first.split('-').map(Number)
+  // Date.UTC normalise le 29 février + 1 an en 1er mars, d'où un dernier jour au 28 février.
+  const expectedLast = new Date(Date.UTC(year + 1, month - 1, day) - DAY_MS).toISOString().slice(0, 10)
+  const spanDays = (Date.parse(`${last}T00:00:00Z`) - Date.parse(`${first}T00:00:00Z`)) / DAY_MS + 1
+  return last === expectedLast && spanDays === sorted.length
+}
+
+/**
+ * Prix mensuel affiché dans le détail « prix × N mois » : deux décimales au moins, jusqu'à cinq
+ * (précision des offres), pour que la multiplication affichée retombe sur le montant calculé.
+ */
+export function formatMonthlyPrice(value: string | number | undefined | null): string {
+  const price = typeof value === 'string' ? parseFloat(value) : value
+  if (typeof price !== 'number' || !Number.isFinite(price)) return '0.00'
+  return price.toFixed(5).replace(/(\.\d{2}\d*?)0+$/, '$1')
 }
 
 export interface SubscriptionPeriodDescription {

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { billedMonthsFromDays, describeSubscriptionPeriod } from '../simulatorSubscription'
+import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice } from '../simulatorSubscription'
 
 const range = (from: string, to: string): string[] => {
   const days: string[] = []
@@ -18,6 +18,18 @@ describe('billedMonthsFromDays', () => {
 
   it('compte 12 mois pour une année glissante', () => {
     expect(billedMonthsFromDays(range('2024-12-15', '2025-12-14'))).toBeCloseTo(12, 10)
+  })
+
+  it('compte 12 mois pour une année glissante qui traverse deux février de durées différentes (revue MED-242)', () => {
+    // Prorata calendaire brut : 15/29 + 14/28 = 12,02 mois, ou 14/28 + 14/29 = 11,98 mois.
+    expect(billedMonthsFromDays(range('2024-02-15', '2025-02-14'))).toBe(12)
+    expect(billedMonthsFromDays(range('2027-02-15', '2028-02-14'))).toBe(12)
+    expect(billedMonthsFromDays(range('2024-02-29', '2025-02-28'))).toBe(12)
+  })
+
+  it('garde le prorata calendaire pour une année glissante trouée', () => {
+    const days = range('2024-02-15', '2025-02-14').filter(day => day !== '2024-07-14')
+    expect(billedMonthsFromDays(days)).toBeCloseTo(11 + 15 / 29 + 14 / 28 - 1 / 31, 10)
   })
 
   it('compte 5 mois pour la saison Tempo', () => {
@@ -100,5 +112,24 @@ describe('describeSubscriptionPeriod', () => {
 
   it('emploie le singulier pour un jour', () => {
     expect(describeSubscriptionPeriod(1 / 31, 1).periodText).toBe('sur la période (1 jour)')
+  })
+})
+
+describe('formatMonthlyPrice', () => {
+  it('garde au moins deux décimales', () => {
+    expect(formatMonthlyPrice(12.3)).toBe('12.30')
+    expect(formatMonthlyPrice('15.60000')).toBe('15.60')
+  })
+
+  it('montre jusqu\'à cinq décimales pour que prix × mois retombe sur le total (revue MED-242)', () => {
+    expect(formatMonthlyPrice(12.345)).toBe('12.345')
+    expect(formatMonthlyPrice('13.02750')).toBe('13.0275')
+    expect(formatMonthlyPrice(12.34567)).toBe('12.34567')
+  })
+
+  it('rend 0.00 pour une valeur absente ou illisible', () => {
+    expect(formatMonthlyPrice(undefined)).toBe('0.00')
+    expect(formatMonthlyPrice(null)).toBe('0.00')
+    expect(formatMonthlyPrice('abc')).toBe('0.00')
   })
 })

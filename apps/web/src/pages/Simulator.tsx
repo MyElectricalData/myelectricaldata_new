@@ -15,7 +15,7 @@ import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
-import { billedMonthsFromDays, describeSubscriptionPeriod, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
+import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { useIsDemo } from '@/hooks/useIsDemo'
@@ -1839,7 +1839,7 @@ export default function Simulator() {
         detailY += 5
       }
 
-      pdf.text(`Abonnement: ${formatPrice(result.offer?.subscription_price, 2)} € / mois`, margin + 3, detailY)
+      pdf.text(`Abonnement: ${formatMonthlyPrice(result.offer?.subscription_price)} € / mois`, margin + 3, detailY)
       detailY += 5
 
       if (result.offer?.valid_from) {
@@ -2200,9 +2200,9 @@ export default function Simulator() {
     pdf.setFontSize(9)
     pdf.setTextColor(0, 0, 0)
     const monthlySubscription = result.offer?.subscription_price || 0
-    pdf.text(`Prix mensuel de l'abonnement: ${formatPrice(monthlySubscription, 2)} €/mois`, margin + 3, y)
+    pdf.text(`Prix mensuel de l'abonnement: ${formatMonthlyPrice(monthlySubscription)} €/mois`, margin + 3, y)
     y += 5
-    pdf.text(`Calcul: ${formatPrice(monthlySubscription, 2)} € × ${periodOf(result).monthsText} = ${result.subscriptionCost.toFixed(2)} ${periodOf(result).costSuffix}`, margin + 3, y)
+    pdf.text(`Calcul: ${formatMonthlyPrice(monthlySubscription)} € × ${periodOf(result).monthsText} = ${result.subscriptionCost.toFixed(2)} ${periodOf(result).costSuffix}`, margin + 3, y)
     y += 8
 
     // ===== SECTION: DÉTAIL DU CALCUL DE L'ÉNERGIE =====
@@ -2490,7 +2490,7 @@ export default function Simulator() {
         pdf.text(`Puissance: ${result.offer.power_kva} kVA`, margin + 3, y)
         y += 5
       }
-      pdf.text(`Abonnement mensuel: ${formatPrice(result.offer.subscription_price, 2)} €/mois`, margin + 3, y)
+      pdf.text(`Abonnement mensuel: ${formatMonthlyPrice(result.offer.subscription_price)} €/mois`, margin + 3, y)
       y += 6
 
       // Price table based on offer type
@@ -3435,7 +3435,7 @@ export default function Simulator() {
                                       <div className="flex gap-2">
                                         <div className="flex-1 p-2 rounded-lg bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 text-center">
                                           <div className="text-xs text-purple-600 dark:text-purple-400 font-medium">Abonnement</div>
-                                          <div className="text-lg font-bold text-purple-800 dark:text-purple-200">{formatPrice(result.offer.subscription_price, 2)} €</div>
+                                          <div className="text-lg font-bold text-purple-800 dark:text-purple-200">{formatMonthlyPrice(result.offer.subscription_price)} €</div>
                                           <div className="text-xs text-purple-500 dark:text-purple-400">/mois</div>
                                         </div>
                                         {result.offer.power_kva && (
@@ -3658,7 +3658,7 @@ export default function Simulator() {
                                               L'abonnement est facturé mensuellement par votre fournisseur, indépendamment de votre consommation.
                                             </p>
                                             <div className="mt-2 p-2 bg-white dark:bg-gray-800 rounded border border-purple-300 dark:border-purple-700 font-mono text-xs">
-                                              <span className="text-purple-600 dark:text-purple-400">{formatPrice(result.offer?.subscription_price, 2)} €/mois</span>
+                                              <span className="text-purple-600 dark:text-purple-400">{formatMonthlyPrice(result.offer?.subscription_price)} €/mois</span>
                                               <span className="text-gray-500"> × </span>
                                               <span className="text-purple-600 dark:text-purple-400">{periodOf(result).monthsText}</span>
                                               <span className="text-gray-500"> = </span>
