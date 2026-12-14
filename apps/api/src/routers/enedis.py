@@ -866,6 +866,24 @@ async def _fetch_global_token() -> dict[str, Any]:
     return {**token_data, "expires_at": expires_at}
 
 
+async def _renew_global_token(bind: Any) -> dict[str, Any]:
+    """Renouveler PUIS écrire le jeton, dans la tâche partagée (MED-240, revue Codex).
+
+    Écrire depuis la requête meneuse perdait le jeton quand elle était annulée pendant l'attente Enedis (client
+    parti pendant la file 5/s) : le shield gardait l'appel, pas l'écriture. La tâche ouvre sa propre session sur
+    le moteur de la requête, après la réponse d'Enedis seulement : aucune connexion tenue pendant l'attente.
+    """
+    token_data = await _fetch_global_token()
+    try:
+        async with AsyncSession(bind=bind, expire_on_commit=False) as session:
+            # La ligne a pu changer pendant l'attente (autre process) : la relire avant d'écrire
+            await _store_global_token(session, await _read_global_token(session), token_data)
+    except Exception as e:
+        # Jeton valide chez Enedis : servi depuis ce process (_renewal_in_progress), réécrit au prochain renouvellement
+        logger.error(f"[TOKEN ERROR] Jeton global renouvelé mais non écrit en base : {type(e).__name__}: {e}")
+    return token_data
+
+
 async def _read_global_token(db: AsyncSession) -> Token | None:
     """Jeton client credentials global (user_id=None, usage_point_id='__global__'), relu depuis la base."""
     result = await db.execute(
@@ -961,17 +979,15 @@ async def _resolve_global_token(db: AsyncSession) -> str | TokenError:
     renewal = _renewal_in_progress()
     leader = renewal is None
     if renewal is None:
-        renewal = asyncio.ensure_future(_fetch_global_token())
+        renewal = asyncio.ensure_future(_renew_global_token(db.bind))
         _global_token_renewal = renewal
         renewal.add_done_callback(_forget_failed_renewal)
 
-    return await _await_global_token_renewal(db, renewal, leader)
+    return await _await_global_token_renewal(renewal, leader)
 
 
-async def _await_global_token_renewal(
-    db: AsyncSession, renewal: "asyncio.Task[dict[str, Any]]", leader: bool
-) -> str | TokenError:
-    """Attendre le renouvellement partagé ; seul le meneur écrit le jeton en base."""
+async def _await_global_token_renewal(renewal: "asyncio.Task[dict[str, Any]]", leader: bool) -> str | TokenError:
+    """Attendre le renouvellement partagé (écrit en base par la tâche) ; seul le meneur journalise un échec."""
     try:
         # shield : l'annulation d'une requête (client parti) n'annule pas le renouvellement attendu par les autres
         token_data = await asyncio.shield(renewal)
@@ -991,15 +1007,8 @@ async def _await_global_token_renewal(
             traceback.print_exc()
         return TokenError(TokenError.ENEDIS_UNAVAILABLE)
 
-    if not leader:
-        # Le jeton est écrit en base par la requête qui a lancé le renouvellement
-        return cast(str, access_token)
-
-    # La ligne a pu changer pendant l'attente (autre process) : la relire avant d'écrire
-    stored = await _store_global_token(db, await _read_global_token(db), token_data)
-    if stored is None:
-        return TokenError(TokenError.ENEDIS_UNAVAILABLE)
-    return stored.access_token
+    # Le jeton est écrit en base par la tâche partagée elle-même (_renew_global_token)
+    return cast(str, access_token)
 
 
 # Metering endpoints
