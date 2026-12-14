@@ -9,6 +9,7 @@ Data is stored permanently in PostgreSQL for local analysis and export.
 """
 
 import asyncio
+import hashlib
 import logging
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -86,6 +87,39 @@ RESULT_KEYS = (
 )
 # Enedis peut publier ou corriger J-1 et J-2 avec retard : on les redemande toutes les 6 h
 DAILY_REFRESH_WINDOW_DAYS = 2
+
+# MED-228 : à 6 h (Paris, 05Z) ~290 PDL démarraient ensemble leur synchro du jour, ~1400 appels de mesure
+# récents pour un plafond Enedis de 1000/h partagé par toute la passerelle (14/12 : 710 refus). Les passages
+# planifiés du matin ne synchronisent chaque PDL qu'à partir de son créneau, stable et tiré de son identifiant,
+# parmi 6 créneaux de 30 min de 6 h à 8 h 30 (heure du conteneur, comme le cron) : la demande se répartit sur
+# trois heures. Démarrage, journée et passage manuel restent complets.
+MORNING_SPREAD_START = time(6, 0)
+MORNING_SPREAD_END = time(10, 0)  # fin exclue : après le dernier passage du matin (9 h 30 + gigue)
+MORNING_SPREAD_SLOTS = 6
+MORNING_SPREAD_STEP = timedelta(minutes=30)
+
+
+def morning_slot(usage_point_id: str) -> int:
+    """Créneau du matin d'un PDL (0 = 6 h, 5 = 8 h 30), stable d'un lancement à l'autre."""
+    digest = hashlib.sha256(usage_point_id.encode()).digest()
+    return int.from_bytes(digest[:8], "big") % MORNING_SPREAD_SLOTS
+
+
+def _morning_slot_start(usage_point_id: str) -> time:
+    start = datetime.combine(date.min, MORNING_SPREAD_START) + MORNING_SPREAD_STEP * morning_slot(usage_point_id)
+    return start.time()
+
+
+def morning_due(usage_point_id: str, local_now: datetime) -> bool:
+    """Un passage du matin à `local_now` (heure du conteneur) doit-il synchroniser ce PDL ?
+
+    Hors de la plage du matin, toujours. Dedans, à partir de son créneau : un passage retardé par la gigue
+    (jusqu'à 10 min) garde le créneau de son heure prévue.
+    """
+    current = local_now.time()
+    if not MORNING_SPREAD_START <= current < MORNING_SPREAD_END:
+        return True
+    return current >= _morning_slot_start(usage_point_id)
 DAILY_REFRESH_INTERVAL = timedelta(hours=6)
 
 # Courbe de charge non souscrite chez Enedis pour une période (ADAM-ERR0191) : par exemple la
@@ -462,6 +496,9 @@ def _recent_first_chunks(ranges: list[tuple[date, date]], chunk_days: int) -> li
 class SyncService:
     """Service to sync data from MyElectricalData API to the local database (PostgreSQL or SQLite)"""
 
+    # Heure locale du passage planifié du matin en cours (MED-228), None hors de ce passage
+    _morning_now: datetime | None = None
+
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.adapter = get_med_adapter()
@@ -780,9 +817,13 @@ class SyncService:
         return min(planned) if planned else datetime.now(UTC) + timedelta(minutes=30)
 
     async def _sync_one(self, usage_point_id: str, results: dict[str, Any]) -> None:
-        """Synchronise un PDL dans le bilan de sync_all (erreurs, blocage au quota)."""
+        """Synchronise un PDL dans le bilan de sync_all (erreurs, blocage au quota, créneau du matin)."""
         if _quota_blocked():
             results["pdls"][usage_point_id] = {"skipped": "rate limited"}
+            return
+        if self._morning_now is not None and not morning_due(usage_point_id, self._morning_now):
+            # Différé à son créneau (MED-228) : ni appel ni erreur, les passages suivants le prendront
+            results["pdls"][usage_point_id] = {"skipped": f"morning slot {_morning_slot_start(usage_point_id):%H:%M}"}
             return
 
         try:
@@ -840,16 +881,28 @@ class SyncService:
             if results.get("auth_refused"):
                 break
 
-    async def sync_all(self, max_pdl_list_age: timedelta | None = None) -> dict[str, Any]:
+    async def sync_all(
+        self, max_pdl_list_age: timedelta | None = None, morning_now: datetime | None = None
+    ) -> dict[str, Any]:
         """Sync all data for all PDLs
 
         Args:
             max_pdl_list_age: réutilise la liste des PDL lue depuis moins longtemps (planificateur, MED-171) ;
                 None relit toujours la passerelle (passage manuel)
+            morning_now: heure locale d'un passage planifié du matin (MED-228) : chaque PDL n'est synchronisé
+                qu'à partir de son créneau ; None (démarrage, journée, manuel) synchronise tout
 
         Returns:
             Dict with sync results for each PDL
         """
+        self._morning_now = morning_now
+        try:
+            return await self._sync_all_run(max_pdl_list_age)
+        finally:
+            self._morning_now = None
+
+    async def _sync_all_run(self, max_pdl_list_age: timedelta | None) -> dict[str, Any]:
+        """Corps de sync_all (liste des PDL, PDL propres puis partagés)."""
         logger.info("[SYNC] Starting full sync...")
         results: dict[str, Any] = {"pdls": {}, "errors": [], "started_at": datetime.now(UTC).isoformat()}
         own_usage_points: set[str] | None = None  # None : liste du compte illisible, relue par le volet partagé
