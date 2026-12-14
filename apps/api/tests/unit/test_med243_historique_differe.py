@@ -68,6 +68,9 @@ async def test_budget_historique_ancien_est_differe(db, nature, raison):
     reprise = datetime.now(UTC) + timedelta(hours=1)
     refus = RateLimitExceededError("budget", reason=raison, retry_at=reprise)
     fetch = AsyncMock(side_effect=refus)
+    # Rien ne relance la synchro à retry_at : le prochain essai est le passage planifié suivant (revue MED-243)
+    planifie = datetime.now(UTC) + timedelta(hours=5)
+    service._next_planned_sync_at = lambda: planifie
 
     with pytest.raises(RateLimitExceededError) as exception:
         await lancer_synchronisation(service, nature, granularite, fetch)
@@ -77,8 +80,9 @@ async def test_budget_historique_ancien_est_differe(db, nature, raison):
     assert statut.status == SyncStatusType.SUCCESS
     assert statut.error_message.startswith("Historique différé (budget de la passerelle)")
     assert jour.isoformat() in statut.error_message
-    assert "reprise" in statut.error_message
-    assert statut.next_sync_at == reprise
+    assert "reprise aux prochaines synchros" in statut.error_message
+    assert reprise.isoformat() in statut.error_message
+    assert statut.next_sync_at == planifie
     assert statut.error_count == 2
 
 
@@ -95,6 +99,8 @@ async def test_jour_recent_recu_avant_budget_historique_differe(db):
         grandeur_metier="CONS", grandeur_physique="EA", unite="Wh", pas="P1D",
     )
     fetch = AsyncMock(side_effect=[{"success": True, "data": mesure}, refus])
+    planifie = datetime.now(UTC) + timedelta(hours=5)
+    service._next_planned_sync_at = lambda: planifie
 
     with pytest.raises(RateLimitExceededError) as exception:
         await lancer_synchronisation(service, "quotidien", granularite, fetch)
@@ -108,8 +114,9 @@ async def test_jour_recent_recu_avant_budget_historique_differe(db):
     assert statut.status == SyncStatusType.SUCCESS
     assert statut.error_message.startswith("Historique différé (budget de la passerelle)")
     assert ancien.isoformat() in statut.error_message
-    assert "reprise" in statut.error_message
-    assert statut.next_sync_at == reprise
+    assert "reprise aux prochaines synchros" in statut.error_message
+    assert reprise.isoformat() in statut.error_message
+    assert statut.next_sync_at == planifie
     assert statut.error_count == 2
 
 

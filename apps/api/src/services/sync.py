@@ -530,19 +530,27 @@ def _is_deferred_history(error: RateLimitExceededError, chunk_end: date, today: 
     """Refus de budget (MED-131, MED-190) sur un bloc entièrement historique (MED-243, #249).
 
     Même classe que la passerelle : fin exclue <= aujourd'hui - ENEDIS_RECENT_DAYS. Les blocs partent du plus récent
-    et la boucle s'arrête au premier refus : tout ce qui est plus récent que ce bloc est déjà en base ou vient
-    d'arriver, la mesure est à jour et seule la reprise de l'historique est reportée. Un bloc qui touche les jours
-    récents (courbe refusée aux heures de pointe, MED-228) reste un échec.
+    et la boucle s'arrête au premier refus : tout ce qui est plus récent que ce bloc est déjà en base ou a été
+    demandé sans refus. Une réponse vide sur ces jours (J-1 pas encore publié) n'est pas une erreur, avec ou sans
+    refus ensuite : le statut dit si la synchro a échoué, oldest/newest_data_date disent ce qui est en base. Un bloc
+    qui touche les jours récents (courbe refusée aux heures de pointe, MED-228) reste un échec.
     """
     return error.reason in DEFERRED_REASONS and chunk_end <= today - timedelta(days=settings.ENEDIS_RECENT_DAYS)
 
 
 def _deferred_history_message(error: RateLimitExceededError, chunk_start: date, chunk_end: date) -> str:
-    """Message du statut pour un historique reporté : plage inclusive et reprise annoncée."""
+    """Message du statut pour un historique reporté : plage inclusive, heure annoncée par la passerelle.
+
+    Rien ne relance la synchro à retry_at (pas de _block_until pour un refus différé) : l'historique est retenté
+    aux passages planifiés suivants, refusé à nouveau tant que le budget n'est pas rouvert.
+    """
     resume = error.retry_at or _next_midnight_utc()
     last_day = chunk_end - timedelta(days=1)
     span = chunk_start.isoformat() if last_day <= chunk_start else f"{chunk_start.isoformat()} au {last_day.isoformat()}"
-    return f"Historique différé (budget de la passerelle) : {span}, reprise à {resume.isoformat()}"
+    return (
+        f"Historique différé (budget de la passerelle) : {span}, "
+        f"reprise aux prochaines synchros (budget annoncé libre à {resume.isoformat()})"
+    )
 
 
 class SyncService:
@@ -1709,9 +1717,8 @@ class SyncService:
             else:
                 sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
             sync_status.error_message = "; ".join([*errors[:5], *([deferred_message] if deferred_message else [])]) or None
-            sync_status.next_sync_at = (
-                (deferred_error.retry_at or _next_midnight_utc()) if deferred_error else self._next_planned_sync_at()
-            )
+            # Refus différé compris : le prochain essai est le passage planifié suivant, pas retry_at
+            sync_status.next_sync_at = self._next_planned_sync_at()
 
         sync_status.error_count = (sync_status.error_count or 0) + len(errors)
         sync_status.records_synced_last_run = total_synced
@@ -1916,9 +1923,8 @@ class SyncService:
                 sync_status.next_sync_at = self._next_planned_sync_at()
             if deferred_error:
                 # Exclut quota et panne (break au premier refus) : statut SUCCESS, ou PARTIAL d'une erreur antérieure ;
-                # seule la reprise de l'historique est avancée à l'heure annoncée
+                # next_sync_at reste le passage planifié suivant, qui retentera l'historique
                 sync_status.error_message = "; ".join([*errors[:5], deferred_message or ""])
-                sync_status.next_sync_at = deferred_error.retry_at or _next_midnight_utc()
             if no_service_before:
                 # Mémorisé dans le message (pas de migration) ; last_error_at date la constatation
                 sync_status.error_message = f"{NO_SERVICE_MARKER}{no_service_before.isoformat()}" + (
