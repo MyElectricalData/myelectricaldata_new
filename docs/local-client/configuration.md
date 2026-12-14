@@ -156,6 +156,12 @@ Reprise après un incident :
   quand le quota de la passerelle est atteint, et 502 aussi avec le message du planificateur
   (« identifiants refusés (HTTP 401), vérifier MED_CLIENT_ID et MED_CLIENT_SECRET ») quand la passerelle
   refuse les identifiants du client ;
+- quand la passerelle refuse brièvement une mesure (file pleine `queue_full`, ou trop d'appels en vol
+  `user_inflight`), la synchronisation s'arrête pour ce passage et reprend au suivant. Avec
+  `SYNC_SHORT_REFUSAL_RETRY=true` (coupé par défaut), le client attend la reprise annoncée si elle tombe
+  dans la minute, puis réessaie une seule fois par passage (bilan `short_refusal_retry`). Le réessai reste
+  coupé par défaut : au pic du matin, la file pleine et le plafond horaire d'Enedis coïncident, et
+  réessayer ajouterait de la demande sans gain (MED-232) ;
 - `GET /sync/status` donne `next_scheduled_sync_at` (prochain passage réel du planificateur) et
   `last_scheduled_sync` (début, fin, succès et erreur du dernier passage). `next_sync_at` d'un PDL
   suit le même prochain passage, données manquantes ou non.
