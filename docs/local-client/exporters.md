@@ -120,6 +120,10 @@ Le premier export envoie tout l'historique en base (par lots de 5000 lignes), le
 relevés nouveaux ou modifiés ; statistiques, Tempo et EcoWatt partent à chaque export. Une période se
 renvoie par la section **Rattrapage de l'historique** (voir
 [Export incrémental et rattrapage](./integrations/victoriametrics.md#export-incrémental-et-rattrapage)).
+VictoriaMetrics ne garde par défaut qu'un mois de données et ne remplace pas un point réécrit : réglez
+`-retentionPeriod` avant le premier export et `-dedup.minScrapeInterval=1ms` (détail et mesures :
+[rétention](./integrations/victoriametrics.md#avant-le-premier-export--la-rétention-de-la-cible) et
+[doublons](./integrations/victoriametrics.md#points-réécrits-et-doublons)).
 
 **Métriques exportées** (extrait, liste complète dans [VictoriaMetrics](./integrations/victoriametrics.md)) :
 
