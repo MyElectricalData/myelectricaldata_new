@@ -21,6 +21,7 @@ from ..models.database import get_db
 from ..middleware import require_permission
 from ..schemas import APIResponse, ErrorDetail
 from ..config import settings
+from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 
 logger = logging.getLogger(__name__)
 
@@ -478,6 +479,7 @@ async def refresh_ecowatt_cache(
 
     try:
         updated_count = await rte_service.update_ecowatt_cache(db)
+        await invalidate_forecast_cache()
 
         return APIResponse(
             success=True,

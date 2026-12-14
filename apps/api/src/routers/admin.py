@@ -15,6 +15,7 @@ from ..services import rate_limiter, cache_service
 from ..services.auth_cache import invalidate_user_auth
 from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import PriceUpdateService
+from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
 from ..logging_config import LOG_LEVELS, log_list_key
 from ..adapters.enedis_format import as_point, contract_v5_to_2026, extract_points
@@ -791,6 +792,7 @@ async def refresh_ecowatt_cache(
     try:
         # Update EcoWatt cache
         updated_count = await rte_service.update_ecowatt_cache(db)
+        await invalidate_forecast_cache()
 
         return APIResponse(
             success=True,

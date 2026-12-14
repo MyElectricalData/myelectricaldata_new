@@ -11,6 +11,7 @@ from ..config import settings
 from ..models.database import async_session_maker
 from ..models.refresh_tracker import RefreshTracker
 from .edf_zen_flex import edf_zen_flex_service
+from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .rte import rte_service
 
 logger = logging.getLogger(__name__)
@@ -83,6 +84,7 @@ async def refresh_ecowatt_cache_task() -> None:
                     logger.info(f"[SCHEDULER] {datetime.now(UTC).isoformat()} - Starting EcoWatt cache refresh...")
 
                     updated_count = await rte_service.update_ecowatt_cache(db)
+                    await invalidate_forecast_cache()
                     logger.info(f"[SCHEDULER] Successfully refreshed {updated_count} EcoWatt signals")
 
                     # Update last refresh time
