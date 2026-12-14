@@ -1,13 +1,14 @@
 // MED-227 : visibilité de la compatibilité InfluxDB dans la page d'export.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { exportApi } from '@/api/export'
+import { toast } from '@/stores/notificationStore'
 import VictoriaMetrics from '../VictoriaMetrics'
 
 vi.mock('@/api/export', () => ({ exportApi: {
   listConfigs: vi.fn(), getConfig: vi.fn(), updateConfig: vi.fn(), createConfig: vi.fn(),
-  testConfig: vi.fn(), runExport: vi.fn(), readMetrics: vi.fn(),
+  testConfig: vi.fn(), runExport: vi.fn(), readMetrics: vi.fn(), backfillExport: vi.fn(),
 } }))
 vi.mock('@/stores/notificationStore', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
@@ -92,5 +93,64 @@ describe('Export VictoriaMetrics et InfluxDB', () => {
     fireEvent.click(screen.getByRole('button', { name: "Configurer l'export" }))
     const libelle = screen.getByText('URL VictoriaMetrics ou InfluxDB *', { selector: 'label' })
     expect(libelle.parentElement?.querySelector('input[type="url"]')).toBeInTheDocument()
+  })
+})
+
+// MED-233 : rattrapage d'une période depuis la page
+const configVm = {
+  id: 'vm-1', name: 'Influx', export_type: 'victoriametrics' as const, is_enabled: true,
+  config: { url: 'http://influxdb:8086', database: 'bucket' }, usage_point_ids: null,
+  export_consumption: true, export_production: true, export_detailed: true,
+  export_interval_minutes: 30, next_export_at: null, last_export_at: null,
+  last_export_status: null, last_export_error: null, export_count: 3,
+  created_at: '2026-12-04T00:00:00Z', updated_at: '2026-12-04T00:00:00Z',
+}
+
+describe('Rattrapage de l’historique', () => {
+  beforeEach(() => {
+    vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [configVm], count: 1 }))
+  })
+
+  it('renvoie la période choisie et annonce le nombre de relevés', async () => {
+    vi.mocked(exportApi.backfillExport).mockResolvedValue(ok({
+      message: 'ok', status: 'success' as const, start: '2026-11-01', end: '2026-11-30',
+      consumption_metrics: 1440, production_metrics: 30, batches: 1, errors: null,
+    }))
+    afficherPage()
+    await screen.findByRole('heading', { name: 'Rattrapage de l\'historique' })
+    fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-11-01' } })
+    fireEvent.change(screen.getByLabelText('Au'), { target: { value: '2026-11-30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Renvoyer la période' }))
+    await waitFor(() => expect(exportApi.backfillExport).toHaveBeenCalledWith('vm-1', { start: '2026-11-01', end: '2026-11-30' }))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Rattrapage terminé : 1470 relevés renvoyés en 1 lot(s)'))
+  })
+
+  it('dates vides : tout l’historique en base', async () => {
+    vi.mocked(exportApi.backfillExport).mockResolvedValue(ok({
+      message: 'ok', status: 'success' as const, start: null, end: null,
+      consumption_metrics: 0, production_metrics: 0, batches: 0, errors: null,
+    }))
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Renvoyer la période' }))
+    await waitFor(() => expect(exportApi.backfillExport).toHaveBeenCalledWith('vm-1', { start: null, end: null }))
+  })
+
+  it('refuse une fin avant le début sans appeler le serveur', async () => {
+    afficherPage()
+    await screen.findByRole('heading', { name: 'Rattrapage de l\'historique' })
+    fireEvent.change(screen.getByLabelText('Du'), { target: { value: '2026-12-01' } })
+    fireEvent.change(screen.getByLabelText('Au'), { target: { value: '2026-11-01' } })
+    expect(screen.getByRole('button', { name: 'Renvoyer la période' })).toBeDisabled()
+    expect(screen.getByText('La date de début doit précéder la date de fin.')).toBeInTheDocument()
+  })
+
+  it('affiche les erreurs d’envoi remontées par le serveur', async () => {
+    vi.mocked(exportApi.backfillExport).mockResolvedValue({ ...ok({
+      message: 'ko', status: 'failed' as const, start: null, end: null,
+      consumption_metrics: 10, production_metrics: 0, batches: 0, errors: ['send: HTTP 500'],
+    }), success: false })
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Renvoyer la période' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Rattrapage en échec : send: HTTP 500'))
   })
 })

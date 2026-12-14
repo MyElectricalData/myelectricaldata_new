@@ -8,7 +8,7 @@ quotidiennes (interval_start NULL) l'index partiel qui remplace NULLS NOT DISTIN
 
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import case, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -64,3 +64,16 @@ async def index_exists(db: AsyncSession, name: str) -> bool:
         return await sqlite_index_exists(db, name)
     result = await db.execute(text("SELECT count(*) FROM pg_indexes WHERE indexname = :name"), {"name": name})
     return bool(result.scalar())
+
+
+def energy_update_set(model: type, stmt: Any, now: Any) -> dict[str, Any]:
+    """`set_` de l'upsert d'un relevé : updated_at n'avance que si la valeur change (MED-233)
+
+    L'export VictoriaMetrics / InfluxDB incrémental renvoie les relevés dont updated_at dépasse son
+    curseur : un jour rejoué à l'identique par la synchro ne doit pas repartir vers la cible.
+    """
+    return {
+        "value": stmt.excluded.value,
+        "raw_data": stmt.excluded.raw_data,
+        "updated_at": case((model.value.is_distinct_from(stmt.excluded.value), now), else_=model.updated_at),
+    }

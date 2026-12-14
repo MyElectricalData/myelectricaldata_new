@@ -35,10 +35,12 @@ L'intégration VictoriaMetrics permet d'exporter vos données vers une base de d
 ### Installation VictoriaMetrics
 
 ```bash
-# Docker simple
+# Docker simple (rétention 5 ans et déduplication : voir « Avant le premier export »
+# et « Points réécrits et doublons » plus bas ; sans -retentionPeriod, un mois seulement est gardé)
 docker run -d -p 8428:8428 \
   -v vmdata:/victoria-metrics-data \
-  victoriametrics/victoria-metrics
+  victoriametrics/victoria-metrics \
+  -retentionPeriod=5y -dedup.minScrapeInterval=1ms
 
 # Docker Compose (avec rétention 1 an)
 # Voir docker-compose.yml
@@ -59,6 +61,84 @@ l'exportateur.
    - **Utilisateur** / **Mot de passe** : seulement si la cible exige une authentification basique.
      Ils ne sont envoyés que si les deux sont remplis
 3. **Sauvegarder**, puis cliquer sur **Tester**
+
+## Export incrémental et rattrapage
+
+Le bouton **Lancer** et l'export planifié (intervalle de la page, et après chaque synchronisation)
+suivent le même chemin et envoient le même contenu :
+
+- **Premier export** (ou nouvelle URL, nouvelle base) : **tout l'historique** de la base locale,
+  relevés quotidiens et, si la case est cochée, courbe de charge 30 min. Une base V2 qui remplace
+  la V1 reçoit donc aussi les jours de l'interruption, sans geste particulier.
+- **Exports suivants** : seulement les relevés **nouveaux ou modifiés** depuis l'export précédent,
+  y compris un jour ancien que la synchronisation vient de compléter. Un jour que la synchronisation
+  relit avec la même valeur ne repart pas. Un export sans changement n'envoie aucun relevé brut.
+- **Nouvelle série** (PDL ajouté, case Consommation, Production ou Données détaillées cochée) :
+  son historique complet part à l'export suivant.
+- **Statistiques, Tempo et EcoWatt** : recalculés et envoyés à chaque export.
+- **Cases de la page** : le bouton **Lancer** suit lui aussi les cases Consommation, Production et
+  Données détaillées. Avant cette version, il envoyait toujours la courbe de charge (7 derniers jours) :
+  cocher **Données détaillées** pour la garder dans Grafana.
+- **Échec d'envoi** : l'export suivant renvoie les mêmes relevés. InfluxDB remplace un point réécrit
+  (même série, même horodatage) ; VictoriaMetrics le garde **en double** sauf réglage (voir
+  [Points réécrits et doublons](#points-réécrits-et-doublons)).
+
+L'envoi se fait par lots de 5000 lignes, avec une pause d'un quart de seconde entre deux lots, pour
+ne pas saturer la cible lors du premier export (environ 17 500 lignes par an de courbe, par PDL et
+par sens). Mesuré sur 3 PDL, 3 ans de courbe en consommation et en production (322 000 lignes, 65 lots) :
+30 à 55 secondes et environ 80 Mo de mémoire en plus pendant le passage. Le premier passage et un
+rattrapage sans dates restent dans le délai de 300 secondes du serveur web de l'image client ; au-delà,
+le navigateur affiche une erreur 504 mais l'envoi se termine quand même côté serveur.
+
+### Avant le premier export : la rétention de la cible
+
+**VictoriaMetrics garde par défaut un mois de données** (`-retentionPeriod`). Les relevés plus
+anciens sont acceptés (réponse HTTP 204, export « succès ») puis **ignorés sans message** : un premier
+export de 3 ans n'en conserve qu'un mois (mesuré : 90 relevés quotidiens et 4 455 points de courbe au lieu
+de 3 285 et 157 662). Lancez VictoriaMetrics avec une rétention au moins égale à l'historique à envoyer
+(par exemple `-retentionPeriod=5y`) **avant** le premier export ou le rattrapage ; rattraper après avoir
+corrigé la rétention suffit, la période est simplement renvoyée. InfluxDB 1.8 (politique `autogen`) et un
+bucket InfluxDB 2.x créé sans rétention gardent tout.
+
+### Points réécrits et doublons
+
+Un même point (série et horodatage) est renvoyé dans trois cas : une valeur modifiée par Enedis, un
+rattrapage d'une période déjà exportée, et les relevés écrits dans les 5 minutes qui précèdent un
+passage (le suivi garde cette marge : ils repartent au passage suivant). Mesuré avec la cible en conteneur
+(un point écrit 100, rejoué 100, puis 200, puis 50) :
+
+| Cible | Point réécrit |
+| --- | --- |
+| InfluxDB 1.8 et 2.x | **remplacé** : un seul point, la dernière valeur envoyée |
+| VictoriaMetrics sans réglage | **ajouté en double** (5 échantillons après 5 envois, y compris après fusion) ; une requête n'en renvoie qu'un, mais pas toujours la dernière valeur |
+| VictoriaMetrics avec `-dedup.minScrapeInterval=1ms` | un seul échantillon après la fusion en arrière-plan, mais c'est **la plus grande valeur**, pas la dernière envoyée |
+
+Un doublon à valeur identique est sans effet sur un graphique, mais fausse `sum_over_time` et
+`count_over_time`. Pour VictoriaMetrics, lancez-la avec `-dedup.minScrapeInterval=1ms`. Limite : une valeur
+corrigée **plus basse** que l'ancienne n'est pas retenue (la plus haute gagne). Pour la corriger, supprimez
+**toute** la série concernée dans VictoriaMetrics (`POST /api/v1/admin/tsdb/delete_series?match[]=<série>`,
+réponse 204 : tous ses points disparaissent, pas seulement celui à corriger), puis relancez un rattrapage de
+tout l'historique ; la valeur plus basse est alors retenue (mesuré).
+
+L'état de l'export (date du dernier passage réussi, séries déjà envoyées) est tenu par le serveur dans
+la configuration : l'enregistrer depuis la page le conserve, changer l'URL ou la base le remet à zéro.
+Pendant une synchronisation, l'export planifié à intervalle attend la fin de celle-ci : la synchro
+lance elle-même l'export en se terminant. Un clic sur **Lancer** pendant une synchronisation envoie
+bien les données, mais ne déplace pas le suivi de l'export : le passage suivant renvoie aussi ces
+relevés, pour ne rien perdre de ce que la synchro écrivait au même moment.
+
+### Rattrapage d'une période
+
+La section **Rattrapage de l'historique** de la page renvoie une période choisie (dates incluses ;
+vides = tout l'historique en base) : relevés quotidiens et courbe selon les cases cochées, sans
+statistiques. Elle ne change pas le suivi de l'export incrémental. Utile pour remplir une base vidée
+ou une nouvelle cible sans changer l'URL.
+
+```bash
+# Équivalent par l'API du client (start et end facultatifs)
+curl -X POST "http://localhost:8100/api/export/configs/<id>/backfill" \
+  -H "Content-Type: application/json" -d '{"start": "2026-11-01", "end": "2026-11-30"}'
+```
 
 ### Bouton Tester
 
@@ -137,7 +217,7 @@ electricity_consumption_value_kwh{db="myelectricaldata",granularity="daily",usag
 
 | Série (Wh et kWh) | Labels propres | Contenu |
 | --- | --- | --- |
-| `electricity_consumption_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Consommation des 7 derniers jours, horodatée à la date (ou à l'heure de début du pas de 30 min) |
+| `electricity_consumption_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Consommation (tout l'historique au premier export, puis les relevés nouveaux ou modifiés, voir [Export incrémental](#export-incrémental-et-rattrapage)), horodatée à la date (ou à l'heure de début du pas de 30 min) |
 | `electricity_production_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Production, même découpage |
 | `electricity_stats_value_wh` / `_kwh` | `usage_point_id`, `direction`, `period` | Totaux de l'année (période d'analyse, voir plus bas), du mois et de la semaine en cours |
 | `electricity_linear_value_wh` / `_kwh` | `usage_point_id`, `direction`, `offset` | Totaux sur 12 mois glissants (`year`), puis sur les 3 fenêtres de 12 mois précédentes |
@@ -220,7 +300,8 @@ Un PDL absent de la base locale garde le comportement par défaut : consommation
 ## API utilisée
 
 L'exportateur écrit en **line protocol InfluxDB** sur `POST {url}/write?db=<base>`
-(`Content-Type: text/plain`, authentification basique si configurée), par lots de 1000 lignes.
+(`Content-Type: text/plain`, authentification basique si configurée), par lots de 5000 lignes
+séparés d'une pause de 250 ms, sur une seule connexion par export.
 VictoriaMetrics accepte ce format sur `/write`, sans configuration.
 
 ```bash
@@ -381,8 +462,9 @@ bucket introuvable (404).
 - Vérifier que la datasource est configurée
 - Attendre au moins 30 secondes après l'export : par défaut, VictoriaMetrics ne rend pas aux
   requêtes les points écrits depuis moins de 30 secondes (`-search.latencyOffset`)
-- Vérifier la plage de temps dans Grafana : la consommation est horodatée à sa date (jusqu'à 7 jours
-  en arrière), pas au moment de l'export
+- Vérifier la plage de temps dans Grafana : la consommation est horodatée à sa date, pas au moment
+  de l'export
+- Un trou dans l'historique : le combler par le [Rattrapage d'une période](#rattrapage-dune-période)
 
 ### Test de l'API
 
@@ -407,8 +489,11 @@ apps/api/src/services/exporters/victoriametrics.py
 ```
 
 - `test_connection` : écriture vide de contrôle (voir [Bouton Tester](#bouton-tester))
-- `run_full_export` : construit toutes les lignes (`_build_*_lines`), puis `_send_lines` les envoie
-  par lots de 1000 sur `POST {url}/write?db=<base>`
+- `run_full_export` : brut incrémental (`_iter_raw_lines`, lecture par mois, curseur `export_state`),
+  statistiques, Tempo et EcoWatt (`_build_*_lines`), puis `_send_lines` les envoie par lots de 5000
+  sur `POST {url}/write?db=<base>`
+- `run_backfill` : brut d'une période, sans toucher au curseur (route `POST /export/configs/{id}/backfill`)
+- `store_export_state` : fusion de l'état dans la configuration, abandonnée si la cible a changé entre-temps
 - `_to_line_protocol` : une ligne `mesure,tag=valeur champ=valeur horodatage_ns`
 - `read_metrics` : relecture pour la page VictoriaMetrics ; détecte InfluxDB (`X-Influxdb-Version`),
   relit VictoriaMetrics en PromQL et InfluxDB en InfluxQL (`_read_influx_metrics`) ; 0 métrique avec

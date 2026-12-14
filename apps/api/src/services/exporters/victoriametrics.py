@@ -12,8 +12,11 @@ Metrics exported:
 - ecowatt_level{day} value
 """
 
+import asyncio
 import logging
-from datetime import date, datetime, timedelta, timezone
+import math
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
@@ -30,6 +33,53 @@ TEMPO_QUOTAS = {
     "WHITE": 43,   # 43 jours/an
     "RED": 22,     # 22 jours/an
 }
+
+
+# Raw export (MED-233): batches of 5000 lines (InfluxDB recommendation), a pause between two batches, and a
+# cursor set back by a margin for the clocks of the application and the database
+BATCH_SIZE = 5000
+BATCH_PAUSE_SECONDS = 0.25
+CURSOR_MARGIN = timedelta(minutes=5)
+_sleep = asyncio.sleep
+
+
+def _parse_export_state(state: Any) -> tuple[datetime | None, set[str]]:
+    """Cursor and known series of config["export_state"]; unreadable = no state (whole history sent again)"""
+    if not isinstance(state, dict) or not isinstance(state.get("series"), list):
+        return None, set()
+    try:
+        cursor = datetime.fromisoformat(state["cursor"])
+    except (KeyError, TypeError, ValueError):
+        return None, set()
+    if cursor.tzinfo is None:
+        cursor = cursor.replace(tzinfo=UTC)
+    return cursor, {series for series in state["series"] if isinstance(series, str)}
+
+
+def same_target(old: dict[str, Any] | None, new: dict[str, Any] | None) -> bool:
+    """Same write target (url and database): the cursor of export_state only holds for the target it was sent to"""
+    old, new = old or {}, new or {}
+    return (
+        str(old.get("url") or "").rstrip("/") == str(new.get("url") or "").rstrip("/")
+        and (old.get("database") or "myelectricaldata") == (new.get("database") or "myelectricaldata")
+    )
+
+
+async def store_export_state(db: AsyncSession, config: Any, export_state: dict[str, Any] | None) -> None:
+    """Merge the export_state of a pass into config.config, as a NEW dict (JSON column change tracking)
+
+    The row is read again first: a PUT saved during the pass (a first pass can last) is kept, and the state is
+    dropped if that PUT changed the target. The caller commits.
+    """
+    if export_state is None:
+        return
+    sent_to = dict(config.config or {})
+    await db.refresh(config)
+    current = config.config or {}
+    if not same_target(sent_to, current):
+        logger.info("[VM] Target changed during the export: cursor not stored")
+        return
+    config.config = {**current, "export_state": export_state}
 
 
 class VictoriaMetricsWriteError(Exception):
@@ -180,68 +230,15 @@ class VictoriaMetricsExporter(BaseExporter):
         data: list[dict[str, Any]],
         granularity: str,
     ) -> int:
-        """Export consumption data to VictoriaMetrics
+        """Export consumption records given by the caller (BaseExporter contract)
 
-        Args:
-            usage_point_id: PDL number
-            data: List of consumption records
-            granularity: 'daily' or 'detailed'
+        The planned and manual exports go through run_full_export (MED-233); this entry point only
+        shares its sender (batches of BATCH_SIZE lines, one HTTP client).
 
         Returns:
             Number of records exported
         """
-        if not data:
-            return 0
-
-        lines = []
-        for record in data:
-            # Parse date to timestamp
-            date_str = record.get("date", "")
-            try:
-                if isinstance(date_str, str):
-                    if "T" in date_str or " " in date_str:
-                        dt = datetime.fromisoformat(date_str.replace(" ", "T").replace("Z", "+00:00"))
-                    else:
-                        dt = datetime.fromisoformat(date_str)
-                else:
-                    dt = datetime.combine(date_str, datetime.min.time())
-
-                timestamp_ns = int(dt.timestamp() * 1e9)
-            except (ValueError, AttributeError):
-                continue
-
-            line = self._to_line_protocol(
-                measurement="electricity_consumption",
-                tags={
-                    "usage_point_id": usage_point_id,
-                    "granularity": granularity,
-                },
-                fields={
-                    "value_wh": record.get("value", 0),
-                    "value_kwh": record.get("value", 0) / 1000,
-                },
-                timestamp_ns=timestamp_ns,
-            )
-            lines.append(line)
-
-        if not lines:
-            return 0
-
-        # Send data using InfluxDB line protocol
-        payload = "\n".join(lines)
-
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                f"{self.url}/write",
-                params={"db": self.database},
-                content=payload,
-                headers={"Content-Type": "text/plain"},
-                auth=self._get_auth(),
-            )
-            response.raise_for_status()
-
-        logger.info(f"[VM] Exported consumption for {usage_point_id}: {len(lines)} records")
-        return len(lines)
+        return await self._export_records("consumption", usage_point_id, data, granularity)
 
     async def export_production(
         self,
@@ -249,101 +246,98 @@ class VictoriaMetricsExporter(BaseExporter):
         data: list[dict[str, Any]],
         granularity: str,
     ) -> int:
-        """Export production data to VictoriaMetrics
+        """Export production records given by the caller (BaseExporter contract), see export_consumption"""
+        return await self._export_records("production", usage_point_id, data, granularity)
 
-        Args:
-            usage_point_id: PDL number
-            data: List of production records
-            granularity: 'daily' or 'detailed'
-
-        Returns:
-            Number of records exported
-        """
-        if not data:
-            return 0
-
+    async def _export_records(
+        self,
+        direction: str,
+        usage_point_id: str,
+        data: list[dict[str, Any]],
+        granularity: str,
+    ) -> int:
         lines = []
         for record in data:
             date_str = record.get("date", "")
             try:
                 if isinstance(date_str, str):
-                    if "T" in date_str or " " in date_str:
-                        dt = datetime.fromisoformat(date_str.replace(" ", "T").replace("Z", "+00:00"))
-                    else:
-                        dt = datetime.fromisoformat(date_str)
+                    dt = datetime.fromisoformat(date_str.replace(" ", "T").replace("Z", "+00:00"))
                 else:
                     dt = datetime.combine(date_str, datetime.min.time())
-
                 timestamp_ns = int(dt.timestamp() * 1e9)
             except (ValueError, AttributeError):
                 continue
+            lines.append(self._raw_line(direction, usage_point_id, granularity, record.get("value", 0), timestamp_ns))
 
-            line = self._to_line_protocol(
-                measurement="electricity_production",
-                tags={
-                    "usage_point_id": usage_point_id,
-                    "granularity": granularity,
-                },
-                fields={
-                    "value_wh": record.get("value", 0),
-                    "value_kwh": record.get("value", 0) / 1000,
-                },
-                timestamp_ns=timestamp_ns,
-            )
-            lines.append(line)
-
-        if not lines:
-            return 0
-
-        payload = "\n".join(lines)
-
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            response = await client.post(
-                f"{self.url}/write",
-                params={"db": self.database},
-                content=payload,
-                headers={"Content-Type": "text/plain"},
-                auth=self._get_auth(),
-            )
-            response.raise_for_status()
-
-        logger.info(f"[VM] Exported production for {usage_point_id}: {len(lines)} records")
+        if lines:
+            await self._send_lines(lines)
+            logger.info(f"[VM] Exported {direction} for {usage_point_id}: {len(lines)} records")
         return len(lines)
+
+    def _raw_line(self, direction: str, usage_point_id: str, granularity: str, value: int, timestamp_ns: int) -> str:
+        return self._to_line_protocol(
+            measurement=f"electricity_{direction}",
+            tags={"usage_point_id": usage_point_id, "granularity": granularity},
+            fields={"value_wh": value, "value_kwh": value / 1000},
+            timestamp_ns=timestamp_ns,
+        )
 
     # =========================================================================
     # FULL EXPORT METHOD
     # =========================================================================
 
-    async def run_full_export(self, db: AsyncSession, usage_point_ids: list[str]) -> dict[str, Any]:
-        """Run full VictoriaMetrics export for all PDLs
+    async def run_full_export(
+        self,
+        db: AsyncSession,
+        usage_point_ids: list[str],
+        *,
+        export_consumption: bool | None = None,
+        export_production: bool | None = None,
+        export_detailed: bool | None = None,
+        export_state: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Run the VictoriaMetrics export for all PDLs: the only path of the button and the scheduler (MED-233)
 
-        Exports:
-        - Raw consumption/production data (daily and detailed)
-        - Aggregated statistics (year, month, week totals)
-        - Tempo data (colors, days used/remaining)
-        - EcoWatt signals (j0, j1, j2)
+        Raw consumption/production (daily, and detailed when enabled) is incremental:
+        - a series (pdl:direction:granularity) absent from export_state sends its whole history
+          (first pass, PDL added, box ticked);
+        - a known series sends only the records written since the cursor (updated_at), old days
+          filled backwards by the sync included.
+        Aggregated statistics, Tempo and EcoWatt (timestamped now) are recomputed at each pass.
 
-        Args:
-            db: Database session
-            usage_point_ids: List of PDL numbers to export
+        export_consumption/production/detailed: columns of the export configuration; None falls back
+        on the JSON flags of the configuration (default True), kept for direct callers.
 
-        Returns:
-            Export results summary
+        The returned export_state carries the new cursor (start of the pass minus CURSOR_MARGIN) and the
+        enabled series. It only moves when the whole raw data was built and sent: a failure gives back
+        export_state unchanged, and the next pass sends the same records again (InfluxDB replaces a rewritten point;
+        VictoriaMetrics keeps a copy unless started with -dedup.minScrapeInterval, measured in MED-233).
         """
         from ..statistics import StatisticsService
 
+        with_consumption_data = self._flag(export_consumption, self.export_consumption_enabled)
+        with_production_data = self._flag(export_production, self.export_production_enabled)
+        with_detailed = self._flag(export_detailed, True)
+
+        started_at = datetime.now(UTC)
+        cursor, known_series = _parse_export_state(export_state)
+
         stats = StatisticsService(db)
-        results = {
+        results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
             "stats": 0,
             "tempo": 0,
             "ecowatt": 0,
+            "batches": 0,
             "errors": [],
+            "export_state": export_state,
         }
 
         lines: list[str] = []
         now_ns = int(datetime.now().timestamp() * 1e9)
+        raw_ok = True
+        enabled_series: list[str] = []
 
         # Global exports (not PDL-specific)
         if self.export_ecowatt_enabled:
@@ -370,23 +364,28 @@ class VictoriaMetricsExporter(BaseExporter):
         # Per-PDL exports
         for pdl in usage_point_ids:
             with_consumption = pdl not in no_consumption
+
+            # Raw data: an error here holds the cursor back (its records would be skipped for good)
+            for series in self._raw_series(pdl, with_consumption_data and with_consumption,
+                                           with_production_data, with_detailed):
+                enabled_series.append(series)
+                _, direction, granularity = series.split(":")
+                since = cursor if series in known_series else None
+                try:
+                    async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, since=since):
+                        lines.extend(chunk)
+                        results[direction] += len(chunk)
+                except Exception as e:
+                    raw_ok = False
+                    logger.error(f"[VM] Raw {series} export failed: {e}")
+                    results["errors"].append(f"{series}: {str(e)}")
+
+            # Statistics and Tempo: an error is reported but does not hold the cursor back
             try:
                 # Période d'analyse (MED-177) : lue une fois par PDL, partagée par les deux séries this_year
                 year_window = None
                 if self.export_stats_enabled or (self.export_tempo_enabled and with_consumption):
                     year_window = await self._this_year_window(db, pdl)
-
-                # Consumption data
-                if self.export_consumption_enabled and with_consumption:
-                    consumption_lines = await self._build_data_lines(db, pdl, "consumption", now_ns)
-                    lines.extend(consumption_lines)
-                    results["consumption"] += len(consumption_lines)
-
-                # Production data
-                if self.export_production_enabled:
-                    production_lines = await self._build_data_lines(db, pdl, "production", now_ns)
-                    lines.extend(production_lines)
-                    results["production"] += len(production_lines)
 
                 # Aggregated statistics
                 if self.export_stats_enabled:
@@ -407,17 +406,87 @@ class VictoriaMetricsExporter(BaseExporter):
                 logger.error(f"[VM] Export failed for PDL {pdl}: {e}")
                 results["errors"].append(f"{pdl}: {str(e)}")
 
-        # Send all data to VictoriaMetrics
+        # Send everything through one HTTP client, in batches of BATCH_SIZE lines
         if lines:
             try:
                 await self._send_lines(lines)
-                logger.info(f"[VM] Sent {len(lines)} metrics to VictoriaMetrics")
+                results["batches"] = math.ceil(len(lines) / BATCH_SIZE)
+                logger.info(f"[VM] Sent {len(lines)} metrics in {results['batches']} batch(es)")
             except Exception as e:
+                raw_ok = False
                 logger.error(f"[VM] Failed to send metrics: {e}")
                 results["errors"].append(f"send: {str(e)}")
 
-        logger.info(f"[VM] Full export completed: {results}")
+        if raw_ok:
+            results["export_state"] = {
+                "cursor": (started_at - CURSOR_MARGIN).isoformat(),
+                "series": sorted(enabled_series),
+            }
+
+        logger.info(
+            f"[VM] Full export completed: raw consumption={results['consumption']} "
+            f"production={results['production']} stats={results['stats']} tempo={results['tempo']} "
+            f"ecowatt={results['ecowatt']} batches={results['batches']} errors={len(results['errors'])}"
+        )
         return results
+
+    async def run_backfill(
+        self,
+        db: AsyncSession,
+        usage_point_ids: list[str],
+        *,
+        start: date | None = None,
+        end: date | None = None,
+        export_consumption: bool = True,
+        export_production: bool = True,
+        export_detailed: bool = True,
+    ) -> dict[str, Any]:
+        """Send the raw history of a period again (MED-233), whatever the cursor
+
+        start/end None: from the first to the last record in base. Raw data only (statistics, Tempo
+        and EcoWatt are timestamped now and belong to run_full_export). The cursor of run_full_export
+        is neither read nor moved: the caller keeps export_state as it is.
+        """
+        results: dict[str, Any] = {"consumption": 0, "production": 0, "batches": 0, "errors": []}
+        lines: list[str] = []
+        no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+
+        for pdl in usage_point_ids:
+            for series in self._raw_series(pdl, export_consumption and pdl not in no_consumption,
+                                           export_production, export_detailed):
+                _, direction, granularity = series.split(":")
+                try:
+                    async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, start=start, end=end):
+                        lines.extend(chunk)
+                        results[direction] += len(chunk)
+                except Exception as e:
+                    logger.error(f"[VM] Backfill {series} failed: {e}")
+                    results["errors"].append(f"{series}: {str(e)}")
+
+        if lines:
+            try:
+                await self._send_lines(lines)
+                results["batches"] = math.ceil(len(lines) / BATCH_SIZE)
+            except Exception as e:
+                logger.error(f"[VM] Backfill send failed: {e}")
+                results["errors"].append(f"send: {str(e)}")
+
+        logger.info(
+            f"[VM] Backfill {start or 'début'} → {end or 'fin'} completed: consumption={results['consumption']} "
+            f"production={results['production']} batches={results['batches']} errors={len(results['errors'])}"
+        )
+        return results
+
+    @staticmethod
+    def _flag(value: bool | None, default: bool) -> bool:
+        return default if value is None else bool(value)
+
+    @staticmethod
+    def _raw_series(pdl: str, with_consumption: bool, with_production: bool, with_detailed: bool) -> list[str]:
+        """Raw series pdl:direction:granularity enabled for a PDL"""
+        directions = [d for d, enabled in (("consumption", with_consumption), ("production", with_production)) if enabled]
+        granularities = ["daily", "detailed"] if with_detailed else ["daily"]
+        return [f"{pdl}:{direction}:{granularity}" for direction in directions for granularity in granularities]
 
     async def _this_year_window(self, db: AsyncSession, usage_point_id: str) -> tuple[date, date] | None:
         """Fenêtre `this_year` selon la période d'analyse du propriétaire du PDL (MED-177).
@@ -434,17 +503,19 @@ class VictoriaMetricsExporter(BaseExporter):
         return analysis_year_window(period, date.today())
 
     async def _send_lines(self, lines: list[str]) -> None:
-        """Send lines to VictoriaMetrics in batches"""
-        batch_size = 1000
-        for i in range(0, len(lines), batch_size):
-            batch = lines[i : i + batch_size]
-            payload = "\n".join(batch)
+        """Send lines in batches of BATCH_SIZE through ONE HTTP client, pausing between batches (MED-233)
 
-            async with httpx.AsyncClient(timeout=30.0) as client:
+        BATCH_SIZE follows the InfluxDB recommendation (5000 lines per write); the pause spares the target
+        during a first pass that sends years of curve. The first refused batch raises: the rest is not sent.
+        """
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            for i in range(0, len(lines), BATCH_SIZE):
+                if i:
+                    await _sleep(BATCH_PAUSE_SECONDS)
                 response = await client.post(
                     f"{self.url}/write",
                     params={"db": self.database},
-                    content=payload,
+                    content="\n".join(lines[i : i + BATCH_SIZE]),
                     headers={"Content-Type": "text/plain"},
                     auth=self._get_auth(),
                 )
@@ -454,63 +525,67 @@ class VictoriaMetricsExporter(BaseExporter):
     # DATA LINES BUILDERS
     # =========================================================================
 
-    async def _build_data_lines(
+    async def _iter_raw_lines(
         self,
         db: AsyncSession,
         usage_point_id: str,
         direction: str,
-        now_ns: int,
-    ) -> list[str]:
-        """Build InfluxDB lines for raw consumption/production data
+        granularity: str,
+        *,
+        since: datetime | None = None,
+        start: date | None = None,
+        end: date | None = None,
+    ) -> AsyncIterator[list[str]]:
+        """Line protocol of one raw series, one civil month per query (MED-233)
 
-        Exports the last 7 days of data.
+        since: records written (updated_at) since this instant only; None = whole history.
+        start/end: bounds of the period (inclusive), None = open.
+        Columns only (not the entity, whose raw_data JSON would be loaded for ~52 000 rows of curve), and
+        one short query per month: SQLite keeps no read lock between two months.
         """
-        from ...models.client_mode import ConsumptionData, ProductionData
+        from ...models.client_mode import ConsumptionData, DataGranularity, ProductionData
 
         model = ProductionData if direction == "production" else ConsumptionData
-        measurement = f"electricity_{direction}"
+        conditions = [
+            model.usage_point_id == usage_point_id,
+            model.granularity == DataGranularity(granularity),
+        ]
+        if since is not None:
+            conditions.append(model.updated_at >= since)
+        if start is not None:
+            conditions.append(model.date >= start)
+        if end is not None:
+            conditions.append(model.date <= end)
 
-        end_date = (datetime.now() - timedelta(days=1)).date()
-        start_date = end_date - timedelta(days=6)
+        first, last = (await db.execute(select(func.min(model.date), func.max(model.date)).where(*conditions))).one()
+        if first is None:
+            return
 
-        result = await db.execute(
-            select(model)
-            .where(model.usage_point_id == usage_point_id)
-            .where(model.date >= start_date)
-            .where(model.date <= end_date)
-            .order_by(model.date, model.interval_start)
-        )
-        records = result.scalars().all()
-
-        lines = []
-        for record in records:
-            try:
-                # Build timestamp from date + interval_start
-                if record.interval_start:
-                    hour, minute = map(int, record.interval_start.split(":"))
-                    dt = datetime.combine(record.date, datetime.min.time().replace(hour=hour, minute=minute))
-                else:
-                    dt = datetime.combine(record.date, datetime.min.time())
-
-                timestamp_ns = int(dt.timestamp() * 1e9)
-
-                line = self._to_line_protocol(
-                    measurement=measurement,
-                    tags={
-                        "usage_point_id": usage_point_id,
-                        "granularity": record.granularity.value,
-                    },
-                    fields={
-                        "value_wh": record.value,
-                        "value_kwh": record.value / 1000,
-                    },
-                    timestamp_ns=timestamp_ns,
+        month = first.replace(day=1)
+        while month <= last:
+            month_end = _month_bounds(month)[1]
+            rows = (
+                await db.execute(
+                    select(model.date, model.interval_start, model.value)
+                    .where(*conditions, model.date >= month, model.date <= month_end)
+                    .order_by(model.date, model.interval_start)
                 )
-                lines.append(line)
-            except Exception as e:
-                logger.debug(f"[VM] Skip record {record}: {e}")
-
-        return lines
+            ).all()
+            chunk = []
+            for day, interval_start, value in rows:
+                try:
+                    if interval_start:
+                        hour, minute = map(int, interval_start.split(":"))
+                        dt = datetime.combine(day, datetime.min.time().replace(hour=hour, minute=minute))
+                    else:
+                        dt = datetime.combine(day, datetime.min.time())
+                except ValueError as e:
+                    logger.debug(f"[VM] Skip {usage_point_id} {day} {interval_start}: {e}")
+                    continue
+                chunk.append(self._raw_line(direction, usage_point_id, granularity, value, int(dt.timestamp() * 1e9)))
+            if chunk:
+                yield chunk
+            month = month_end + timedelta(days=1)
 
     async def _build_stats_lines(
         self,

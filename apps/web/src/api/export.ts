@@ -123,6 +123,23 @@ export interface ExportTestResponse {
   message: string
 }
 
+// MED-233 : rattrapage d'une période (brut seul, bornes incluses, absentes = tout l'historique en base)
+export interface ExportBackfillRequest {
+  start?: string | null
+  end?: string | null
+}
+
+export interface ExportBackfillResponse {
+  message: string
+  status: 'success' | 'failed'
+  start: string | null
+  end: string | null
+  consumption_metrics: number
+  production_metrics: number
+  batches: number
+  errors: string[] | null
+}
+
 export interface ExportRunResponse {
   message: string
   status: string
@@ -303,6 +320,13 @@ export const exportApi = {
    */
   runExport: (configId: string) => {
     return apiClient.post<ExportRunResponse>(`/export/configs/${configId}/run`)
+  },
+
+  /**
+   * Send the raw history of a period again (VictoriaMetrics / InfluxDB, MED-233)
+   */
+  backfillExport: (configId: string, data: ExportBackfillRequest) => {
+    return apiClient.post<ExportBackfillResponse>(`/export/configs/${configId}/backfill`, data)
   },
 
   /**

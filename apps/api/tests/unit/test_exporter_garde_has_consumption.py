@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from unittest.mock import AsyncMock
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from src.models import User
@@ -358,34 +359,26 @@ async def test_vm_tempo_consommation_non_appelee_pour_un_pdl_production_seule(
 
 
 # =============================================================================
-# VictoriaMetrics : chemin du planificateur (export_consumption appelé PDL par PDL)
+# VictoriaMetrics : chemin du planificateur (run_full_export depuis MED-233)
 # =============================================================================
 
 
-class FakeVMExporter:
-    """Remplace VictoriaMetricsExporter dans _run_export : enregistre les appels directs par PDL"""
-
-    consumption_calls: list[tuple[str, str]] = []
-    production_calls: list[tuple[str, str]] = []
-
-    def __init__(self, config: dict[str, Any]) -> None:
-        self.config = config
-
-    async def export_consumption(self, usage_point_id: str, data: list[dict[str, Any]], granularity: str) -> int:
-        type(self).consumption_calls.append((usage_point_id, granularity))
-        return len(data)
-
-    async def export_production(self, usage_point_id: str, data: list[dict[str, Any]], granularity: str) -> int:
-        type(self).production_calls.append((usage_point_id, granularity))
-        return len(data)
+def raw_series(lines: list[str]) -> set[tuple[str, str, str]]:
+    """(pdl, direction, granularité) des lignes brutes envoyées"""
+    series = set()
+    for line in lines:
+        name, *tags = line.split(" ", 1)[0].split(",")
+        if name in ("electricity_consumption", "electricity_production"):
+            tag = dict(item.split("=", 1) for item in tags)
+            series.add((tag["usage_point_id"], name.removeprefix("electricity_"), tag["granularity"]))
+    return series
 
 
 @pytest.fixture
-def fake_vm(monkeypatch: pytest.MonkeyPatch) -> type[FakeVMExporter]:
-    FakeVMExporter.consumption_calls = []
-    FakeVMExporter.production_calls = []
-    monkeypatch.setattr("src.services.exporters.VictoriaMetricsExporter", FakeVMExporter)
-    return FakeVMExporter
+def scheduler_vm_lines(vm_lines: list[str], monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Lignes du vrai exporteur appelé par le planificateur ; la config de test n'est pas une ligne en base"""
+    monkeypatch.setattr("src.services.exporters.victoriametrics.store_export_state", AsyncMock())
+    return vm_lines
 
 
 def vm_export_config(usage_point_ids: list[str]) -> SimpleNamespace:
@@ -405,22 +398,21 @@ def vm_export_config(usage_point_ids: list[str]) -> SimpleNamespace:
 
 
 async def test_planificateur_vm_ne_pousse_pas_la_consommation_d_un_pdl_production_seule(
-    db: AsyncSession, fake_vm: type[FakeVMExporter]
+    db: AsyncSession, scheduler_vm_lines: list[str]
 ) -> None:
-    """Le chemin per-PDL du planificateur (journalier et détaillé) saute la consommation, pas la production"""
+    """Le planificateur (journalier et détaillé) saute la consommation, pas la production"""
     add_pdls(db)
     add_data(db, SOLAR)
     await db.commit()
 
     await SyncScheduler()._run_export(db, vm_export_config([SOLAR]))
 
-    assert fake_vm.consumption_calls == []
-    assert fake_vm.production_calls == [(SOLAR, "daily"), (SOLAR, "detailed")]
+    assert raw_series(scheduler_vm_lines) == {(SOLAR, "production", "daily"), (SOLAR, "production", "detailed")}
 
 
 @pytest.mark.parametrize("pdl", [MIXED, UNKNOWN])
 async def test_planificateur_vm_pdl_avec_consommation_ou_absent_est_inchange(
-    db: AsyncSession, fake_vm: type[FakeVMExporter], pdl: str
+    db: AsyncSession, scheduler_vm_lines: list[str], pdl: str
 ) -> None:
     """has_consumption=True ou PDL inconnu : consommation journalière et détaillée poussées comme avant"""
     add_pdls(db)
@@ -429,11 +421,14 @@ async def test_planificateur_vm_pdl_avec_consommation_ou_absent_est_inchange(
 
     await SyncScheduler()._run_export(db, vm_export_config([pdl]))
 
-    assert fake_vm.consumption_calls == [(pdl, "daily"), (pdl, "detailed")]
-    assert fake_vm.production_calls == [(pdl, "daily"), (pdl, "detailed")]
+    assert raw_series(scheduler_vm_lines) == {
+        (pdl, direction, granularity)
+        for direction in ("consumption", "production")
+        for granularity in ("daily", "detailed")
+    }
 
 
-async def test_planificateur_vm_lot_mixte(db: AsyncSession, fake_vm: type[FakeVMExporter]) -> None:
+async def test_planificateur_vm_lot_mixte(db: AsyncSession, scheduler_vm_lines: list[str]) -> None:
     """Seul le PDL production seule perd sa consommation dans un même passage"""
     add_pdls(db)
     for pdl in (SOLAR, MIXED, UNKNOWN):
@@ -442,8 +437,9 @@ async def test_planificateur_vm_lot_mixte(db: AsyncSession, fake_vm: type[FakeVM
 
     await SyncScheduler()._run_export(db, vm_export_config([SOLAR, MIXED, UNKNOWN]))
 
-    assert {pdl for pdl, _ in fake_vm.consumption_calls} == {MIXED, UNKNOWN}
-    assert {pdl for pdl, _ in fake_vm.production_calls} == {SOLAR, MIXED, UNKNOWN}
+    sent = raw_series(scheduler_vm_lines)
+    assert {pdl for pdl, direction, _ in sent if direction == "consumption"} == {MIXED, UNKNOWN}
+    assert {pdl for pdl, direction, _ in sent if direction == "production"} == {SOLAR, MIXED, UNKNOWN}
 
 
 # =============================================================================
@@ -452,7 +448,7 @@ async def test_planificateur_vm_lot_mixte(db: AsyncSession, fake_vm: type[FakeVM
 
 
 async def test_planificateur_liste_automatique_inclut_un_pdl_production_seule_sans_consommation(
-    db: AsyncSession, fake_vm: type[FakeVMExporter]
+    db: AsyncSession, scheduler_vm_lines: list[str]
 ) -> None:
     """Sans liste de PDL, le planificateur prend aussi les PDL qui n'ont que de la production
 
@@ -466,8 +462,9 @@ async def test_planificateur_liste_automatique_inclut_un_pdl_production_seule_sa
 
     await SyncScheduler()._run_export(db, vm_export_config([]))
 
-    assert {pdl for pdl, _ in fake_vm.production_calls} == {SOLAR, MIXED}
-    assert {pdl for pdl, _ in fake_vm.consumption_calls} == {MIXED}
+    sent = raw_series(scheduler_vm_lines)
+    assert {pdl for pdl, direction, _ in sent if direction == "production"} == {SOLAR, MIXED}
+    assert {pdl for pdl, direction, _ in sent if direction == "consumption"} == {MIXED}
 
 
 async def test_mqtt_echec_du_vidage_n_empeche_pas_la_production(

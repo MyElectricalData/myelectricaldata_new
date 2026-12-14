@@ -200,7 +200,8 @@ async def test_shared_helpers_remain_daily_only_and_export_schema_is_stable(db_u
         annual = await stats.get_all_annual_stats(PDL_ID, direction)
         assert [annual[key]["Wh"] for key in ("thisYear", "thisMonth", "thisWeek")] == [15000, 2000, 3000]
     lines = await export(db)
-    assert len(lines) == 125
+    # 129 depuis MED-233 : premier passage sans état = tout l'historique brut (01/01 et 13/10 en plus, 2 sens)
+    assert len(lines) == 129
     tags = {tuple(sorted(tag.split("=")[0] for tag in line.split(" ", 1)[0].split(",")[1:])) for line in lines}
     assert tags == {("day",), ("color",), ("direction", "offset", "usage_point_id"),
                     ("direction", "period", "usage_point_id"), ("color", "period", "usage_point_id"),
