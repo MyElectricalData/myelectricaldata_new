@@ -1,6 +1,6 @@
 """MED-228 : historique coupé aux heures de pointe UTC (levier A)."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -18,6 +18,15 @@ FIN_POINTE = datetime(2026, 12, 14, 8, tzinfo=UTC)
 # Raison du refus de pointe par type d'appel : une courbe garde load_curve_budget, différée par tous les clients
 # depuis 2.17 ; les clients 2.17 à 2.36 lisent history_budget comme un refus de quota et suspendraient le PDL
 RAISON = {QUOTIDIEN: "history_budget", COURBE_CONSO: "load_curve_budget", COURBE_PROD: "load_curve_budget"}
+
+
+def reprise(url: str, instant: datetime) -> datetime:
+    """Heure de reprise attendue : fin de fenêtre pour une courbe (différée par tous les clients), heure suivante
+    pour le quotidien et la puissance (les clients 2.17 à 2.36 suspendent tout jusqu'au retry_at : pas plus d'une
+    heure, comme un refus de réserve avant MED-228)."""
+    if url == QUOTIDIEN:
+        return instant.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+    return FIN_POINTE
 
 
 @pytest.fixture
@@ -67,16 +76,16 @@ async def test_acquire_refuse_historique_en_pointe(regler, url, horloge):
     with pytest.raises(EnedisRateLimited) as refus:
         await enedis_quota.acquire(url, call_class="history")
     assert refus.value.reason == RAISON[url]
-    assert refus.value.retry_at == FIN_POINTE
+    assert refus.value.retry_at == reprise(url, horloge.instant)
 
 
 @pytest.mark.parametrize("url", [QUOTIDIEN, COURBE_CONSO, COURBE_PROD])
 async def test_precheck_refuse_historique_en_pointe(regler, url):
-    """Le contrôle préalable reporte lui aussi l'historique à la fin de la fenêtre."""
+    """Le contrôle préalable reporte lui aussi l'historique, avec la même heure de reprise."""
     with pytest.raises(EnedisRateLimited) as refus:
         await enedis_quota.precheck(url, call_class="history")
     assert refus.value.reason == RAISON[url]
-    assert refus.value.retry_at == FIN_POINTE
+    assert refus.value.retry_at == reprise(url, T0)
 
 
 @pytest.mark.parametrize("url", [QUOTIDIEN, COURBE_CONSO])
@@ -122,14 +131,25 @@ async def test_historique_admis_hors_bornes(regler, horloge, heure, minute, seco
     assert (await enedis_quota.snapshot())[API]["admitted_history"] == 1
 
 
+@pytest.mark.parametrize("url", [QUOTIDIEN, COURBE_CONSO])
 @pytest.mark.parametrize("heure,minute,seconde", [(4, 0, 0), (7, 59, 59)])
-async def test_historique_refuse_aux_bornes_incluses(regler, horloge, heure, minute, seconde):
+async def test_historique_refuse_aux_bornes_incluses(regler, horloge, url, heure, minute, seconde):
     """Le début est inclus et la seconde précédant la fin reste protégée."""
     horloge.instant = datetime(2026, 12, 14, heure, minute, seconde, tzinfo=UTC)
     with pytest.raises(EnedisRateLimited) as refus:
+        await enedis_quota.acquire(url, call_class="history")
+    assert refus.value.reason == RAISON[url]
+    assert refus.value.retry_at == reprise(url, horloge.instant)
+
+
+async def test_quotidien_historique_ne_suspend_pas_plus_d_une_heure(regler, horloge):
+    """Revue Codex : un client 2.17 à 2.36 suspend toute sa synchro jusqu'au retry_at d'un refus du quotidien.
+    En pointe, ce retry_at reste l'heure suivante (comme le refus de réserve d'avant), jamais la fin de fenêtre."""
+    horloge.instant = datetime(2026, 12, 14, 4, 0, 30, tzinfo=UTC)
+    with pytest.raises(EnedisRateLimited) as refus:
         await enedis_quota.acquire(QUOTIDIEN, call_class="history")
-    assert refus.value.reason == "history_budget"
-    assert refus.value.retry_at == FIN_POINTE
+    assert refus.value.retry_at == datetime(2026, 12, 14, 5, tzinfo=UTC)
+    assert refus.value.retry_at - horloge.instant <= timedelta(hours=1)
 
 
 @pytest.mark.parametrize("pointe", ["", "abc", "4", "25-3"])
@@ -149,8 +169,8 @@ async def test_fenetre_traversant_minuit(regler, horloge, instant):
     regler(pointe="22-2")
     horloge.instant = instant
     with pytest.raises(EnedisRateLimited) as refus:
-        await enedis_quota.acquire(QUOTIDIEN, call_class="history")
-    assert refus.value.reason == "history_budget"
+        await enedis_quota.acquire(COURBE_CONSO, call_class="history")
+    assert refus.value.reason == "load_curve_budget"
     assert refus.value.retry_at == datetime(2026, 12, 14, 2, tzinfo=UTC)
 
 
