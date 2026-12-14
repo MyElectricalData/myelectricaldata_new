@@ -880,7 +880,8 @@ async def _renew_global_token(bind: Any) -> dict[str, Any]:
             await _store_global_token(session, await _read_global_token(session), token_data)
     except Exception as e:
         # Jeton valide chez Enedis : servi depuis ce process (_renewal_in_progress), réécrit au prochain renouvellement
-        logger.error(f"[TOKEN ERROR] Jeton global renouvelé mais non écrit en base : {type(e).__name__}: {e}")
+        # Type seul : le message d'une erreur SQLAlchemy cite les paramètres liés, donc le jeton
+        logger.error(f"[TOKEN ERROR] Jeton global renouvelé mais non écrit en base : {type(e).__name__}")
     return token_data
 
 
