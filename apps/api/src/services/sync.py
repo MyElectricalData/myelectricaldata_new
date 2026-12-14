@@ -28,6 +28,7 @@ from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from .edf_zen_flex import OFFER_START, paris_today
+from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import (
     ENERGY_KEY,
@@ -2451,6 +2452,9 @@ class SyncService:
                     result["errors"].append(str(e))
 
             await self.db.commit()
+            if result["created"] or result["updated"]:
+                # MED-240 : /api/ecowatt/forecast est servi par un cache partagé (Valkey, facultatif côté client)
+                await invalidate_forecast_cache()
             logger.info(
                 f"[SYNC] EcoWatt sync complete: "
                 f"{result['created']} created, {result['updated']} updated, "
