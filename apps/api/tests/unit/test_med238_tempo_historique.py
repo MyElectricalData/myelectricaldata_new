@@ -4,7 +4,7 @@ import asyncio
 import importlib
 import importlib.util
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -29,6 +29,15 @@ from src.services.cache import cache_service
 from tests.unit.med164_support import FauxValkey
 
 REFERENCE = date(2026, 12, 12)
+
+
+def _heures(jour: str, heures, valeur: float) -> list[dict]:
+    """Valeurs horaires RTE d'un jour civil (heures de Paris) ; 12 heures de 6 h-24 h = journée Tempo calculée."""
+    return [{"start_date": f"{jour}T{h:02d}:00:00+01:00", "value": valeur} for h in heures]
+
+
+JOURNEE = range(6, 18)  # 12 heures du jour lui-même : seuil MIN_TEMPO_DAY_HOURS (MED-238)
+NUIT = range(0, 6)
 
 
 @pytest.fixture
@@ -75,7 +84,7 @@ async def test_facteurs_donnees_absentes(service):
 async def test_facteurs_donnees_rte(service, monkeypatch):
     jour = "2026-12-14T12:00:00+01:00"
     async def conso(*args):
-        return [{"type": "D-1", "values": [{"start_date": jour, "value": 60000.0}]}]
+        return [{"type": "D-1", "values": _heures("2026-12-14", JOURNEE, 60000.0)}]
     async def production(*args):
         return [{"production_type": type_, "values": [{"start_date": jour, "value": valeur}]}
                 for type_, valeur in [("SOLAR", 1000.0), ("WIND_ONSHORE", 2000.0)]]
@@ -356,7 +365,7 @@ async def test_eolien_terrestre_et_en_mer_additionnes(service, monkeypatch):
         return [{"production_type": type_, "values": [{"start_date": j, "value": v} for j in jours]}
                 for type_, v in [("WIND_ONSHORE", 2000.0), ("WIND_OFFSHORE", 500.0), ("SOLAR", 800.0)]]
     async def conso(*args):
-        return [{"type": "D-1", "values": [{"start_date": j, "value": 60000.0} for j in jours]}]
+        return [{"type": "D-1", "values": _heures("2026-12-14", JOURNEE, 60000.0)}]
     monkeypatch.setattr(service, "fetch_generation_forecast", production)
     monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
     prevision = (await service.get_forecasts(2, 0, 0, 0, reference_date=REFERENCE))[1]
@@ -398,26 +407,27 @@ def test_script_fit_memes_jours_exclus():
 
 
 async def test_journee_tempo_6h_6h_et_priorite_des_sources(service, monkeypatch):
-    # 14/12 : 05 h compte pour le 13 ; 15/12 03 h (D-2) compte pour le 14 ; à horodatage égal, D-1 l'emporte.
+    # 14/12 05 h compte pour le 13 ; nuit du 15 (D-2) compte pour le 14 ; à horodatage égal, D-1 l'emporte.
     async def conso(*args):
         return [
             {"type": "D-1", "values": [
-                {"start_date": "2026-12-14T05:00:00+01:00", "value": 90000.0},
-                {"start_date": "2026-12-14T12:00:00+01:00", "value": 60000.0},
+                *_heures("2026-12-13", JOURNEE, 90000.0),
+                {"start_date": "2026-12-14T05:00:00+01:00", "value": 103000.0},
+                *_heures("2026-12-14", JOURNEE, 60000.0),
             ]},
             {"type": "D-2", "values": [
                 {"start_date": "2026-12-14T12:00:00+01:00", "value": 10000.0},
-                {"start_date": "2026-12-15T03:00:00+01:00", "value": 50000.0},
-                {"start_date": "2026-12-15T12:00:00+01:00", "value": 70000.0},
+                *_heures("2026-12-15", NUIT, 42000.0),
+                *_heures("2026-12-15", JOURNEE, 72000.0),
             ]},
         ]
     monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
     previsions = await service.get_forecasts(3, 0, 0, 0, reference_date=REFERENCE)
-    assert previsions[1].factors["consumption_mw"] == 55000.0  # (60000 + 50000) / 2
-    assert previsions[1].forecast_type in ("D-1", "D-2")
-    # 15/12 : nuit du 16 inconnue, persistance de la nuit du 15 (03 h) : (70000 + 50000) / 2
-    assert previsions[2].factors["consumption_mw"] == 60000.0
-    assert previsions[0].factors["consumption_mw"] == 90000.0
+    assert previsions[0].factors["consumption_mw"] == 91000.0  # (12 x 90000 + 103000) / 13
+    assert previsions[1].factors["consumption_mw"] == 54000.0  # (12 x 60000 + 6 x 42000) / 18, pas 10000
+    assert previsions[1].forecast_type == "D-1"
+    # 15/12 : nuit du 16 inconnue, persistance de la nuit du 15 : (12 x 72000 + 6 x 42000) / 18
+    assert previsions[2].factors["consumption_mw"] == 62000.0
 
 
 async def test_nuit_suivante_absente_persistance_de_la_nuit(service, monkeypatch):
@@ -426,14 +436,8 @@ async def test_nuit_suivante_absente_persistance_de_la_nuit(service, monkeypatch
     # elle reprend la nuit du 14 (persistance), comme le rejeu.
     async def conso(*args):
         return [
-            {"type": "D-1", "values": [
-                {"start_date": "2026-12-13T03:00:00+01:00", "value": 40000.0},
-                {"start_date": "2026-12-13T12:00:00+01:00", "value": 60000.0},
-            ]},
-            {"type": "D-2", "values": [
-                {"start_date": "2026-12-14T03:00:00+01:00", "value": 45000.0},
-                {"start_date": "2026-12-14T12:00:00+01:00", "value": 75000.0},
-            ]},
+            {"type": "D-1", "values": [*_heures("2026-12-13", NUIT, 40000.0), *_heures("2026-12-13", JOURNEE, 60000.0)]},
+            {"type": "D-2", "values": [*_heures("2026-12-14", NUIT, 45000.0), *_heures("2026-12-14", JOURNEE, 75000.0)]},
         ]
     async def hebdo():
         return [{"values": [{"start_date": "2026-12-15T00:00:00+01:00", "end_date": "2026-12-16T00:00:00+01:00",
@@ -441,8 +445,8 @@ async def test_nuit_suivante_absente_persistance_de_la_nuit(service, monkeypatch
     monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
     monkeypatch.setattr(service, "fetch_weekly_forecast", hebdo)
     previsions = await service.get_forecasts(3, 0, 0, 0, reference_date=REFERENCE)
-    assert previsions[0].factors["consumption_mw"] == 52500.0  # 13/12 : (60000 + 45000) / 2, nuit réelle du 14
-    assert previsions[1].factors["consumption_mw"] == 60000.0  # 14/12 : (75000 + 45000) / 2, pas 75000
+    assert previsions[0].factors["consumption_mw"] == 55000.0  # 13/12 : (12 x 60000 + 6 x 45000) / 18, nuit réelle du 14
+    assert previsions[1].factors["consumption_mw"] == 65000.0  # 14/12 : (12 x 75000 + 6 x 45000) / 18, pas 75000
     assert previsions[2].factors["consumption_mw"] == 65000.0  # 15/12 : valeur journalière seule
 
 
@@ -511,3 +515,78 @@ def test_fit_historique_a_plusieurs_versions_refuse(monkeypatch):
     monkeypatch.setattr(fit.urllib.request, "urlopen", lambda *a, **k: Reponse())
     with pytest.raises(SystemExit, match="--model-version"):
         fit.load_rows(None, "https://exemple.invalid/api", None)
+
+
+def _demi_heures(jour: str, nuit: float, journee: float) -> list[dict]:
+    """48 demi-heures d'un jour civil (format de l'hebdomadaire RTE) : nuit avant 6 h, journee ensuite."""
+    debut = datetime.fromisoformat(f"{jour}T00:00:00+01:00")
+    valeurs = []
+    for i in range(48):
+        instant = debut + timedelta(minutes=30 * i)
+        valeurs.append({"start_date": instant.isoformat(), "end_date": (instant + timedelta(minutes=30)).isoformat(),
+                        "value": nuit if instant.hour < 6 else journee})
+    return valeurs
+
+
+async def test_nuit_avant_publication_rte_journees_partielles_estimees(service, monkeypatch):
+    # Données réelles relevées en prod le 14/12 à 00:38 (2.44.0) : D-1 du 15 réduite à UN point (00:00),
+    # D-2 du 16 vide, hebdomadaire à partir du 17. La journée Tempo du 16 ne doit pas être calculée sur
+    # les seules heures 0-6 h du 17 (biais vers le bleu) : J+1 et J+2 restent estimés par le stock.
+    async def conso(*args):
+        return [
+            {"type": "D-1", "values": [{"start_date": "2026-12-15T00:00:00+01:00",
+                                        "end_date": "2026-12-15T01:00:00+01:00", "value": 62000.0}]},
+            {"type": "D-2", "values": []},
+        ]
+    async def hebdo():
+        return [{"values": _demi_heures(jour, 50000.0, 70000.0)} for jour in ("2026-12-17", "2026-12-18", "2026-12-19")]
+    monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
+    monkeypatch.setattr(service, "fetch_weekly_forecast", hebdo)
+    previsions = await service.get_forecasts(4, 0, 0, 0, reference_date=date(2026, 12, 14))
+    assert [p.date for p in previsions] == ["2026-12-15", "2026-12-16", "2026-12-17", "2026-12-18"]
+    for jour in previsions[:2]:
+        assert jour.factors["consumption_mw"] is None
+        assert jour.forecast_type == "ESTIMATED"
+    # 17 : 36 demi-heures de 6 h-24 h à 70000 et les 12 de 0-6 h du 18 à 50000 : journée Tempo complète
+    assert previsions[2].forecast_type == "WEEKLY"
+    assert previsions[2].factors["consumption_mw"] == 65000.0
+
+
+async def test_journee_tempo_avec_trop_peu_d_heures_du_jour_estimee(service, monkeypatch):
+    # Publication partielle : moins de 12 heures COUVERTES du jour lui-même (6 h-24 h) -> pas de
+    # consommation. La couverture suit end_date : 12 demi-heures éparses (une par heure de 6 h à 18 h)
+    # ne couvrent que 6 h (revue Codex) ; 24 demi-heures contiguës de 6 h à 18 h en couvrent 12.
+    def valeurs(jour: str, debuts, minutes: int) -> list[dict]:
+        resultat = []
+        for debut in debuts:
+            instant = datetime.fromisoformat(f"{jour}T06:00:00+01:00") + timedelta(minutes=debut)
+            resultat.append({"start_date": instant.isoformat(),
+                             "end_date": (instant + timedelta(minutes=minutes)).isoformat(), "value": 60000.0})
+        return resultat
+    async def conso(*args):
+        return [
+            {"type": "D-1", "values": [
+                *valeurs("2026-12-13", range(0, 11 * 60, 60), 60),  # 11 heures pleines : partielle
+                *valeurs("2026-12-14", range(0, 12 * 60, 60), 30),  # 12 demi-heures éparses = 6 h : partielle
+                *valeurs("2026-12-16", range(0, 12 * 60, 60), 60),  # 12 heures pleines : retenue
+            ]},
+            {"type": "D-2", "values": valeurs("2026-12-15", range(0, 12 * 60, 30), 30)},  # 24 demi-heures = 12 h
+        ]
+    monkeypatch.setattr(service, "fetch_consumption_forecast", conso)
+    previsions = await service.get_forecasts(4, 0, 0, 0, reference_date=REFERENCE)
+    for jour in previsions[:2]:
+        assert jour.factors["consumption_mw"] is None
+        assert jour.forecast_type == "ESTIMATED"
+    assert previsions[2].factors["consumption_mw"] == 60000.0
+    assert previsions[2].forecast_type == "D-2"
+    assert previsions[3].factors["consumption_mw"] == 60000.0
+    assert previsions[3].forecast_type == "D-1"
+
+
+def test_couverture_en_quarts_d_heure():
+    # end_date absente : une heure ; pas de 15 min : un quart d'heure ; heure d'hiver/été sans effet.
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", None)) == 4
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", "2026-12-14T06:15:00+01:00")) == 1
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", "2026-12-14T06:30:00+01:00")) == 2
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00+01:00", "illisible")) == 4
+    assert len(tempo_forecast.coverage_slots("2026-12-14T06:00:00", "2026-12-14T08:00:00")) == 8

@@ -69,6 +69,12 @@ CALIBRATION_RED_SHARE = {True: (-10.211, 0.895, 4.186), False: (-18.147, 1.32, 4
 TEMPO_DAY_START_HOUR = 6
 # Priorité des sources de consommation pour un même horodatage : la plus récente d'abord
 CONSUMPTION_SOURCE_PRIORITY = ("D-1", "D-2", "WEEKLY")
+# Heures du jour lui-même (6 h-24 h) couvertes par des valeurs, exigées pour calculer une journée
+# Tempo (MED-238) : la nuit, avant publication RTE, D-1 n'a qu'un point et D-2 est vide ; sans ce
+# seuil, J+2 était moyenné sur les seules heures 0-6 h du lendemain (6 points de nuit, biais vers
+# le bleu). Couverture comptée en quarts d'heure, d'après end_date (une heure si elle manque).
+MIN_TEMPO_DAY_HOURS = 12
+COVERAGE_SLOT = timedelta(minutes=15)
 
 # Types de production retranchés de la consommation (conso nette RTE)
 GENERATION_TYPES = ("SOLAR", "WIND_ONSHORE", "WIND_OFFSHORE")
@@ -132,6 +138,31 @@ def tempo_day_of(start: str, start_hour: int) -> str:
     if moment.tzinfo is not None:
         moment = moment.astimezone(ZoneInfo("Europe/Paris"))
     return (moment - timedelta(hours=start_hour)).date().isoformat()
+
+
+def coverage_slots(start: str, end: str | None) -> set[datetime]:
+    """Quarts d'heure (UTC) couverts par une valeur RTE de start à end (une heure si end manque ou est illisible)."""
+    begin = datetime.fromisoformat(start)
+    if begin.tzinfo is None:
+        begin = begin.replace(tzinfo=ZoneInfo("Europe/Paris"))
+    stop = begin + timedelta(hours=1)
+    if end:
+        try:
+            parsed = datetime.fromisoformat(end)
+            if parsed.tzinfo is None:
+                parsed = parsed.replace(tzinfo=ZoneInfo("Europe/Paris"))
+            if parsed > begin:
+                stop = parsed
+        except ValueError:
+            pass
+    begin = begin.astimezone(ZoneInfo("UTC"))
+    stop = stop.astimezone(ZoneInfo("UTC"))
+    slot = begin.replace(minute=begin.minute - begin.minute % 15, second=0, microsecond=0)
+    slots = set()
+    while slot < stop:
+        slots.add(slot)
+        slot += COVERAGE_SLOT
+    return slots
 
 
 def is_whole_day_value(value: dict[str, Any]) -> bool:
@@ -766,14 +797,14 @@ class TempoForecastService:
 
         # Consommation par horodatage, avec sa source (une seule valeur gardée par horodatage :
         # la source la plus prioritaire, D-1 avant D-2 avant l'hebdomadaire)
-        consumption_points: dict[str, tuple[int, str, float, bool]] = {}
+        consumption_points: dict[str, tuple[int, str, float, bool, str | None]] = {}
 
         def add_consumption(source: str, value: dict[str, Any]) -> None:
             rank = CONSUMPTION_SOURCE_PRIORITY.index(source) if source in CONSUMPTION_SOURCE_PRIORITY else 99
             current = consumption_points.get(value["start_date"])
             if current is None or rank < current[0]:
                 consumption_points[value["start_date"]] = (
-                    rank, source, value.get("value", 0), is_whole_day_value(value)
+                    rank, source, value.get("value", 0), is_whole_day_value(value), value.get("end_date")
                 )
         # date -> type de production -> horodatage -> MW (doublons d'horodatage écrasés)
         daily_generation_values: dict[str, dict[str, dict[str, float]]] = {}
@@ -812,14 +843,23 @@ class TempoForecastService:
             by_day: dict[str, list[tuple[str, float]]] = {}
             # Heures 0-6 h de chaque jour civil (valeurs horaires) : fin de la journée Tempo de la veille
             nights: dict[str, list[tuple[str, float]]] = {}
-            for start, (_, source, mw, whole_day) in consumption_points.items():
+            # Couverture du jour lui-même : quarts d'heure de 6 h-24 h couverts (start_date à
+            # end_date), ou valeur journalière ; une journée faite de la seule nuit du lendemain, ou
+            # de quelques points épars, n'est pas calculée.
+            own_slots: dict[str, set[datetime]] = {}
+            whole_days: set[str] = set()
+            for start, (_, source, mw, whole_day, end) in consumption_points.items():
                 # Une valeur journalière (pas d'un jour) garde son jour civil : décalée de 6 h,
                 # elle tomberait sur la veille
                 day_key = tempo_day_of(start, 0 if whole_day else TEMPO_DAY_START_HOUR)
                 by_day.setdefault(day_key, []).append((source, mw))
                 civil_day = tempo_day_of(start, 0)
-                if not whole_day and civil_day != day_key:
+                if whole_day:
+                    whole_days.add(day_key)
+                elif civil_day != day_key:
                     nights.setdefault(civil_day, []).append((source, mw))
+                else:
+                    own_slots.setdefault(day_key, set()).update(coverage_slots(start, end))
             # Nuit du lendemain sans valeur horaire (source suivante journalière, ou absente) :
             # persistance de la nuit du jour même, comme le rejeu, plutôt qu'une moyenne sur 6 h-24 h
             # seulement, sans les heures creuses (biais vers le blanc et le rouge).
@@ -828,6 +868,9 @@ class TempoForecastService:
                 if next_day not in nights and date_key in nights:
                     points.extend(nights[date_key])
             for date_key, points in by_day.items():
+                covered = len(own_slots.get(date_key, ())) * COVERAGE_SLOT
+                if date_key not in whole_days and covered < timedelta(hours=MIN_TEMPO_DAY_HOURS):
+                    continue
                 sources = [source for source, _ in points]
                 consumption_data[date_key] = {
                     "forecast_type": max(set(sources), key=sources.count),
