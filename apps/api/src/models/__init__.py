@@ -25,6 +25,7 @@ from .client_mode import (
 )
 from .consumption_france import ConsumptionFrance
 from .generation_forecast import GenerationForecast
+from .tempo_forecast_record import TempoForecastRecord
 
 __all__ = [
     "Base",
@@ -39,6 +40,7 @@ __all__ = [
     "ContributionMessage",
     "TempoDay",
     "TempoColor",
+    "TempoForecastRecord",
     "ZenFlexDay",
     "ZenFlexDayType",
     "EcoWatt",

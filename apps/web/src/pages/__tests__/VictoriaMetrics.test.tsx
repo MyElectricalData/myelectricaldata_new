@@ -50,7 +50,7 @@ describe('Export VictoriaMetrics et InfluxDB', () => {
     expect(lien.closest('p')).toHaveTextContent('electricity_consumption')
   })
 
-  it('dit que la relecture des métriques ne vaut que pour VictoriaMetrics', async () => {
+  it('présente la relecture pour VictoriaMetrics et InfluxDB', async () => {
     vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [{
       id: 'vm-1', name: 'Influx', export_type: 'victoriametrics', is_enabled: true,
       config: { url: 'http://influxdb:8086', database: 'bucket' }, usage_point_ids: null,
@@ -61,7 +61,30 @@ describe('Export VictoriaMetrics et InfluxDB', () => {
     }], count: 1 }))
     afficherPage()
     const titre = await screen.findByRole('heading', { name: 'Métriques VictoriaMetrics' })
-    expect(titre.parentElement).toHaveTextContent(/VictoriaMetrics seulement.*InfluxDB/)
+    expect(titre.parentElement).not.toHaveTextContent('VictoriaMetrics seulement')
+    expect(titre.parentElement).toHaveTextContent('InfluxDB 1.8 et 2.x')
+  })
+
+  it('affiche l’erreur retournée par InfluxDB après actualisation', async () => {
+    vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [{
+      id: 'vm-1', name: 'Influx', export_type: 'victoriametrics', is_enabled: true,
+      config: { url: 'http://influxdb:8086', database: 'bucket' }, usage_point_ids: null,
+      export_consumption: true, export_production: true, export_detailed: false,
+      export_interval_minutes: 30, next_export_at: null, last_export_at: null,
+      last_export_status: null, last_export_error: null, export_count: 0,
+      created_at: '2026-12-04T00:00:00Z', updated_at: '2026-12-04T00:00:00Z',
+    }], count: 1 }))
+    vi.mocked(exportApi.readMetrics).mockResolvedValue(ok({
+      success: false, message: 'Relecture refusée par InfluxDB : jeton invalide',
+      metrics: [], errors: ['HTTP 401'], url: 'http://influxdb:8086',
+      database: 'bucket', target: 'influxdb',
+    } as never))
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: /Actualiser/i }))
+    expect(await screen.findByText('Relecture refusée par InfluxDB : jeton invalide')).toBeInTheDocument()
+    expect(screen.getByText('Erreur')).toBeInTheDocument()
+    expect(screen.getByText('HTTP 401')).toBeInTheDocument()
+    expect(screen.queryByText('Connecté')).not.toBeInTheDocument()
   })
 
   it('propose la configuration en absence d’export et affiche le libellé du champ URL', async () => {

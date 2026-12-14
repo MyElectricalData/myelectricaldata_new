@@ -1,4 +1,4 @@
-import type { TempoDay, TempoForecastDay } from '@/api/tempo'
+import type { TempoAccuracyReport, TempoAccuracyRow, TempoDay, TempoForecastDay } from '@/api/tempo'
 
 /** Provenance d'un jour dont la couleur est déjà publiée par RTE (MED-235, #278). */
 export const RTE_PUBLISHED = 'RTE_PUBLISHED'
@@ -25,4 +25,46 @@ export function applyPublishedColors(forecasts: TempoForecastDay[], days: TempoD
       forecast_type: RTE_PUBLISHED,
     }
   })
+}
+
+/** Justesse agrégée sur un groupe d'horizons (moyennes pondérées par le nombre de prévisions). */
+export interface MeasuredAccuracy {
+  n: number
+  accuracy: number
+  brier: number
+}
+
+function aggregate(rows: TempoAccuracyRow[]): MeasuredAccuracy | null {
+  const n = rows.reduce((total, row) => total + row.n, 0)
+  if (!n) return null
+  return {
+    n,
+    accuracy: rows.reduce((total, row) => total + row.accuracy * row.n, 0) / n,
+    brier: rows.reduce((total, row) => total + row.brier * row.n, 0) / n,
+  }
+}
+
+/**
+ * Justesse réellement mesurée de la version courante du modèle (MED-238), pour le lendemain (J+1)
+ * et pour J+2 à J+6, sur l'année et en hiver. `nextDay` vaut null tant que le lendemain n'a pas
+ * atteint `min_samples` prévisions comparées : la page garde alors son texte de borne haute.
+ */
+export function measuredAccuracy(report: TempoAccuracyReport | undefined | null): {
+  nextDay: MeasuredAccuracy
+  later: MeasuredAccuracy | null
+  winterNextDay: MeasuredAccuracy | null
+} | null {
+  if (!report) return null
+  const current = (rows: TempoAccuracyRow[]) =>
+    rows.filter((row) => row.model_version === report.current_model_version)
+  const rows = current(report.rows)
+  const nextDay = aggregate(rows.filter((row) => row.horizon === 1))
+  if (!nextDay || nextDay.n < report.min_samples) return null
+  const later = aggregate(rows.filter((row) => row.horizon > 1))
+  const winterNextDay = aggregate(current(report.winter_rows ?? []).filter((row) => row.horizon === 1))
+  return {
+    nextDay,
+    later: later && later.n >= report.min_samples ? later : null,
+    winterNextDay: winterNextDay && winterNextDay.n >= report.min_samples ? winterNextDay : null,
+  }
 }

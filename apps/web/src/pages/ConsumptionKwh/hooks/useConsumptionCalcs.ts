@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { effectiveOffpeakHours, isTempoOption, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
+import { effectiveOffpeakHours, ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction, type OffpeakOffer } from '@/utils/offpeakHours'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
@@ -13,6 +13,8 @@ interface UseConsumptionCalcsProps {
   detailData: DetailAPIResponse | null
   selectedPDL: string | null
   selectedPDLDetails: any
+  /** Offre choisie pour le PDL : une offre Zen Flex impose la grille EDF (MED-237) */
+  selectedOffer?: OffpeakOffer | null
   hcHpCalculationTrigger: number
   detailDateRange: { start: string; end: string } | null
 }
@@ -23,6 +25,7 @@ export function useConsumptionCalcs({
   detailData,
   selectedPDL,
   selectedPDLDetails,
+  selectedOffer,
   hcHpCalculationTrigger,
   detailDateRange: _detailDateRange // Not used anymore - show all cached data for fluid navigation
 }: UseConsumptionCalcsProps) {
@@ -500,10 +503,10 @@ export function useConsumptionCalcs({
       return []
     }
 
-    // Tempo sans plage remontée : 22h-6h (MED-236, #274)
+    // Offre Zen Flex : grille EDF (MED-237) ; Tempo sans plage remontée : 22h-6h (MED-236, #274)
     const offpeakRangesAt = offpeakRangesResolver(
-      effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option),
-      { ignoreSeasons: isTempoOption(selectedPDLDetails?.pricing_option) },
+      effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer),
+      { ignoreSeasons: ignoresPdlSeasons(selectedPDLDetails?.pricing_option, selectedOffer) },
     )
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
@@ -595,18 +598,19 @@ export function useConsumptionCalcs({
     }).filter(p => p.totalKwh > 0)
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, hcHpCalculationTrigger, queryClient, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, queryClient, preset, customDate])
 
   // Calculate monthly HC/HP data for each analysis period
   const monthlyHcHpByYear = useMemo(() => {
-    // Tempo sans plage remontée : 22h-6h (MED-236, #274) ; les autres options sans plage restent sans répartition
-    const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
+    // Offre Zen Flex : grille EDF (MED-237) ; Tempo sans plage remontée : 22h-6h (MED-236, #274) ;
+    // les autres options sans plage restent sans répartition
+    const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
     if (!selectedPDL || !offpeakHours) {
       return []
     }
 
     const offpeakRangesAt = offpeakRangesResolver(offpeakHours, {
-      ignoreSeasons: isTempoOption(selectedPDLDetails?.pricing_option),
+      ignoreSeasons: ignoresPdlSeasons(selectedPDLDetails?.pricing_option, selectedOffer),
     })
     const queryCache = queryClient.getQueryCache()
     const allDetailQueries = queryCache.findAll({
@@ -717,7 +721,7 @@ export function useConsumptionCalcs({
     }).filter((p, index) => p.months.length >= 12 || (index === 0 && p.months.length > 0 && isReferencePreset))
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, hcHpCalculationTrigger, queryClient, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, queryClient, preset, customDate])
 
   return {
     chartData,

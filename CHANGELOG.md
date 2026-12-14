@@ -1,5 +1,44 @@
 # Changelog
 
+## [2.46.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.45.0...2.46.0) (2026-12-14)
+
+### Features
+
+* **web:** MED-234 / page VictoriaMetrics : relecture annoncée pour InfluxDB 1.8 et 2.x ([091be1d](https://github.com/MyElectricalData/myelectricaldata_new/commit/091be1d6ab08f111465907c859067728e8785610))
+
+### Bug Fixes
+
+* **api:** MED-234 / base ou bucket InfluxDB inconnu : erreur, pas une liste vide ([beb468f](https://github.com/MyElectricalData/myelectricaldata_new/commit/beb468f0831792e7b281089e3fd18e14b9c620d5))
+* **api:** MED-234 / relecture VictoriaMetrics et InfluxDB sans succès silencieux ([45c0b90](https://github.com/MyElectricalData/myelectricaldata_new/commit/45c0b90fe2b97d17bc673573711db6c62b9c3fe7))
+* **api:** MED-234 / revue : filtre PDL vide, réponse InfluxDB sans résultat, catégorie EcoWatt ([8d2b9a3](https://github.com/MyElectricalData/myelectricaldata_new/commit/8d2b9a362ce895b817ebd9967364b7d9a492b695))
+
+## [2.45.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.44.0...2.45.0) (2026-12-14)
+
+### Features
+
+* **web:** MED-237 / page kWh : grille Zen Flex (13h-18h, 20h-8h) au lieu des plages Enedis ([c7b77f4](https://github.com/MyElectricalData/myelectricaldata_new/commit/c7b77f42f7af22470b9df109394f2b9cf3c2f7eb))
+
+### Bug Fixes
+
+* **web:** MED-237 / revue : plages multiples d'une chaîne et mention Zen Flex fidèle ([992f6c4](https://github.com/MyElectricalData/myelectricaldata_new/commit/992f6c491f304c0722b46e3372ed5530f5c5bbb1))
+
+## [2.44.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.43.0...2.44.0) (2026-12-13)
+
+### Features
+
+* **codex:** MED-238 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Tâche MED-238 (dépôt myelectricaldata_new, dossier apps/api, Python 3.11 ([3b36b69](https://github.com/MyElectricalData/myelectricaldata_new/commit/3b36b69638f4a5694529dde000f18c7d9780cdfa))
+* **tempo:** MED-238 / consommation moyennée sur la journée Tempo 6 h-6 h (méthode RTE) ([e05daba](https://github.com/MyElectricalData/myelectricaldata_new/commit/e05daba733a81f6f52dba89774866c3233d8e1ba))
+* **tempo:** MED-238 / historique des prévisions émises et route de justesse mesurée ([67c1610](https://github.com/MyElectricalData/myelectricaldata_new/commit/67c16101f8f12cfe93a15168348c5fa66013a1c8))
+* **tempo:** MED-238 / normalisation RTE 46050/2160 recalibrée, éolien additionné, jamais de rouge un férié ni les 24/31 décembre ([9415613](https://github.com/MyElectricalData/myelectricaldata_new/commit/94156130152b39f489520550851ca09c112ba1eb))
+* **tempo:** MED-238 / route publique GET /tempo/forecast/history (prévisions émises comparables, format du rejeu) ([d668f80](https://github.com/MyElectricalData/myelectricaldata_new/commit/d668f80a27f4bea1915a21951a834bf372fd6e84))
+* **tempo:** MED-238 / scripts/tempo_fit.py : recalibrage versionné (rejeu ou historique réel), variantes normalisation et fériés ([64fd877](https://github.com/MyElectricalData/myelectricaldata_new/commit/64fd87791aa7a0d85164c6ed24273d70df925bbb))
+* **web:** MED-238 / page Tempo : justesse mesurée des prévisions émises au-delà de 30 prévisions ([ef5a5c6](https://github.com/MyElectricalData/myelectricaldata_new/commit/ef5a5c659cee2bb2b3026ffbbfb2a3257456c1d0))
+
+### Bug Fixes
+
+* **tempo:** MED-238 / revue : nuit suivante absente reprise par persistance, tempo_fit sans KeyError ni versions mélangées ([9c789bb](https://github.com/MyElectricalData/myelectricaldata_new/commit/9c789bb6b29621503a6e346564a86e67a9bf109f))
+* **tempo:** MED-238 / valeur RTE journalière gardée sur son jour civil ; tempo_fit lit l'échelle du rejeu, fériés par défaut ([81ab19b](https://github.com/MyElectricalData/myelectricaldata_new/commit/81ab19badae499d40b1f85d83dcaa5423e1061f3))
+
 ## [2.43.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.42.0...2.43.0) (2026-12-13)
 
 ### Features

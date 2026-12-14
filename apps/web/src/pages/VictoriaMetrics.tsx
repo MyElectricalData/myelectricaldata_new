@@ -682,8 +682,8 @@ export default function VictoriaMetrics() {
           isLoading={metricsLoading}
           onRefresh={loadMetrics}
           title="Métriques VictoriaMetrics"
-          // MED-227 : la relecture passe par l'API de requête de VictoriaMetrics, qu'InfluxDB n'a pas (liste vide sans erreur)
-          subtitle="Relecture possible avec VictoriaMetrics seulement : avec InfluxDB, vérifiez les données dans InfluxDB ou Grafana"
+          // MED-234 : relecture PromQL pour VictoriaMetrics, InfluxQL pour InfluxDB ; un échec s'affiche (badge Erreur), jamais une liste vide
+          subtitle="Dernière valeur de chaque série, relue dans VictoriaMetrics ou InfluxDB 1.8 et 2.x"
           metricIdField="name"
           emptyIcon={<Database size={40} className="mx-auto text-gray-400 dark:text-gray-500 mb-3" />}
         />

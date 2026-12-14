@@ -185,6 +185,8 @@ export interface ExportMetricsData {
   topic_prefix?: string
   entity_prefix?: string
   database?: string
+  // VictoriaMetrics / InfluxDB : cible détectée à la relecture (MED-234)
+  target?: 'victoriametrics' | 'influxdb'
 }
 
 // Note: ExportMetricsResponse n'est plus nécessaire car le backend
