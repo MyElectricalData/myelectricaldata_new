@@ -132,7 +132,7 @@ async def oauth_callback(
     state: str = Query(None, description="State parameter (ignored - user identified via JWT)"),
     usage_point_id: str = Query(None, description="Usage point ID from Enedis (14 digits, or multiple separated by semicolons)"),
     autorisation_id: str = Query(None, description="Identifiant d'autorisation Data Connect v2, échangé contre le(s) PRM"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> RedirectResponse:
     """Handle OAuth callback from Enedis and redirect to frontend dashboard.
 
@@ -299,7 +299,7 @@ async def oauth_callback(
 async def refresh_token(
     usage_point_id: str = Path(..., description="Point de livraison (14 chiffres).", openapi_examples={"standard_pdl": {"summary": "Standard PDL", "value": "12345678901234"}}),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Refresh access token for a usage point"""
     # Verify PDL ownership

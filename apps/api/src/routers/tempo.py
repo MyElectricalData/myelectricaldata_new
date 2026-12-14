@@ -41,7 +41,7 @@ async def get_tempo_calendar(
             "season_end": {"summary": "End of season", "value": "2025-08-31"},
         },
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Get Tempo Calendar (public endpoint for client mode sync)
@@ -147,7 +147,7 @@ async def get_tempo_days(
 
 
 @router.get("/today", response_model=APIResponse)
-async def get_today_tempo(db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def get_today_tempo(db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Get today's TEMPO color (public endpoint)"""
     try:
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -174,7 +174,7 @@ async def get_today_tempo(db: AsyncSession = Depends(get_db)) -> APIResponse:
 
 
 @router.get("/week", response_model=APIResponse)
-async def get_week_tempo(db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def get_week_tempo(db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Get last 7 days + tomorrow TEMPO colors from cache (public endpoint)"""
     try:
         # Get last 7 days + tomorrow (including today and historical data)
@@ -204,7 +204,7 @@ async def get_week_tempo(db: AsyncSession = Depends(get_db)) -> APIResponse:
 
 @router.post("/refresh", response_model=APIResponse)
 async def refresh_tempo_cache(
-    current_user: User = Depends(require_action("tempo", "refresh")), db: AsyncSession = Depends(get_db)
+    current_user: User = Depends(require_action("tempo", "refresh")), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Manually refresh TEMPO cache
@@ -255,7 +255,7 @@ async def refresh_tempo_cache(
 @router.delete("/clear-all", response_model=APIResponse)
 async def clear_all_tempo_data(
     current_user: User = Depends(require_action("tempo", "clear")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Clear ALL TEMPO data from cache
@@ -301,7 +301,7 @@ async def get_tempo_forecast(
         False,
         description="Force refresh from RTE API (ignore cache)",
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Get Tempo forecast for the next N days (public endpoint)
@@ -459,7 +459,7 @@ async def get_tempo_forecast(
 
 
 @router.get("/forecast/accuracy", response_model=APIResponse)
-async def get_tempo_forecast_accuracy(db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def get_tempo_forecast_accuracy(db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Justesse mesurée des prévisions Tempo émises (public, MED-238).
 
     Par version du modèle et par horizon (J+1 à J+6) : nombre de prévisions comparées à la couleur
@@ -490,7 +490,7 @@ async def get_tempo_forecast_accuracy(db: AsyncSession = Depends(get_db)) -> API
 @router.get("/forecast/history", response_model=APIResponse)
 async def get_tempo_forecast_history(
     model_version: str | None = Query(None, max_length=32, description="Version du modèle (toutes si absent)"),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Prévisions Tempo émises dont la couleur réelle est publiée (public, MED-238).
 
@@ -527,7 +527,7 @@ async def clear_old_tempo_data(
         },
     ),
     current_user: User = Depends(require_action("tempo", "clear")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Clear old TEMPO data from cache

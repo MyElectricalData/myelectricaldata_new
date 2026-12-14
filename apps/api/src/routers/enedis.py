@@ -1099,7 +1099,7 @@ async def get_consumption_daily(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily consumption data (max 3 years history)"""
 
@@ -1302,7 +1302,7 @@ async def get_consumption_detail(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed consumption data (load curve) (max 2 years history)
 
@@ -1532,7 +1532,7 @@ async def get_consumption_detail_batch(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Get detailed consumption data (load curve) for a large date range (max 2 years).
@@ -1985,7 +1985,7 @@ async def get_max_power(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get maximum power data"""
     # Get encryption key and effective user for impersonation support
@@ -2065,7 +2065,7 @@ async def get_production_daily(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily production data"""
     # Get encryption key and effective user for impersonation support
@@ -2146,7 +2146,7 @@ async def get_production_detail(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed production data"""
     # Get encryption key and effective user for impersonation support
@@ -2316,7 +2316,7 @@ async def get_production_detail_batch(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Get detailed production data (load curve) for a large date range (max 2 years).
@@ -2767,7 +2767,7 @@ async def get_contract(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get contract data"""
     # Get encryption key and effective user for impersonation support
@@ -2830,7 +2830,7 @@ async def get_address(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get address data"""
     # Get encryption key and effective user for impersonation support
@@ -2885,7 +2885,7 @@ async def get_customer(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get customer identity data"""
     # Get encryption key and effective user for impersonation support
@@ -2940,7 +2940,7 @@ async def get_contact(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get customer contact data"""
     # Get encryption key and effective user for impersonation support
@@ -2993,7 +2993,7 @@ async def get_contact(
 async def delete_cache(
     usage_point_id: str = Path(..., description="Point de livraison (14 chiffres). 💡 **Astuce**: Utilisez d'abord `GET /pdl/` pour lister vos PDL disponibles.", openapi_examples={"standard_pdl": {"summary": "Standard PDL", "value": "12345678901234"}, "test_pdl": {"summary": "Test PDL", "value": "00000000000000"}}),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete all cached data for a usage point"""
     # Verify PDL ownership

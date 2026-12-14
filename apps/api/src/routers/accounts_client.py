@@ -48,7 +48,7 @@ async def get_current_user_info(
 @router.post("/auto-login", response_model=APIResponse)
 async def auto_login(
     response: Response,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Auto-login endpoint for client mode.
@@ -116,7 +116,7 @@ async def get_analysis_period(current_user: User = Depends(get_current_user)) ->
 async def put_analysis_period(
     period: AnalysisPeriod,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Enregistre la période d'analyse (normalisée : jour ramené au mois, date ignorée hors `custom`)."""
     current_user.analysis_period = period.model_dump(mode="json")
@@ -129,7 +129,7 @@ async def put_analysis_period(
 @router.delete("/analysis-period", response_model=APIResponse)
 async def delete_analysis_period(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Oublie la préférence : les exports reviennent à l'année civile."""
     current_user.analysis_period = None

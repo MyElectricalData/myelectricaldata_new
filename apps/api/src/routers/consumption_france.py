@@ -48,7 +48,7 @@ async def get_consumption_france(
             "tomorrow": {"summary": "Demain", "value": "2024-01-16"},
         },
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Récupérer les données de consommation électrique nationale française.
@@ -130,7 +130,7 @@ async def get_consumption_france(
 
 @router.get("/current", response_model=APIResponse)
 async def get_current_consumption(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Récupérer la consommation actuelle (dernière valeur réalisée).
@@ -182,7 +182,7 @@ async def get_consumption_forecast(
         le=7,
         description="Nombre de jours de prévision (1-7)",
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Récupérer les prévisions de consommation nationale.
@@ -242,7 +242,7 @@ async def get_consumption_forecast(
 @router.post("/refresh", response_model=APIResponse)
 async def refresh_consumption_cache(
     current_user: User = Depends(require_action("consumption_france", "refresh")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Actualiser manuellement le cache de consommation nationale.

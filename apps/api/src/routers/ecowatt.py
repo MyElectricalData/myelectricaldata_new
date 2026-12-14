@@ -32,7 +32,7 @@ ECOWATT_REFRESH_COOLDOWN = 900  # 15 minutes in seconds
 async def get_current_ecowatt(
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Optional[EcoWattResponse]:
     """
     Get current EcoWatt signal for today
@@ -81,7 +81,7 @@ async def get_ecowatt_forecast(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse | Response:
     """
     Get EcoWatt forecast for the next N days (max 7)
@@ -142,7 +142,7 @@ async def get_ecowatt_history(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> List[EcoWattResponse]:
     """
     Get historical EcoWatt data between two dates
@@ -192,7 +192,7 @@ async def get_ecowatt_statistics(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """
     Get EcoWatt statistics for a given year
@@ -320,7 +320,7 @@ async def get_refresh_status(
 @router.post("/refresh", response_model=APIResponse)
 async def refresh_ecowatt_cache(
     current_user: User = Depends(require_action("ecowatt", "refresh")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Manually refresh EcoWatt cache from RTE API

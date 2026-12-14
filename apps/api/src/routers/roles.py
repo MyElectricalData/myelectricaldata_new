@@ -38,7 +38,7 @@ def _serialize_role(role: Role) -> dict:
 @router.get("", response_model=APIResponse)
 async def list_roles(
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """List all roles with their permissions (Admin only)"""
     try:
@@ -65,7 +65,7 @@ async def list_roles(
 async def create_role(
     role_data: RoleCreate,
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Create a new role (Admin only)"""
     try:
@@ -126,7 +126,7 @@ async def create_role(
 @router.get("/permissions", response_model=APIResponse)
 async def list_permissions(
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """List all available permissions (Admin only)"""
     try:
@@ -164,7 +164,7 @@ async def update_user_role(
     user_id: str = Path(..., description="User ID (UUID)", openapi_examples={"user_uuid": {"summary": "User UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     request_data: dict = Body(..., openapi_examples={"assign_role": {"summary": "Assign role to user", "value": {"role_id": "550e8400-e29b-41d4-a716-446655440001"}}}),
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Update user's role (Admin only)"""
     role_id = request_data.get("role_id")
@@ -224,7 +224,7 @@ async def update_user_role(
 async def get_role(
     role_id: str = Path(..., description="Role ID (UUID)"),
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get a specific role by ID (Admin only)"""
     try:
@@ -258,7 +258,7 @@ async def update_role(
     role_data: RoleUpdate,
     role_id: str = Path(..., description="Role ID (UUID)"),
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Update a role (Admin only). System roles cannot be modified."""
     try:
@@ -322,7 +322,7 @@ async def update_role(
 async def delete_role(
     role_id: str = Path(..., description="Role ID (UUID)"),
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete a role (Admin only). System roles cannot be deleted."""
     try:
@@ -386,7 +386,7 @@ async def update_role_permissions(
     role_id: str = Path(..., description="Role ID (UUID)", openapi_examples={"role_uuid": {"summary": "Role UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     permission_ids: list[str] = Body(..., embed=True, openapi_examples={"permissions": {"summary": "Permission IDs", "value": ["550e8400-e29b-41d4-a716-446655440001", "550e8400-e29b-41d4-a716-446655440002"]}}),
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Update permissions for a role (Admin only)"""
     try:

@@ -109,7 +109,8 @@ async def test_vingt_requetes_concurrentes_ne_declenchent_qu_un_calcul(client, e
     for reponse in reponses:
         verifier_succes(reponse)
     assert len(environnement.quotas) == 20
-    assert all(args == (42, False, False, URL) for args in environnement.quotas)
+    # chemin de la route : sans le préfixe d'include_router sous FastAPI >= 0.121 (MED-240), avec sous 0.118
+    assert all(args[:3] == (42, False, False) and args[3].endswith("/ecowatt/forecast") for args in environnement.quotas)
     assert len(environnement.appels) == 1
     assert environnement.sessions == 1
     assert all(reponse.json() == reponses[0].json() for reponse in reponses)

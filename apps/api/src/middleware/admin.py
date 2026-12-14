@@ -50,7 +50,7 @@ def require_permission(resource: str):  # type: ignore[no-untyped-def]
     @guard(requirement)
     async def permission_checker(
         current_user: User = Depends(get_current_user),
-        db: AsyncSession = Depends(get_db)
+        db: AsyncSession = Depends(get_db, scope="function")
     ) -> User:
         # Admin has all permissions (no DB round trip, as before)
         if can_access(Principal.from_user(current_user), requirement):
@@ -71,7 +71,7 @@ def require_action(resource: str, action: str):  # type: ignore[no-untyped-def]
     @guard(requirement)
     async def action_checker(
         current_user: User = Depends(get_current_user),
-        db: AsyncSession = Depends(get_db)
+        db: AsyncSession = Depends(get_db, scope="function")
     ) -> User:
         # Admin has all permissions (no DB round trip, as before)
         if can_access(Principal.from_user(current_user), requirement):

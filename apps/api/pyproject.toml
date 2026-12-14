@@ -7,7 +7,7 @@ license = {text = "Apache-2.0"}
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "fastapi>=0.115.0",
+    "fastapi>=0.121.0",  # MED-240 : Depends(get_db, scope="function")
     # opentelemetry-api 1.46.0 casse fastapi 0.165.1 (get_logger : /ping répond 500), l'image installe sans verrou
     "opentelemetry-api>=1.44.0,<1.46",
     "uvicorn[standard]>=0.32.0",

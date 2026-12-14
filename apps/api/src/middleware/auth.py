@@ -94,7 +94,7 @@ async def get_current_user(
     request: Request,
     oauth_token: Optional[str] = Security(oauth2_scheme),
     bearer_token: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> User:
     """Get current authenticated user from JWT token (cookie or header) or API key"""
     # Priority order: httpOnly cookie > Bearer header > OAuth2 token
@@ -233,7 +233,7 @@ async def require_not_demo(current_user: User = Depends(get_current_user)) -> Us
 async def get_impersonation_context(
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> Optional[User]:
     """
     Get the user being impersonated if admin is accessing shared data.

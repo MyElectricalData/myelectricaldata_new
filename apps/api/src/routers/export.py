@@ -167,7 +167,7 @@ class ExportConfigResponse(BaseModel):
 
 @router.get("/configs")
 async def list_export_configs(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List all export configurations
 
@@ -208,7 +208,7 @@ async def list_export_configs(
 @router.get("/configs/{config_id}")
 async def get_export_config(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get a specific export configuration
 
@@ -250,7 +250,7 @@ async def get_export_config(
 @router.post("/configs")
 async def create_export_config(
     data: ExportConfigCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Create a new export configuration
 
@@ -297,7 +297,7 @@ async def create_export_config(
 async def update_export_config(
     config_id: str,
     data: ExportConfigUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Update an export configuration
 
@@ -373,7 +373,7 @@ async def update_export_config(
 @router.delete("/configs/{config_id}")
 async def delete_export_config(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Delete an export configuration
 
@@ -407,7 +407,7 @@ async def delete_export_config(
 @router.post("/configs/{config_id}/test")
 async def test_export_config(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Test an export configuration
 
@@ -468,7 +468,7 @@ async def test_export_config(
 @router.get("/configs/{config_id}/metrics")
 async def read_export_metrics(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Read metrics from the export destination
 
@@ -550,7 +550,7 @@ async def read_export_metrics(
 @router.post("/configs/{config_id}/run")
 async def run_export(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Manually run an export
 
@@ -629,7 +629,7 @@ async def run_export(
 async def backfill_export(
     config_id: str,
     data: ExportBackfillRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Renvoyer le brut d'une période vers VictoriaMetrics / InfluxDB (MED-233)
 
@@ -686,7 +686,7 @@ async def backfill_export(
 @router.get("/configs/{config_id}/run/stream")
 async def run_export_stream(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # scope "request" : le flux SSE lit la session apres le return (MED-240)
 ) -> StreamingResponse:
     """Run export with SSE progress streaming
 
@@ -1110,7 +1110,7 @@ def _validate_export_config(export_type: ExportType, config: dict[str, Any]) -> 
 @router.get("/configs/{config_id}/ha-statistics")
 async def list_ha_statistics(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """List Home Assistant statistics matching the configured prefix
 
@@ -1159,7 +1159,7 @@ async def list_ha_statistics(
 @router.post("/configs/{config_id}/ha-statistics/clear")
 async def clear_ha_statistics(
     config_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Clear all Home Assistant statistics matching the configured prefix
 
@@ -1210,7 +1210,7 @@ async def import_ha_statistics(
     config_id: str,
     clear_first: bool = True,
     incremental: bool = False,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Import consumption/production statistics to Home Assistant Energy Dashboard
 
@@ -1290,7 +1290,7 @@ async def import_ha_statistics_stream(
     sync_delay_ms: int = 500,
     chunk_size: int = 2000,
     incremental: bool = False,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db),  # scope "request" : le flux SSE lit la session apres le return (MED-240)
 ) -> StreamingResponse:
     """Import HA statistics with Server-Sent Events for progress tracking
 

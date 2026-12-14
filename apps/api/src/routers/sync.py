@@ -30,7 +30,7 @@ router = APIRouter(prefix="/sync", tags=["sync"])
 
 @router.post("/pdl-list")
 async def sync_pdl_list(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync PDL list from remote MyElectricalData gateway
 
@@ -90,7 +90,7 @@ def _check_usage_point_id(usage_point_id: str) -> None:
 
 
 @router.get("/shared-pdls")
-async def list_shared_pdls(db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def list_shared_pdls(db: AsyncSession = Depends(get_db, scope="function")) -> dict[str, Any]:
     """PDL partagés avec l'admin à la passerelle, avec leur état de choix dans ce client."""
     try:
         choices = await SyncService(db).list_shared_choices()
@@ -108,7 +108,7 @@ async def list_shared_pdls(db: AsyncSession = Depends(get_db)) -> dict[str, Any]
 async def select_shared_pdl(
     usage_point_id: str,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Ajoute un PDL partagé à la synchro du client, puis lance sa synchro en arrière-plan.
 
@@ -136,7 +136,7 @@ async def select_shared_pdl(
 
 
 @router.delete("/shared-pdls/{usage_point_id}")
-async def unselect_shared_pdl(usage_point_id: str, db: AsyncSession = Depends(get_db)) -> dict[str, Any]:
+async def unselect_shared_pdl(usage_point_id: str, db: AsyncSession = Depends(get_db, scope="function")) -> dict[str, Any]:
     """Retire un PDL partagé de la synchro : sa ligne et ses mesures locales sont supprimées."""
     _check_usage_point_id(usage_point_id)
     if not await SyncService(db).unselect_shared_pdl(usage_point_id):
@@ -148,7 +148,7 @@ async def unselect_shared_pdl(usage_point_id: str, db: AsyncSession = Depends(ge
 @router.post("/trigger")
 async def trigger_sync(
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Trigger a full sync of all PDLs
 
@@ -195,7 +195,7 @@ async def trigger_sync(
 async def trigger_sync_pdl(
     usage_point_id: str,
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Trigger sync for a specific PDL
 
@@ -231,7 +231,7 @@ async def trigger_sync_pdl(
 
 @router.get("/status")
 async def get_sync_status(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get sync status for all PDLs
 
@@ -255,7 +255,7 @@ async def get_sync_status(
 @router.get("/status/{usage_point_id}")
 async def get_sync_status_pdl(
     usage_point_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get sync status for a specific PDL
 
@@ -286,7 +286,7 @@ async def get_sync_status_pdl(
 @router.post("/energy-offers")
 async def sync_energy_offers(
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync energy providers and offers from remote MyElectricalData gateway
 
@@ -313,7 +313,7 @@ async def sync_energy_offers(
 
 @router.post("/energy-offers/now")
 async def sync_energy_offers_now(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync energy providers and offers immediately (blocking)
 
@@ -343,7 +343,7 @@ async def sync_energy_offers_now(
 @router.post("/ecowatt")
 async def sync_ecowatt(
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync EcoWatt data from remote MyElectricalData gateway
 
@@ -370,7 +370,7 @@ async def sync_ecowatt(
 
 @router.post("/ecowatt/now")
 async def sync_ecowatt_now(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync EcoWatt data immediately (blocking)
 
@@ -402,7 +402,7 @@ async def sync_ecowatt_now(
 @router.post("/tempo")
 async def sync_tempo(
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync Tempo calendar data from remote MyElectricalData gateway
 
@@ -429,7 +429,7 @@ async def sync_tempo(
 
 @router.post("/tempo/now")
 async def sync_tempo_now(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync Tempo calendar data immediately (blocking)
 
@@ -455,7 +455,7 @@ async def sync_tempo_now(
 
 @router.get("/tempo/status")
 async def get_tempo_sync_status(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get Tempo sync status (last sync time with gateway)
 
@@ -492,7 +492,7 @@ async def get_tempo_sync_status(
 
 @router.post("/zen-flex/now")
 async def sync_zen_flex_now(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Synchronise le calendrier Zen Flex depuis la passerelle (bloquant)"""
     logger.info("[API] Zen Flex sync triggered (immediate)")
@@ -508,7 +508,7 @@ async def sync_zen_flex_now(
 
 @router.get("/zen-flex/status")
 async def get_zen_flex_sync_status(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Dernière synchro Zen Flex avec la passerelle et nombre de jours connus"""
     from sqlalchemy import func, select
@@ -529,7 +529,7 @@ async def get_zen_flex_sync_status(
 
 @router.get("/ecowatt/status")
 async def get_ecowatt_sync_status(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get EcoWatt sync status (last sync time with gateway)
 
@@ -567,7 +567,7 @@ async def get_ecowatt_sync_status(
 @router.post("/consumption-france")
 async def sync_consumption_france(
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync French national consumption data from remote MyElectricalData gateway
 
@@ -594,7 +594,7 @@ async def sync_consumption_france(
 
 @router.post("/consumption-france/now")
 async def sync_consumption_france_now(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync French national consumption data immediately (blocking)
 
@@ -620,7 +620,7 @@ async def sync_consumption_france_now(
 
 @router.get("/consumption-france/status")
 async def get_consumption_france_sync_status(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get Consumption France sync status (last sync time with gateway)
 
@@ -658,7 +658,7 @@ async def get_consumption_france_sync_status(
 @router.post("/generation-forecast")
 async def sync_generation_forecast(
     background_tasks: BackgroundTasks,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync renewable generation forecast data from remote MyElectricalData gateway
 
@@ -685,7 +685,7 @@ async def sync_generation_forecast(
 
 @router.post("/generation-forecast/now")
 async def sync_generation_forecast_now(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Sync renewable generation forecast data immediately (blocking)
 
@@ -711,7 +711,7 @@ async def sync_generation_forecast_now(
 
 @router.get("/generation-forecast/status")
 async def get_generation_forecast_sync_status(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """Get Generation Forecast sync status (last sync time with gateway)
 

@@ -161,7 +161,7 @@ async def get_contract(
     usage_point_id: str = Path(..., description="Point de livraison (14 chiffres)"),
     use_cache: bool = Query(True, description="Use cached data if available"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get contract data - local-first strategy.
 
@@ -212,7 +212,7 @@ async def get_address(
     usage_point_id: str = Path(..., description="Point de livraison (14 chiffres)"),
     use_cache: bool = Query(True, description="Use cached data if available"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get address data - local-first strategy.
 
@@ -270,7 +270,7 @@ async def get_consumption_daily(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Use local cache and only fetch missing data"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily consumption data - local-first strategy.
 
@@ -372,7 +372,7 @@ async def get_consumption_detail(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Use local cache and only fetch missing data"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed consumption data (30-min intervals) - local-first strategy.
 
@@ -506,7 +506,7 @@ async def get_max_power(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Use local cache and only fetch missing days"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily maximum power data via MyElectricalData gateway"""
     # Verify PDL ownership
@@ -548,7 +548,7 @@ async def get_production_daily(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Use local cache and only fetch missing data"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily production data - local-first strategy.
 
@@ -650,7 +650,7 @@ async def get_production_detail(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Use local cache and only fetch missing data"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed production data (30-min intervals) - local-first strategy.
 
@@ -757,7 +757,7 @@ async def get_power(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Use local cache and only fetch missing days"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily maximum power data via MyElectricalData gateway"""
     # Verify PDL ownership
@@ -799,7 +799,7 @@ async def get_consumption_detail_batch(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Utiliser le cache local et ne fetcher que les données manquantes"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed consumption data in batch (handles long date ranges)
 
@@ -926,7 +926,7 @@ async def get_production_detail_batch(
     end: str = Query(..., description="Date de fin (YYYY-MM-DD)"),
     use_cache: bool = Query(True, description="Utiliser le cache local et ne fetcher que les données manquantes"),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed production data in batch (handles long date ranges)
 
