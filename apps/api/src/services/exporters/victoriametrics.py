@@ -310,7 +310,8 @@ class VictoriaMetricsExporter(BaseExporter):
 
         The returned export_state carries the new cursor (start of the pass minus CURSOR_MARGIN) and the
         enabled series. It only moves when the whole raw data was built and sent: a failure gives back
-        export_state unchanged, and the next pass sends the same records again (idempotent rewrite).
+        export_state unchanged, and the next pass sends the same records again (InfluxDB replaces a rewritten point;
+        VictoriaMetrics keeps a copy unless started with -dedup.minScrapeInterval, measured in MED-233).
         """
         from ..statistics import StatisticsService
 

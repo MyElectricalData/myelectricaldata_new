@@ -630,7 +630,10 @@ export default function VictoriaMetrics() {
             Chaque export n'envoie que les relevés nouveaux ou modifiés ; le premier envoie tout l'historique en base.
             Pour combler un trou dans la base cible (par exemple entre l'arrêt de la V1 et le premier export V2),
             renvoyez une période : relevés quotidiens et courbe selon les cases cochées, sans statistiques.
-            Laissez les dates vides pour tout l'historique. Un point déjà présent est réécrit, sans doublon.
+            Laissez les dates vides pour tout l'historique. Un point déjà présent est remplacé dans InfluxDB ;
+            VictoriaMetrics le garde en double, sauf si elle est lancée avec -dedup.minScrapeInterval=1ms (voir la
+            documentation). Sa rétention par défaut (1 mois) ignore en silence les relevés plus anciens : réglez
+            -retentionPeriod avant d'envoyer l'historique.
           </p>
           <div className="flex flex-wrap items-end gap-3">
             <div>

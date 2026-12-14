@@ -35,10 +35,12 @@ L'intégration VictoriaMetrics permet d'exporter vos données vers une base de d
 ### Installation VictoriaMetrics
 
 ```bash
-# Docker simple
+# Docker simple (rétention 5 ans et déduplication : voir « Avant le premier export »
+# et « Points réécrits et doublons » plus bas ; sans -retentionPeriod, un mois seulement est gardé)
 docker run -d -p 8428:8428 \
   -v vmdata:/victoria-metrics-data \
-  victoriametrics/victoria-metrics
+  victoriametrics/victoria-metrics \
+  -retentionPeriod=5y -dedup.minScrapeInterval=1ms
 
 # Docker Compose (avec rétention 1 an)
 # Voir docker-compose.yml
@@ -77,11 +79,46 @@ suivent le même chemin et envoient le même contenu :
 - **Cases de la page** : le bouton **Lancer** suit lui aussi les cases Consommation, Production et
   Données détaillées. Avant cette version, il envoyait toujours la courbe de charge (7 derniers jours) :
   cocher **Données détaillées** pour la garder dans Grafana.
-- **Échec d'envoi** : l'export suivant renvoie les mêmes relevés. Réécrire un point (même série,
-  même horodatage) le remplace : pas de doublon.
+- **Échec d'envoi** : l'export suivant renvoie les mêmes relevés. InfluxDB remplace un point réécrit
+  (même série, même horodatage) ; VictoriaMetrics le garde **en double** sauf réglage (voir
+  [Points réécrits et doublons](#points-réécrits-et-doublons)).
 
 L'envoi se fait par lots de 5000 lignes, avec une pause d'un quart de seconde entre deux lots, pour
-ne pas saturer la cible lors du premier export (environ 50 000 lignes par an de courbe et par sens).
+ne pas saturer la cible lors du premier export (environ 17 500 lignes par an de courbe, par PDL et
+par sens). Mesuré sur 3 PDL, 3 ans de courbe en consommation et en production (322 000 lignes, 65 lots) :
+30 à 55 secondes et environ 80 Mo de mémoire en plus pendant le passage. Le premier passage et un
+rattrapage sans dates restent dans le délai de 300 secondes du serveur web de l'image client ; au-delà,
+le navigateur affiche une erreur 504 mais l'envoi se termine quand même côté serveur.
+
+### Avant le premier export : la rétention de la cible
+
+**VictoriaMetrics garde par défaut un mois de données** (`-retentionPeriod`). Les relevés plus
+anciens sont acceptés (réponse HTTP 204, export « succès ») puis **ignorés sans message** : un premier
+export de 3 ans n'en conserve qu'un mois (mesuré : 90 relevés quotidiens et 4 455 points de courbe au lieu
+de 3 285 et 157 662). Lancez VictoriaMetrics avec une rétention au moins égale à l'historique à envoyer
+(par exemple `-retentionPeriod=5y`) **avant** le premier export ou le rattrapage ; rattraper après avoir
+corrigé la rétention suffit, la période est simplement renvoyée. InfluxDB 1.8 (politique `autogen`) et un
+bucket InfluxDB 2.x créé sans rétention gardent tout.
+
+### Points réécrits et doublons
+
+Un même point (série et horodatage) est renvoyé dans trois cas : une valeur modifiée par Enedis, un
+rattrapage d'une période déjà exportée, et les relevés écrits dans les 5 minutes qui précèdent un
+passage (le suivi garde cette marge : ils repartent au passage suivant). Mesuré avec la cible en conteneur
+(un point écrit 100, rejoué 100, puis 200, puis 50) :
+
+| Cible | Point réécrit |
+| --- | --- |
+| InfluxDB 1.8 et 2.x | **remplacé** : un seul point, la dernière valeur envoyée |
+| VictoriaMetrics sans réglage | **ajouté en double** (5 échantillons après 5 envois, y compris après fusion) ; une requête n'en renvoie qu'un, mais pas toujours la dernière valeur |
+| VictoriaMetrics avec `-dedup.minScrapeInterval=1ms` | un seul échantillon après la fusion en arrière-plan, mais c'est **la plus grande valeur**, pas la dernière envoyée |
+
+Un doublon à valeur identique est sans effet sur un graphique, mais fausse `sum_over_time` et
+`count_over_time`. Pour VictoriaMetrics, lancez-la avec `-dedup.minScrapeInterval=1ms`. Limite : une valeur
+corrigée **plus basse** que l'ancienne n'est pas retenue (la plus haute gagne). Pour la corriger, supprimez
+**toute** la série concernée dans VictoriaMetrics (`POST /api/v1/admin/tsdb/delete_series?match[]=<série>`,
+réponse 204 : tous ses points disparaissent, pas seulement celui à corriger), puis relancez un rattrapage de
+tout l'historique ; la valeur plus basse est alors retenue (mesuré).
 
 L'état de l'export (date du dernier passage réussi, séries déjà envoyées) est tenu par le serveur dans
 la configuration : l'enregistrer depuis la page le conserve, changer l'URL ou la base le remet à zéro.
