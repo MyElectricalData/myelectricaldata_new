@@ -70,7 +70,7 @@ TEMPO_DAY_START_HOUR = 6
 # Priorité des sources de consommation pour un même horodatage : la plus récente d'abord
 CONSUMPTION_SOURCE_PRIORITY = ("D-1", "D-2", "WEEKLY")
 # Heures du jour lui-même (6 h-24 h) couvertes par des valeurs, exigées pour calculer une journée
-# Tempo (2.44.1) : la nuit, avant publication RTE, D-1 n'a qu'un point et D-2 est vide ; sans ce
+# Tempo (MED-238) : la nuit, avant publication RTE, D-1 n'a qu'un point et D-2 est vide ; sans ce
 # seuil, J+2 était moyenné sur les seules heures 0-6 h du lendemain (6 points de nuit, biais vers
 # le bleu). Couverture comptée en quarts d'heure, d'après end_date (une heure si elle manque).
 MIN_TEMPO_DAY_HOURS = 12

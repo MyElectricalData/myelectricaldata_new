@@ -36,7 +36,7 @@ def _heures(jour: str, heures, valeur: float) -> list[dict]:
     return [{"start_date": f"{jour}T{h:02d}:00:00+01:00", "value": valeur} for h in heures]
 
 
-JOURNEE = range(6, 18)  # 12 heures du jour lui-même : seuil MIN_TEMPO_DAY_HOURS (2.44.1)
+JOURNEE = range(6, 18)  # 12 heures du jour lui-même : seuil MIN_TEMPO_DAY_HOURS (MED-238)
 NUIT = range(0, 6)
 
 
