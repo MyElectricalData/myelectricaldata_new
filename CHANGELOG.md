@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.49.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.0...2.49.1) (2026-12-14)
+
+### Bug Fixes
+
+* **web:** MED-239 / blocs HC/HP recalcules quand la courbe arrive apres le premier rendu ([cb4cea0](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb4cea07dde043a55eb55c4e869b63cc1ecb3181))
+
 ## [2.49.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.48.0...2.49.0) (2026-12-14)
 
 ### Features
