@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.45.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.44.0...2.45.0) (2026-12-14)
+
+### Features
+
+* **web:** MED-237 / page kWh : grille Zen Flex (13h-18h, 20h-8h) au lieu des plages Enedis ([c7b77f4](https://github.com/MyElectricalData/myelectricaldata_new/commit/c7b77f42f7af22470b9df109394f2b9cf3c2f7eb))
+
+### Bug Fixes
+
+* **web:** MED-237 / revue : plages multiples d'une chaîne et mention Zen Flex fidèle ([992f6c4](https://github.com/MyElectricalData/myelectricaldata_new/commit/992f6c491f304c0722b46e3372ed5530f5c5bbb1))
+
 ## [2.44.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.43.0...2.44.0) (2026-12-13)
 
 ### Features
