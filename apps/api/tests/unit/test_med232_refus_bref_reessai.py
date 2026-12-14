@@ -286,3 +286,79 @@ async def test_defaut_sans_reessai_comportement_2_42(service, monkeypatch):
     sommeil.assert_not_awaited()
     service.adapter.get_consumption_daily.assert_awaited_once()
     assert resultat["consumption_daily"].startswith("rate_limited:")
+
+
+# Revue Codex (rv-xmsz0wvg) : une passerelle d'avant MED-131 répond ENEDIS_RATE_LIMITED sans raison ni retry_at ;
+# l'adaptateur ESTIME la reprise à l'heure pleine. Reçu dans la dernière minute de l'heure, ce vrai quota horaire
+# ne doit être ni réessayé (MED-232) ni différé comme un refus bref (MED-229).
+def refus_estime(secondes=20):
+    return RateLimitExceededError(
+        "quota", reason=None, retry_at=datetime.now(UTC) + timedelta(seconds=secondes), retry_at_estimated=True
+    )
+
+
+def test_adaptateur_marque_la_reprise_estimee():
+    from src.adapters.myelectricaldata import _quota_refusal
+
+    sans_reprise = _quota_refusal({"success": False, "error": {"code": "ENEDIS_RATE_LIMITED", "message": "x"}})
+    annoncee = _quota_refusal({
+        "success": False,
+        "error": {"code": "ENEDIS_RATE_LIMITED", "message": "x", "retry_at": datetime.now(UTC).isoformat()},
+    })
+    assert sans_reprise is not None and sans_reprise[3] is True
+    assert annoncee is not None and annoncee[3] is False
+
+
+async def test_adaptateur_leve_un_refus_a_reprise_estimee():
+    from src.adapters.myelectricaldata import MyElectricalDataAdapter
+
+    adapter = MyElectricalDataAdapter()
+    adapter._ensure_authenticated = AsyncMock(return_value="token")
+    reponse = MagicMock()
+    reponse.status_code = 200
+    reponse.raise_for_status = MagicMock()
+    reponse.json.return_value = {"success": False, "error": {"code": "ENEDIS_RATE_LIMITED", "message": "x"}}
+    client = AsyncMock()
+    client.request = AsyncMock(return_value=reponse)
+    adapter.get_client = AsyncMock(return_value=client)
+
+    with pytest.raises(RateLimitExceededError) as erreur:
+        await adapter.get_consumption_daily(PRM, "2026-01-01", "2026-01-02")
+
+    assert erreur.value.retry_at is not None
+    assert erreur.value.retry_at_estimated is True
+
+
+def test_reprise_estimee_n_est_pas_un_refus_bref():
+    assert sync_mod._is_short_refusal(refus_estime()) is False
+    assert sync_mod._short_refusal_retry_delay(refus_estime()) is None
+    # Sans raison mais reprise ANNONCÉE par la passerelle : reste bref (MED-229 inchangé)
+    assert sync_mod._is_short_refusal(refus(None, 20)) is True
+
+
+async def test_quota_horaire_a_reprise_estimee_sans_reessai(service, attente):
+    service.adapter.get_consumption_daily.side_effect = refus_estime()
+
+    resultat = await service.sync_pdl(PRM)
+
+    attente.assert_not_awaited()
+    service.adapter.get_consumption_daily.assert_awaited_once()
+    assert resultat["consumption_daily"].startswith("rate_limited:")
+
+
+async def test_contrat_quota_horaire_a_reprise_estimee_non_differe(service):
+    service.adapter.get_contract.side_effect = refus_estime()
+
+    resultat = await service.sync_pdl(PRM)
+
+    assert resultat["contract"].startswith("rate_limited:")
+
+
+async def test_refus_sans_raison_annonce_bref_reste_reessaye(service, attente):
+    service.adapter.get_consumption_daily.side_effect = [refus(None, 5), SUCCES]
+
+    resultat = await service.sync_pdl(PRM)
+
+    attente.assert_awaited_once()
+    assert service.adapter.get_consumption_daily.await_count == 2
+    assert resultat["consumption_daily"].startswith("synced ")

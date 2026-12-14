@@ -321,11 +321,13 @@ def _is_short_refusal(error: RateLimitExceededError) -> bool:
 
     Le quota par compte (RATE_LIMIT_EXCEEDED, sans retry_at : minuit UTC), le plafond horaire et le 429 d'Enedis
     restent des quotas qui suspendent le PDL, même reçus juste avant leur échéance (hourly_limit à hh:59:30) :
-    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison.
+    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison. Une
+    reprise estimée par le client (ENEDIS_RATE_LIMITED d'avant MED-131 : heure pleine) n'est pas annoncée : ce
+    quota horaire reste un quota, même reçu dans la dernière minute de l'heure (MED-232, revue Codex).
     """
     if error.reason in SHORT_REFUSAL_REASONS:
         return True
-    if error.reason is not None:
+    if error.reason is not None or error.retry_at_estimated:
         return False
     return error.retry_at is not None and error.retry_at - datetime.now(UTC) <= SHORT_REFUSAL_MAX_WAIT
 
