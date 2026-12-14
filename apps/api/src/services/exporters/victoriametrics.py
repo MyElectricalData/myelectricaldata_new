@@ -13,7 +13,7 @@ Metrics exported:
 """
 
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
@@ -732,96 +732,173 @@ class VictoriaMetricsExporter(BaseExporter):
     # READ METRICS
     # =========================================================================
 
-    async def read_metrics(self, usage_point_ids: list[str] | None = None) -> dict[str, Any]:
-        """Read metrics from VictoriaMetrics
+    # Mesures écrites par l'export, préfixe -> catégorie affichée
+    CATEGORY_MAPPING = {
+        "electricity_consumption": "Consommation",
+        "electricity_production": "Production",
+        "electricity_stats": "Statistiques",
+        "electricity_linear": "Statistiques Linéaires",
+        "electricity_tempo": "Tempo Consommation",
+        "tempo_color": "Tempo Couleur",
+        "tempo_days": "Tempo Jours",
+        "ecowatt_level": "EcoWatt",
+        "ecowatt_hourly": "EcoWatt Horaire",
+    }
 
-        Uses the PromQL query API to retrieve current metric values.
+    @classmethod
+    def _category_for(cls, name: str) -> str:
+        for prefix, category in cls.CATEGORY_MAPPING.items():
+            if name.startswith(prefix):
+                return category
+        return "Autre"
+
+    @staticmethod
+    def _is_global(name: str) -> bool:
+        """Séries sans usage_point_id (Tempo, EcoWatt) : jamais filtrées par PDL"""
+        return name.startswith(("tempo_", "ecowatt"))
+
+    @staticmethod
+    def _pdl_filter(usage_point_ids: list[str] | None) -> list[str] | None:
+        """PDL à garder : None = pas de filtre ; [] = aucune série par PDL.
+
+        Une liste vide (PDL configurés supprimés, aucun PDL actif) ou dont tous les
+        identifiants sont écartés ne lève jamais le filtre : sinon la relecture rendrait
+        les séries de tous les PDL de la base. PDL = 14 chiffres, seuls des identifiants
+        alphanumériques entrent dans la regex (PromQL comme InfluxQL).
+        """
+        if usage_point_ids is None:
+            return None
+        return [p for p in usage_point_ids if p.isalnum()]
+
+    def _read_result(
+        self,
+        success: bool,
+        message: str,
+        target: str,
+        metrics: list[dict[str, Any]] | None = None,
+        errors: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """Enveloppe commune de read_metrics, identique en succès et en échec"""
+        return {
+            "success": success,
+            "message": message,
+            "target": target,
+            "metrics": metrics or [],
+            "errors": errors or [],
+            "url": self.url,
+            "database": self.database,
+        }
+
+    def _read_refused_message(self, status: int, target: str) -> str:
+        """Expliquer une relecture refusée, avec le geste à faire"""
+        if status in (401, 403):
+            if target == "influxdb":
+                return (
+                    f"lecture refusée (HTTP {status}) : identifiants refusés par InfluxDB. "
+                    "InfluxDB 2.x : mettre dans le champ mot de passe un jeton API avec droit "
+                    "de lecture sur le bucket (nom d'utilisateur quelconque, non vide). "
+                    "InfluxDB 1.8 : vérifier l'utilisateur et le mot de passe."
+                )
+            return (
+                f"lecture refusée (HTTP {status}) : identifiants refusés. "
+                "Vérifier l'utilisateur et le mot de passe de VictoriaMetrics."
+            )
+        return f"lecture refusée (HTTP {status}) par {self.url}."
+
+    def _unreadable_listing_message(self, detail: str) -> str:
+        """Listage illisible : jamais un succès silencieux"""
+        if "/insert/" in self.url:
+            return (
+                f"relecture impossible ({detail}) : l'URL vise vminsert, qui n'accepte que les écritures. "
+                "La relecture passe par vmselect (ex. http://vmselect:8481/select/0/prometheus) : "
+                "vérifier les données dans vmselect ou Grafana."
+            )
+        return (
+            f"relecture impossible ({detail}) : {self.url} ne répond pas comme VictoriaMetrics "
+            "(liste des métriques illisible) ni comme InfluxDB (en-tête X-Influxdb-Version absent, "
+            "un proxy l'a peut-être retiré). Vérifier l'URL : adresse du service seule, sans chemin."
+        )
+
+    async def read_metrics(self, usage_point_ids: list[str] | None = None) -> dict[str, Any]:
+        """Read back the metrics stored at the target (VictoriaMetrics, InfluxDB 1.8, InfluxDB 2.x)
+
+        The target is told apart by the ``X-Influxdb-Version`` header of the
+        listing answer (VictoriaMetrics never sends it; InfluxDB 1.8 answers the
+        listing with 404 and 2.x with its HTML UI, both with the header).
+        VictoriaMetrics is read with PromQL, InfluxDB with InfluxQL (``/query``,
+        same database or bucket, same credentials).
+
+        Never a silent success: no metric and at least one error, an unreadable
+        listing or a refused read give ``success: False`` with a French message.
 
         Args:
             usage_point_ids: Optional list of PDL numbers to filter
 
         Returns:
-            Dict with metrics organized by measurement
+            Dict with success, message, target, metrics, errors, url, database
         """
-        metrics: list[dict[str, Any]] = []
-        errors: list[str] = []
-
-        # Liste des requêtes à exécuter
-        # Note: VictoriaMetrics transforme le line protocol en ajoutant le nom du champ
-        # Ex: electricity_stats value_kwh=1.5 → electricity_stats_value_kwh
-        # On récupère dynamiquement les métriques disponibles pour ne pas rater des données
-
-        # Mapping des préfixes vers les catégories
-        category_mapping = {
-            "electricity_consumption": "Consommation",
-            "electricity_production": "Production",
-            "electricity_stats": "Statistiques",
-            "electricity_linear": "Statistiques Linéaires",
-            "electricity_tempo": "Tempo Consommation",
-            "tempo_color": "Tempo Couleur",
-            "tempo_days": "Tempo Jours",
-            "ecowatt_level": "EcoWatt",
-            "ecowatt_hourly": "EcoWatt Horaire",
-        }
-
-        # Récupérer toutes les métriques disponibles
-        queries = []
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                response = await client.get(
+                listing = await client.get(
                     f"{self.url}/api/v1/label/__name__/values",
                     auth=self._get_auth(),
                 )
-                if response.status_code == 200:
-                    data = response.json()
-                    available_metrics = data.get("data", [])
+        except httpx.RequestError as e:
+            logger.warning(f"[VM] Read: {self.url} unreachable: {e}")
+            return self._read_result(
+                False,
+                f"relecture impossible : {self.url} injoignable ({e.__class__.__name__}).",
+                "victoriametrics",
+                errors=[str(e) or e.__class__.__name__],
+            )
 
-                    for metric_name in available_metrics:
-                        # Trouver la catégorie correspondante
-                        category = "Autre"
-                        for prefix, cat in category_mapping.items():
-                            if metric_name.startswith(prefix):
-                                category = cat
-                                break
+        influx_version = listing.headers.get("X-Influxdb-Version")
+        if influx_version:
+            return await self._read_influx_metrics(influx_version, usage_point_ids)
 
-                        # Ne garder que les métriques pertinentes (pas les doublons _wh/_kwh)
-                        # Préférer kWh pour la lisibilité
-                        if metric_name.endswith("_wh") and f"{metric_name[:-3]}_kwh" in available_metrics:
-                            continue  # Skip les _wh si _kwh existe
+        if listing.status_code in (401, 403):
+            message = self._read_refused_message(listing.status_code, "victoriametrics")
+            return self._read_result(False, message, "victoriametrics", errors=[message])
 
-                        queries.append({"query": metric_name, "category": category})
+        available: list[str] | None = None
+        if listing.status_code == 200:
+            try:
+                payload = listing.json()
+                data = payload.get("data") if isinstance(payload, dict) else None
+                if isinstance(data, list):
+                    available = [str(name) for name in data]
+            except ValueError:
+                available = None
+        if available is None:
+            detail = f"HTTP {listing.status_code}" + ("" if listing.status_code != 200 else ", réponse non JSON")
+            message = self._unreadable_listing_message(detail)
+            logger.warning(f"[VM] Read: unreadable listing from {self.url} ({detail})")
+            return self._read_result(False, message, "victoriametrics", errors=[message])
 
-                    logger.info(f"[VM] Found {len(queries)} metrics to query")
-        except Exception as e:
-            logger.warning(f"[VM] Could not list metrics, using defaults: {e}")
-            # Fallback aux métriques connues si la liste échoue
-            queries = [
-                {"query": "electricity_stats_value_kwh", "category": "Statistiques"},
-                {"query": "electricity_linear_value_kwh", "category": "Statistiques Linéaires"},
-                {"query": "electricity_tempo_value_kwh", "category": "Tempo Consommation"},
-                {"query": "tempo_color_color", "category": "Tempo Couleur"},
-                {"query": "tempo_color_color_value", "category": "Tempo Couleur (numérique)"},
-                {"query": "tempo_days_total", "category": "Tempo Jours"},
-                {"query": "tempo_days_remaining", "category": "Tempo Jours"},
-                {"query": "tempo_days_quota", "category": "Tempo Jours"},
-                {"query": "ecowatt_level", "category": "EcoWatt"},
-                {"query": "ecowatt_hourly_level", "category": "EcoWatt Horaire"},
-            ]
+        return await self._read_victoriametrics_metrics(available, usage_point_ids)
+
+    async def _read_victoriametrics_metrics(
+        self, available: list[str], usage_point_ids: list[str] | None
+    ) -> dict[str, Any]:
+        """PromQL read of the listed metrics (VictoriaMetrics names: <measurement>_<field>)"""
+        metrics: list[dict[str, Any]] = []
+        errors: list[str] = []
+        pdls = self._pdl_filter(usage_point_ids)
+        queries = [
+            name for name in available
+            # Préférer kWh pour la lisibilité : les _wh sont écartés si leur _kwh existe
+            if not (name.endswith("_wh") and f"{name[:-3]}_kwh" in available)
+            # Filtre PDL vide : aucune série par PDL à relire
+            and not (pdls == [] and not self._is_global(name))
+        ]
+        logger.info(f"[VM] Found {len(queries)} metrics to query")
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                for q in queries:
+                for base_query in queries:
                     try:
-                        # Construire la requête PromQL
-                        base_query = q["query"]
-
-                        # Certaines métriques n'ont pas de label usage_point_id (globales)
-                        is_global = base_query.startswith(("tempo_", "ecowatt"))
-
-                        if usage_point_ids and not is_global:
-                            # Filtrer par PDL pour les métriques non-globales
-                            pdl_filter = "|".join(usage_point_ids)
-                            query = f'{base_query}{{usage_point_id=~"{pdl_filter}"}}'
+                        if pdls and not self._is_global(base_query):
+                            query = f'{base_query}{{usage_point_id=~"{"|".join(pdls)}"}}'
                         else:
                             query = base_query
 
@@ -830,55 +907,207 @@ class VictoriaMetricsExporter(BaseExporter):
                             params={"query": query},
                             auth=self._get_auth(),
                         )
-
-                        if response.status_code == 200:
-                            data = response.json()
-                            if data.get("status") == "success":
-                                results = data.get("data", {}).get("result", [])
-                                for result in results:
-                                    metric_labels = result.get("metric", {})
-                                    value_tuple = result.get("value", [])
-
-                                    if len(value_tuple) >= 2:
-                                        timestamp, value = value_tuple
-
-                                        # Extraire le PDL des labels
-                                        pdl = metric_labels.get("usage_point_id")
-
-                                        # Construire le nom de la métrique
-                                        metric_name = metric_labels.get("__name__", q["query"])
-                                        tags = {k: v for k, v in metric_labels.items() if k != "__name__"}
-
-                                        metrics.append({
-                                            "name": metric_name,
-                                            "category": q["category"],
-                                            "pdl": pdl,
-                                            "value": float(value) if value != "NaN" else None,
-                                            "timestamp": datetime.fromtimestamp(float(timestamp)).isoformat(),
-                                            "tags": tags,
-                                        })
-                        else:
-                            errors.append(f"Erreur {response.status_code} pour {q['query']}")
-
-                    except Exception as e:
-                        errors.append(f"Erreur requête {q['query']}: {str(e)}")
-
-            logger.info(f"[VM] Read {len(metrics)} metrics from VictoriaMetrics")
-
-            return {
-                "success": True,
-                "message": f"{len(metrics)} métriques lues depuis VictoriaMetrics",
-                "metrics": metrics,
-                "errors": errors,
-                "url": self.url,
-                "database": self.database,
-            }
-
+                        if response.status_code != 200:
+                            errors.append(f"Erreur {response.status_code} pour {base_query}")
+                            continue
+                        data = response.json()
+                        if data.get("status") != "success":
+                            errors.append(f"Réponse en échec pour {base_query}: {data.get('error', data.get('status'))}")
+                            continue
+                        for result in data.get("data", {}).get("result", []):
+                            labels = result.get("metric", {})
+                            value_tuple = result.get("value", [])
+                            if len(value_tuple) < 2:
+                                continue
+                            timestamp, value = value_tuple
+                            metrics.append({
+                                "name": labels.get("__name__", base_query),
+                                "category": self._category_for(base_query),
+                                "pdl": labels.get("usage_point_id"),
+                                "value": float(value) if value != "NaN" else None,
+                                "timestamp": datetime.fromtimestamp(float(timestamp)).isoformat(),
+                                "tags": {k: v for k, v in labels.items() if k != "__name__"},
+                            })
+                    except httpx.RequestError as e:
+                        errors.append(f"Erreur requête {base_query}: {e.__class__.__name__} {e}")
+                    except (ValueError, TypeError, AttributeError) as e:
+                        errors.append(f"Réponse illisible pour {base_query}: {e}")
         except Exception as e:
-            logger.error(f"[VM] Failed to read metrics: {e}")
-            return {
-                "success": False,
-                "message": f"Erreur de connexion: {str(e)}",
-                "metrics": [],
-                "errors": [str(e)],
-            }
+            logger.exception(f"[VM] Failed to read metrics from {self.url}")
+            errors.append(str(e) or e.__class__.__name__)
+
+        logger.info(f"[VM] Read {len(metrics)} metrics from VictoriaMetrics ({len(errors)} errors)")
+        return self._finish_read(metrics, errors, "victoriametrics", "VictoriaMetrics")
+
+    def _finish_read(
+        self, metrics: list[dict[str, Any]], errors: list[str], target: str, label: str
+    ) -> dict[str, Any]:
+        """Règle de succès : 0 métrique avec au moins une erreur = échec"""
+        if not metrics and errors:
+            return self._read_result(
+                False,
+                f"aucune métrique relue depuis {label} : {len(errors)} erreur(s), "
+                f"la première : {errors[0]}",
+                target,
+                errors=errors,
+            )
+        message = f"{len(metrics)} métriques lues depuis {label}"
+        if errors:
+            message += f" ({len(errors)} erreur(s) partielle(s))"
+        return self._read_result(True, message, target, metrics, errors)
+
+    # ----- InfluxDB (InfluxQL) -----
+
+    @staticmethod
+    def _influx_ident(name: str) -> str:
+        """Identifiant InfluxQL entre guillemets doubles"""
+        return '"' + name.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    def _influx_error_message(self, error: str) -> str:
+        if "database not found" in error:
+            return (
+                f"relecture refusée par InfluxDB : base « {self.database} » introuvable ({error}). "
+                "InfluxDB 2.x : le champ base doit porter le nom exact du bucket. "
+                f"InfluxDB 1.8 : créer la base (CREATE DATABASE \"{self.database}\")."
+            )
+        return f"relecture refusée par InfluxDB (base « {self.database} ») : {error}"
+
+    async def _influx_query(self, client: httpx.AsyncClient, query: str) -> list[dict[str, Any]]:
+        """POST /query (InfluxQL), une instruction ; lève _InfluxReadError avec un message clair"""
+        response = await client.post(
+            f"{self.url}/query",
+            data={"db": self.database, "q": query, "epoch": "ms"},
+            auth=self._get_auth(),
+        )
+        if response.status_code in (401, 403):
+            raise _InfluxReadError(self._read_refused_message(response.status_code, "influxdb"), fatal=True)
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            raise _InfluxReadError(
+                f"relecture InfluxDB : réponse illisible (HTTP {response.status_code}) de {self.url}/query.",
+                fatal=True,
+            )
+        top_error = payload.get("error")
+        if top_error or response.status_code != 200:
+            raise _InfluxReadError(
+                self._influx_error_message(str(top_error or f"HTTP {response.status_code}")), fatal=True
+            )
+        results = payload.get("results")
+        # InfluxDB rend toujours au moins {"results": [{"statement_id": 0}]} : sans cela,
+        # ce n'est pas une base vide mais une réponse illisible (proxy, autre service)
+        if not isinstance(results, list) or not results or not isinstance(results[0], dict):
+            raise _InfluxReadError(
+                f"relecture InfluxDB : réponse sans résultat (HTTP {response.status_code}) de {self.url}/query.",
+                fatal=True,
+            )
+        first = results[0]
+        if first.get("error"):
+            error = str(first["error"])
+            raise _InfluxReadError(self._influx_error_message(error), fatal="database not found" in error)
+        series = first.get("series") or []
+        return [s for s in series if isinstance(s, dict)]
+
+    async def _read_influx_metrics(
+        self, version: str, usage_point_ids: list[str] | None
+    ) -> dict[str, Any]:
+        """InfluxQL read: last point of each series, one metric per numeric field"""
+        label = f"InfluxDB {version.lstrip('v')}"
+        metrics: list[dict[str, Any]] = []
+        errors: list[str] = []
+        pdls = self._pdl_filter(usage_point_ids)
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                try:
+                    series = await self._influx_query(client, "SHOW MEASUREMENTS")
+                    measurements = [
+                        str(row[0]) for s in series for row in (s.get("values") or []) if row
+                    ]
+                    if not measurements:
+                        # SHOW MEASUREMENTS sur une base inconnue rend un résultat vide SANS erreur
+                        # (mesuré sur 1.8.10 et 2.10.3) ; un SELECT, lui, rend « database not found »
+                        await self._influx_query(client, 'SELECT * FROM "electricity_consumption" LIMIT 1')
+                    # Filtre PDL vide : aucune série par PDL à relire (jamais tout le contenu de la base)
+                    per_pdl = [] if pdls == [] else [m for m in measurements if not self._is_global(m)]
+                    global_ = [m for m in measurements if self._is_global(m)]
+
+                    statements = []
+                    if per_pdl:
+                        where = ""
+                        if pdls:
+                            where = f" WHERE \"usage_point_id\" =~ /^({'|'.join(pdls)})$/"
+                        statements.append(
+                            f"SELECT * FROM {','.join(map(self._influx_ident, per_pdl))}{where} "
+                            "GROUP BY * ORDER BY time DESC LIMIT 1"
+                        )
+                    if global_:
+                        # Aucune mention du tag PDL ici : ces séries n'en ont pas
+                        statements.append(
+                            f"SELECT * FROM {','.join(map(self._influx_ident, global_))} "
+                            "GROUP BY * ORDER BY time DESC LIMIT 1"
+                        )
+
+                    for statement in statements:
+                        try:
+                            for s in await self._influx_query(client, statement):
+                                metrics.extend(self._influx_series_metrics(s))
+                        except _InfluxReadError as e:
+                            if e.fatal:
+                                raise
+                            errors.append(str(e))
+                except _InfluxReadError as e:
+                    errors.append(str(e))
+                    if not metrics:
+                        return self._read_result(False, str(e), "influxdb", errors=errors)
+        except httpx.RequestError as e:
+            errors.append(f"relecture impossible : {self.url}/query injoignable ({e.__class__.__name__} {e}).")
+
+        logger.info(f"[VM] Read {len(metrics)} metrics from {label} ({len(errors)} errors)")
+        return self._finish_read(metrics, errors, "influxdb", label)
+
+    def _influx_series_metrics(self, series: dict[str, Any]) -> list[dict[str, Any]]:
+        """Une série InfluxQL (GROUP BY *) -> métriques de même forme que VictoriaMetrics"""
+        measurement = str(series.get("name", ""))
+        columns = series.get("columns") or []
+        rows = series.get("values") or []
+        if not rows or "time" not in columns:
+            return []
+        row = rows[0]
+        # GROUP BY * remplit d'une chaîne vide les tags absents de la série
+        tags = {k: str(v) for k, v in (series.get("tags") or {}).items() if v not in (None, "")}
+        epoch_ms = row[columns.index("time")]
+        try:
+            timestamp = datetime.fromtimestamp(float(epoch_ms) / 1000, tz=timezone.utc).isoformat()
+        except (TypeError, ValueError):
+            timestamp = str(epoch_ms)
+
+        fields = {c: row[i] for i, c in enumerate(columns) if c != "time" and i < len(row)}
+        result = []
+        for field, value in fields.items():
+            if field.endswith("_wh") and f"{field[:-3]}_kwh" in fields:
+                continue
+            # Champs texte (couleur Tempo) ou vides : pas une valeur numérique
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                continue
+            name = f"{measurement}_{field}"
+            result.append({
+                "name": name,
+                # Sur le nom complet : la mesure « ecowatt » (champ level) donne ecowatt_level
+                "category": self._category_for(name),
+                "pdl": tags.get("usage_point_id"),
+                "value": float(value),
+                "timestamp": timestamp,
+                "tags": tags,
+            })
+        return result
+
+
+class _InfluxReadError(Exception):
+    """InfluxQL read refused; fatal = stop the whole read (auth, unknown database)"""
+
+    def __init__(self, message: str, fatal: bool = False) -> None:
+        super().__init__(message)
+        self.fatal = fatal
