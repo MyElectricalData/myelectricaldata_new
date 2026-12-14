@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.49.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.48.0...2.49.0) (2026-12-14)
+
+### Features
+
+* **api:** MED-232 / reessai unique apres un refus bref sur une mesure, coupe par defaut ([2c5082f](https://github.com/MyElectricalData/myelectricaldata_new/commit/2c5082fa38b6c07e26641fd5b3f728abb769db76))
+
+### Bug Fixes
+
+* **api:** MED-232 / revue Codex : un quota horaire a reprise estimee n'est jamais un refus bref ([da1f7bc](https://github.com/MyElectricalData/myelectricaldata_new/commit/da1f7bc9c320fd842b74ebe650aafabf9381444e))
+
 ## [2.48.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.47.1...2.48.0) (2026-12-14)
 
 ### Features
