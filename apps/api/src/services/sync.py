@@ -87,9 +87,10 @@ RESULT_KEYS = (
 )
 # Enedis peut publier ou corriger J-1 et J-2 avec retard : on les redemande toutes les 6 h
 DAILY_REFRESH_WINDOW_DAYS = 2
+DAILY_REFRESH_INTERVAL = timedelta(hours=6)
 
-# MED-228 : à 6 h (Paris, 05Z) ~290 PDL démarraient ensemble leur synchro du jour, ~1400 appels de mesure
-# récents pour un plafond Enedis de 1000/h partagé par toute la passerelle (14/12 : 710 refus). Les passages
+# MED-228 : à 6 h (Paris, 05Z) ~290 PDL démarraient ensemble leur synchro du jour, ~1240 appels de mesure
+# récents pour un plafond Enedis de 1000/h partagé par toute la passerelle (14/12 : 540 refus distincts). Les passages
 # planifiés du matin ne synchronisent chaque PDL qu'à partir de son créneau, stable et tiré de son identifiant,
 # parmi 6 créneaux de 30 min de 6 h à 8 h 30 (heure du conteneur, comme le cron) : la demande se répartit sur
 # trois heures. Démarrage, journée et passage manuel restent complets.
@@ -120,7 +121,7 @@ def morning_due(usage_point_id: str, local_now: datetime) -> bool:
     if not MORNING_SPREAD_START <= current < MORNING_SPREAD_END:
         return True
     return current >= _morning_slot_start(usage_point_id)
-DAILY_REFRESH_INTERVAL = timedelta(hours=6)
+
 
 # Courbe de charge non souscrite chez Enedis pour une période (ADAM-ERR0191) : par exemple la
 # production d'un contrat en revente totale, où Enedis ne collecte que l'index quotidien. Les

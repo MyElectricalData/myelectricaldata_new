@@ -1,7 +1,7 @@
 """MED-228 levier B : le premier passage du matin de chaque PDL est étalé de 6 h à 8 h 30 (heure du conteneur).
 
 Mesure du 14/12 : à 05Z (6 h Paris), ~290 PDL démarrent ensemble leur synchro du jour et la demande récente
-(~1400 appels) dépasse le plafond horaire de 1000 de la passerelle. Chaque PDL reçoit un créneau stable (hachage
+(~1240 appels) dépasse le plafond horaire de 1000 de la passerelle. Chaque PDL reçoit un créneau stable (hachage
 de son identifiant) parmi 6 créneaux de 30 min ; les passages planifiés du matin ne le synchronisent qu'à partir
 de son créneau. Démarrage, passages de la journée et passage manuel restent complets.
 """
