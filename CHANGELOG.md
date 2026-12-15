@@ -1,5 +1,22 @@
 # Changelog
 
+## [2.50.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.3...2.50.0) (2026-12-15)
+
+### Features
+
+* **api:** MED-240 / cache partagé de /api/ecowatt/forecast ([d4172be](https://github.com/MyElectricalData/myelectricaldata_new/commit/d4172be6846a020b364ac937fa3d343f9d523df9))
+* **codex:** MED-240 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Contexte : dépôt myelectricaldata_new, dossier de travail `apps/api` (Py ([dc37d1a](https://github.com/MyElectricalData/myelectricaldata_new/commit/dc37d1abbb5feed4d4a6878a3e6ebc2eb1ccccbf))
+
+### Bug Fixes
+
+* **api:** MED-240 / échec d'écriture du jeton global journalisé sans le message SQLAlchemy (paramètres liés) ([c54476d](https://github.com/MyElectricalData/myelectricaldata_new/commit/c54476d858163e533e149bd6674b78dee948a750))
+* **api:** MED-240 / l'authentification rend la connexion PG avant d'attendre Valkey ([e230190](https://github.com/MyElectricalData/myelectricaldata_new/commit/e23019074b25a1348537c9dff0b4cf007ee19b93))
+* **api:** MED-240 / la session de get_db est rendue avant l'envoi de la réponse ([97212e8](https://github.com/MyElectricalData/myelectricaldata_new/commit/97212e85c5b4ba57a60d6d3b2d2ccfc996d191f5))
+* **api:** MED-240 / renouvellement du jeton global connexion rendue et une seule fois par process ([0eedd79](https://github.com/MyElectricalData/myelectricaldata_new/commit/0eedd79005096eef7680c5ad02a6084dd20ee29f))
+* **api:** MED-240 / renouvellement réussi du jeton global publié tant qu'il vit ([e9437df](https://github.com/MyElectricalData/myelectricaldata_new/commit/e9437df61ce4c5a639c45af3cec71afb91a118db))
+* **api:** MED-240 / revue Codex : la synchro EcoWatt du client invalide la prévision en cache ([7cbf3d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/7cbf3d46817f21861b90cd740837702981639cd4))
+* **api:** MED-240 / revue Codex : le jeton global renouvelé est écrit par la tâche partagée ([29b7081](https://github.com/MyElectricalData/myelectricaldata_new/commit/29b7081f373c79ee307336c6a6799fa95e139d11))
+
 ## [2.49.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.2...2.49.3) (2026-12-14)
 
 ### Bug Fixes
