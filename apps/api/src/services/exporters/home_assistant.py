@@ -55,6 +55,7 @@ from .tariff import (
     interval_wh,
     is_offpeak,
     is_zen_flex_offer,
+    tempo_prices_apply,
     offpeak_fraction,
     offpeak_slot_fraction,
     slot_wh,
@@ -1614,6 +1615,8 @@ class HomeAssistantExporter(BaseExporter):
             .where(PDL.usage_point_id == pdl)
         )
         offer_row = offer_result.first()
+        # Type de l'offre CHOISIE, avant le repli Tarif Bleu (qui suit l'option du PDL)
+        chosen_offer_type = offer_row.offer_type if offer_row else None
 
         if not offer_row:
             # Fallback : chercher le Tarif Bleu correspondant au contrat du PDL
@@ -1654,8 +1657,15 @@ class HomeAssistantExporter(BaseExporter):
 
         # Tempo : l'offre n'a ni hc_price ni hp_price mais 6 prix (couleur × HC/HP). Chaque demi-heure
         # est comptée au prix de la couleur de son jour Tempo (6 h → 6 h), sinon les coûts restent à -1
+        # Offre choisie Tempo sur une option HC/HP (issue #280) : prix Tempo aussi, et la contradiction est
+        # signalée (l'option vient de la passerelle, l'offre du client)
         tempo_prices: dict[str, float] = {}
-        if direction == "consumption" and tariff_info.family == "TEMPO":
+        if direction == "consumption" and tempo_prices_apply(tariff_info.family, chosen_offer_type):
+            if tariff_info.family != "TEMPO":
+                logger.warning(
+                    f"[HA-MQTT] PDL {pdl} : offre choisie {chosen_offer_type} mais option tarifaire "
+                    f"{tariff_info.family} ; coûts de la carte Linky au prix Tempo de l'offre choisie"
+                )
             prices = await self._get_pdl_prices(db, pdl)
             if all(prices.get(f"{c}_{p}") for c in ("blue", "white", "red") for p in ("hc", "hp")):
                 tempo_prices = prices
@@ -1713,6 +1723,12 @@ class HomeAssistantExporter(BaseExporter):
         # HP/HC seulement pour un contrat à heures creuses : des plages Enedis peuvent rester
         # en base après un passage en BASE (cf. routers/pdl.py)
         has_offpeak = tariff_info.family != "BASE" and (len(offpeak_ranges) > 0 or weekend_offpeak or bool(full_days))
+        # Prix Tempo sur une option HC/HP (issue #280) : HC Tempo fixes de 22 h à 6 h pour les coûts, pas les
+        # plages du PDL, qui gardent la ventilation HC/HP de l'énergie. Option Tempo : plages du PDL (22 h-6 h)
+        tempo_ranges = (
+            None if tariff_info.family == "TEMPO"
+            else [(TEMPO_OFFPEAK_START_HOUR * 60, TEMPO_DAY_START_HOUR * 60)]
+        )
 
         # Calculer HP/HC et max power pour chaque jour
         daily_hp: dict[date, int] = {}   # Wh
@@ -1733,7 +1749,7 @@ class HomeAssistantExporter(BaseExporter):
             max_time: str | None = None
             cost_hc_eur = 0.0
             cost_hp_eur = 0.0
-            tempo_known = bool(tempo_prices) and has_offpeak
+            tempo_known = bool(tempo_prices) and (has_offpeak or tempo_ranges is not None)
 
             for interval_start, value, step_minutes in intervals:
                 # Les valeurs DETAILED sont en W (puissance moyenne sur le créneau) :
@@ -1759,8 +1775,12 @@ class HomeAssistantExporter(BaseExporter):
                     if hour is None or not color:
                         tempo_known = False
                     else:
-                        cost_hc_eur += wh * fraction / 1000 * tempo_prices[f"{color.lower()}_hc"]
-                        cost_hp_eur += wh * (1 - fraction) / 1000 * tempo_prices[f"{color.lower()}_hp"]
+                        tempo_fraction = (
+                            fraction if tempo_ranges is None
+                            else offpeak_slot_fraction(day_date, interval_start, tempo_ranges, False, slot_minutes) or 0.0
+                        )
+                        cost_hc_eur += wh * tempo_fraction / 1000 * tempo_prices[f"{color.lower()}_hc"]
+                        cost_hp_eur += wh * (1 - tempo_fraction) / 1000 * tempo_prices[f"{color.lower()}_hp"]
 
                 # Puissance max (W → kW)
                 power_kw = value / 1000
@@ -2271,8 +2291,9 @@ class HomeAssistantExporter(BaseExporter):
                     # Jour Zen Flex inconnu : aucun repli, un autre prix serait faux
                     return {}
 
-        # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur
-        if not prices and profile.family == "TEMPO":
+        # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur.
+        # Offre choisie Tempo incomplète sur une option HC/HP (issue #280) : grille Tempo aussi, pas le Tarif Bleu
+        if not prices and tempo_prices_apply(profile.family, offer and offer.offer_type):
             prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
 
         # 3. Fallback pour HC_HP ou BASE : recherche Tarif Bleu en base
@@ -2390,7 +2411,14 @@ class HomeAssistantExporter(BaseExporter):
         yesterday_cost_by_tariff: dict[str, float] = {}
         extra_attributes: dict[str, Any] = {}
 
-        if profile.family == "HC_HP":
+        # Grille Tempo rendue sur une option HC/HP (offre choisie Tempo, issue #280) : branche Tempo, jamais
+        # des coûts HC/HP à 0 € faute de clés hc/hp. Sans série par couleur, le coût n'est pas publié
+        tempo_grid = all(prices.get(key) for key in TEMPO_PRICES)
+        if profile.family == "TEMPO" or tempo_grid:
+            tempo = await self._yesterday_tempo_cost(db, pdl, prices, yesterday)
+            if tempo is not None:
+                yesterday_cost, extra_attributes["kwh_by_tariff"] = tempo
+        elif profile.family == "HC_HP":
             # Ventilation fiable seulement avec tous les relevés détaillés d'hier : sinon les totaux
             # HP/HC d'hier valent 0 (ou ne couvrent qu'une partie de la journée)
             hp_hc_summary = (
@@ -2408,10 +2436,6 @@ class HomeAssistantExporter(BaseExporter):
                 # Sans ventilation HP/HC : total au prix HP, signalé comme estimé, sans capteurs par tarif
                 yesterday_cost = round(yesterday_kwh * prices.get("hp", prices.get("base", 0.0)), 2)
                 extra_attributes["estimated"] = True
-        elif profile.family == "TEMPO":
-            tempo = await self._yesterday_tempo_cost(db, pdl, prices, yesterday)
-            if tempo is not None:
-                yesterday_cost, extra_attributes["kwh_by_tariff"] = tempo
         else:
             yesterday_cost = round(yesterday_kwh * prices.get("base", 0.2516), 2)
 

@@ -26,7 +26,7 @@ from ..models.database import async_session_maker
 from ..models.tempo_day import TempoDay
 from ..models.zen_flex_day import ZenFlexDay
 from .edf_zen_flex import OFFER_START
-from .exporters.tariff import is_zen_flex_offer
+from .exporters.tariff import is_zen_flex_offer, tempo_prices_apply
 
 logger = logging.getLogger(__name__)
 
@@ -76,9 +76,10 @@ async def tempo_needed(db: AsyncSession) -> bool:
             return True
         elif export_type == ExportType.VICTORIAMETRICS and config.get("export_tempo", True):
             return True
-    # Coûts (Energy Dashboard, statistiques) : PDL.pricing_option lu AVANT offer_type, comme l'export
+    # Coûts (Energy Dashboard, statistiques, carte Linky) : option Tempo, ou offre choisie Tempo sur un
+    # PDL sans option ou à option HC/HP (issue #280), même règle que la carte Linky
     return any(
-        "TEMPO" in (pricing_option or offer_type or "").upper()
+        tempo_prices_apply(pricing_option, offer_type)
         for pricing_option, offer_type, _ in await _active_pdl_offers(db)
     )
 
