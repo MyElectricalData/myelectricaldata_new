@@ -21,6 +21,7 @@ from ..models.database import get_db
 from ..middleware import require_permission
 from ..schemas import APIResponse, ErrorDetail
 from ..config import settings
+from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 
 logger = logging.getLogger(__name__)
 
@@ -437,7 +438,7 @@ async def test_single_rte_api(
 @router.post("/refresh/tempo", response_model=APIResponse)
 async def refresh_tempo_cache(
     current_user: User = Depends(require_permission("admin.tempo.refresh")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Rafraîchir le cache Tempo depuis l'API RTE
@@ -467,7 +468,7 @@ async def refresh_tempo_cache(
 @router.post("/refresh/ecowatt", response_model=APIResponse)
 async def refresh_ecowatt_cache(
     current_user: User = Depends(require_permission("admin.ecowatt.refresh")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Rafraîchir le cache EcoWatt depuis l'API RTE
@@ -478,6 +479,7 @@ async def refresh_ecowatt_cache(
 
     try:
         updated_count = await rte_service.update_ecowatt_cache(db)
+        await invalidate_forecast_cache()
 
         return APIResponse(
             success=True,

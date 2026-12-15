@@ -61,7 +61,7 @@ async def signup(
             }
         }
     ),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Create a new user account"""
     # Verify Turnstile captcha if enabled
@@ -189,7 +189,7 @@ async def login(
             }
         }
     ),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Login and get access token (stored in httpOnly cookie)"""
     result = await db.execute(select(User).where(User.email == credentials.email))
@@ -212,7 +212,7 @@ async def login(
 @router.post("/token", tags=["Authentication"])
 async def get_token(
     request: Request,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     grant_type: Optional[str] = Form(None),
     scope: str = Form(""),
     client_id: Optional[str] = Form(None),
@@ -276,7 +276,7 @@ async def get_token(
 
 @router.get("/me", response_model=APIResponse)
 async def get_current_user_info(
-    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get current user information"""
     # Reload user with role and permissions relationships
@@ -350,7 +350,7 @@ async def get_credentials(current_user: User = Depends(get_current_user)) -> API
 async def delete_account(
     background_tasks: BackgroundTasks,
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Delete user account and all associated data"""
     # Motifs de cache lus AVANT la suppression (cascade sur les PDL)
@@ -383,7 +383,7 @@ async def verify_email(
             }
         }
     ),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Verify user email with token"""
     # Find verification token
@@ -432,7 +432,7 @@ async def resend_verification(
             }
         }
     ),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Resend verification email"""
     # Find user
@@ -477,7 +477,7 @@ async def resend_verification(
 async def regenerate_secret(
     background_tasks: BackgroundTasks,
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Regenerate client_secret, then clear the PDL cache in the background"""
     # Generate new client_secret
@@ -517,7 +517,7 @@ async def get_usage_stats(current_user: User = Depends(get_current_user)) -> API
 
 
 @router.post("/forgot-password", response_model=APIResponse)
-async def forgot_password(request: Request, db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def forgot_password(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Request a password reset link"""
     # Parse email from request body
     body = await request.json()
@@ -578,7 +578,7 @@ async def forgot_password(request: Request, db: AsyncSession = Depends(get_db)) 
 
 
 @router.post("/reset-password", response_model=APIResponse)
-async def reset_password(request: Request, db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def reset_password(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Reset password using a valid reset token"""
     # Parse token and password from request body
     body = await request.json()
@@ -638,7 +638,7 @@ async def reset_password(request: Request, db: AsyncSession = Depends(get_db)) -
 @router.post("/toggle-admin-sharing", response_model=APIResponse)
 async def toggle_admin_data_sharing(
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Toggle admin data sharing for current user.
 
@@ -671,7 +671,7 @@ async def toggle_admin_data_sharing(
 async def update_password(
     request: Request,
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Update password for authenticated user (requires old password verification)"""
     # Parse old and new password from request body

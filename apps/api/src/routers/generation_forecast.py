@@ -166,7 +166,7 @@ async def _compute_and_cache(
     """Calcule la réponse (corps JSON), la met en cache si elle réussit. Une erreur se propage sans cache."""
     epoch = _cache_epoch
     # Session propre au calcul : la tâche est protégée par shield, elle peut survivre à la requête
-    # qui l'a lancée, dont la session (Depends(get_db)) est alors déjà fermée.
+    # qui l'a lancée, dont la session (Depends(get_db, scope="function")) est alors déjà fermée.
     async with async_session_maker() as db:
         forecast_data = await rte_service.get_generation_forecast(
             db,
@@ -218,7 +218,7 @@ async def get_solar_forecast(
         le=7,
         description="Nombre de jours de prévision (1-7)",
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Récupérer les prévisions de production solaire.
@@ -281,7 +281,7 @@ async def get_wind_forecast(
         le=7,
         description="Nombre de jours de prévision (1-7)",
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Récupérer les prévisions de production éolienne.
@@ -346,7 +346,7 @@ async def get_renewable_mix(
             "d-1": {"summary": "Prévision J-1", "value": "D-1"},
         },
     ),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Récupérer le mix renouvelable prévu (solaire + éolien).
@@ -419,7 +419,7 @@ async def refresh_generation_forecast_cache(
         description="Type de production à actualiser (SOLAR, WIND, ou tous si non spécifié)",
     ),
     current_user: User = Depends(require_action("generation_forecast", "refresh")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Actualiser manuellement le cache de prévisions de production.

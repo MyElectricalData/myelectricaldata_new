@@ -609,7 +609,7 @@ async def list_pricing_types() -> APIResponse:
 
 
 @router.get("/providers", response_model=APIResponse)
-async def list_providers(db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def list_providers(db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """List all active energy providers"""
     result = await db.execute(select(EnergyProvider).where(EnergyProvider.is_active.is_(True)))
     providers = result.scalars().all()
@@ -672,7 +672,7 @@ def _offer_to_dict(o: EnergyOffer) -> dict:
 async def list_offers(
     provider_id: str | None = Query(None, description="Filter by provider ID", openapi_examples={"provider_uuid": {"summary": "Provider UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     include_history: bool = Query(False, description="Include historical offers", openapi_examples={"with_history": {"summary": "Include history", "value": True}, "current_only": {"summary": "Current offers only", "value": False}}),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """List energy offers, optionally filtered by provider
 
@@ -734,7 +734,7 @@ def _require_client_mode() -> None:
 async def create_custom_offer(
     request: CustomOfferRequest,
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Crée une offre avec ses propres prix (mode client), à choisir ensuite sur le PDL"""
     _require_client_mode()
@@ -753,7 +753,7 @@ async def update_custom_offer(
     request: CustomOfferRequest,
     offer_id: str = Path(..., description="Identifiant de l'offre aux prix saisis"),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Modifie une offre aux prix saisis (les offres de la passerelle ne sont pas modifiables ici)"""
     _require_client_mode()
@@ -772,7 +772,7 @@ async def update_custom_offer(
 async def delete_custom_offer(
     offer_id: str = Path(..., description="Identifiant de l'offre aux prix saisis"),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Supprime une offre aux prix saisis ; les PDL qui l'avaient choisie n'ont plus d'offre"""
     _require_client_mode()
@@ -788,7 +788,7 @@ async def delete_custom_offer(
 # Contribution endpoints
 @router.post("/contribute", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def create_contribution(
-    contribution_data: dict, current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db)
+    contribution_data: dict, current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Submit a new contribution for review"""
     logger.info(f"[CONTRIBUTION] New contribution from user: {current_user.email}")
@@ -885,7 +885,7 @@ async def create_contribution(
 
 @router.post("/contribute/batch", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def create_contributions_batch(
-    batch_data: dict, current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db)
+    batch_data: dict, current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Soumet un lot de contributions en une seule transaction.
     Envoie une seule notification Slack/email groupée au lieu d'une par contribution."""
@@ -1017,7 +1017,7 @@ async def update_contribution(
     contribution_id: str = Path(..., description="Contribution ID"),
     contribution_data: dict = Body(...),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Update an existing contribution (only pending or rejected ones owned by the user)"""
     # Find the contribution
@@ -1111,7 +1111,7 @@ async def update_contribution(
 async def delete_contribution(
     contribution_id: str = Path(..., description="Contribution ID"),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Delete a contribution (only pending or rejected ones owned by the user)"""
     # Find the contribution
@@ -1153,7 +1153,7 @@ async def delete_contribution(
 
 
 @router.get("/contributions", response_model=APIResponse)
-async def list_my_contributions(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def list_my_contributions(current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """List current user's contributions with messages"""
     result = await db.execute(select(OfferContribution).where(OfferContribution.contributor_user_id == current_user.id))
     contributions = result.scalars().all()
@@ -1230,7 +1230,7 @@ async def list_my_contributions(current_user: User = Depends(get_current_user), 
 @router.get("/contributions/unread-count", response_model=APIResponse)
 async def get_unread_contributions_count(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get the count of contributions with unread admin messages for the current user"""
     result = await db.execute(
@@ -1260,7 +1260,7 @@ async def reply_to_contribution(
     contribution_id: str,
     body: dict = Body(...),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Allow contributor to reply to admin messages on their own contribution"""
     message = body.get("message")
@@ -1306,7 +1306,7 @@ async def reply_to_contribution(
 
 # Admin endpoints
 @router.get("/contributions/stats", response_model=APIResponse)
-async def get_contribution_stats(current_user: User = Depends(require_permission('contributions')), db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def get_contribution_stats(current_user: User = Depends(require_permission('contributions')), db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Get statistics about contributions (requires contributions permission)"""
 
     # Count pending contributions
@@ -1368,7 +1368,7 @@ async def get_contribution_stats(current_user: User = Depends(require_permission
 
 
 @router.get("/contributions/pending", response_model=APIResponse)
-async def list_pending_contributions(current_user: User = Depends(require_permission('contributions')), db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def list_pending_contributions(current_user: User = Depends(require_permission('contributions')), db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """List all pending contributions (requires contributions permission)"""
 
     result = await db.execute(select(OfferContribution).where(OfferContribution.status == "pending"))
@@ -1463,7 +1463,7 @@ async def list_pending_contributions(current_user: User = Depends(require_permis
 @router.get("/contributions/stats", response_model=APIResponse)
 async def get_contributions_stats(
     current_user: User = Depends(require_permission('contributions')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get contribution statistics (requires contributions permission)"""
 
@@ -1527,7 +1527,7 @@ async def get_contributions_stats(
 
 @router.post("/contributions/{contribution_id}/approve", response_model=APIResponse)
 async def approve_contribution(
-    contribution_id: str, current_user: User = Depends(require_permission('contributions')), db: AsyncSession = Depends(get_db)
+    contribution_id: str, current_user: User = Depends(require_permission('contributions')), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Approve a contribution and create/update provider/offer (requires contributions permission)"""
 
@@ -1563,7 +1563,7 @@ async def reject_contribution(
     contribution_id: str,
     body: dict = Body(default={}),
     current_user: User = Depends(require_permission('contributions')),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Reject a contribution (requires contributions permission)"""
     reason = body.get("reason")
@@ -1603,7 +1603,7 @@ async def reject_contribution(
 async def bulk_approve_contributions(
     body: dict = Body(...),
     current_user: User = Depends(require_permission('contributions')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Approve multiple contributions in bulk (requires contributions permission)"""
     contribution_ids = body.get("contribution_ids", [])
@@ -1701,7 +1701,7 @@ async def bulk_approve_contributions(
 async def bulk_reject_contributions(
     body: dict = Body(...),
     current_user: User = Depends(require_permission('contributions')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Reject multiple contributions in bulk (requires contributions permission)"""
     contribution_ids = body.get("contribution_ids", [])
@@ -1801,7 +1801,7 @@ async def request_contribution_info(
     contribution_id: str,
     body: dict = Body(...),
     current_user: User = Depends(require_permission('contributions')),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Request additional information from the contributor (requires contributions permission)"""
     message = body.get("message")
@@ -1849,7 +1849,7 @@ async def request_contribution_info(
 async def get_contribution_messages(
     contribution_id: str,
     current_user: User = Depends(require_permission('contributions')),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get all messages for a contribution (requires contributions permission)"""
 
@@ -1891,7 +1891,7 @@ async def update_offer(
     offer_id: str,
     offer_data: dict,
     current_user: User = Depends(require_action('offers', 'edit')),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Update an existing energy offer (requires offers.edit permission)"""
 
@@ -1961,7 +1961,7 @@ async def update_offer(
 
 @router.delete("/offers/{offer_id}", response_model=APIResponse)
 async def delete_offer(
-    offer_id: str, current_user: User = Depends(require_action('offers', 'delete')), db: AsyncSession = Depends(get_db)
+    offer_id: str, current_user: User = Depends(require_action('offers', 'delete')), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete an energy offer (requires offers.delete permission)"""
 
@@ -1990,7 +1990,7 @@ async def delete_offer(
 async def create_provider(
     data: dict,
     current_user: User = Depends(require_action('offers', 'edit')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Créer un nouveau fournisseur d'énergie (requires offers.edit permission)"""
     name = data.get("name", "").strip()
@@ -2032,7 +2032,7 @@ async def update_provider(
     provider_id: str,
     update_data: dict,
     current_user: User = Depends(require_action('offers', 'edit')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Update an energy provider (requires offers.edit permission)"""
 
@@ -2078,7 +2078,7 @@ async def update_provider(
 
 @router.delete("/providers/{provider_id}", response_model=APIResponse)
 async def delete_provider(
-    provider_id: str, current_user: User = Depends(require_action('offers', 'delete')), db: AsyncSession = Depends(get_db)
+    provider_id: str, current_user: User = Depends(require_action('offers', 'delete')), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete an energy provider and all its offers (requires offers.delete permission)"""
 

@@ -15,6 +15,7 @@ from ..services import rate_limiter, cache_service
 from ..services.auth_cache import invalidate_user_auth
 from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import PriceUpdateService
+from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
 from ..logging_config import LOG_LEVELS, log_list_key
 from ..adapters.enedis_format import as_point, contract_v5_to_2026, extract_points
@@ -97,7 +98,7 @@ router = APIRouter(prefix="/admin", tags=["Admin"])
 @router.get("/users", response_model=APIResponse)
 async def list_users(
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """List all users with their statistics (requires users permission)"""
 
@@ -144,7 +145,7 @@ async def list_users(
 async def reset_user_quota(
     user_id: str = Path(..., description="User ID (UUID)", openapi_examples={"user_uuid": {"summary": "User UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Reset a user's daily quota (admin only)"""
 
@@ -175,7 +176,7 @@ async def reset_user_quota(
 async def clear_user_cache(
     user_id: str = Path(..., description="User ID (UUID)", openapi_examples={"user_uuid": {"summary": "User UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Clear ALL cached data for a user: consumption, production, daily, reading types (admin only)"""
 
@@ -226,7 +227,7 @@ async def clear_user_cache(
 async def clear_user_blacklist(
     user_id: str = Path(..., description="User ID (UUID)", openapi_examples={"user_uuid": {"summary": "User UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Clear all blacklisted dates for a user (admin only)"""
 
@@ -265,7 +266,7 @@ async def clear_user_blacklist(
 @router.delete("/cache/consumption/clear-all", response_model=APIResponse)
 async def clear_all_consumption_cache(
     current_user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Clear ALL cached consumption data for all PDLs (admin only)"""
 
@@ -301,7 +302,7 @@ async def clear_all_consumption_cache(
 @router.delete("/cache/production/clear-all", response_model=APIResponse)
 async def clear_all_production_cache(
     current_user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Clear ALL cached production data for all PDLs (admin only)"""
 
@@ -335,7 +336,7 @@ async def clear_all_production_cache(
 @router.delete("/cache/clear-all", response_model=APIResponse)
 async def clear_all_cache(
     current_user: User = Depends(require_admin),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Clear ALL cached data (consumption + production) for all PDLs (admin only)"""
 
@@ -374,7 +375,7 @@ async def clear_all_cache(
 @router.get("/users/stats", response_model=APIResponse)
 async def get_user_stats(
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get user statistics (requires users permission)"""
 
@@ -426,7 +427,7 @@ async def get_user_stats(
 async def create_user(
     request: dict,
     current_user: User = Depends(require_permission('users.edit')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Create a new user (requires users.edit permission)"""
     from ..models import Role
@@ -479,7 +480,7 @@ async def create_user(
 async def toggle_user_status(
     user_id: str = Path(..., description="User ID (UUID)"),
     current_user: User = Depends(require_permission('users.edit')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Toggle user active status (requires users.edit permission)"""
 
@@ -509,7 +510,7 @@ async def toggle_user_status(
 async def delete_user(
     user_id: str = Path(..., description="User ID (UUID)"),
     current_user: User = Depends(require_permission('users.delete')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete a user (requires users.delete permission)"""
 
@@ -542,7 +543,7 @@ async def delete_user(
 async def reset_user_password(
     user_id: str = Path(..., description="User ID (UUID)"),
     current_user: User = Depends(require_permission('users.edit')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Reset a user's password (requires users.edit permission)"""
 
@@ -567,7 +568,7 @@ async def reset_user_password(
 async def toggle_user_debug_mode(
     user_id: str = Path(..., description="User ID (UUID)", openapi_examples={"user_uuid": {"summary": "User UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Toggle debug mode for a user (admin only)"""
 
@@ -595,7 +596,7 @@ async def toggle_user_debug_mode(
 @router.get("/stats", response_model=APIResponse)
 async def get_global_stats(
     current_user: User = Depends(require_permission('admin_dashboard')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get global platform statistics (requires admin_dashboard permission)"""
 
@@ -768,7 +769,7 @@ async def get_global_stats(
 async def refresh_ecowatt_cache(
     request: Request,
     current_user: User = Depends(require_admin_flag),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Refresh EcoWatt cache with latest data from RTE
@@ -791,6 +792,7 @@ async def refresh_ecowatt_cache(
     try:
         # Update EcoWatt cache
         updated_count = await rte_service.update_ecowatt_cache(db)
+        await invalidate_forecast_cache()
 
         return APIResponse(
             success=True,
@@ -942,7 +944,7 @@ async def get_sync_status(
 async def preview_offers_update(
     provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). If not specified, all providers will be previewed."),
     current_user: User = Depends(require_permission('offers')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Preview energy provider offers update WITHOUT saving to database (DRY RUN)
@@ -1109,7 +1111,7 @@ async def preview_offers_update(
 async def refresh_offers(
     provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). If not specified, all providers will be updated."),
     current_user: User = Depends(require_permission('offers')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Refresh energy provider offers from external sources
@@ -1237,7 +1239,7 @@ async def refresh_offers(
 async def purge_provider_offers(
     provider: str = Query(..., description="Provider name to purge (EDF, Enercoop, TotalEnergies)"),
     current_user: User = Depends(require_permission('offers.delete')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Delete all offers for a specific provider (requires offers.delete permission)
@@ -1316,7 +1318,7 @@ async def list_offers(
     provider: Optional[str] = Query(None, description="Filter by provider name"),
     active_only: bool = Query(True, description="Show only active offers"),
     current_user: User = Depends(require_permission('offers')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     List all energy offers
@@ -1428,7 +1430,7 @@ async def list_available_scrapers(
 @router.get("/providers", response_model=APIResponse)
 async def list_providers(
     current_user: User = Depends(require_permission('offers')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     List all energy providers
@@ -1519,7 +1521,7 @@ async def list_providers(
 async def get_user_shared_pdls(
     user_id: str = Path(..., description="User ID (UUID)"),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Get PDLs for a user who has enabled data sharing (admin only).
@@ -1592,7 +1594,7 @@ async def get_user_shared_cache_data(
     start_date: Optional[str] = Query(None, description="Start date (YYYY-MM-DD)"),
     end_date: Optional[str] = Query(None, description="End date (YYYY-MM-DD)"),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Get cached data for a user's PDL (admin only, requires data sharing enabled).
@@ -1731,7 +1733,7 @@ async def get_user_shared_cache_data(
 async def get_user_cache_stats(
     user_id: str = Path(..., description="User ID (UUID)"),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Get cache statistics for a user's PDLs (admin only, requires data sharing enabled).
@@ -1813,7 +1815,7 @@ async def admin_fetch_enedis_data(
     start_date: str = Query(..., description="Start date (YYYY-MM-DD)"),
     end_date: str = Query(..., description="End date (YYYY-MM-DD)"),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Fetch fresh data from Enedis API for a user who has enabled data sharing (admin only).
@@ -2002,7 +2004,7 @@ async def admin_fetch_enedis_data(
 @router.get("/shared-pdls", response_model=APIResponse)
 async def get_all_shared_pdls(
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Get all PDLs from users who have enabled data sharing (admin only).

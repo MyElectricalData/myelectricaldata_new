@@ -44,6 +44,21 @@ def _cacheable(request: Request) -> bool:
     return request.method in ("GET", "HEAD")
 
 
+def _session_is_idle(db: AsyncSession) -> bool:
+    """True when the request session holds neither a transaction nor a pending write (MED-240)."""
+    return not db.in_transaction() and not (db.new or db.dirty or db.deleted)
+
+
+async def _release_auth_transaction(db: AsyncSession, owned: bool) -> None:
+    """MED-240: end the read transaction opened by the auth lookup, returning the PG connection to the pool before
+    the Valkey waits (auth cache, quota) that follow. Burst bench of 14/12: authenticated routes waited 6 to 8 s
+    for a pooled connection held `idle in transaction`. Only a transaction the lookup opened itself is ended:
+    `owned` is read BEFORE the SELECT, whose autoflush would hide a caller's pending write.
+    expire_on_commit=False keeps the user usable."""
+    if owned and db.in_transaction():
+        await db.commit()
+
+
 async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache: bool = True) -> Optional[User]:
     """Return the active user owning this client_secret, or None.
 
@@ -63,10 +78,12 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     if cached is not None:
         return await db.merge(cached, load=False)
     global_epoch = await current_global_epoch()  # before the lookup: see remember_user
+    owned = _session_is_idle(db)
     result = await db.execute(
         select(User).where(User.client_secret == token, User.is_active == True).limit(1)  # noqa: E712
     )
     user = result.scalars().first()
+    await _release_auth_transaction(db, owned)
     if user is not None and secrets.compare_digest(user.client_secret, token):
         await remember_user(key, user, global_epoch)
         return user
@@ -77,7 +94,7 @@ async def get_current_user(
     request: Request,
     oauth_token: Optional[str] = Security(oauth2_scheme),
     bearer_token: Optional[HTTPAuthorizationCredentials] = Security(bearer_scheme),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> User:
     """Get current authenticated user from JWT token (cookie or header) or API key"""
     # Priority order: httpOnly cookie > Bearer header > OAuth2 token
@@ -116,8 +133,10 @@ async def get_current_user(
         user_id = payload.get("sub")
         logger.debug(f"[AUTH] JWT token decoded, user_id: {user_id}")
         if user_id:
+            owned = _session_is_idle(db)
             result = await db.execute(select(User).where(User.id == user_id))
             user = result.scalar_one_or_none()
+            await _release_auth_transaction(db, owned)
             if user:
                 logger.debug(f"[AUTH] User found: {user.email}, is_active: {user.is_active}, email_verified: {user.email_verified}")
                 if user.is_active:
@@ -181,8 +200,10 @@ async def get_current_user_optional(
     if payload:
         user_id = payload.get("sub")
         if user_id:
+            owned = _session_is_idle(db)
             result = await db.execute(select(User).where(User.id == user_id))
             user = result.scalar_one_or_none()
+            await _release_auth_transaction(db, owned)
             if user and user.is_active:
                 return user
 
@@ -212,7 +233,7 @@ async def require_not_demo(current_user: User = Depends(get_current_user)) -> Us
 async def get_impersonation_context(
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> Optional[User]:
     """
     Get the user being impersonated if admin is accessing shared data.

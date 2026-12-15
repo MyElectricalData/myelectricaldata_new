@@ -67,7 +67,7 @@ async def get_zen_flex_days(
 
 
 @router.get("/today", response_model=APIResponse)
-async def get_zen_flex_today(db: AsyncSession = Depends(get_db)) -> APIResponse:
+async def get_zen_flex_today(db: AsyncSession = Depends(get_db, scope="function")) -> APIResponse:
     """Type du jour et du lendemain (null si inconnu)"""
     today = paris_today()
     tomorrow = today + timedelta(days=1)
@@ -84,7 +84,7 @@ async def get_zen_flex_today(db: AsyncSession = Depends(get_db)) -> APIResponse:
 
 @router.post("/refresh", response_model=APIResponse)
 async def refresh_zen_flex(
-    current_user: User = Depends(require_action("zen_flex", "refresh")), db: AsyncSession = Depends(get_db)
+    current_user: User = Depends(require_action("zen_flex", "refresh")), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Rafraîchit le calendrier Zen Flex

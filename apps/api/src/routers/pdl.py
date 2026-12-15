@@ -75,7 +75,7 @@ class PDLUpdateOrder(BaseModel):
 
 @router.get("", response_model=APIResponse)
 async def list_pdls(
-    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)
+    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
     Liste tous vos points de livraison (PDL)
@@ -134,7 +134,7 @@ async def create_pdl(
         }
     ),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Add a new PDL to current user"""
     # Check if PDL already exists for this user
@@ -256,7 +256,7 @@ async def get_pdl(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get a specific PDL"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
@@ -291,7 +291,7 @@ async def get_pdl(
 async def delete_pdl(
     pdl_id: str = Path(..., description="PDL ID (UUID)", openapi_examples={"example_uuid": {"summary": "Example UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete a PDL"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
@@ -311,7 +311,7 @@ async def update_pdl_name(
     pdl_id: str = Path(..., description="PDL ID (UUID)", openapi_examples={"example_uuid": {"summary": "Example UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     name_data: PDLUpdateName = Body(..., openapi_examples={"update_name": {"summary": "Update name", "value": {"name": "Nouveau nom de compteur"}}}),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Update PDL custom name"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
@@ -344,7 +344,7 @@ async def update_pdl_type(
         "both": {"summary": "Both consumption and production", "value": {"has_consumption": True, "has_production": True}}
     }),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Update PDL type (consumption and/or production)"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
@@ -378,7 +378,7 @@ async def toggle_pdl_active(
         "deactivate": {"summary": "Deactivate PDL", "value": {"is_active": False}}
     }),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Toggle PDL active/inactive status"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
@@ -414,7 +414,7 @@ async def update_pdl_pricing_option(
         "clear": {"summary": "Remove pricing option", "value": {"pricing_option": None}}
     }),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Update PDL pricing option (tariff type).
@@ -466,7 +466,7 @@ async def update_pdl_selected_offer(
         "clear": {"summary": "Remove selected offer", "value": {"selected_offer_id": None}}
     }),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Update PDL selected energy offer.
@@ -536,7 +536,7 @@ async def link_production_pdl(
         "unlink": {"summary": "Unlink production PDL", "value": {"linked_production_pdl_id": None}}
     }),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Link a production PDL to a consumption PDL for combined graphs.
@@ -651,7 +651,7 @@ async def update_pdl_contract(
         }
     ),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Update PDL contract information (subscribed power and offpeak hours)"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
@@ -698,7 +698,7 @@ async def reorder_pdls(
         }
     ),
     current_user: User = Depends(require_not_demo),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Update display order for multiple PDLs"""
     for item in order_data.pdl_orders:
@@ -808,7 +808,7 @@ async def admin_add_pdl(
         }
     ),
     current_user: User = Depends(require_permission('users')),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Admin-only: rattacher un PDL à un compte (permission users).
 
@@ -891,7 +891,7 @@ async def admin_add_pdl(
 async def fetch_contract_from_enedis(
     pdl_id: str = Path(..., description="PDL ID (UUID)", openapi_examples={"example_uuid": {"summary": "Example UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Fetch contract information from Enedis API and update PDL"""
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))

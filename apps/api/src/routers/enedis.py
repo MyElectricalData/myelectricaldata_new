@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime, UTC, timedelta
 from typing import Any, cast, Optional
@@ -852,81 +853,163 @@ async def get_global_client_token(db: AsyncSession) -> str | TokenError:
     return token
 
 
-async def _resolve_global_token(db: AsyncSession) -> str | TokenError:
-    """Lire, ou renouveler, le jeton client credentials global."""
-    # Get global client credentials token (stored with user_id=None, usage_point_id='__global__')
+# Renouvellement du jeton global en cours dans ce process (MED-240) : au :00/:30, les clients < 2.30 arrivent
+# ensemble sur un jeton expiré ; un seul appel Enedis par process, les autres attendent son résultat.
+_global_token_renewal: "asyncio.Task[dict[str, Any]] | None" = None
+GLOBAL_TOKEN_REUSE_MARGIN = timedelta(seconds=60)
+
+
+async def _fetch_global_token() -> dict[str, Any]:
+    """Appel Enedis (file 5/s) ; l'échéance est fixée à la réponse, commune au meneur et aux requêtes en attente."""
+    token_data = await enedis_adapter.get_client_credentials_token()
+    expires_at = datetime.now(UTC) + timedelta(seconds=token_data.get("expires_in", 3600))
+    return {**token_data, "expires_at": expires_at}
+
+
+async def _renew_global_token(bind: Any) -> dict[str, Any]:
+    """Renouveler PUIS écrire le jeton, dans la tâche partagée (MED-240, revue Codex).
+
+    Écrire depuis la requête meneuse perdait le jeton quand elle était annulée pendant l'attente Enedis (client
+    parti pendant la file 5/s) : le shield gardait l'appel, pas l'écriture. La tâche ouvre sa propre session sur
+    le moteur de la requête, après la réponse d'Enedis seulement : aucune connexion tenue pendant l'attente.
+    """
+    token_data = await _fetch_global_token()
+    try:
+        async with AsyncSession(bind=bind, expire_on_commit=False) as session:
+            # La ligne a pu changer pendant l'attente (autre process) : la relire avant d'écrire
+            await _store_global_token(session, await _read_global_token(session), token_data)
+    except Exception as e:
+        # Jeton valide chez Enedis : servi depuis ce process (_renewal_in_progress), réécrit au prochain renouvellement
+        # Type seul : le message d'une erreur SQLAlchemy cite les paramètres liés, donc le jeton
+        logger.error(f"[TOKEN ERROR] Jeton global renouvelé mais non écrit en base : {type(e).__name__}")
+    return token_data
+
+
+async def _read_global_token(db: AsyncSession) -> Token | None:
+    """Jeton client credentials global (user_id=None, usage_point_id='__global__'), relu depuis la base."""
     result = await db.execute(
-        select(Token).where(Token.user_id.is_(None), Token.usage_point_id == "__global__").limit(1)
+        select(Token)
+        .where(Token.user_id.is_(None), Token.usage_point_id == "__global__")
+        .limit(1)
+        # Relu après une attente : l'identity map rendrait sinon l'objet périmé déjà chargé
+        .execution_options(populate_existing=True)
     )
-    token = result.scalar_one_or_none()
+    return result.scalar_one_or_none()
 
-    # Check if token exists and is expired
-    now_utc = datetime.now(UTC)
-    token_expired = False
 
+def _global_token_expired(token: Token | None) -> bool:
+    if token is None:
+        return True
+    expires = token.expires_at.replace(tzinfo=UTC) if token.expires_at.tzinfo is None else token.expires_at
+    return expires <= datetime.now(UTC)
+
+
+def _renewal_in_progress() -> "asyncio.Task[dict[str, Any]] | None":
+    """Renouvellement partagé encore en cours sur la boucle courante (une tâche d'une autre boucle est ignorée)."""
+    task = _global_token_renewal
+    if task is None or task.get_loop() is not asyncio.get_running_loop():
+        return None
+    if task.done():
+        if task.cancelled() or task.exception() is not None:
+            return None
+        # Un renouvellement réussi reste publié tant que son jeton vit : une requête qui a lu le jeton expiré
+        # juste avant l'écriture du meneur le reprend au lieu d'en redemander un.
+        if task.result()["expires_at"] <= datetime.now(UTC) + GLOBAL_TOKEN_REUSE_MARGIN:
+            return None
+    return task
+
+
+def _forget_failed_renewal(task: "asyncio.Task[dict[str, Any]]") -> None:
+    """Un échec n'est jamais mémorisé : la requête suivante relance un renouvellement."""
+    global _global_token_renewal
+    if (task.cancelled() or task.exception() is not None) and _global_token_renewal is task:
+        _global_token_renewal = None  # exception() la marque aussi comme lue
+
+
+async def _store_global_token(db: AsyncSession, token: Token | None, token_data: dict[str, Any]) -> Token | None:
+    """Écrire le jeton renouvelé ; un autre process a pu le créer entre-temps (IntegrityError)."""
+    from sqlalchemy.exc import IntegrityError
+
+    expires_at = token_data["expires_at"]
     if token:
-        token_expires = token.expires_at.replace(tzinfo=UTC) if token.expires_at.tzinfo is None else token.expires_at
-        token_expired = token_expires <= now_utc
+        token.access_token = token_data["access_token"]
+        token.refresh_token = None
+        token.token_type = "Bearer"
+        token.expires_at = expires_at
+        token.scope = token_data.get("scope")
+        await db.commit()
+        return token
 
-    # If no token exists or token is expired, get new client credentials token
-    if not token or token_expired:
-        try:
-            from datetime import timedelta
-            from sqlalchemy.exc import IntegrityError
+    token = Token(
+        user_id=None,  # Global token, not user-specific
+        usage_point_id="__global__",
+        access_token=token_data["access_token"],
+        refresh_token=None,
+        token_type="Bearer",
+        expires_at=expires_at,
+        scope=token_data.get("scope"),
+    )
+    db.add(token)
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Race condition: another process created the token
+        await db.rollback()
+        token = await _read_global_token(db)
+        if not token:
+            logger.error("[TOKEN ERROR] Failed to fetch token after race condition")
+    return token
 
-            # Get new client credentials token
-            token_data = await enedis_adapter.get_client_credentials_token()
-            expires_in = token_data.get("expires_in", 3600)
-            access_token = token_data["access_token"]
-            expires_at = datetime.now(UTC) + timedelta(seconds=expires_in)
 
-            if token:
-                # Update existing token
-                token.access_token = access_token
-                token.refresh_token = None
-                token.token_type = "Bearer"
-                token.expires_at = expires_at
-                token.scope = token_data.get("scope")
-                await db.commit()
-                await db.refresh(token)
-            else:
-                # Create new global token
-                token = Token(
-                    user_id=None,  # Global token, not user-specific
-                    usage_point_id="__global__",
-                    access_token=access_token,
-                    refresh_token=None,
-                    token_type="Bearer",
-                    expires_at=expires_at,
-                    scope=token_data.get("scope"),
-                )
-                db.add(token)
+async def _resolve_global_token(db: AsyncSession) -> str | TokenError:
+    """Lire, ou renouveler, le jeton client credentials global.
 
-                try:
-                    await db.commit()
-                    await db.refresh(token)
-                except IntegrityError:
-                    # Race condition: another request created the token
-                    await db.rollback()
-                    # Re-fetch the token that was just created by the other request
-                    result = await db.execute(
-                        select(Token).where(Token.user_id.is_(None), Token.usage_point_id == "__global__").limit(1)
-                    )
-                    token = result.scalar_one_or_none()
-                    if not token:
-                        logger.error("[TOKEN ERROR] Failed to fetch token after race condition")
-                        return TokenError(TokenError.ENEDIS_UNAVAILABLE)
-        except Exception as e:
-            if enedis_refusal_status(e) == 429:
-                # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : le client reçoit retry_at, sans trace
+    MED-240 : le renouvellement attend la file Enedis 5/s ; il se fait connexion PG rendue (commit avant l'attente)
+    et une seule fois par process (futur partagé), les requêtes simultanées attendant le même résultat.
+    """
+    global _global_token_renewal
+
+    token = await _read_global_token(db)
+    if not _global_token_expired(token):
+        assert token is not None
+        return token.access_token
+
+    if db.in_transaction():
+        await db.commit()  # rend la connexion avant toute attente Enedis
+
+    renewal = _renewal_in_progress()
+    leader = renewal is None
+    if renewal is None:
+        renewal = asyncio.ensure_future(_renew_global_token(db.bind))
+        _global_token_renewal = renewal
+        renewal.add_done_callback(_forget_failed_renewal)
+
+    return await _await_global_token_renewal(renewal, leader)
+
+
+async def _await_global_token_renewal(renewal: "asyncio.Task[dict[str, Any]]", leader: bool) -> str | TokenError:
+    """Attendre le renouvellement partagé (écrit en base par la tâche) ; seul le meneur journalise un échec."""
+    try:
+        # shield : l'annulation d'une requête (client parti) n'annule pas le renouvellement attendu par les autres
+        token_data = await asyncio.shield(renewal)
+        access_token = token_data["access_token"]
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        if enedis_refusal_status(e) == 429:
+            # File pleine, plafond horaire ou 429 d'Enedis (MED-176) : le client reçoit retry_at, sans trace
+            if leader:
                 logger.warning(f"[TOKEN] Renouvellement du jeton global refusé : {e}")
-                return TokenError(TokenError.ENEDIS_UNAVAILABLE, refusal=e)
+            return TokenError(TokenError.ENEDIS_UNAVAILABLE, refusal=e)
+        if leader:
             logger.error(f"[TOKEN ERROR] Failed to get client credentials token: {str(e)}")
             import traceback
-            traceback.print_exc()
-            return TokenError(TokenError.ENEDIS_UNAVAILABLE)
 
-    return token.access_token
+            traceback.print_exc()
+        return TokenError(TokenError.ENEDIS_UNAVAILABLE)
+
+    # Le jeton est écrit en base par la tâche partagée elle-même (_renew_global_token)
+    return cast(str, access_token)
 
 
 # Metering endpoints
@@ -1026,7 +1109,7 @@ async def get_consumption_daily(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily consumption data (max 3 years history)"""
 
@@ -1229,7 +1312,7 @@ async def get_consumption_detail(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed consumption data (load curve) (max 2 years history)
 
@@ -1461,7 +1544,7 @@ async def get_consumption_detail_batch(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Get detailed consumption data (load curve) for a large date range (max 2 years).
@@ -1914,7 +1997,7 @@ async def get_max_power(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get maximum power data"""
     # Get encryption key and effective user for impersonation support
@@ -1994,7 +2077,7 @@ async def get_production_daily(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get daily production data"""
     # Get encryption key and effective user for impersonation support
@@ -2075,7 +2158,7 @@ async def get_production_detail(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get detailed production data"""
     # Get encryption key and effective user for impersonation support
@@ -2246,7 +2329,7 @@ async def get_production_detail_batch(
     ),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Get detailed production data (load curve) for a large date range (max 2 years).
@@ -2697,7 +2780,7 @@ async def get_contract(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get contract data"""
     # Get encryption key and effective user for impersonation support
@@ -2760,7 +2843,7 @@ async def get_address(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get address data"""
     # Get encryption key and effective user for impersonation support
@@ -2815,7 +2898,7 @@ async def get_customer(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get customer identity data"""
     # Get encryption key and effective user for impersonation support
@@ -2870,7 +2953,7 @@ async def get_contact(
     use_cache: bool = Query(True, description=USE_CACHE_DESCRIPTION, openapi_examples={"with_cache": {"summary": "Use cache", "value": True}, "without_cache": {"summary": "Fresh data", "value": False}}),
     current_user: User = Depends(get_current_user),
     impersonated_user: Optional[User] = Depends(get_impersonation_context),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """Get customer contact data"""
     # Get encryption key and effective user for impersonation support
@@ -2923,7 +3006,7 @@ async def get_contact(
 async def delete_cache(
     usage_point_id: str = Path(..., description="Point de livraison (14 chiffres). 💡 **Astuce**: Utilisez d'abord `GET /pdl/` pour lister vos PDL disponibles.", openapi_examples={"standard_pdl": {"summary": "Standard PDL", "value": "12345678901234"}, "test_pdl": {"summary": "Test PDL", "value": "00000000000000"}}),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Delete all cached data for a usage point"""
     # Verify PDL ownership

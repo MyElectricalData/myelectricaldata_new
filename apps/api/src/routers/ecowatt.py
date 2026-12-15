@@ -5,18 +5,20 @@ EcoWatt API endpoints
 from datetime import datetime, date, timedelta, UTC
 from typing import List, Optional, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_
 import logging
 
 from ..config import settings
-from ..models.database import get_db
+from ..models.database import async_session_maker, get_db
 from ..middleware import get_current_user, require_action
 from ..models import User
 from ..models.ecowatt import EcoWatt, EcoWattResponse
 from ..schemas import APIResponse
 from ..services import rate_limiter, cache_service
 from ..services.rte import rte_service
+from ..services.ecowatt_forecast_cache import forecast_cache, invalidate_forecast_cache
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +32,7 @@ ECOWATT_REFRESH_COOLDOWN = 900  # 15 minutes in seconds
 async def get_current_ecowatt(
     request: Request,
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> Optional[EcoWattResponse]:
     """
     Get current EcoWatt signal for today
@@ -79,8 +81,8 @@ async def get_ecowatt_forecast(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-) -> APIResponse:
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> APIResponse | Response:
     """
     Get EcoWatt forecast for the next N days (max 7)
 
@@ -95,23 +97,29 @@ async def get_ecowatt_forecast(
     if not is_allowed:
         raise HTTPException(status_code=429, detail=f"Rate limit exceeded: {current_count}/{limit} requests today")
 
-    # Query database for forecast
+    # MED-240 : la session de la requête (auth) n'a plus rien à lire, la rendre avant l'attente Valkey ou le calcul
+    if isinstance(db, AsyncSession) and db.in_transaction():
+        await db.commit()
+
     today = date.today()
     end_date = today + timedelta(days=days)
 
-    query = select(EcoWatt).where(
-        and_(
-            EcoWatt.periode >= today,
-            EcoWatt.periode < end_date
-        )
-    ).order_by(EcoWatt.periode)
+    async def compute() -> str:
+        # Session propre au calcul : il peut survivre à la requête qui l'a lancé (shield)
+        async with async_session_maker() as session:
+            query = select(EcoWatt).where(
+                and_(
+                    EcoWatt.periode >= today,
+                    EcoWatt.periode < end_date
+                )
+            ).order_by(EcoWatt.periode)
+            result = await session.execute(query)
+            ecowatt_data = result.scalars().all()
+        data = [EcoWattResponse.from_orm(item) for item in ecowatt_data] if ecowatt_data else []
+        return APIResponse(success=True, data=data).model_dump_json()
 
-    result = await db.execute(query)
-    ecowatt_data = result.scalars().all()
-
-    data = [EcoWattResponse.from_orm(item) for item in ecowatt_data] if ecowatt_data else []
-
-    return APIResponse(success=True, data=data)
+    # Le jour fait partie de la clé : la fenêtre glisse à minuit sans attendre le TTL
+    return await forecast_cache.respond(request, forecast_cache.key(today.isoformat(), days), compute)
 
 
 @router.get("/history", response_model=List[EcoWattResponse])
@@ -134,7 +142,7 @@ async def get_ecowatt_history(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> List[EcoWattResponse]:
     """
     Get historical EcoWatt data between two dates
@@ -184,7 +192,7 @@ async def get_ecowatt_statistics(
         }
     ),
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> dict[str, Any]:
     """
     Get EcoWatt statistics for a given year
@@ -312,7 +320,7 @@ async def get_refresh_status(
 @router.post("/refresh", response_model=APIResponse)
 async def refresh_ecowatt_cache(
     current_user: User = Depends(require_action("ecowatt", "refresh")),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
     """
     Manually refresh EcoWatt cache from RTE API
@@ -353,6 +361,8 @@ async def refresh_ecowatt_cache(
         else:
             # Server mode: fetch from RTE API
             updated_count = await rte_service.update_ecowatt_cache(db)
+
+        await invalidate_forecast_cache()
 
         # Update last refresh timestamp
         if cache_service.redis_client:

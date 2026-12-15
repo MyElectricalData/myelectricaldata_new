@@ -346,7 +346,7 @@ app.router.routes = [
 
 
 @app.get("/openapi.json", include_in_schema=False)
-async def openapi_for_caller(request: Request, db: AsyncSession = Depends(get_db)) -> JSONResponse:
+async def openapi_for_caller(request: Request, db: AsyncSession = Depends(get_db, scope="function")) -> JSONResponse:
     """OpenAPI spec limited to the operations the caller may use (anonymous: no admin route)."""
     principal = await resolve_principal(request, db)
     return JSONResponse(
