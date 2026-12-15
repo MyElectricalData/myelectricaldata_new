@@ -272,6 +272,16 @@ d'heures creuses connue, la carte linky et le panneau Énergie prennent 22h-6h, 
 l'option Tempo. Une offre HC/HP sans plage connue n'en affiche aucune sur la carte linky, alors que le
 panneau Énergie prend 22h-6h.
 
+Cas d'une offre **Tempo** sélectionnée sur un PDL dont l'option tarifaire (lue plus haut) est vide ou
+HC/HP : une offre Tempo n'a que ses six prix couleur × HC/HP, sans prix HC/HP simples, et ses coûts
+seraient à `-1` sur la carte linky (`dailyweek_cost`, `dailyweek_costHC`, `dailyweek_costHP`). La carte
+linky chiffre alors ces coûts au prix de la couleur du jour Tempo, avec les heures creuses Tempo de
+22h à 6h (les plages du PDL gardent la ventilation HC/HP de l'énergie), et les couleurs Tempo sont
+synchronisées. La contradiction est signalée dans les logs (`[HA-MQTT] PDL … : offre choisie TEMPO mais
+option tarifaire HC_HP`) : corriger l'option du PDL pour un export cohérent partout. Le capteur `cost`
+et les statistiques long terme de ce PDL restent au profil HC/HP et ne publient pas de coût Tempo ;
+une option BASE garde la priorité (aucun coût Tempo).
+
 Quand une plage d'heures creuses commence ou finit au milieu d'un créneau de 30 min (par exemple
 23h32-5h32), ce créneau est réparti au prorata des minutes : 23h30-0h00 compte pour 28/30 en heures
 creuses et 2/30 en heures pleines. Les plages calées sur la demi-heure (22h00-6h00, 22h30-6h30) ne
