@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.49.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.2...2.49.3) (2026-12-14)
+
+### Bug Fixes
+
+* **api:** MED-243 / refus de budget sur un historique ancien : statut retenu, reprise reportee ([6950f4b](https://github.com/MyElectricalData/myelectricaldata_new/commit/6950f4b5e9f99575c1ff3545a1ca49a57ee1b969)), closes [#249](https://github.com/MyElectricalData/myelectricaldata_new/issues/249)
+* **api:** MED-243 / revue : next_sync_at = passage planifié suivant, message sans reprise promise ([b7ee637](https://github.com/MyElectricalData/myelectricaldata_new/commit/b7ee63707b9582a5be4200534e9fc67147f93f1c))
+
+## [2.49.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.1...2.49.2) (2026-12-14)
+
+### Bug Fixes
+
+* **web:** MED-242 / revue : année glissante de février à 12 mois, prix mensuel jusqu'à 5 décimales ([f03adf7](https://github.com/MyElectricalData/myelectricaldata_new/commit/f03adf7acac88e8478d402086cbebe774c669caa))
+* **web:** MED-242 / simulateur, abonnement au nombre reel de mois et libelles de periode ([#279](https://github.com/MyElectricalData/myelectricaldata_new/issues/279)) ([46fc126](https://github.com/MyElectricalData/myelectricaldata_new/commit/46fc126ee354cb05686d38311233157b63a94b3e))
+
+### Refactoring
+
+* **web:** MED-242 / utilitaire de proratisation de l'abonnement au mois calendaire ([32a67f1](https://github.com/MyElectricalData/myelectricaldata_new/commit/32a67f14a0dcc224112481d4a45e3e311ea82f1b))
+
+## [2.49.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.0...2.49.1) (2026-12-14)
+
+### Bug Fixes
+
+* **web:** MED-239 / blocs HC/HP recalcules quand la courbe arrive apres le premier rendu ([cb4cea0](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb4cea07dde043a55eb55c4e869b63cc1ecb3181))
+
+## [2.49.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.48.0...2.49.0) (2026-12-14)
+
+### Features
+
+* **api:** MED-232 / reessai unique apres un refus bref sur une mesure, coupe par defaut ([2c5082f](https://github.com/MyElectricalData/myelectricaldata_new/commit/2c5082fa38b6c07e26641fd5b3f728abb769db76))
+
+### Bug Fixes
+
+* **api:** MED-232 / revue Codex : un quota horaire a reprise estimee n'est jamais un refus bref ([da1f7bc](https://github.com/MyElectricalData/myelectricaldata_new/commit/da1f7bc9c320fd842b74ebe650aafabf9381444e))
+
 ## [2.48.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.47.1...2.48.0) (2026-12-14)
 
 ### Features

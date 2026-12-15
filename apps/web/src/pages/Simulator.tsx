@@ -15,6 +15,7 @@ import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
+import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { useIsDemo } from '@/hooks/useIsDemo'
@@ -65,6 +66,20 @@ function getEnerocoopOffpeakHours(offerName: string, hour: number, isWeekendOrHo
 
   return false // Not an Enercoop special offer
 }
+
+// Durée couverte par un résultat de simulation (#279) : libellés « 12 mois / annuel » seulement
+// quand la période vaut une année, sinon « N mois » et « sur la période (N jours) ».
+function periodOf(result: { subscriptionMonths?: number; periodDays?: number } | null | undefined): SubscriptionPeriodDescription {
+  if (typeof result?.subscriptionMonths !== 'number') return describeSubscriptionPeriod(12, 365)
+  return describeSubscriptionPeriod(result.subscriptionMonths, result.periodDays ?? 0)
+}
+
+// « annuel » ou « sur la période (N jours) », à placer après un nom (« Coût », « Total »)
+const periodWording = (period: SubscriptionPeriodDescription): string => (period.isAnnual ? 'annuel' : period.periodText)
+
+// Variante sans accents ni symbole euro pour les lignes PDF écrites en ASCII
+const periodAscii = (period: SubscriptionPeriodDescription): string =>
+  period.isAnnual ? ' / an' : ` ${period.periodText.normalize('NFD').replace(/[\u0300-\u036f]/g, '')}`
 
 // Helper function to safely format prices (handles both strings and numbers)
 function formatPrice(value: string | number | undefined | null, decimals: number = 5): string {
@@ -721,7 +736,16 @@ export default function Simulator() {
     // Calculer le nombre de mois de la plage pour proratiser l'abonnement
     const uniqueDays = new Set(allConsumptionFinal.map(item => item.dateOnly))
     const periodDays = uniqueDays.size
-    const periodMonths = periodDays / 30.44 // Nombre moyen de jours par mois
+    // Prorata exact par mois calendaire (#279) : une année complète vaut 12 mois pile. Le coût est
+    // calculé sur les mois arrondis au centième, ceux qu'affichent l'écran et le PDF, pour que
+    // « prix mensuel × N mois » retombe exactement sur le montant affiché.
+    const rawPeriodMonths = billedMonthsFromDays(uniqueDays)
+    if (periodDays > 0 && rawPeriodMonths === 0) {
+      logger.warn('[SIMULATOR] Aucun jour exploitable pour proratiser l\'abonnement', [...uniqueDays].slice(0, 3))
+    }
+    const periodMonths = describeSubscriptionPeriod(rawPeriodMonths, periodDays).isAnnual
+      ? 12
+      : Math.round(rawPeriodMonths * 100) / 100
 
     // Heures creuses du PDL au jour du relevé (heures creuses saisonnières, #218). Les offres Tempo et
     // Zen Flex gardent leur propre grille et n'appellent pas isOffpeakHour.
@@ -1143,6 +1167,8 @@ export default function Simulator() {
         offerType,
         providerName: provider?.name || 'Inconnu',
         subscriptionCost: subscriptionCostYear,
+        subscriptionMonths: periodMonths,
+        periodDays,
         energyCost,
         totalCost,
         totalKwh,
@@ -1608,6 +1634,7 @@ export default function Simulator() {
     const bestOffer = simulationResult[0]
     const worstOffer = simulationResult[simulationResult.length - 1]
     const savings = worstOffer.totalCost - bestOffer.totalCost
+    const summaryPeriod = periodOf(bestOffer)
 
     pdf.text(`• Consommation totale analysée: ${totalKwh.toFixed(2)} kWh`, margin + 3, infoY)
     infoY += 5
@@ -1615,9 +1642,9 @@ export default function Simulator() {
     infoY += 5
     pdf.text(`• Meilleure offre: ${bestOffer.providerName} - ${bestOffer.offerName}`, margin + 3, infoY)
     infoY += 5
-    pdf.text(`  Coût annuel: ${bestOffer.totalCost.toFixed(2)} €`, margin + 3, infoY)
+    pdf.text(`  Coût ${periodWording(summaryPeriod)}: ${bestOffer.totalCost.toFixed(2)} €`, margin + 3, infoY)
     infoY += 5
-    pdf.text(`• Économie potentielle: ${savings.toFixed(2)} € / an`, margin + 3, infoY)
+    pdf.text(`• Économie potentielle: ${savings.toFixed(2)} €${summaryPeriod.isAnnual ? ' / an' : ` ${summaryPeriod.periodText}`}`, margin + 3, infoY)
     infoY += 5
     pdf.text(`  (entre la meilleure et la pire offre)`, margin + 3, infoY)
     infoY += 8
@@ -1638,10 +1665,10 @@ export default function Simulator() {
       pdf.setFont('helvetica', 'normal')
       pdf.setFontSize(8)
       pdf.text(`${currentOfferResult.providerName} - ${currentOfferResult.offerName}`, margin + 3, infoY + 8)
-      pdf.text(`Cout: ${currentOfferResult.totalCost.toFixed(2)} EUR / an  |  Rang: ${currentOfferRank}/${simulationResult.length}`, margin + 3, infoY + 13)
+      pdf.text(`Cout: ${currentOfferResult.totalCost.toFixed(2)} EUR${periodAscii(summaryPeriod)}  |  Rang: ${currentOfferRank}/${simulationResult.length}`, margin + 3, infoY + 13)
       if (savingsVsCurrent > 0) {
         pdf.setTextColor(22, 163, 74) // Green
-        pdf.text(`-> Economie possible: ${savingsVsCurrent.toFixed(2)} EUR / an en passant a la meilleure offre`, margin + 3, infoY + 18)
+        pdf.text(`-> Economie possible: ${savingsVsCurrent.toFixed(2)} EUR${periodAscii(summaryPeriod)} en passant a la meilleure offre`, margin + 3, infoY + 18)
       } else {
         pdf.setTextColor(22, 163, 74) // Green
         pdf.text(`Vous avez deja la meilleure offre !`, margin + 3, infoY + 18)
@@ -1665,9 +1692,10 @@ export default function Simulator() {
     pdf.text('Fournisseur', margin + 12, infoY)
     pdf.text('Offre', margin + 40, infoY)
     pdf.text('Type', margin + 85, infoY)
-    pdf.text('Abo/an', margin + 105, infoY)
-    pdf.text('Énergie/an', margin + 122, infoY)
-    pdf.text('Total/an', margin + 145, infoY)
+    const columnSuffix = summaryPeriod.isAnnual ? '/an' : ''
+    pdf.text(`Abo${columnSuffix}`, margin + 105, infoY)
+    pdf.text(`Énergie${columnSuffix}`, margin + 122, infoY)
+    pdf.text(`Total${columnSuffix}`, margin + 145, infoY)
     pdf.text(currentOfferResult ? 'Écart (vs actuelle)' : 'Écart', margin + 165, infoY)
     infoY += 4
 
@@ -1774,7 +1802,7 @@ export default function Simulator() {
 
       pdf.setFontSize(10)
       pdf.setFont('helvetica', 'bold')
-      pdf.text('Coût total annuel', margin + 3, detailY + 3)
+      pdf.text(`Coût total ${periodWording(periodOf(result))}`, margin + 3, detailY + 3)
       pdf.setFontSize(16)
       pdf.setTextColor(37, 99, 235)
       pdf.text(`${result.totalCost.toFixed(2)} €`, margin + 3, detailY + 10)
@@ -1782,8 +1810,9 @@ export default function Simulator() {
       pdf.setFontSize(9)
       pdf.setTextColor(0, 0, 0)
       pdf.setFont('helvetica', 'normal')
-      pdf.text(`Abonnement: ${result.subscriptionCost.toFixed(2)} € / an`, margin + 3, detailY + 16)
-      pdf.text(`Énergie: ${result.energyCost.toFixed(2)} € / an`, margin + 3, detailY + 20)
+      const detailSuffix = periodOf(result).isAnnual ? ' / an' : ''
+      pdf.text(`Abonnement: ${result.subscriptionCost.toFixed(2)} €${detailSuffix}`, margin + 3, detailY + 16)
+      pdf.text(`Énergie: ${result.energyCost.toFixed(2)} €${detailSuffix}`, margin + 3, detailY + 20)
 
       if (index > 0) {
         const firstResult = simulationResult[0]
@@ -1810,7 +1839,7 @@ export default function Simulator() {
         detailY += 5
       }
 
-      pdf.text(`Abonnement: ${formatPrice(result.offer?.subscription_price, 2)} € / mois`, margin + 3, detailY)
+      pdf.text(`Abonnement: ${formatMonthlyPrice(result.offer?.subscription_price)} € / mois`, margin + 3, detailY)
       detailY += 5
 
       if (result.offer?.valid_from) {
@@ -2146,7 +2175,7 @@ export default function Simulator() {
     pdf.setFontSize(10)
     pdf.setFont('helvetica', 'bold')
     pdf.setTextColor(0, 0, 0)
-    pdf.text('COÛT TOTAL ANNUEL ESTIMÉ', margin + 5, y + 5)
+    pdf.text(periodOf(result).isAnnual ? 'COÛT TOTAL ANNUEL ESTIMÉ' : 'COÛT TOTAL ESTIMÉ SUR LA PÉRIODE', margin + 5, y + 5)
 
     pdf.setFontSize(20)
     pdf.setTextColor(22, 163, 74) // Green
@@ -2155,7 +2184,7 @@ export default function Simulator() {
     pdf.setFontSize(9)
     pdf.setTextColor(75, 85, 99)
     pdf.setFont('helvetica', 'normal')
-    pdf.text(`Abonnement: ${result.subscriptionCost.toFixed(2)} €/an  |  Énergie: ${result.energyCost.toFixed(2)} €/an`, margin + 5, y + 23)
+    pdf.text(`Abonnement: ${result.subscriptionCost.toFixed(2)} ${periodOf(result).costSuffix}  |  Énergie: ${result.energyCost.toFixed(2)} ${periodOf(result).costSuffix}`, margin + 5, y + 23)
     y += 35
 
     // ===== SECTION: DÉTAIL DU CALCUL DE L'ABONNEMENT =====
@@ -2171,9 +2200,9 @@ export default function Simulator() {
     pdf.setFontSize(9)
     pdf.setTextColor(0, 0, 0)
     const monthlySubscription = result.offer?.subscription_price || 0
-    pdf.text(`Prix mensuel de l'abonnement: ${formatPrice(monthlySubscription, 2)} €/mois`, margin + 3, y)
+    pdf.text(`Prix mensuel de l'abonnement: ${formatMonthlyPrice(monthlySubscription)} €/mois`, margin + 3, y)
     y += 5
-    pdf.text(`Calcul: ${formatPrice(monthlySubscription, 2)} € × 12 mois = ${result.subscriptionCost.toFixed(2)} €/an`, margin + 3, y)
+    pdf.text(`Calcul: ${formatMonthlyPrice(monthlySubscription)} € × ${periodOf(result).monthsText} = ${result.subscriptionCost.toFixed(2)} ${periodOf(result).costSuffix}`, margin + 3, y)
     y += 8
 
     // ===== SECTION: DÉTAIL DU CALCUL DE L'ÉNERGIE =====
@@ -2427,7 +2456,7 @@ export default function Simulator() {
     pdf.setFillColor(249, 250, 251)
     pdf.rect(margin, y - 2, pageWidth - 2 * margin, 22, 'F')
 
-    pdf.text(`Abonnement annuel:`, margin + 5, y + 4)
+    pdf.text(periodOf(result).isAnnual ? 'Abonnement annuel:' : 'Abonnement sur la période:', margin + 5, y + 4)
     pdf.text(`${result.subscriptionCost.toFixed(2)} €`, pageWidth - margin - 25, y + 4)
 
     pdf.text(`Coût énergétique:`, margin + 5, y + 10)
@@ -2435,7 +2464,7 @@ export default function Simulator() {
 
     pdf.setFont('helvetica', 'bold')
     pdf.setFontSize(10)
-    pdf.text(`TOTAL ANNUEL:`, margin + 5, y + 17)
+    pdf.text(periodOf(result).isAnnual ? 'TOTAL ANNUEL:' : 'TOTAL SUR LA PÉRIODE:', margin + 5, y + 17)
     pdf.setTextColor(22, 163, 74)
     pdf.text(`${result.totalCost.toFixed(2)} €`, pageWidth - margin - 25, y + 17)
     pdf.setFont('helvetica', 'normal')
@@ -2461,7 +2490,7 @@ export default function Simulator() {
         pdf.text(`Puissance: ${result.offer.power_kva} kVA`, margin + 3, y)
         y += 5
       }
-      pdf.text(`Abonnement mensuel: ${formatPrice(result.offer.subscription_price, 2)} €/mois`, margin + 3, y)
+      pdf.text(`Abonnement mensuel: ${formatMonthlyPrice(result.offer.subscription_price)} €/mois`, margin + 3, y)
       y += 6
 
       // Price table based on offer type
@@ -3406,7 +3435,7 @@ export default function Simulator() {
                                       <div className="flex gap-2">
                                         <div className="flex-1 p-2 rounded-lg bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 text-center">
                                           <div className="text-xs text-purple-600 dark:text-purple-400 font-medium">Abonnement</div>
-                                          <div className="text-lg font-bold text-purple-800 dark:text-purple-200">{formatPrice(result.offer.subscription_price, 2)} €</div>
+                                          <div className="text-lg font-bold text-purple-800 dark:text-purple-200">{formatMonthlyPrice(result.offer.subscription_price)} €</div>
                                           <div className="text-xs text-purple-500 dark:text-purple-400">/mois</div>
                                         </div>
                                         {result.offer.power_kva && (
@@ -3622,18 +3651,18 @@ export default function Simulator() {
                                         <div className="space-y-2">
                                           <h5 className="font-bold text-gray-800 dark:text-gray-200 flex items-center gap-2">
                                             <span className="w-6 h-6 rounded-full bg-purple-100 dark:bg-purple-900/30 flex items-center justify-center text-purple-600 dark:text-purple-400 text-xs font-bold">1</span>
-                                            Calcul de l'abonnement annuel
+                                            Calcul de l'abonnement {periodWording(periodOf(result))}
                                           </h5>
                                           <div className="ml-8 p-3 bg-purple-50 dark:bg-purple-900/20 rounded-lg border border-purple-200 dark:border-purple-800">
                                             <p className="text-gray-700 dark:text-gray-300">
                                               L'abonnement est facturé mensuellement par votre fournisseur, indépendamment de votre consommation.
                                             </p>
                                             <div className="mt-2 p-2 bg-white dark:bg-gray-800 rounded border border-purple-300 dark:border-purple-700 font-mono text-xs">
-                                              <span className="text-purple-600 dark:text-purple-400">{formatPrice(result.offer?.subscription_price, 2)} €/mois</span>
+                                              <span className="text-purple-600 dark:text-purple-400">{formatMonthlyPrice(result.offer?.subscription_price)} €/mois</span>
                                               <span className="text-gray-500"> × </span>
-                                              <span className="text-purple-600 dark:text-purple-400">12 mois</span>
+                                              <span className="text-purple-600 dark:text-purple-400">{periodOf(result).monthsText}</span>
                                               <span className="text-gray-500"> = </span>
-                                              <span className="font-bold text-purple-700 dark:text-purple-300">{result.subscriptionCost.toFixed(2)} €/an</span>
+                                              <span className="font-bold text-purple-700 dark:text-purple-300">{result.subscriptionCost.toFixed(2)} {periodOf(result).costSuffix}</span>
                                             </div>
                                           </div>
                                         </div>
@@ -3812,7 +3841,7 @@ export default function Simulator() {
                                         <div className="space-y-2">
                                           <h5 className="font-bold text-gray-800 dark:text-gray-200 flex items-center gap-2">
                                             <span className="w-6 h-6 rounded-full bg-blue-100 dark:bg-blue-900/30 flex items-center justify-center text-blue-600 dark:text-blue-400 text-xs font-bold">3</span>
-                                            Total annuel
+                                            Total {periodWording(periodOf(result))}
                                           </h5>
                                           <div className="ml-8 p-3 bg-gradient-to-r from-blue-50 to-indigo-50 dark:from-blue-900/20 dark:to-indigo-900/20 rounded-lg border border-blue-200 dark:border-blue-800">
                                             <div className="p-3 bg-white dark:bg-gray-800 rounded border-2 border-blue-400 dark:border-blue-600 font-mono text-sm">
@@ -3826,7 +3855,7 @@ export default function Simulator() {
                                               </div>
                                               <div className="border-t border-gray-300 dark:border-gray-600 mt-2 pt-2 flex items-center justify-between">
                                                 <span className="font-bold text-gray-800 dark:text-gray-200">= TOTAL</span>
-                                                <span className="font-bold text-xl text-blue-600 dark:text-blue-400">{result.totalCost.toFixed(2)} €/an</span>
+                                                <span className="font-bold text-xl text-blue-600 dark:text-blue-400">{result.totalCost.toFixed(2)} {periodOf(result).costSuffix}</span>
                                               </div>
                                             </div>
                                           </div>
@@ -3857,7 +3886,7 @@ export default function Simulator() {
                     <strong className="text-green-600 dark:text-green-400">
                       {(displayResults[displayResults.length - 1].totalCost - displayResults[0].totalCost).toFixed(2)} €
                     </strong>
-                    {' '}par an par rapport à l'offre la plus chère{filterType !== 'all' || filterProvider !== 'all' ? ' (affichée)' : ''}.
+                    {' '}{periodOf(simulationResult[0]).isAnnual ? 'par an' : periodOf(simulationResult[0]).periodText} par rapport à l'offre la plus chère{filterType !== 'all' || filterProvider !== 'all' ? ' (affichée)' : ''}.
                   </p>
                 )}
               </div>

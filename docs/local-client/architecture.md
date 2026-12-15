@@ -415,7 +415,38 @@ s'arrêter au contrat sans rien écrire. Un refus **long** garde le blocage : `R
 minuit UTC), `ENEDIS_RATE_LIMITED` avec `reason: hourly_limit` ou `enedis_429`, ou une reprise à plus de 60 s. Une
 raison explicite l'emporte toujours sur la distance de reprise (un `hourly_limit` reçu à hh:59:30 reste un quota).
 Limite connue : un `queue_full` reçu sur une **mesure** (et non sur le contrat ou l'adresse) pose toujours
-`rate_limited` (délestage voulu de la file, MED-176) jusqu'à son `retry_at`.
+`rate_limited` (délestage voulu de la file, MED-176) jusqu'à son `retry_at`, sauf si le réessai ci-dessous est allumé.
+
+#### Historique ancien refusé par le budget de la passerelle (#249, MED-243)
+
+En local-first, les jours récents déjà en base ne sont pas redemandés : seul un vieux jour manquant (ex. un trou de
+janvier 2025) part à la passerelle, et il est refusé par le budget d'historique (`reason: history_budget` ou
+`load_curve_budget`, MED-190, MED-228). Comme rien d'autre n'était demandé, la mesure restait en `failed` alors que la
+courbe récente était à jour. Désormais, un refus **différé** (`DEFERRED_REASONS`) sur un bloc **entièrement ancien**
+(fin exclue <= J-3, la même coupure que la passerelle) garde le statut de la mesure (`success`), consigne
+« Historique différé (budget de la passerelle) : <plage> » dans `error_message` et pose `next_sync_at` au prochain
+passage planifié : le jour est redemandé aux synchros suivantes, refusé tant que le budget n'est pas rouvert. Même règle
+pour le quotidien, la courbe, la puissance max et la production (`_sync_energy_data`, `_sync_consumption_max_power`).
+Restent en `failed` : un refus sans raison ou `hourly_limit` (quota), le quota du compte, et un bloc qui touche J-3 à J-1
+(courbe refusée aux heures de pointe, MED-228). Le statut dit si la synchro échoue, `oldest_data_date` et
+`newest_data_date` disent ce qui est en base. Livré dans l'image client : les clients restés sur une version antérieure
+gardent l'ancien statut.
+
+#### Réessai unique d'une mesure après un refus bref (MED-232)
+
+Avec `SYNC_SHORT_REFUSAL_RETRY=true` (faux par défaut), un refus bref sur une **mesure** (quotidien, courbe, puissance
+max, production : `queue_full`, `user_inflight`, ou sans raison avec une reprise à moins de 60 s) n'abandonne plus le
+passage tout de suite : `_fetch_with_short_retry` attend la reprise annoncée (au plus 60 s) plus une gigue de 0 à 2 s,
+puis refait le même appel, morceau par morceau. Le budget est d'**un seul réessai par passage** (`sync_all`, ou
+`sync_pdl` lancé seul), tous PDL et toutes mesures confondus : le passage s'allonge d'au plus ~62 s, sans boucle. Le
+`rollback()` précède l'attente, aucune transaction d'écriture SQLite n'est tenue pendant le sommeil (MED-194). Un
+second refus, un budget épuisé ou un refus non éligible gardent le comportement précédent (`rate_limited`, fin du
+passage). Ne sont jamais réessayés : `hourly_limit`, `enedis_429`, `RATE_LIMIT_EXCEEDED`, les budgets différés, et un
+`ENEDIS_RATE_LIMITED` sans raison dont la reprise est **estimée** par le client à l'heure pleine (passerelle d'avant
+MED-131, même reçu à hh:59:30). Journal : `[SYNC] Refus bref (<raison>) pour <PDL> <mesure>, réessai unique dans N s`,
+et `short_refusal_retry` dans le bilan de `sync_all`. Coupé par défaut parce qu'au pic du matin (04-08 h UTC) les
+`queue_full` et le plafond horaire coïncident : le réessai y ajouterait de la demande sans gain. À n'allumer qu'avec le
+levier d'étalement retenu par MED-228.
 
 #### Trous de données Enedis (quotidien, production, puissance max)
 

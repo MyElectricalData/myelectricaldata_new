@@ -121,6 +121,15 @@ Les raccourcis restent disponibles pour changer de periode apres initialisation.
 - Économies potentielles
 - Bloc d'information toujours visible
 
+## Calcul de l'abonnement (#279)
+
+Code : `apps/web/src/utils/simulatorSubscription.ts` (`billedMonthsFromDays`, `describeSubscriptionPeriod`).
+
+- **Mois facturés** : somme, pour chaque jour couvert par des données, de `1 / nombre de jours de son mois calendaire` (et non plus `jours / 30,44`). Une année complète vaut exactement 12 mois, bissextile comprise ; une année glissante sans trou (365 ou 366 jours, du J au J-1 un an plus tard) vaut 12 mois pile.
+- **Période courte ou trouée** : le nombre réel de mois est utilisé et affiché tel quel (ex. 41 jours = 1,35 mois). Les jours sans données ne sont pas comblés ni extrapolés à l'année.
+- **Arrondi** : le coût est calculé sur les mois arrondis au centième, pour que « prix mensuel × N mois » affiché retombe exactement sur le montant.
+- **Libellés** : « × 12 mois » et « €/an » (écran et PDF) seulement quand la période vaut 12 mois ; sinon « × 1,35 mois », « € » et « sur la période (N jours) ». Le prix mensuel s'affiche avec 2 à 5 décimales (`subscription_price` est un `Numeric(10, 5)`), zéros inutiles retirés.
+
 ## Types d'offres supportées
 
 1. **BASE** : Tarif unique

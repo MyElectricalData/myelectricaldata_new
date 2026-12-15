@@ -136,6 +136,11 @@ class Settings(BaseSettings):
     ENEDIS_PEAK_HOURS_UTC: str = "4-8"
     # Pause après un 429 d'Enedis sans heure de reprise annoncée
     ENEDIS_429_PAUSE_SECONDS: int = 60
+    # Client (MED-232) : sur un refus bref de la passerelle pour une mesure (queue_full, user_inflight, reprise
+    # annoncée à moins de 60 s), attendre la reprise puis réessayer UNE fois par passage avant d'abandonner le
+    # passage. Faux par défaut : au pic du matin (14/12, 04-07 h UTC) les queue_full dépassaient 65 % des appels
+    # admis et le plafond horaire était atteint, un réessai y ajoutait de la demande sans gain
+    SYNC_SHORT_REFUSAL_RETRY: bool = False
     USER_DAILY_LIMIT_NO_CACHE: int = 50
     USER_DAILY_LIMIT_WITH_CACHE: int = 1000
 

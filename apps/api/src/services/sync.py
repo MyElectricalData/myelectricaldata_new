@@ -11,6 +11,7 @@ Data is stored permanently in PostgreSQL for local analysis and export.
 import asyncio
 import hashlib
 import logging
+import random
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 
@@ -24,6 +25,7 @@ from ..adapters.myelectricaldata import (
     UsagePointsUnreadableError,
     get_med_adapter,
 )
+from ..config import settings
 from ..models import PDL, EnergyProvider, EnergyOffer
 from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
@@ -81,6 +83,9 @@ DEFERRED_REASONS = frozenset({"load_curve_budget", "history_budget"})
 SHORT_REFUSAL_REASONS = frozenset({"queue_full", "user_inflight"})
 # Au-delà de cette distance de reprise, un refus sans raison brève reste un quota qui suspend le PDL
 SHORT_REFUSAL_MAX_WAIT = timedelta(seconds=60)
+# Réessai unique d'une mesure après un refus bref (MED-232) : gigue ajoutée à l'attente annoncée. La passerelle étale
+# déjà ses retry_at sur 30 s (ENEDIS_QUEUE_RETRY_JITTER), la gigue du client reste petite
+SHORT_REFUSAL_RETRY_JITTER_SECONDS = 2.0
 
 RESULT_KEYS = (
     "contract", "address", "consumption_daily", "consumption_detail", "max_power", "production_daily",
@@ -317,13 +322,40 @@ def _is_short_refusal(error: RateLimitExceededError) -> bool:
 
     Le quota par compte (RATE_LIMIT_EXCEEDED, sans retry_at : minuit UTC), le plafond horaire et le 429 d'Enedis
     restent des quotas qui suspendent le PDL, même reçus juste avant leur échéance (hourly_limit à hh:59:30) :
-    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison.
+    une raison explicite l'emporte sur la distance de reprise, qui ne départage que les refus sans raison. Une
+    reprise estimée par le client (ENEDIS_RATE_LIMITED d'avant MED-131 : heure pleine) n'est pas annoncée : ce
+    quota horaire reste un quota, même reçu dans la dernière minute de l'heure (MED-232, revue Codex).
     """
     if error.reason in SHORT_REFUSAL_REASONS:
         return True
-    if error.reason is not None:
+    if error.reason is not None or error.retry_at_estimated:
         return False
     return error.retry_at is not None and error.retry_at - datetime.now(UTC) <= SHORT_REFUSAL_MAX_WAIT
+
+
+def _short_refusal_retry_enabled() -> bool:
+    """Interrupteur du réessai unique après un refus bref (MED-232, setting SYNC_SHORT_REFUSAL_RETRY)."""
+    return bool(settings.SYNC_SHORT_REFUSAL_RETRY)
+
+
+async def _short_refusal_sleep(seconds: float) -> None:
+    """Attente avant le réessai unique (remplacée dans les tests)."""
+    await asyncio.sleep(seconds)
+
+
+def _short_refusal_retry_delay(error: RateLimitExceededError) -> float | None:
+    """Attente avant le réessai unique d'une mesure, ou None si le refus n'y donne pas droit (MED-232).
+
+    Seul un refus bref (_is_short_refusal) dont la reprise est annoncée à moins de SHORT_REFUSAL_MAX_WAIT est réessayé :
+    queue_full et user_inflight sont brefs quelle que soit leur distance, une file longue peut annoncer plus d'une
+    minute. Les quotas (plafond horaire, 429 Enedis, quota par compte) et les budgets différés ne le sont jamais.
+    """
+    if error.retry_at is None or not _is_short_refusal(error):
+        return None
+    wait = (error.retry_at - datetime.now(UTC)).total_seconds()
+    if wait > SHORT_REFUSAL_MAX_WAIT.total_seconds():
+        return None
+    return max(wait, 0.0) + random.uniform(0, SHORT_REFUSAL_RETRY_JITTER_SECONDS)
 
 
 def _is_gateway_auth_refused(error: BaseException) -> bool:
@@ -495,11 +527,40 @@ def _recent_first_chunks(ranges: list[tuple[date, date]], chunk_days: int) -> li
     return chunks
 
 
+def _is_deferred_history(error: RateLimitExceededError, chunk_end: date, today: date) -> bool:
+    """Refus de budget (MED-131, MED-190) sur un bloc entièrement historique (MED-243, #249).
+
+    Même classe que la passerelle : fin exclue <= aujourd'hui - ENEDIS_RECENT_DAYS. Les blocs partent du plus récent
+    et la boucle s'arrête au premier refus : tout ce qui est plus récent que ce bloc est déjà en base ou a été
+    demandé sans refus. Une réponse vide sur ces jours (J-1 pas encore publié) n'est pas une erreur, avec ou sans
+    refus ensuite : le statut dit si la synchro a échoué, oldest/newest_data_date disent ce qui est en base. Un bloc
+    qui touche les jours récents (courbe refusée aux heures de pointe, MED-228) reste un échec.
+    """
+    return error.reason in DEFERRED_REASONS and chunk_end <= today - timedelta(days=settings.ENEDIS_RECENT_DAYS)
+
+
+def _deferred_history_message(error: RateLimitExceededError, chunk_start: date, chunk_end: date) -> str:
+    """Message du statut pour un historique reporté : plage inclusive, heure annoncée par la passerelle.
+
+    Rien ne relance la synchro à retry_at (pas de _block_until pour un refus différé) : l'historique est retenté
+    aux passages planifiés suivants, refusé à nouveau tant que le budget n'est pas rouvert.
+    """
+    resume = error.retry_at or _next_midnight_utc()
+    last_day = chunk_end - timedelta(days=1)
+    span = chunk_start.isoformat() if last_day <= chunk_start else f"{chunk_start.isoformat()} au {last_day.isoformat()}"
+    return (
+        f"Historique différé (budget de la passerelle) : {span}, "
+        f"reprise aux prochaines synchros (budget annoncé libre à {resume.isoformat()})"
+    )
+
+
 class SyncService:
     """Service to sync data from MyElectricalData API to the local database (PostgreSQL or SQLite)"""
 
     # Heure locale du passage planifié du matin en cours (MED-228), None hors de ce passage
     _morning_now: datetime | None = None
+    # Réessais après refus bref du passage en cours (MED-232) : None hors passage, liste vide = budget intact
+    _short_retry_pass: list[dict[str, Any]] | None = None
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
@@ -898,10 +959,15 @@ class SyncService:
             Dict with sync results for each PDL
         """
         self._morning_now = morning_now
+        # Un seul réessai après refus bref pour tout le passage, tous PDL confondus (MED-232)
+        self._short_retry_pass = []
         try:
-            return await self._sync_all_run(max_pdl_list_age)
+            results = await self._sync_all_run(max_pdl_list_age)
+            results["short_refusal_retry"] = self._short_retry_pass
+            return results
         finally:
             self._morning_now = None
+            self._short_retry_pass = None
 
     async def _sync_all_run(self, max_pdl_list_age: timedelta | None) -> dict[str, Any]:
         """Corps de sync_all (liste des PDL, PDL propres puis partagés)."""
@@ -992,6 +1058,61 @@ class SyncService:
                 break
 
     async def sync_pdl(self, usage_point_id: str) -> dict[str, Any]:
+        """Synchronise un PDL. Appelé seul (passage manuel), il forme son propre passage : un réessai après refus
+        bref lui est ouvert (MED-232) ; appelé par sync_all, il partage celui du passage."""
+        if self._short_retry_pass is not None:
+            return await self._sync_pdl_run(usage_point_id)
+        self._short_retry_pass = []
+        try:
+            return await self._sync_pdl_run(usage_point_id)
+        finally:
+            self._short_retry_pass = None
+
+    async def _fetch_with_short_retry(self, usage_point_id: str, measure: str, fetch_func: Any, *args: Any) -> Any:
+        """Appel d'un morceau de mesure, réessayé UNE fois par passage après un refus bref (MED-232).
+
+        Sur queue_full ou user_inflight (ou un refus sans raison) avec une reprise à moins de 60 s, attendre la
+        reprise plus une petite gigue, puis refaire le même appel. Le budget est d'un réessai par passage
+        (sync_all, ou sync_pdl lancé seul) : le passage s'allonge d'au plus ~62 s, sans boucle. Un second refus, un
+        refus non éligible ou un budget épuisé remontent tels quels : comportement d'avant (rate_limited, fin du
+        passage). Le rollback précède l'attente : aucune transaction d'écriture SQLite n'est tenue pendant le sommeil
+        (BUSY_TIMEOUT_MS de 30 s, MED-194).
+        """
+        try:
+            return await fetch_func(usage_point_id, *args)
+        except RateLimitExceededError as e:
+            retry_pass = self._short_retry_pass
+            delay = _short_refusal_retry_delay(e)
+            if retry_pass is None or retry_pass or delay is None or not _short_refusal_retry_enabled():
+                raise
+            entry: dict[str, Any] = {
+                "usage_point_id": usage_point_id,
+                "data_type": measure,
+                "reason": e.reason,
+                "wait_seconds": round(delay, 1),
+                "outcome": "pending",
+            }
+            retry_pass.append(entry)
+            await self.db.rollback()
+            logger.info(
+                f"[SYNC] Refus bref ({e.reason or 'sans raison'}) pour {usage_point_id} {measure}, "
+                f"réessai unique dans {delay:.1f} s"
+            )
+        await _short_refusal_sleep(delay)
+        try:
+            response = await fetch_func(usage_point_id, *args)
+        except RateLimitExceededError as e:
+            entry["outcome"] = "refused"
+            logger.info(f"[SYNC] Réessai unique refusé pour {usage_point_id} {measure} ({e.reason or e})")
+            raise
+        except Exception:
+            entry["outcome"] = "error"
+            raise
+        entry["outcome"] = "success"
+        logger.info(f"[SYNC] Réessai unique réussi pour {usage_point_id} {measure}")
+        return response
+
+    async def _sync_pdl_run(self, usage_point_id: str) -> dict[str, Any]:
         """Sync all data for a specific PDL
 
         Args:
@@ -1538,16 +1659,20 @@ class SyncService:
 
         total_synced = 0
         rate_limit_error: RateLimitExceededError | None = None
+        # Refus de budget sur l'historique seul (MED-243) : la mesure reste à jour, la reprise est reportée
+        deferred_error: RateLimitExceededError | None = None
+        deferred_message: str | None = None
         gateway_error: Exception | None = None
         errors: list[str] = []
 
         # Du plus récent au plus ancien (MED-190) : J-1 passe avant un refus de l'historique
         for current_start, current_end in _recent_first_chunks(missing_ranges, 365):
-            if rate_limit_error or gateway_error:
+            if rate_limit_error or deferred_error or gateway_error:
                 break
             try:
-                response = await self.adapter.get_consumption_max_power(
-                    usage_point_id, current_start.isoformat(), current_end.isoformat()
+                response = await self._fetch_with_short_retry(
+                    usage_point_id, "max_power", self.adapter.get_consumption_max_power,
+                    current_start.isoformat(), current_end.isoformat(),
                 )
                 records = parse_max_power_points(response, usage_point_id)
                 if records:
@@ -1558,6 +1683,11 @@ class SyncService:
             except RateLimitExceededError as e:
                 await self.db.rollback()
                 await self.db.refresh(sync_status)
+                if _is_deferred_history(e, current_end, end_date):
+                    deferred_error = e
+                    deferred_message = _deferred_history_message(e, current_start, current_end)
+                    logger.info(f"[SYNC] max_power pour {usage_point_id} : {deferred_message}")
+                    break
                 rate_limit_error = e
                 logger.warning(
                     f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} (max_power) : {e}. "
@@ -1587,7 +1717,8 @@ class SyncService:
                 sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
             else:
                 sync_status.status = SyncStatusType.PARTIAL if errors else SyncStatusType.SUCCESS
-            sync_status.error_message = "; ".join(errors[:5]) if errors else None
+            sync_status.error_message = "; ".join([*errors[:5], *([deferred_message] if deferred_message else [])]) or None
+            # Refus différé compris : le prochain essai est le passage planifié suivant, pas retry_at
             sync_status.next_sync_at = self._next_planned_sync_at()
 
         sync_status.error_count = (sync_status.error_count or 0) + len(errors)
@@ -1609,6 +1740,9 @@ class SyncService:
         if gateway_error:
             # Statut déjà enregistré : sync_pdl le range en « error: » plutôt qu'en « synced 0 days » (MED-153)
             raise gateway_error
+        if deferred_error:
+            # Inchangé pour sync_pdl : « deferred: », le PDL continue (MED-131, MED-190)
+            raise deferred_error
         return total_synced
 
     async def _sync_energy_data(
@@ -1687,7 +1821,12 @@ class SyncService:
 
         total_synced = 0
         errors = []
+        # Clé du bilan de sync_pdl (consumption_daily, production_detail…) pour le réessai après refus bref
+        measure = f"{data_type}_{'daily' if granularity == DataGranularity.DAILY else 'detail'}"
         rate_limit_error: RateLimitExceededError | None = None
+        # Refus de budget sur l'historique seul (MED-243) : la mesure reste à jour, la reprise est reportée
+        deferred_error: RateLimitExceededError | None = None
+        deferred_message: str | None = None
         gateway_error: Exception | None = None
 
         try:
@@ -1700,10 +1839,8 @@ class SyncService:
 
             for current_start, current_end in chunks:
                 try:
-                    response = await fetch_func(
-                        usage_point_id,
-                        current_start.isoformat(),
-                        current_end.isoformat(),
+                    response = await self._fetch_with_short_retry(
+                        usage_point_id, measure, fetch_func, current_start.isoformat(), current_end.isoformat()
                     )
 
                     if isinstance(response, dict) and (
@@ -1740,6 +1877,13 @@ class SyncService:
                     await self.db.rollback()
                     # Le rollback expire sync_status : le relire avant d'en lire error_count (MissingGreenlet sinon)
                     await self.db.refresh(sync_status)
+                    if _is_deferred_history(e, current_end, end_date):
+                        deferred_error = e
+                        deferred_message = _deferred_history_message(e, current_start, current_end)
+                        logger.info(
+                            f"[SYNC] {data_type}/{granularity.value} pour {usage_point_id} : {deferred_message}"
+                        )
+                        break
                     rate_limit_error = e
                     logger.warning(
                         f"[SYNC] Quota Enedis/passerelle atteint pour {usage_point_id} "
@@ -1778,6 +1922,10 @@ class SyncService:
                 sync_status.status = SyncStatusType.SUCCESS
                 sync_status.error_message = None
                 sync_status.next_sync_at = self._next_planned_sync_at()
+            if deferred_error:
+                # Exclut quota et panne (break au premier refus) : statut SUCCESS, ou PARTIAL d'une erreur antérieure ;
+                # next_sync_at reste le passage planifié suivant, qui retentera l'historique
+                sync_status.error_message = "; ".join([*errors[:5], deferred_message or ""])
             if no_service_before:
                 # Mémorisé dans le message (pas de migration) ; last_error_at date la constatation
                 sync_status.error_message = f"{NO_SERVICE_MARKER}{no_service_before.isoformat()}" + (
@@ -1823,6 +1971,9 @@ class SyncService:
         if gateway_error:
             # Statut déjà enregistré : sync_pdl le range en « error: », le bilan de sync_all n'est plus un succès (MED-153)
             raise gateway_error
+        if deferred_error:
+            # Inchangé pour sync_pdl : « deferred: », le PDL continue (MED-131, MED-190)
+            raise deferred_error
         return total_synced
 
     def _parse_meter_reading(
