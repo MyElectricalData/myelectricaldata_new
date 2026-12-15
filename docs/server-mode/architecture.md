@@ -334,14 +334,16 @@ await cache_service.set_raw(key, value)
 
 Limite connue : plusieurs workers uvicorn ou plusieurs réplicas partageraient le cache Valkey mais pas la tâche en cours, chacun calculerait une fois ; il faudrait alors un verrou Valkey.
 
-`GET /tempo/days` et `GET /zen-flex/days` suivent le même modèle (`SharedResponseCache`, `services/response_cache.py`), avec deux différences :
+`GET /tempo/days`, `GET /zen-flex/days` et `GET /ecowatt/forecast` suivent le même modèle (`SharedResponseCache`, `services/response_cache.py`), avec deux différences :
 
 - le corps est **compressé en gzip une seule fois par calcul** et gardé tel quel dans Valkey (clés `tempo:days:response:e<époque>:<début>:<fin>` et `zen_flex:days:response:e<époque>:<début>:<fin>`, TTL de 300 s) ; il est servi compressé (`Content-Encoding: gzip`, `Vary: Accept-Encoding`) à un client qui l'accepte, décompressé sinon ;
-- `POST /tempo/refresh` et `POST /zen-flex/refresh` n'effacent pas de clés (un `SCAN` de Valkey coûtait 65 s en prod, MED-141) : ils incrémentent une **époque** comprise dans la clé, les anciennes entrées expirent seules. L'époque est propre au process, comme la tâche en cours.
+- `POST /tempo/refresh`, `POST /zen-flex/refresh` et l'invalidation d'EcoWatt n'effacent pas de clés (un `SCAN` de Valkey coûtait 65 s en prod, MED-141) : ils incrémentent une **époque** comprise dans la clé, les anciennes entrées expirent seules. L'époque est propre au process, comme la tâche en cours.
+
+`GET /ecowatt/forecast` (MED-240, clé `ecowatt:forecast:response:e<époque>:<jour>:<jours demandés>`, TTL de 300 s, `services/ecowatt_forecast_cache.py`) existe parce qu'au :00 et au :30 du matin les clients < 2.30, qui ne se mettent pas à jour, demandent tous la même prévision au même instant : un seul calcul par jour et par horizon. Le jour fait partie de la clé (la fenêtre glisse à minuit sans attendre le TTL). L'époque est incrémentée à chaque mise à jour des signaux : rafraîchissement manuel (`POST /ecowatt/refresh`), rafraîchissements admin et admin RTE, planificateur horaire RTE et synchronisation EcoWatt d'un client qui crée ou modifie un signal.
 
 Les clés portent les dates demandées par le client : un client qui envoie des dates inhabituelles crée sa propre entrée, qui vit 300 s. Leur nombre est borné par la mémoire de Valkey (`maxmemory` avec éviction `allkeys-lru` sur le déploiement de production).
 
-Chaque vrai calcul laisse une ligne `[TEMPO] calcul (cache miss) …` ou `[ZEN_FLEX] calcul (cache miss) …`.
+Chaque vrai calcul laisse une ligne `[TEMPO] calcul (cache miss) …`, `[ZEN_FLEX] calcul (cache miss) …` ou `[ECOWATT] calcul (cache miss) …`.
 
 #### Pool de connexions Valkey
 
