@@ -177,6 +177,22 @@ def tariff_profile(pricing_option: str | None) -> TariffProfile:
     return TariffProfile("BASE")
 
 
+def tempo_prices_apply(pricing_option: str | None, offer_type: str | None) -> bool:
+    """Coûts au prix de la couleur Tempo du jour (carte Linky, calendrier Tempo à la demande)
+
+    Vrai pour une option Tempo, et pour une offre CHOISIE Tempo sur un PDL sans option ou à option
+    HC/HP (issue #280) : l'offre n'a que ses 6 prix couleur × HC/HP, un coût HC/HP serait à -1.
+    Une option BASE garde la priorité : sans heures creuses, aucun coût Tempo n'est calculé.
+    Sans tariff_profile : aucun avertissement « option non reconnue » à chaque appel.
+    """
+    option = (pricing_option or "").strip().upper()
+    if "TEMPO" in option:
+        return True
+    if "TEMPO" not in (offer_type or "").upper():
+        return False
+    return not option or option in _HC_HP_OPTIONS or option in _WEEKEND_OFFPEAK_OPTIONS
+
+
 # "22:00-06:00", "22H00-6H00", "2h30 - 6h30", "22H-6H" : une plage par correspondance
 _RANGE_RE = re.compile(r"(\d{1,2})\s*[hH:]\s*(\d{2})?\s*-\s*(\d{1,2})\s*[hH:]\s*(\d{2})?")
 _INTERVAL_RE = re.compile(r"PT(\d+)([MH])")

@@ -55,6 +55,7 @@ from .tariff import (
     interval_wh,
     is_offpeak,
     is_zen_flex_offer,
+    tempo_prices_apply,
     offpeak_fraction,
     offpeak_slot_fraction,
     slot_wh,
@@ -1614,6 +1615,8 @@ class HomeAssistantExporter(BaseExporter):
             .where(PDL.usage_point_id == pdl)
         )
         offer_row = offer_result.first()
+        # Type de l'offre CHOISIE, avant le repli Tarif Bleu (qui suit l'option du PDL)
+        chosen_offer_type = offer_row.offer_type if offer_row else None
 
         if not offer_row:
             # Fallback : chercher le Tarif Bleu correspondant au contrat du PDL
@@ -1654,8 +1657,15 @@ class HomeAssistantExporter(BaseExporter):
 
         # Tempo : l'offre n'a ni hc_price ni hp_price mais 6 prix (couleur × HC/HP). Chaque demi-heure
         # est comptée au prix de la couleur de son jour Tempo (6 h → 6 h), sinon les coûts restent à -1
+        # Offre choisie Tempo sur une option HC/HP (issue #280) : prix Tempo aussi, et la contradiction est
+        # signalée (l'option vient de la passerelle, l'offre du client)
         tempo_prices: dict[str, float] = {}
-        if direction == "consumption" and tariff_info.family == "TEMPO":
+        if direction == "consumption" and tempo_prices_apply(tariff_info.family, chosen_offer_type):
+            if tariff_info.family != "TEMPO":
+                logger.warning(
+                    f"[HA-MQTT] PDL {pdl} : offre choisie {chosen_offer_type} mais option tarifaire "
+                    f"{tariff_info.family} ; coûts de la carte Linky au prix Tempo de l'offre choisie"
+                )
             prices = await self._get_pdl_prices(db, pdl)
             if all(prices.get(f"{c}_{p}") for c in ("blue", "white", "red") for p in ("hc", "hp")):
                 tempo_prices = prices
@@ -2271,8 +2281,9 @@ class HomeAssistantExporter(BaseExporter):
                     # Jour Zen Flex inconnu : aucun repli, un autre prix serait faux
                     return {}
 
-        # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur
-        if not prices and profile.family == "TEMPO":
+        # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur.
+        # Offre choisie Tempo incomplète sur une option HC/HP (issue #280) : grille Tempo aussi, pas le Tarif Bleu
+        if not prices and tempo_prices_apply(profile.family, offer and offer.offer_type):
             prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
 
         # 3. Fallback pour HC_HP ou BASE : recherche Tarif Bleu en base

@@ -169,3 +169,17 @@ async def test_cas_b_couleurs_absentes_couts_a_moins_un(db: AsyncSession) -> Non
     assert costs(attrs, 0) == ("-1", "-1", "-1")
     assert costs(attrs, 1) == ("-1", "-1", "-1")
     assert attrs["dailyweek_HC"].split(",")[:2] == ["1.0", "1.0"]
+
+
+async def test_cas_a_offre_tempo_incomplete_grille_du_catalogue(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Offre Tempo choisie sans prix rouge sur une option HC_HP : grille Tempo de repli, pas le Tarif Bleu HC/HP"""
+    catalogue = AsyncMock(return_value=(dict(TEMPO_PRICES), "catalogue"))
+    monkeypatch.setattr(HomeAssistantExporter, "_get_catalogue_tempo_prices", catalogue)
+    offer = tempo_offer()
+    offer.tempo_red_hc = None
+    offer.tempo_red_hp = None
+    await setup(db, "HC_HP", offer, COLORS)
+    attrs = await export(db)
+    assert catalogue.await_count >= 1
+    assert costs(attrs, 0) == ("0.5", "0.2", "0.7")
+    assert costs(attrs, 1) == ("0.3", "0.6", "0.9")
