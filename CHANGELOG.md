@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.50.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.50.0...2.50.1) (2026-12-15)
+
+### Bug Fixes
+
+* **api:** MED-246 / coûts Tempo de la carte Linky avec une offre Tempo choisie sur option HC_HP ([1b952cd](https://github.com/MyElectricalData/myelectricaldata_new/commit/1b952cdfa34bb8c227cce96dc1c9516be6b47a30)), closes [#280](https://github.com/MyElectricalData/myelectricaldata_new/issues/280)
+* **api:** MED-246 / heures creuses Tempo fixes et capteurs de coût sans 0 € sur option HC_HP ([b61ef53](https://github.com/MyElectricalData/myelectricaldata_new/commit/b61ef5381905579ff07d5904bc5db539095f43b6))
+
 ## [2.50.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.49.3...2.50.0) (2026-12-15)
 
 ### Features
