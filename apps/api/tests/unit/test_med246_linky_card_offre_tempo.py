@@ -53,12 +53,14 @@ async def db() -> AsyncIterator[AsyncSession]:
 class Stats:
     """StatisticsService factice : 2 jours, 1 kWh de 4 h à 5 h (HC) et 1 kWh de 10 h à 11 h (HP), pas de 30 min"""
 
-    def __init__(self) -> None:
-        self.get_daily_totals_range = AsyncMock(return_value={DAY_BEFORE: 2000, YESTERDAY: 2000})
+    def __init__(self, slots: list[tuple[str, int]] | None = None) -> None:
+        # Demi-heures de 1000 W par défaut, soit 0,5 kWh chacune
+        slots = slots or [("04:00", 1000), ("04:30", 1000), ("10:00", 1000), ("10:30", 1000)]
+        total = sum(watts for _, watts in slots) // 2
+        self.get_daily_totals_range = AsyncMock(return_value={DAY_BEFORE: total, YESTERDAY: total})
         records = []
         for day in (DAY_BEFORE, YESTERDAY):
-            # Demi-heures de 1000 W, soit 0,5 kWh chacune
-            records += [(day, "04:00", 1000, 30), (day, "04:30", 1000, 30), (day, "10:00", 1000, 30), (day, "10:30", 1000, 30)]
+            records += [(day, start, watts, 30) for start, watts in slots]
         self.get_detailed_range = AsyncMock(return_value=records)
         self.get_hp_hc_year_total = AsyncMock(return_value=(2000, 2000))
 
@@ -80,13 +82,16 @@ def hc_hp_offer() -> EnergyOffer:
     )
 
 
-async def setup(db: AsyncSession, pricing_option: str, offer: EnergyOffer, colors: dict[date, TempoColor]) -> None:
+async def setup(
+    db: AsyncSession, pricing_option: str, offer: EnergyOffer, colors: dict[date, TempoColor],
+    offpeak_hours: str = "HC (22H00-6H00)",
+) -> None:
     db.add_all([
         User(id="user", email="a@example.com", hashed_password="x", client_id="client", client_secret="secret"),
         EnergyProvider(id="edf", name="EDF"),
         offer,
         PDL(usage_point_id=PDL_ID, user_id="user", pricing_option=pricing_option, subscribed_power=9,
-            offpeak_hours={"default": "HC (22H00-6H00)"}, selected_offer_id=offer.id),
+            offpeak_hours={"default": offpeak_hours}, selected_offer_id=offer.id),
         *[
             TempoDay(id=day.isoformat(), date=datetime(day.year, day.month, day.day, tzinfo=UTC), color=color)
             for day, color in colors.items()
@@ -95,19 +100,24 @@ async def setup(db: AsyncSession, pricing_option: str, offer: EnergyOffer, color
     await db.commit()
 
 
-async def export(db: AsyncSession) -> dict[str, Any]:
+def exporter_stub() -> HomeAssistantExporter:
     exporter = HomeAssistantExporter.__new__(HomeAssistantExporter)
     exporter.config = {}
     exporter.prefix = "myelectricaldata"
     exporter.discovery_prefix = "homeassistant"
     exporter.entity_language = "fr"
+    return exporter
+
+
+async def export(db: AsyncSession, stats: Stats | None = None) -> dict[str, Any]:
+    exporter = exporter_stub()
     published: dict[str, Any] = {}
 
     async def publish(client: Any, **kwargs: Any) -> None:
         published.update(kwargs.get("attributes") or {})
 
     exporter._publish_sensor_old_format = AsyncMock(side_effect=publish)  # type: ignore[method-assign]
-    await exporter._export_linky_card_stats(MagicMock(), Stats(), db, PDL_ID)
+    await exporter._export_linky_card_stats(MagicMock(), stats or Stats(), db, PDL_ID)
     return published
 
 
@@ -183,3 +193,33 @@ async def test_cas_a_offre_tempo_incomplete_grille_du_catalogue(db: AsyncSession
     assert catalogue.await_count >= 1
     assert costs(attrs, 0) == ("0.5", "0.2", "0.7")
     assert costs(attrs, 1) == ("0.3", "0.6", "0.9")
+
+
+async def test_cas_a_heures_creuses_tempo_fixes_pas_celles_du_pdl(db: AsyncSession) -> None:
+    """Revue : prix Tempo = HC Tempo de 22 h à 6 h, même si l'option HC_HP du PDL a d'autres plages (23 h-7 h)"""
+    await setup(db, "HC_HP", tempo_offer(), COLORS, offpeak_hours="HC (23H00-7H00)")
+    # 22 h-22 h 30 : HC Tempo (HP pour le PDL), 0,5 kWh ; 6 h 30-7 h : HP Tempo (HC pour le PDL), 1 kWh
+    attrs = await export(db, Stats([("22:00", 1000), ("06:30", 2000)]))
+    # Hier bleu : 0,5 kWh x 0,1 en HC et 1 kWh x 0,2 en HP
+    assert costs(attrs, 0) == ("0.05", "0.2", "0.25")
+
+
+async def test_capteurs_de_cout_option_hc_hp_offre_tempo_jamais_a_zero(db: AsyncSession) -> None:
+    """Revue : grille Tempo sur un profil HC_HP, aucun capteur de coût HC/HP à 0 € (clés hc/hp absentes)"""
+    await setup(db, "HC_HP", tempo_offer(), COLORS)
+    exporter = exporter_stub()
+    exporter._publish_sensor_old_format = AsyncMock()  # type: ignore[method-assign]
+    exporter._has_full_detailed_day = AsyncMock(return_value=True)  # type: ignore[method-assign]
+    exporter._get_hp_hc_summary = AsyncMock(  # type: ignore[method-assign]
+        return_value={"yesterday_hp_kwh": 1.0, "yesterday_hc_kwh": 1.0}
+    )
+    # Statistiques long terme d'un profil HC_HP : séries hc/hp, sans couleur
+    hours = [f"{YESTERDAY.isoformat()}T{hour:02d}:00:00" for hour in range(24)]
+    exporter._get_consumption_statistics_by_tariff = AsyncMock(  # type: ignore[method-assign]
+        return_value={"hc": [{"start": h, "state": 0.1} for h in hours], "hp": [{"start": h, "state": 0.1} for h in hours]}
+    )
+    stats = MagicMock()
+    stats.get_day_total = AsyncMock(return_value=4800)
+    await exporter._export_cost_sensors(MagicMock(), stats, db, PDL_ID)
+    states = [call.kwargs.get("state") for call in exporter._publish_sensor_old_format.await_args_list]
+    assert 0 not in states and 0.0 not in states
