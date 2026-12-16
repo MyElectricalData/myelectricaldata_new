@@ -60,32 +60,66 @@ def mask_pdl(pdl: str) -> str:
     return f"{pdl[:4]}…{pdl[-4:]}"
 
 
-def _mask_kv(match: re.Match[str]) -> str:
-    key, sep = match.group("key"), match.group("sep")
-    if match.group("quote"):
-        quote = match.group("quote")
-        return f"{key}{sep}{quote}{MASK}{quote}"
-    return f"{key}{sep}{MASK}"
+# Priorité du remplacement quand des zones se chevauchent : l'URL garde sa forme « ***:*** », puis les
+# paires clé/valeur et les jetons, puis les valeurs connues, enfin le PDL (qui garde ses extrémités).
+_P_URL, _P_KV, _P_LITERAL, _P_PDL = 0, 1, 2, 3
+
+
+def _spans(text: str, extra_secrets: Iterable[str]) -> list[tuple[int, int, int, str]]:
+    """Zones à masquer, toutes cherchées sur le texte d'ORIGINE : (début, fin, priorité, remplacement)."""
+    found: list[tuple[int, int, int, str]] = []
+    for m in _URL_CREDENTIALS.finditer(text):
+        found.append((m.end("scheme"), m.end() - 1, _P_URL, f"{MASK}:{MASK}"))  # tout sauf le « @ » final
+    for m in _BEARER.finditer(text):
+        word_end = m.end("word")
+        start = word_end + len(text[word_end : m.end()]) - len(text[word_end : m.end()].lstrip(" \t"))
+        found.append((start, m.end(), _P_KV, MASK))
+    for m in _SECRET_KV.finditer(text):
+        group = "quoted" if m.group("quote") else "bare"
+        found.append((m.start(group), m.end(group), _P_KV, MASK))
+    for m in _PDL.finditer(text):
+        found.append((m.start(), m.end(), _P_PDL, mask_pdl(m.group(0))))
+    for secret in extra_secrets:
+        if secret and len(secret) >= 4:
+            start = text.find(secret)
+            while start != -1:
+                found.append((start, start + len(secret), _P_LITERAL, MASK))
+                start = text.find(secret, start + 1)
+    return found
 
 
 def mask_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
     """Masque les secrets d'un texte (multiligne compris), idempotent.
 
-    `extra_secrets` : valeurs connues (client_secret, mots de passe de la base et des exports…) retirées
-    telles quelles, en filet des motifs ci-dessous (moins de 4 caractères : trop de faux positifs).
+    Motifs (identifiants d'URL, jetons porteurs, clés « secret/password/token… », PDL) ET valeurs connues
+    (`extra_secrets` : client_secret, mots de passe de la base et des exports…, 4 caractères au moins) sont
+    cherchés sur le texte d'origine ; les zones qui se chevauchent sont fusionnées et masquées d'un bloc.
+    Ainsi une valeur connue qui contient une virgule ou un guillemet n'est jamais masquée à moitié, et un
+    morceau de PDL retiré comme secret n'empêche pas de reconnaître le PDL.
     """
     if not text:
         return text
-    # Motifs d'abord : retirer une valeur connue avant eux casserait leur lecture (un PDL dont un morceau
-    # vient d'être remplacé n'a plus 14 chiffres). Les valeurs connues passent en dernier, en filet.
-    text = _URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{MASK}:{MASK}@", text)
-    text = _BEARER.sub(lambda m: f"{m.group('word')} {MASK}", text)
-    text = _SECRET_KV.sub(_mask_kv, text)
-    text = _PDL.sub(lambda m: mask_pdl(m.group(0)), text)
-    for secret in sorted(extra_secrets, key=len, reverse=True):
-        if secret and len(secret) >= 4:
-            text = text.replace(secret, MASK)
-    return text
+    spans = sorted(_spans(text, list(extra_secrets)), key=lambda z: (z[0], z[1]))
+    if not spans:
+        return text
+    merged: list[list[Any]] = []  # [début, fin, priorité retenue, remplacement, nombre de zones]
+    for start, end, priority, replacement in spans:
+        if merged and start < merged[-1][1]:
+            last = merged[-1]
+            last[1] = max(last[1], end)
+            last[4] += 1
+            if priority < last[2]:
+                last[2], last[3] = priority, replacement
+        else:
+            merged.append([start, end, priority, replacement, 1])
+    out: list[str] = []
+    cursor = 0
+    for start, end, _priority, replacement, _count in merged:
+        out.append(text[cursor:start])
+        out.append(replacement)
+        cursor = end
+    out.append(text[cursor:])
+    return "".join(out)
 
 
 def mask_value(value: Any, extra_secrets: Sequence[str] = ()) -> Any:

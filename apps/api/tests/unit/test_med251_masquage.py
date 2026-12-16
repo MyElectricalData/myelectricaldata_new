@@ -151,8 +151,22 @@ def test_url_dont_le_mot_de_passe_contient_point_d_interrogation_ou_diese():
     assert "broker.local:1883/topic" in sortie
 
 
-def test_valeur_connue_ne_casse_pas_le_masquage_du_pdl():
-    # « 0122 » est un secret connu : il ne doit pas empêcher de reconnaître le PDL qui le contient
+def test_valeur_connue_qui_recoupe_un_pdl_masque_tout_le_pdl():
+    # « 0122 » est un secret connu : le PDL qui le contient ne doit rester lisible nulle part (même partiellement)
     sortie = mask_secrets(f"Sync PDL {PDL} terminée", extra_secrets=["0122"])
-    sans(sortie, PDL, "01220001239129")
-    assert "9129" in sortie
+    sans(sortie, PDL, "01220001239129", "0001239129")
+    assert "terminée" in sortie
+
+
+def test_valeur_connue_avec_virgule_masquee_en_entier():
+    # le motif « password=… » s'arrêterait à la virgule : la valeur connue doit couvrir le reste
+    sortie = mask_secrets("mqtt_password=p,ass-ZZ échec", extra_secrets=["p,ass-ZZ"])
+    sans(sortie, "p,ass-ZZ", "ass-ZZ")
+    assert sortie.startswith("mqtt_password=")
+    assert sortie.endswith(" échec")
+
+
+def test_valeurs_connues_et_motifs_idempotents():
+    brut = f"mqtt://u:pw@h/x PDL {PDL} mqtt_password=p,ass-ZZ Bearer abc.def"
+    une_fois = mask_secrets(brut, extra_secrets=["p,ass-ZZ", "0122"])
+    assert mask_secrets(une_fois, extra_secrets=["p,ass-ZZ", "0122"]) == une_fois
