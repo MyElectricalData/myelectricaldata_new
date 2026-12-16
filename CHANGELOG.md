@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.52.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.52.0...2.52.1) (2026-12-16)
+
+### Bug Fixes
+
+* **admin:** MED-249 / revue, famille non comparable, échec d'écriture retenté, mode client ([e46934c](https://github.com/MyElectricalData/myelectricaldata_new/commit/e46934cd5358f69d595ab4567a2697bca5e73bef))
+* **api:** MED-249 / capture aussi la version cliente des appels JWT en en-tête Authorization ([8b0339d](https://github.com/MyElectricalData/myelectricaldata_new/commit/8b0339d02b5e294c2adb7b8dcc865045dcf49410))
+
 ## [2.52.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.51.0...2.52.0) (2026-12-16)
 
 ### Features
