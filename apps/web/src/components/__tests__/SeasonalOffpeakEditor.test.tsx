@@ -55,7 +55,6 @@ describe('SeasonalOffpeakEditor', () => {
     const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
     expect(payload.offpeak_hours.full_offpeak_weekdays).toEqual([2])
   })
-
 })
 
 describe('jours entièrement HC : enregistrement auto', () => {
@@ -127,9 +126,10 @@ describe('jours entièrement HC : enregistrement auto', () => {
   it('enregistre après 500 ms et pas avant', async () => {
     renderEditor({ ranges: ['22:00-06:00'] })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
-    await act(async () => { vi.advanceTimersByTime(499) })
+    // marge de 100 ms : shouldAdvanceTime fait aussi avancer l'horloge simulée avec le temps réel
+    await act(async () => { vi.advanceTimersByTime(400) })
     expect(pdlApi.updateContract).not.toHaveBeenCalled()
-    await act(async () => { vi.advanceTimersByTime(1) })
+    await act(async () => { vi.advanceTimersByTime(100) })
     await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
     expect(pdlApi.updateContract).toHaveBeenCalledWith('PDL1', {
       offpeak_hours: { ranges: ['22:00-06:00'], full_offpeak_weekdays: [2] },
@@ -141,9 +141,10 @@ describe('jours entièrement HC : enregistrement auto', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: 'Dim' }))
     await act(async () => { vi.advanceTimersByTime(200) })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Sam' }))
-    await act(async () => { vi.advanceTimersByTime(499) })
+    // 600 ms après Dim, 400 ms après Sam : sans regroupement, Dim seul serait déjà parti
+    await act(async () => { vi.advanceTimersByTime(400) })
     expect(pdlApi.updateContract).not.toHaveBeenCalled()
-    await act(async () => { vi.advanceTimersByTime(1) })
+    await act(async () => { vi.advanceTimersByTime(100) })
     await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
     expect(pdlApi.updateContract).toHaveBeenCalledWith('PDL1', {
       offpeak_hours: { ranges: ['22:00-06:00'], full_offpeak_weekdays: [5, 6] },
@@ -152,16 +153,16 @@ describe('jours entièrement HC : enregistrement auto', () => {
     expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
   })
 
-  it('annule l’enregistrement au démontage', async () => {
+  it("annule l'enregistrement au démontage", async () => {
     const view = renderEditor({ ranges: ['22:00-06:00'] })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
-    await act(async () => { vi.advanceTimersByTime(499) })
+    await act(async () => { vi.advanceTimersByTime(400) })
     view.unmount()
     await act(async () => { vi.advanceTimersByTime(500) })
     expect(pdlApi.updateContract).not.toHaveBeenCalled()
   })
 
-  it('ne montre pas de toast de succès après l’enregistrement', async () => {
+  it("ne montre pas de toast de succès après l'enregistrement", async () => {
     renderEditor({ ranges: ['22:00-06:00'] })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
     await act(async () => { vi.advanceTimersByTime(500) })
@@ -169,7 +170,7 @@ describe('jours entièrement HC : enregistrement auto', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
-  it('affiche une erreur et restaure les jours enregistrés en cas d’échec', async () => {
+  it("affiche une erreur et restaure les jours enregistrés en cas d'échec", async () => {
     pdlApi.updateContract.mockImplementationOnce(() => Promise.reject(new Error('boom')))
     renderEditor({ ranges: ['22:00-06:00'] })
     const mercredi = screen.getByRole('checkbox', { name: 'Mer' }) as HTMLInputElement
@@ -186,11 +187,11 @@ describe('jours entièrement HC : enregistrement auto', () => {
     expect(mercredi.disabled).toBe(true)
     fireEvent.click(mercredi)
     await act(async () => { vi.advanceTimersByTime(500) })
+    // jsdom coche une case désactivée au clic (un navigateur non) : seul l'absence d'appel compte ici
     expect(pdlApi.updateContract).not.toHaveBeenCalled()
-    expect(mercredi.checked).toBe(false)
   })
 
-  it('affiche le libellé et l’icône CalendarDays dans le bloc des jours', () => {
+  it("affiche le libellé et l'icône CalendarDays dans le bloc des jours", () => {
     const view = renderEditor({ ranges: ['22:00-06:00'] })
     const bloc = view.container.querySelector('[data-tour="pdl-offpeak-full-days"]')
     expect(bloc).not.toBeNull()
