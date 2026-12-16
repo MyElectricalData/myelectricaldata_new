@@ -1,0 +1,15 @@
+# Formulaires d'issue (MED-251) : pas d'issue vide, un formulaire par type, et les canaux d'aide ci-dessous
+blank_issues_enabled: false
+contact_links:
+  - name: 💬 Discord, communauté #myelectricaldata
+    url: https://discord.com/channels/517999856116039698/1051541847090147449
+    about: Échanger avec les autres utilisateurs (installation, Home Assistant, astuces).
+  - name: 🤖 Discord, forum Support MyElectricalData AI
+    url: https://discord.com/channels/517999856116039698/1575497868943302787
+    about: Poser votre question à l'assistant, qui répond à partir de la documentation.
+  - name: ❓ FAQ Enedis
+    url: https://www.myelectricaldata.fr/faq
+    about: Réponses aux questions courantes et aux erreurs de l'API Enedis.
+  - name: 📚 Documentation
+    url: https://myelectricaldata.github.io/myelectricaldata_new/
+    about: Installation du client, intégrations (Home Assistant, MQTT, VictoriaMetrics, InfluxDB) et migration depuis la V1.

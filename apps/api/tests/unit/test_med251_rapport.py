@@ -61,19 +61,19 @@ class TestReadLogTail:
 
         assert 0 < len(lu) < 1000
         assert lu[-1] == lignes[-1]
-        assert all(l in set(lignes[-1000:]) for l in lu), "une ligne coupée par la borne a été rendue"
-        assert sum(len(l) + 1 for l in lu) <= 50_000
+        assert all(entree in set(lignes[-1000:]) for entree in lu), "une ligne coupée par la borne a été rendue"
+        assert sum(len(entree) + 1 for entree in lu) <= 50_000
 
     def test_octets_invalides_ne_font_pas_planter(self, tmp_path):
         journal = tmp_path / "app.log"
         journal.write_bytes(b"\xff\xfe" + ERREUR.encode() + b"\n")
-        assert any("Échec de la synchro" in l for l in read_log_tail(journal))
+        assert any("Échec de la synchro" in entree for entree in read_log_tail(journal))
 
 
 class TestRecentProblems:
     def test_ne_garde_que_erreurs_et_avertissements(self):
         sortie = recent_problems([INFO, ERREUR, ligne("DEBUG", 1), ALERTE, ligne("CRITICAL", 2)])
-        assert [l.split(" - ")[1].strip() for l in sortie] == ["ERROR", "WARNING", "CRITICAL"]
+        assert [entree.split(" - ")[1].strip() for entree in sortie] == ["ERROR", "WARNING", "CRITICAL"]
 
     def test_garde_la_trace_qui_suit_une_erreur_mais_pas_celle_d_un_info(self):
         lignes = [
@@ -288,7 +288,9 @@ API_DIR = Path(__file__).resolve().parents[2]
 
 
 def chemins_montes(server_mode: str) -> list[str]:
-    code = "from src.main import app; print('\\n'.join(sorted(app.openapi()['paths'])))"
+    # -I ignore PYTHONPATH : sans ce chemin, une install éditable du venv importerait un AUTRE src
+    # (celui du dépôt principal quand le test tourne dans une copie de travail)
+    code = f"import sys; sys.path.insert(0, {str(API_DIR)!r}); from src.main import app; print('\\n'.join(sorted(app.openapi()['paths'])))"
     env = {
         "PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "SERVER_MODE": server_mode,
         "SECRET_KEY": "test-secret-key-not-used-in-prod", "DEBUG": "true",

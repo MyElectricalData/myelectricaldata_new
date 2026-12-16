@@ -45,6 +45,7 @@ if settings.CLIENT_MODE:
     from .routers.export import router as export_router
     from .routers.accounts_client import router as accounts_client_router
     from .routers.enedis_client import router as enedis_client_router
+    from .routers.debug import router as debug_router
     from .scheduler import scheduler as sync_scheduler
     from .services.client_auth import get_or_create_local_user
     from .models.database import async_session_maker
@@ -320,6 +321,7 @@ if settings.CLIENT_MODE:
     app.include_router(energy_offers_router)
     app.include_router(consumption_france_router)  # France national data via gateway
     app.include_router(generation_forecast_router)  # Renewable generation via gateway
+    app.include_router(debug_router)  # Rapport de debug (MED-251) : jamais en mode serveur (logs de la passerelle)
 else:
     # Server mode: all routers
     app.include_router(accounts_router)

@@ -1,0 +1,64 @@
+name: 🐞 Bug du client local
+description: Le client installé chez vous (Docker, Home Assistant) ne fonctionne pas comme prévu.
+title: "[Client] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème.
+
+        ⚠️ **Une issue est publique**, tout son contenu est public et lisible par tous : n'y collez jamais votre `client_secret`, un mot de passe, un jeton ni votre numéro de PDL complet. Le rapport de debug généré par le client les masque déjà.
+  - type: textarea
+    id: description
+    attributes:
+      label: Que se passe-t-il ?
+      description: Ce que vous avez fait, ce que vous attendiez, ce qui s'est passé à la place.
+      placeholder: "Depuis la mise à jour, la synchro de la consommation horaire échoue chaque matin…"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Étapes pour reproduire
+      placeholder: |
+        1. Ouvrir la page Consommation
+        2. Cliquer sur « Synchroniser »
+        3. …
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version du client
+      description: Visible en bas de la barre latérale (déjà présente dans le rapport de debug).
+      placeholder: "2.53.0"
+    validations:
+      required: false
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation
+      options:
+        - Docker / Docker Compose
+        - Add-on Home Assistant
+        - Kubernetes / Helm
+        - Autre
+    validations:
+      required: false
+  - type: textarea
+    id: debug_report
+    attributes:
+      label: Rapport de debug
+      description: |
+        Dans le client : bouton **GitHub** en bas de la barre latérale, puis **Générer le rapport de debug**, et **Copier**. Collez-le ici (il est déjà masqué). Relisez-le avant d'envoyer.
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: extra
+    attributes:
+      label: Informations complémentaires
+      description: Captures d'écran, configuration (sans identifiants), autre contexte.
+    validations:
+      required: false
