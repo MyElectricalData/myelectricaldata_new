@@ -24,6 +24,7 @@ Fichier : `apps/web/src/pages/Admin/Dashboard.tsx`
 | Raccourcis admin         | FAIT   |
 | Informations systeme     | FAIT   |
 | Actions rapides          | FAIT   |
+| Versions des clients     | FAIT   |
 
 ## Details implementation
 
@@ -67,6 +68,10 @@ Cards affichant :
 - Base de donnees (type, taille, connexions)
 - Status API externes (Enedis, RTE)
 
+### Versions des clients (FAIT, MED-249)
+
+Encart « Versions des clients » : une carte par famille d'outil (`MyElectricalData-Client`, `HomeAssistant`…), avec le nombre d'utilisateurs et la repartition par version (pastille a jour / obsolete / indeterminee par rapport a `APP_VERSION` de la passerelle). Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` des appels authentifies par `client_secret` (navigateurs et cookie JWT exclus, capture best-effort et throttlee).
+
 ### Actions rapides (FAIT)
 
 - Vider le cache Redis
@@ -88,7 +93,7 @@ Cards affichant :
 
 ## API utilisee
 
-- `GET /admin/stats` : Statistiques generales
+- `GET /admin/stats` : Statistiques generales, dont `client_versions` (`latest`, `families[]` avec `users` et `versions[]`)
 - `GET /admin/alerts` : Alertes en cours
 - `POST /admin/cache/clear` : Vider le cache
 - `POST /admin/sync/tempo` : Forcer sync TEMPO

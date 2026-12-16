@@ -297,9 +297,9 @@ async def test_scheduler_enregistre_une_iteration(monkeypatch, service):
 
 def test_migration_tete_unique_et_upgrade_idempotent(monkeypatch):
     scripts = ScriptDirectory.from_config(Config("alembic.ini"))
-    tetes = scripts.get_heads()
-    assert len(tetes) == 1
-    tete = scripts.get_revision(tetes[0])
+    assert len(scripts.get_heads()) == 1
+    # La migration MED-238 n'est plus la tête depuis qu'une autre s'y est ajoutée (MED-249) : on la vise par son id.
+    tete = scripts.get_revision("e6a2c8f4b1d7")
     assert tete.revision != "d5f1b7c3e9a2"
     assert tete.down_revision == "d5f1b7c3e9a2"
     spec = importlib.util.spec_from_file_location("migration_med238", Path(tete.path))
