@@ -8,6 +8,19 @@ import { toast } from '@/stores/notificationStore'
 type SortField = 'total' | 'cached' | 'no_cache'
 type SortDirection = 'asc' | 'desc'
 
+// MED-249 : répartition des versions de clients (GET /admin/stats, client_versions)
+interface ClientVersionRow {
+  version: string
+  users: number
+  up_to_date: boolean
+  ambiguous: boolean
+}
+interface ClientFamilyRow {
+  family: string
+  users: number
+  versions: ClientVersionRow[]
+}
+
 export default function Dashboard() {
   const [showAllEndpoints, setShowAllEndpoints] = useState(false)
   const [sortField, setSortField] = useState<SortField>('total')
@@ -169,14 +182,14 @@ export default function Dashboard() {
             <div className="card text-sm text-gray-500">Aucun client détecté</div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {stats.client_versions.families.map((family: any) => (
+              {stats.client_versions.families.map((family: ClientFamilyRow) => (
                 <div key={family.family} className="card">
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-semibold">{family.family}</span>
                     <span className="text-sm text-gray-500">{family.users} utilisateurs</span>
                   </div>
                   <ul className="space-y-1">
-                    {family.versions.map((v: any) => {
+                    {family.versions.map((v: ClientVersionRow) => {
                       const label = v.ambiguous
                         ? 'Version indéterminée (V1 ou 2.0.0)'
                         : v.up_to_date ? 'Version à jour' : 'Version obsolète'
