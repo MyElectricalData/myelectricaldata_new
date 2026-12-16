@@ -158,6 +158,55 @@ export default function Dashboard() {
         </div>
       )}
 
+      {/* MED-249 : versions des clients vues derrière les client_secret */}
+      {stats && (
+        <div>
+          <h2 className="text-2xl font-bold mb-1">Versions des clients</h2>
+          <p className="text-sm text-gray-500 mb-4">
+            Dernier User-Agent vu par outil et par utilisateur. Repère : version de la passerelle {stats.client_versions?.latest ?? '-'}.
+          </p>
+          {!stats.client_versions || stats.client_versions.families.length === 0 ? (
+            <div className="card text-sm text-gray-500">Aucun client détecté</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {stats.client_versions.families.map((family: any) => (
+                <div key={family.family} className="card">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-semibold">{family.family}</span>
+                    <span className="text-sm text-gray-500">{family.users} utilisateurs</span>
+                  </div>
+                  <ul className="space-y-1">
+                    {family.versions.map((v: any) => {
+                      const label = v.ambiguous
+                        ? 'Version indéterminée (V1 ou 2.0.0)'
+                        : v.up_to_date ? 'Version à jour' : 'Version obsolète'
+                      return (
+                        <li key={v.version} className="flex items-center gap-2 text-sm">
+                          <span
+                            role="img"
+                            aria-label={label}
+                            title={label}
+                            className={`inline-block w-2 h-2 rounded-full ${
+                              v.ambiguous ? 'bg-gray-400' : v.up_to_date ? 'bg-green-500' : 'bg-amber-500'
+                            }`}
+                          />
+                          <span className="font-mono">{v.version || 'sans version'}</span>
+                          <span
+                            data-users={v.users}
+                            title={`${v.users} utilisateurs`}
+                            className="ml-auto text-gray-500 after:content-[attr(data-users)]"
+                          />
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Top Users */}
       {stats && stats.top_users && stats.top_users.length > 0 && (
         <div>

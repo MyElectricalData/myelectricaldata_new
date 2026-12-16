@@ -97,6 +97,46 @@ const StatsCards = memo(({
 })
 StatsCards.displayName = 'StatsCards'
 
+interface ClientVersion {
+  family: string
+  version: string
+  last_seen: string
+  up_to_date: boolean
+  ambiguous: boolean
+}
+
+// MED-249 : outils vus derrière le client_secret de l'utilisateur (famille + version du User-Agent)
+const ClientsCell = memo(({ clients }: { clients?: ClientVersion[] }) => {
+  if (!clients || clients.length === 0) {
+    return <span className="text-gray-400">-</span>
+  }
+  return (
+    <ul className="space-y-0.5">
+      {clients.map((c) => {
+        const label = c.ambiguous
+          ? 'Version indéterminée'
+          : c.up_to_date ? 'Version à jour' : 'Version obsolète'
+        return (
+          <li key={`${c.family}/${c.version}`} className="flex items-center gap-1 whitespace-nowrap">
+            <span
+              role="img"
+              aria-label={label}
+              title={label}
+              className={`inline-block w-2 h-2 rounded-full ${
+                c.ambiguous ? 'bg-gray-400' : c.up_to_date ? 'bg-green-500' : 'bg-amber-500'
+              }`}
+            />
+            <span title={`Vu le ${new Date(c.last_seen).toLocaleDateString('fr-FR')}`}>{c.family} {c.version}</span>
+            {c.ambiguous && <span className="text-gray-500">(V1 ou 2.0.0)</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+})
+
+ClientsCell.displayName = 'ClientsCell'
+
 // Composant mémorisé pour une ligne du tableau (évite les re-renders de toutes les lignes)
 const UserRow = memo(({
   user,
@@ -158,6 +198,9 @@ const UserRow = memo(({
       <td className="py-2 px-2 text-center text-xs">
         <span className="font-medium">{user.usage_stats.no_cache_requests}</span>
         <span className="text-gray-500">/{user.usage_stats.no_cache_limit}</span>
+      </td>
+      <td className="py-2 px-2 text-xs">
+        <ClientsCell clients={user.clients} />
       </td>
       <td className="py-2 px-2 text-center">
         <div className="flex flex-col items-center gap-1">
@@ -879,6 +922,7 @@ export default function Users() {
                   </th>
                   <th className="text-center py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400">Cache</th>
                   <th className="text-center py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400">Sans</th>
+                  <th className="text-left py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400">Clients</th>
                   <th
                     className="text-center py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                     onClick={() => handleSort('is_active')}

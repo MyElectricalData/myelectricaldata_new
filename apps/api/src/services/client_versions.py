@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -46,6 +47,8 @@ MAX_FAMILIES_PER_USER = 20
 # Navigateurs : l'UA ne dit rien de l'outil (front web, pages ouvertes à la main).
 BROWSER_FAMILIES = frozenset({"mozilla", "opera"})
 
+_NUMERIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
+
 # V1 <= 1.22.0 et 2.0.0 (publiée sans version) envoient tous deux `MyElectricalData-Client/1.0`.
 MED_CLIENT_FAMILY = "MyElectricalData-Client"
 AMBIGUOUS_MED_VERSION = "1.0"
@@ -69,8 +72,10 @@ def is_ambiguous(family: str, version: str) -> bool:
 
 
 def _numeric_version(version: str) -> Optional[tuple[int, ...]]:
-    parts = version.split(".")
-    return tuple(int(p) for p in parts) if parts and all(p.isdigit() for p in parts) else None
+    # ASCII seulement : "²".isdigit() est vrai mais int("²") lève, et la version vient d'un en-tête libre
+    if not _NUMERIC_VERSION.fullmatch(version):
+        return None
+    return tuple(int(p) for p in version.split("."))
 
 
 def is_up_to_date(family: str, version: str, latest: str) -> bool:

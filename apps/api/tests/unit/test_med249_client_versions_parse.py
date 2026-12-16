@@ -45,3 +45,17 @@ def test_throttle():
     assert cv.should_record('u1', b, now=3602)
     cv.reset_throttle()
     assert cv.should_record('u1', b, now=3603)
+
+
+@pytest.mark.parametrize('version', ['²', '2.²', '٣.1', '2..1', '2.50.', 'v2.50', '2.50-rc1'])
+def test_version_non_numerique_ne_leve_pas(version):
+    """Un en-tête hostile ne doit jamais casser l'administration (int() sur un chiffre non ASCII)."""
+    assert cv.is_up_to_date('MyElectricalData-Client', version, '2.50.0') is False
+
+
+def test_a_jour():
+    assert cv.is_up_to_date('MyElectricalData-Client', '2.50.1', '2.50.0') is True
+    assert cv.is_up_to_date('MyElectricalData-Client', '2.9.0', '2.50.0') is False
+    assert cv.is_up_to_date('HomeAssistant', '2.50.0', '2.50.0') is True
+    assert cv.is_up_to_date('HomeAssistant', '2099.1.1', '2.50.0') is False
+    assert cv.is_up_to_date('MyElectricalData-Client', '1.0', '1.0') is False
