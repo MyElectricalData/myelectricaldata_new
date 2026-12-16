@@ -17,9 +17,10 @@ from urllib.parse import urlsplit
 MASK = "***"
 
 # Identifiants d'une URL : schéma://utilisateur:mot_de_passe@hôte (utilisateur éventuellement vide)
-# Gourmand jusqu'au DERNIER « @ » avant ?/#, « / » compris : un mot de passe qui contient « @ » ou « / »
-# ne doit pas laisser sa fin lisible (un analyseur d'URL strict la lirait comme hôte ou chemin).
-_URL_CREDENTIALS = re.compile(r"(?P<scheme>\b[a-zA-Z][\w+.-]*://)[^\s?#]*@")
+# Gourmand jusqu'au DERNIER « @ » du mot (« / », « ? » et « # » compris) : un mot de passe qui contient
+# l'un de ces caractères ne doit pas laisser sa fin lisible (un analyseur d'URL strict la lirait comme
+# hôte, chemin ou requête). Au prix d'un « @ » de requête qui masque un peu plus : mieux vaut trop que pas assez.
+_URL_CREDENTIALS = re.compile(r"(?P<scheme>\b[a-zA-Z][\w+.-]*://)[^\s]*@")
 
 # Jeton porteur : « Bearer <jeton> » (en-tête Authorization), casse indifférente
 _BEARER = re.compile(r"(?i)\b(?P<word>bearer)[ \t]+[A-Za-z0-9\-_.~+/=]+")
@@ -75,13 +76,16 @@ def mask_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
     """
     if not text:
         return text
-    for secret in sorted(extra_secrets, key=len, reverse=True):
-        if secret and len(secret) >= 4:
-            text = text.replace(secret, MASK)
+    # Motifs d'abord : retirer une valeur connue avant eux casserait leur lecture (un PDL dont un morceau
+    # vient d'être remplacé n'a plus 14 chiffres). Les valeurs connues passent en dernier, en filet.
     text = _URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{MASK}:{MASK}@", text)
     text = _BEARER.sub(lambda m: f"{m.group('word')} {MASK}", text)
     text = _SECRET_KV.sub(_mask_kv, text)
-    return _PDL.sub(lambda m: mask_pdl(m.group(0)), text)
+    text = _PDL.sub(lambda m: mask_pdl(m.group(0)), text)
+    for secret in sorted(extra_secrets, key=len, reverse=True):
+        if secret and len(secret) >= 4:
+            text = text.replace(secret, MASK)
+    return text
 
 
 def mask_value(value: Any, extra_secrets: Sequence[str] = ()) -> Any:
@@ -226,13 +230,11 @@ def known_secrets(database_url: str, *values: str, configs: Iterable[Any] = ()) 
         for key, value in config.items():
             if isinstance(value, str) and value and _SECRET_CONFIG_KEY.search(str(key)):
                 found.append(value)
-            elif isinstance(value, str) and "://" in value:
-                try:
-                    url_password = urlsplit(value).password
-                except ValueError:
-                    url_password = None
-                if url_password:
-                    found.append(url_password)
+            elif isinstance(value, str) and "://" in value and "@" in value:
+                # Tout ce qui sépare « :// » du dernier « @ » : identifiant, mot de passe et morceaux
+                userinfo = value.split("://", 1)[1].rsplit("@", 1)[0]
+                found.append(userinfo)
+                found.extend(part for part in userinfo.split(":") if part)
     return found
 
 

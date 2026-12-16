@@ -143,3 +143,16 @@ def test_known_secrets_reprend_base_config_et_exports():
     for attendu in ("dbpw-ZZ", "cs-ZZ-1", "mqtt-pw-ZZ", "tok-ZZ", "urlpw-ZZ"):
         assert attendu in trouves
     assert "h" not in trouves
+
+
+def test_url_dont_le_mot_de_passe_contient_point_d_interrogation_ou_diese():
+    sortie = mask_secrets("mqtt://ha:pa#ss?w0rd-ZZ@broker.local:1883/topic échouée")
+    sans(sortie, "pa#ss", "w0rd-ZZ", "ss?w0rd")
+    assert "broker.local:1883/topic" in sortie
+
+
+def test_valeur_connue_ne_casse_pas_le_masquage_du_pdl():
+    # « 0122 » est un secret connu : il ne doit pas empêcher de reconnaître le PDL qui le contient
+    sortie = mask_secrets(f"Sync PDL {PDL} terminée", extra_secrets=["0122"])
+    sans(sortie, PDL, "01220001239129")
+    assert "9129" in sortie
