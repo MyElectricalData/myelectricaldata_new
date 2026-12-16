@@ -36,7 +36,7 @@ Tableau avec colonnes :
 - Role
 - Statut (actif/inactif)
 - Mode debug (oui/non)
-- Clients (MED-249) : famille et version de chaque outil vu sur le compte, pastille a jour / obsolete / indeterminee
+- Clients (MED-249) : famille et version de chaque outil vu sur le compte, pastille a jour / obsolete / indeterminee / non comparable (hors `MyElectricalData-Client`)
 - Date de creation
 - Actions
 
@@ -81,7 +81,7 @@ Tableau avec colonnes :
 
 ## API utilisee
 
-- `GET /admin/users` : Liste des utilisateurs, avec `clients[]` par utilisateur (`family`, `version`, `last_seen`, `up_to_date`, `ambiguous`, table `user_client_versions`)
+- `GET /admin/users` : Liste des utilisateurs, avec `clients[]` par utilisateur (`family`, `version`, `last_seen`, `up_to_date`, `ambiguous`, `comparable`, table `user_client_versions`)
 - `POST /admin/users` : Creer un utilisateur
 - `PUT /admin/users/{id}` : Modifier un utilisateur
 - `DELETE /admin/users/{id}` : Supprimer un utilisateur

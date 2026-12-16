@@ -4,6 +4,7 @@ import { adminApi } from '@/api/admin'
 import { rolesApi } from '@/api/roles'
 import { useAuth } from '@/hooks/useAuth'
 import { toast } from '@/stores/notificationStore'
+import { clientVersionStatus } from './clientVersionStatus'
 import {
   RefreshCw, Users as UsersIcon, Copy, Trash2, Shield, Bug,
   ArrowUpDown, ArrowUp, ArrowDown, Filter, Search, UserPlus, Key, Power,
@@ -103,6 +104,7 @@ interface ClientVersion {
   last_seen: string
   up_to_date: boolean
   ambiguous: boolean
+  comparable: boolean
 }
 
 // MED-249 : outils vus derrière le client_secret de l'utilisateur (famille + version du User-Agent)
@@ -113,18 +115,14 @@ const ClientsCell = memo(({ clients }: { clients?: ClientVersion[] }) => {
   return (
     <ul className="space-y-0.5">
       {clients.map((c) => {
-        const label = c.ambiguous
-          ? 'Version indéterminée'
-          : c.up_to_date ? 'Version à jour' : 'Version obsolète'
+        const { label, dotClass } = clientVersionStatus(c)
         return (
           <li key={`${c.family}/${c.version}`} className="flex items-center gap-1 whitespace-nowrap">
             <span
               role="img"
               aria-label={label}
               title={label}
-              className={`inline-block w-2 h-2 rounded-full ${
-                c.ambiguous ? 'bg-gray-400' : c.up_to_date ? 'bg-green-500' : 'bg-amber-500'
-              }`}
+              className={`inline-block w-2 h-2 rounded-full ${dotClass}`}
             />
             <span title={`Vu le ${new Date(c.last_seen).toLocaleDateString('fr-FR')}`}>{c.family} {c.version}</span>
             {c.ambiguous && <span className="text-gray-500">(V1 ou 2.0.0)</span>}

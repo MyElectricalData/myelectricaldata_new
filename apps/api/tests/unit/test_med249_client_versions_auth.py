@@ -132,6 +132,16 @@ async def test_client_mode_ignore(contexte, monkeypatch):
     assert appels == []
 
 @pytest.mark.parametrize('jeton', ['secret', 'jwt'])
+async def test_client_mode_optionnelle_ignore(contexte, monkeypatch, jeton):
+    """En mode client (SQLite local), get_current_user_optional n'a pas de retour anticipé : la garde est dans la capture."""
+    session, user, _, appels, _ = contexte
+    monkeypatch.setattr(type(settings), 'CLIENT_MODE', property(lambda self: True))
+    token = user.client_secret if jeton == 'secret' else create_access_token({'sub': user.id})
+    assert (await appeler('optionnelle', session, token)).id == user.id
+    await cv.drain()
+    assert appels == []
+
+@pytest.mark.parametrize('jeton', ['secret', 'jwt'])
 async def test_impersonation(contexte, jeton):
     session, admin, cible, appels, _ = contexte
     token = admin.client_secret if jeton == 'secret' else create_access_token({'sub': admin.id})

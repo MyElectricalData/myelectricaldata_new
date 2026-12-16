@@ -15,7 +15,7 @@ vi.mock('@/stores/notificationStore', () => ({ toast }))
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'admin', is_admin: true } }) }))
 import Users from '@/pages/Admin/Users'
 
-const client = (family: string, version: string, up_to_date: boolean, ambiguous = false) => ({ family, version, up_to_date, ambiguous, last_seen: '2026-12-16T01:00:00Z' })
+const client = (family: string, version: string, up_to_date: boolean, ambiguous = false) => ({ family, version, up_to_date, ambiguous, comparable: family === 'MyElectricalData-Client', last_seen: '2026-12-16T01:00:00Z' })
 const user = (id: string, clients: ReturnType<typeof client>[]) => ({ id, email: `${id}@example.test`, client_id: id, created_at: '2026-01-01T00:00:00Z', is_active: true, email_verified: true, pdl_count: 0, role: { name: 'visitor', display_name: 'Visiteur' }, usage_stats: { cached_requests: 0, cached_limit: 10, no_cache_requests: 0, no_cache_limit: 10 }, clients })
 function afficher() {
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -24,7 +24,7 @@ function afficher() {
 }
 beforeEach(() => {
   vi.clearAllMocks()
-  adminApi.listUsers.mockResolvedValue({ success: true, data: { users: [user('avec', [client('MyElectricalData-Client', '2.49.2', false), client('HomeAssistant', '2024.12.1', true), client('MyElectricalData-Client', '1.0', false, true)]), user('sans', [])] } })
+  adminApi.listUsers.mockResolvedValue({ success: true, data: { users: [user('avec', [client('MyElectricalData-Client', '2.49.2', false), client('MyElectricalData-Client', '2.50.0', true), client('HomeAssistant', '2024.12.1', false), client('MyElectricalData-Client', '1.0', false, true)]), user('sans', [])] } })
   adminApi.getGlobalStats.mockResolvedValue({ success: true, data: {} })
   rolesApi.getRoles.mockResolvedValue({ success: true, data: [] })
 })
@@ -35,8 +35,10 @@ it('affiche les clients, leur statut et l’ambiguïté', async () => {
   const row = screen.getByText('avec@example.test').closest('tr')!
   expect(within(row).getByText(/MyElectricalData-Client\s+2\.49\.2/)).toBeTruthy()
   expect(within(row).getByText(/HomeAssistant\s+2024\.12\.1/)).toBeTruthy()
-  expect(row.querySelector('[aria-label*="obsolète" i], [title*="obsolète" i]')).toBeTruthy()
-  expect(row.querySelector('[aria-label*="à jour" i], [title*="à jour" i]')).toBeTruthy()
+  expect(row.querySelectorAll('[aria-label="Version obsolète"]')).toHaveLength(1)
+  expect(row.querySelectorAll('[aria-label="Version à jour"]')).toHaveLength(1)
+  // Home Assistant : son numéro n'est pas celui de la passerelle, jamais « obsolète »
+  expect(row.querySelectorAll('[aria-label*="Non comparable"]')).toHaveLength(1)
   expect(within(row).queryByText(/V1 ou 2\.0\.0/i) || row.querySelector('[title*="V1 ou 2.0.0"]')).toBeTruthy()
 })
 it('affiche un tiret pour un utilisateur sans client', async () => {

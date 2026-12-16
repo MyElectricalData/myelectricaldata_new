@@ -18,7 +18,7 @@ from ..services.price_update_service import PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
 from ..config.version import APP_VERSION
-from ..services.client_versions import is_ambiguous, is_up_to_date
+from ..services.client_versions import is_ambiguous, is_comparable, is_up_to_date
 from ..logging_config import LOG_LEVELS, log_list_key
 from ..adapters.enedis_format import as_point, contract_v5_to_2026, extract_points
 import redis.asyncio as redis
@@ -125,6 +125,7 @@ async def _client_versions_stats(db: AsyncSession) -> dict[str, Any]:
                     "users": count,
                     "up_to_date": is_up_to_date(family, version, APP_VERSION),
                     "ambiguous": is_ambiguous(family, version),
+                    "comparable": is_comparable(family),
                 }
                 for version, count in versions
             ],
@@ -157,6 +158,7 @@ async def list_users(
             "last_seen": _utc_iso(row.last_seen),
             "up_to_date": is_up_to_date(row.family, row.version, APP_VERSION),
             "ambiguous": is_ambiguous(row.family, row.version),
+            "comparable": is_comparable(row.family),
         })
 
     users_data = []

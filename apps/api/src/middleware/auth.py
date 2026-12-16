@@ -43,6 +43,8 @@ bearer_scheme = HTTPBearer(auto_error=False)
 def _capture_client(request: Request, user: User) -> None:
     """MED-249: note la version du client (User-Agent), best-effort, sans SQL ni attente dans la requête."""
     try:
+        if settings.CLIENT_MODE:  # base SQLite du client local : table jamais écrite (MED-194), pas de capture
+            return
         client_versions.capture_client_version(request, user)
     except Exception:  # jamais d'effet sur l'authentification
         logger.debug("[AUTH] capture de version client ignorée", exc_info=True)
