@@ -2,11 +2,11 @@ from fastapi import APIRouter, Depends, Request, HTTPException, Path, Query
 from sqlalchemy import select, func, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 import logging
 import json
 import asyncio
-from typing import Optional, List, Any
+from typing import Annotated, Optional, List, Any
 from ..models import User, PDL, EnergyProvider, EnergyOffer, UserClientVersion
 from ..models.database import get_db
 from ..middleware import require_admin, require_admin_flag, require_permission
@@ -102,14 +102,15 @@ def _utc_iso(value: datetime) -> str:
     return (value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)).isoformat()
 
 
-async def _client_versions_stats(db: AsyncSession) -> dict[str, Any]:
-    """MED-249: répartition famille / version des clients vus, avec le repère « à jour » (APP_VERSION)."""
-    rows = (
-        await db.execute(
-            select(UserClientVersion.family, UserClientVersion.version, func.count())
-            .group_by(UserClientVersion.family, UserClientVersion.version)
-        )
-    ).all()
+async def _client_versions_stats(db: AsyncSession, days: Optional[int] = None) -> dict[str, Any]:
+    """MED-249: répartition famille / version des clients vus, avec le repère « à jour » (APP_VERSION).
+
+    `days` : seulement les lignes vues dans les `days` derniers jours (comptes dormants exclus) ; None = toutes.
+    """
+    query = select(UserClientVersion.family, UserClientVersion.version, func.count())
+    if days is not None:
+        query = query.where(UserClientVersion.last_seen >= datetime.now(UTC) - timedelta(days=days))
+    rows = (await db.execute(query.group_by(UserClientVersion.family, UserClientVersion.version))).all()
     families: dict[str, list[tuple[str, int]]] = {}
     for family, version, count in rows:
         families.setdefault(family, []).append((version, count))
@@ -131,7 +132,7 @@ async def _client_versions_stats(db: AsyncSession) -> dict[str, Any]:
             ],
         })
     result.sort(key=lambda f: (-int(f["users"]), str(f["family"])))
-    return {"latest": APP_VERSION, "families": result}
+    return {"latest": APP_VERSION, "days": days, "families": result}
 
 
 @router.get("/users", response_model=APIResponse)
@@ -650,7 +651,9 @@ async def toggle_user_debug_mode(
 @router.get("/stats", response_model=APIResponse)
 async def get_global_stats(
     current_user: User = Depends(require_permission('admin_dashboard')),
-    db: AsyncSession = Depends(get_db, scope="function")
+    db: AsyncSession = Depends(get_db, scope="function"),
+    # MED-249: fenêtre de la répartition des clients (onglet Statistiques) ; absent = tous les clients vus
+    client_days: Annotated[Optional[int], Query(ge=1, le=365)] = None,
 ) -> APIResponse:
     """Get global platform statistics (requires admin_dashboard permission)"""
 
@@ -814,7 +817,7 @@ async def get_global_stats(
             },
             "endpoint_stats": endpoint_stats,
             "top_users": top_users,
-            "client_versions": await _client_versions_stats(db),
+            "client_versions": await _client_versions_stats(db, client_days),
             "date": today
         }
     )

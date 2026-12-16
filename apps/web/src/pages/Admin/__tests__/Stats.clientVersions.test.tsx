@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 const { adminApi, toast } = vi.hoisted(() => ({ adminApi: { getGlobalStats: vi.fn(), clearAllCache: vi.fn() }, toast: { success: vi.fn(), error: vi.fn() } }))
@@ -54,4 +54,11 @@ it('le tableau de bord ne porte plus l\'encart', async () => {
   afficher([{ family: 'HomeAssistant', users: 1, versions: [] }], <Dashboard />)
   expect(await screen.findByText('2026-12-16')).toBeTruthy() // statistiques chargées
   expect(screen.queryByText('Versions des clients')).toBeNull()
+})
+it('filtre les clients vus depuis N jours (paramètre client_days)', async () => {
+  afficher([{ family: 'HomeAssistant', users: 1, versions: [] }])
+  await screen.findByText('HomeAssistant')
+  expect(adminApi.getGlobalStats).toHaveBeenLastCalledWith(undefined)
+  fireEvent.change(screen.getByLabelText('Clients vus'), { target: { value: '7' } })
+  await waitFor(() => expect(adminApi.getGlobalStats).toHaveBeenLastCalledWith({ client_days: 7 }))
 })

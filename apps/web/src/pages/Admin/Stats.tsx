@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { XCircle } from 'lucide-react'
 import { adminApi } from '@/api/admin'
@@ -19,14 +20,25 @@ interface ClientFamilyRow {
 }
 interface ClientVersions {
   latest: string
+  days?: number | null
   families: ClientFamilyRow[]
 }
 
+// Fenêtres proposées ; '' = tous les clients vus depuis le début de la capture
+const PERIODS: Array<{ value: string; label: string }> = [
+  { value: '', label: 'Depuis le début' },
+  { value: '90', label: '90 derniers jours' },
+  { value: '30', label: '30 derniers jours' },
+  { value: '7', label: '7 derniers jours' },
+]
+
 export default function Stats() {
-  // Même clé que le tableau de bord : les deux onglets partagent la réponse de GET /admin/stats
+  const [period, setPeriod] = useState('')
+  const days = period ? Number(period) : undefined
+  // Sans période, même clé que le tableau de bord (réponse partagée) ; avec, une clé par fenêtre
   const { data: statsResponse, isLoading, isError } = useQuery({
-    queryKey: ['admin-stats'],
-    queryFn: () => adminApi.getGlobalStats(),
+    queryKey: days ? ['admin-stats', { client_days: days }] : ['admin-stats'],
+    queryFn: () => adminApi.getGlobalStats(days ? { client_days: days } : undefined),
     refetchInterval: 30000,
   })
 
@@ -53,7 +65,22 @@ export default function Stats() {
 
       {clientVersions && (
         <div>
-          <h2 className="text-2xl font-bold mb-1">Versions des clients</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+            <h2 className="text-2xl font-bold">Versions des clients</h2>
+            <label className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+              Clients vus
+              <select
+                aria-label="Clients vus"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="input text-sm py-1 px-2 w-auto"
+              >
+                {PERIODS.map((p) => (
+                  <option key={p.value} value={p.value}>{p.label}</option>
+                ))}
+              </select>
+            </label>
+          </div>
           <p className="text-sm text-gray-500 mb-4">
             Dernier User-Agent vu par outil et par utilisateur, de la version la plus récente à la plus ancienne. Repère : version de la passerelle {clientVersions.latest}.
           </p>

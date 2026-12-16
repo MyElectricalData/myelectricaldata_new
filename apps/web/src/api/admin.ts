@@ -54,8 +54,9 @@ export const adminApi = {
     return apiClient.post(`admin/users/${userId}/toggle-debug`)
   },
 
-  getGlobalStats: async () => {
-    return apiClient.get('admin/stats')
+  // MED-249 : client_days restreint la répartition des clients à ceux vus dans la fenêtre (onglet Statistiques)
+  getGlobalStats: async (params?: { client_days?: number }) => {
+    return apiClient.get('admin/stats', params)
   },
 
   getLogs: async (level?: string, limit?: number, offset?: number) => {
