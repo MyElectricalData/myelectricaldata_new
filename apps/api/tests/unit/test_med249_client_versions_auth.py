@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi import HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
-from sqlalchemy import event
+from sqlalchemy import event, select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from src.config import settings
 from src.middleware import auth
@@ -62,10 +62,51 @@ async def test_secret_et_navigateur(contexte, variante):
     assert appels == [(user.id, 'MyElectricalData-Client', '2.49.2')]
 
 @pytest.mark.parametrize('variante', ['obligatoire', 'optionnelle'])
-@pytest.mark.parametrize('cookie', [False, True])
-async def test_jwt_ignore(contexte, variante, cookie):
+async def test_jwt_entete_capture(contexte, variante):
+    """POST /accounts/token puis JWT en Bearer : chemin de HomeAssistant, linky-dashboard, node, domoticz."""
     session, user, _, appels, _ = contexte
-    assert (await appeler(variante, session, create_access_token({'sub': user.id}), cookie=cookie)).id == user.id
+    jwt = create_access_token({'sub': user.id})
+    assert (await appeler(variante, session, jwt)).id == user.id
+    assert (await appeler(variante, session, jwt, 'HomeAssistant/2026.12.2 aiohttp/3.13.2 Python/3.13')).id == user.id
+    await cv.drain()
+    assert appels == [(user.id, 'MyElectricalData-Client', '2.49.2'), (user.id, 'HomeAssistant', '2026.12.2')]
+
+@pytest.mark.parametrize('variante', ['obligatoire', 'optionnelle'])
+async def test_jwt_cookie_ignore(contexte, variante):
+    session, user, _, appels, _ = contexte
+    assert (await appeler(variante, session, create_access_token({'sub': user.id}), cookie=True)).id == user.id
+    await cv.drain()
+    assert appels == []
+
+async def test_jwt_cookie_prioritaire_sur_entete(contexte):
+    """get_current_user préfère le cookie : la session du navigateur reste non capturée même avec un Bearer."""
+    session, user, _, appels, _ = contexte
+    jwt = create_access_token({'sub': user.id})
+    req = requete(jwt, extra=[(b'cookie', f'access_token={jwt}'.encode())])
+    actuel = await auth.get_current_user(req, oauth_token=None, bearer_token=HTTPAuthorizationCredentials(scheme='Bearer', credentials=jwt), db=session)
+    assert actuel.id == user.id
+    await cv.drain()
+    assert appels == []
+
+async def test_jwt_parametre_requete_ignore(contexte):
+    """Retour OAuth du navigateur (?access_token=) : pas un outil client."""
+    session, user, _, appels, _ = contexte
+    jwt = create_access_token({'sub': user.id})
+    req = Request({'type':'http', 'method':'GET', 'path':'/', 'query_string':f'access_token={jwt}'.encode(), 'headers':[(b'user-agent', b'MyElectricalData-Client/2.49.2')]})
+    assert (await auth.get_current_user_optional(req, session)).id == user.id
+    await cv.drain()
+    assert appels == []
+
+@pytest.mark.parametrize('variante', ['obligatoire', 'optionnelle'])
+async def test_jwt_inactif_ignore(contexte, variante):
+    session, _, _, appels, _ = contexte
+    inactif = (await session.execute(select(User).where(User.client_id == 'inactif249'))).scalar_one()
+    jwt = create_access_token({'sub': inactif.id})
+    if variante == 'obligatoire':
+        with pytest.raises(HTTPException):
+            await appeler(variante, session, jwt)
+    else:
+        assert await appeler(variante, session, jwt) is None
     await cv.drain()
     assert appels == []
 
@@ -90,10 +131,12 @@ async def test_client_mode_ignore(contexte, monkeypatch):
     await cv.drain()
     assert appels == []
 
-async def test_impersonation(contexte):
+@pytest.mark.parametrize('jeton', ['secret', 'jwt'])
+async def test_impersonation(contexte, jeton):
     session, admin, cible, appels, _ = contexte
-    req = requete(admin.client_secret, extra=[(b'x-impersonate-user-id', cible.id.encode())])
-    actuel = await auth.get_current_user(req, oauth_token=None, bearer_token=HTTPAuthorizationCredentials(scheme='Bearer', credentials=admin.client_secret), db=session)
+    token = admin.client_secret if jeton == 'secret' else create_access_token({'sub': admin.id})
+    req = requete(token, extra=[(b'x-impersonate-user-id', cible.id.encode())])
+    actuel = await auth.get_current_user(req, oauth_token=None, bearer_token=HTTPAuthorizationCredentials(scheme='Bearer', credentials=token), db=session)
     assert (await auth.get_impersonation_context(req, current_user=actuel, db=session)).id == cible.id
     await cv.drain()
     assert [a[0] for a in appels] == [admin.id]
