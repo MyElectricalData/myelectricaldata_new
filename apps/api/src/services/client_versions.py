@@ -50,6 +50,7 @@ MAX_FAMILIES_PER_USER = 20
 BROWSER_FAMILIES = frozenset({"mozilla", "opera"})
 
 _NUMERIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
+_VERSION_PREFIX = re.compile(r"([0-9]+(?:\.[0-9]+)*)(.*)", re.DOTALL)
 
 # V1 <= 1.22.0 et 2.0.0 (publiée sans version) envoient tous deux `MyElectricalData-Client/1.0`.
 MED_CLIENT_FAMILY = "MyElectricalData-Client"
@@ -87,6 +88,18 @@ def _numeric_version(version: str) -> Optional[tuple[int, ...]]:
     if not _NUMERIC_VERSION.fullmatch(version):
         return None
     return tuple(int(p) for p in version.split("."))
+
+
+def version_sort_key(version: str) -> tuple[tuple[int, ...], bool, str]:
+    """Clé de tri d'une version libre (2.9 < 2.50) ; à trier en `reverse` pour avoir la plus récente d'abord.
+
+    Un suffixe (`2.50.0rc1`, `2026.1.0b3`) passe sous la version finale. Sans numéro lisible : après toutes les
+    autres, la version absente en tout dernier.
+    """
+    match = _VERSION_PREFIX.fullmatch(version)
+    if match is None:
+        return (), False, version
+    return tuple(int(part) for part in match[1].split(".")), not match[2], match[2]
 
 
 def is_up_to_date(family: str, version: str, latest: str) -> bool:

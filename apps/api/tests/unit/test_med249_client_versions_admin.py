@@ -129,6 +129,26 @@ async def test_statistiques(contexte):
     }
 
 
+async def test_statistiques_versions_de_la_plus_recente_a_la_plus_ancienne(contexte):
+    """L'ordre suit le numéro de version, pas le nombre de comptes ni l'ordre alphabétique (2.9 < 2.50)."""
+    session, _ = contexte
+    users = [utilisateur(i) for i in range(6)]
+    session.add_all(users)
+    await session.flush()
+    t = datetime.now(timezone.utc)
+    versions = ["2.9.0", "2.9.0", "2.9.0", "", "2.50.1", "2.50.0"]
+    session.add_all([client(u, "MyElectricalData-Client", v, t) for u, v in zip(users, versions)])
+    await session.commit()
+    data = (await admin.get_global_stats(current_user=users[0], db=session)).data
+    (famille,) = data["client_versions"]["families"]
+    assert [(v["version"], v["users"]) for v in famille["versions"]] == [
+        ("2.50.1", 1),
+        ("2.50.0", 1),
+        ("2.9.0", 3),
+        ("", 1),
+    ]
+
+
 async def test_statistiques_vides(contexte):
     session, _ = contexte
     data = (await admin.get_global_stats(current_user=utilisateur(99), db=session)).data

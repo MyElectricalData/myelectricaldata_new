@@ -4,24 +4,9 @@ import { adminApi } from '@/api/admin'
 import { Users, Activity, XCircle, ChevronDown, ChevronUp, ArrowUpDown, ArrowUp, ArrowDown, Trash2, AlertTriangle } from 'lucide-react'
 import { LoadingOverlay } from '@/components/LoadingOverlay'
 import { toast } from '@/stores/notificationStore'
-import { clientVersionStatus } from './clientVersionStatus'
 
 type SortField = 'total' | 'cached' | 'no_cache'
 type SortDirection = 'asc' | 'desc'
-
-// MED-249 : répartition des versions de clients (GET /admin/stats, client_versions)
-interface ClientVersionRow {
-  version: string
-  users: number
-  up_to_date: boolean
-  ambiguous: boolean
-  comparable: boolean
-}
-interface ClientFamilyRow {
-  family: string
-  users: number
-  versions: ClientVersionRow[]
-}
 
 export default function Dashboard() {
   const [showAllEndpoints, setShowAllEndpoints] = useState(false)
@@ -170,47 +155,6 @@ export default function Dashboard() {
             </div>
             <p className="text-xl font-bold">{stats.date}</p>
           </div>
-        </div>
-      )}
-
-      {/* MED-249 : versions des clients vues derrière les client_secret */}
-      {stats && (
-        <div>
-          <h2 className="text-2xl font-bold mb-1">Versions des clients</h2>
-          <p className="text-sm text-gray-500 mb-4">
-            Dernier User-Agent vu par outil et par utilisateur. Repère : version de la passerelle {stats.client_versions?.latest ?? '-'}.
-          </p>
-          {!stats.client_versions || stats.client_versions.families.length === 0 ? (
-            <div className="card text-sm text-gray-500">Aucun client détecté</div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {stats.client_versions.families.map((family: ClientFamilyRow) => (
-                <div key={family.family} className="card">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-semibold">{family.family}</span>
-                    <span className="text-sm text-gray-500">{family.users} utilisateurs</span>
-                  </div>
-                  <ul className="space-y-1">
-                    {family.versions.map((v: ClientVersionRow) => {
-                      const { label, dotClass } = clientVersionStatus(v)
-                      return (
-                        <li key={v.version} className="flex items-center gap-2 text-sm">
-                          <span
-                            role="img"
-                            aria-label={label}
-                            title={label}
-                            className={`inline-block w-2 h-2 rounded-full ${dotClass}`}
-                          />
-                          <span className="font-mono">{v.version || 'sans version'}</span>
-                          <span title={`${v.users} utilisateurs`} className="ml-auto text-gray-500">{v.users}</span>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          )}
         </div>
       )}
 

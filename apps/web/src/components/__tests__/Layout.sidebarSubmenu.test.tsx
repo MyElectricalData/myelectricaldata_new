@@ -255,6 +255,7 @@ describe('Layout : administration, barre déployée (garde de non-régression)',
     fireEvent.click(adminChevron(desktopNav()))
 
     expect(desktopNav().querySelector('a[href="/admin/users"]')).not.toBeNull()
+    expect(desktopNav().querySelector('a[href="/admin/stats"]')).not.toBeNull()
     expect(within(desktopNav()).getByRole('link', { name: /Administration/ })).toHaveAttribute('href', '/admin')
   })
 
