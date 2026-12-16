@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.53.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.52.1...2.53.0) (2026-12-16)
+
+### Features
+
+* **admin:** MED-249 / onglet Statistiques, versions des clients triées ([844186c](https://github.com/MyElectricalData/myelectricaldata_new/commit/844186c098edb423b107821f6a6f33f2a712e520))
+
 ## [2.52.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.52.0...2.52.1) (2026-12-16)
 
 ### Bug Fixes
