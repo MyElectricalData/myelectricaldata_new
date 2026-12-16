@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -50,4 +50,26 @@ it('affiche un tiret pour un utilisateur sans client', async () => {
   const index = headers.findIndex(h => /Clients/i.test(h.textContent || ''))
   expect(index).toBeGreaterThanOrEqual(0)
   expect(within(row).getAllByRole('cell')[index].textContent?.trim()).toBe('-')
+})
+// MED-249 : filtre par état du client, mêmes règles que les pastilles (HomeAssistant n'est jamais « obsolète »)
+const emails = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent ?? '').map((t) => t.match(/[a-z-]+@example\.test/)?.[0]).filter(Boolean)
+it.each([
+  ['obsolete', ['vieux@example.test']],
+  ['ambiguous', ['indetermine@example.test']],
+  ['to_update', ['vieux@example.test', 'indetermine@example.test']],
+  ['up_to_date', ['ajour@example.test']],
+  ['none', ['sans@example.test']],
+  ['all', ['vieux@example.test', 'indetermine@example.test', 'ajour@example.test', 'ha@example.test', 'sans@example.test']],
+])('filtre Client = %s', async (valeur, attendus) => {
+  adminApi.listUsers.mockResolvedValue({ success: true, data: { users: [
+    user('vieux', [client('MyElectricalData-Client', '2.22.0', false)]),
+    user('indetermine', [client('MyElectricalData-Client', '1.0', false, true)]),
+    user('ajour', [client('MyElectricalData-Client', '2.53.0', true)]),
+    user('ha', [client('HomeAssistant', '2026.12.2', false)]),
+    user('sans', []),
+  ] } })
+  afficher()
+  await screen.findByText('vieux@example.test')
+  fireEvent.change(screen.getByLabelText('Filtrer par client'), { target: { value: valeur } })
+  expect(emails().sort()).toEqual([...attendus].sort())
 })

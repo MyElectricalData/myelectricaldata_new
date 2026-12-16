@@ -31,6 +31,7 @@ La page affiche tous les utilisateurs avec :
 - **Statut** : Tous / Actifs / Inactifs
 - **Rôle** : Tous / Admin / Utilisateur
 - **Consentement** : Tous / Avec / Sans
+- **Client** : Tous / À mettre à jour (obsolète ou indéterminée) / Version obsolète / Indéterminée (1.9.0 à 2.0.0) / À jour / Aucun client vu. Mêmes règles que les pastilles de la colonne Clients : un compte qui n'a que HomeAssistant ou un script n'est jamais « à mettre à jour »
 - **Recherche** : Par email
 
 ### Colonne Clients
