@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 // MED-146 : une saison laissée sans plage suit les plages habituelles, elle n'en devient pas une copie
@@ -14,12 +14,12 @@ vi.mock('@/stores/notificationStore', () => ({ toast }))
 
 import SeasonalOffpeakEditor from '@/components/SeasonalOffpeakEditor'
 
-const renderEditor = (offpeakHours: unknown) => {
+const renderEditor = (offpeakHours: unknown, disabled = false) => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => (
     <QueryClientProvider client={client}>{children}</QueryClientProvider>
   )
-  return render(<SeasonalOffpeakEditor pdlId="PDL1" offpeakHours={offpeakHours} />, { wrapper })
+  return render(<SeasonalOffpeakEditor pdlId="PDL1" offpeakHours={offpeakHours} disabled={disabled} />, { wrapper })
 }
 
 describe('SeasonalOffpeakEditor', () => {
@@ -46,38 +46,6 @@ describe('SeasonalOffpeakEditor', () => {
     expect(screen.getAllByDisplayValue('22:00')).toHaveLength(2)
   })
 
-  // F1, RED : le dernier jour décoché doit être transmis explicitement.
-  it('enregistre une liste vide après avoir décoché le dernier jour entièrement HC', async () => {
-    renderEditor({
-      ranges: ['22:00-06:00'],
-      full_offpeak_weekdays: [2],
-      seasons: { since: null, winter: ['22:00-06:00'], summer: ['22:00-06:00'] },
-    })
-
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
-    fireEvent.click(screen.getByText('Enregistrer les jours'))
-
-    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
-    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
-    expect(payload.offpeak_hours.full_offpeak_weekdays).toEqual([])
-  })
-
-  // F2 (MED-230) : contrat HC simple, sans saisons. Les jours se règlent sans activer les saisons,
-  // et leur enregistrement n'envoie pas la clé seasons (les saisons existantes sont gardées par le backend).
-  it('règle les jours entièrement HC sans activer les saisons', async () => {
-    renderEditor({ ranges: ['22:00-06:00'] })
-
-    expect(screen.getByRole('checkbox', { name: /saisonnières/ })).toHaveProperty('checked', false)
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Sam' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Dim' }))
-    fireEvent.click(screen.getByText('Enregistrer les jours'))
-
-    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
-    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
-    expect(payload.offpeak_hours).toEqual({ ranges: ['22:00-06:00'], full_offpeak_weekdays: [5, 6] })
-    expect('seasons' in payload.offpeak_hours).toBe(false)
-  })
-
   it('enregistrer les saisons garde les jours entièrement HC déjà enregistrés', async () => {
     renderEditor({ ranges: ['22:00-06:00'], full_offpeak_weekdays: [2], seasons: { since: null, winter: ['22:00-06:00'], summer: [] } })
 
@@ -88,6 +56,51 @@ describe('SeasonalOffpeakEditor', () => {
     expect(payload.offpeak_hours.full_offpeak_weekdays).toEqual([2])
   })
 
+})
+
+describe('jours entièrement HC : enregistrement auto', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    pdlApi.updateContract.mockReset().mockImplementation(() => Promise.resolve({ success: true }))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+  })
+
+  afterEach(() => vi.useRealTimers())
+
+  // F1, RED : le dernier jour décoché doit être transmis explicitement.
+  it('enregistre une liste vide après avoir décoché le dernier jour entièrement HC', async () => {
+    renderEditor({
+      ranges: ['22:00-06:00'],
+      autre_cle: 'conservée',
+      full_offpeak_weekdays: [2],
+      seasons: { since: null, winter: ['22:00-06:00'], summer: ['22:00-06:00'] },
+    })
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    await act(async () => { vi.advanceTimersByTime(500) })
+
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
+    expect(payload.offpeak_hours).toEqual({ ranges: ['22:00-06:00'], autre_cle: 'conservée', full_offpeak_weekdays: [] })
+    expect('seasons' in payload.offpeak_hours).toBe(false)
+  })
+
+  // F2 (MED-230) : contrat HC simple, sans saisons. Les jours se règlent sans activer les saisons,
+  // et leur enregistrement n'envoie pas la clé seasons (les saisons existantes sont gardées par le backend).
+  it('règle les jours entièrement HC sans activer les saisons', async () => {
+    renderEditor({ ranges: ['22:00-06:00'] })
+
+    expect(screen.getByRole('checkbox', { name: /saisonnières/ })).toHaveProperty('checked', false)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sam' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Dim' }))
+    await act(async () => { vi.advanceTimersByTime(500) })
+
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
+    expect(payload.offpeak_hours).toEqual({ ranges: ['22:00-06:00'], full_offpeak_weekdays: [5, 6] })
+    expect('seasons' in payload.offpeak_hours).toBe(false)
+  })
+
   // Revue Codex : enregistrer les jours ne réinitialise pas les plages saisonnières en cours de saisie
   it('enregistrer les jours garde les plages saisonnières modifiées et pas encore enregistrées', async () => {
     const saved = { ranges: ['22:00-06:00'], seasons: { since: null, winter: ['22:00-06:00'], summer: ['11:00-17:00'] } }
@@ -96,13 +109,93 @@ describe('SeasonalOffpeakEditor', () => {
     fireEvent.change(winterStart, { target: { value: '23:00' } })
     expect(screen.getAllByDisplayValue('23:00')).toHaveLength(1)
 
-    fireEvent.click(screen.getByLabelText('Mer'))
-    fireEvent.click(screen.getByText('Enregistrer les jours'))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    await act(async () => { vi.advanceTimersByTime(500) })
     await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
 
     // Le PDL est rechargé avec les jours enregistrés : les saisons en cours de saisie restent
     view.rerender(<SeasonalOffpeakEditor pdlId="PDL1" offpeakHours={{ ...saved, full_offpeak_weekdays: [2] }} />)
     expect(screen.getAllByDisplayValue('23:00')).toHaveLength(1)
-    expect((screen.getByLabelText('Mer') as HTMLInputElement).checked).toBe(true)
+    expect((screen.getByRole('checkbox', { name: 'Mer' }) as HTMLInputElement).checked).toBe(true)
+  })
+
+  it('ne propose plus de bouton pour enregistrer les jours', () => {
+    renderEditor({ ranges: ['22:00-06:00'] })
+    expect(screen.queryByText('Enregistrer les jours')).toBeNull()
+  })
+
+  it('enregistre après 500 ms et pas avant', async () => {
+    renderEditor({ ranges: ['22:00-06:00'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    await act(async () => { vi.advanceTimersByTime(499) })
+    expect(pdlApi.updateContract).not.toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    expect(pdlApi.updateContract).toHaveBeenCalledWith('PDL1', {
+      offpeak_hours: { ranges: ['22:00-06:00'], full_offpeak_weekdays: [2] },
+    })
+  })
+
+  it('regroupe les clics rapides et trie les jours enregistrés', async () => {
+    renderEditor({ ranges: ['22:00-06:00'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Dim' }))
+    await act(async () => { vi.advanceTimersByTime(200) })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sam' }))
+    await act(async () => { vi.advanceTimersByTime(499) })
+    expect(pdlApi.updateContract).not.toHaveBeenCalled()
+    await act(async () => { vi.advanceTimersByTime(1) })
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    expect(pdlApi.updateContract).toHaveBeenCalledWith('PDL1', {
+      offpeak_hours: { ranges: ['22:00-06:00'], full_offpeak_weekdays: [5, 6] },
+    })
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
+  })
+
+  it('annule l’enregistrement au démontage', async () => {
+    const view = renderEditor({ ranges: ['22:00-06:00'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    await act(async () => { vi.advanceTimersByTime(499) })
+    view.unmount()
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(pdlApi.updateContract).not.toHaveBeenCalled()
+  })
+
+  it('ne montre pas de toast de succès après l’enregistrement', async () => {
+    renderEditor({ ranges: ['22:00-06:00'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('affiche une erreur et restaure les jours enregistrés en cas d’échec', async () => {
+    pdlApi.updateContract.mockImplementationOnce(() => Promise.reject(new Error('boom')))
+    renderEditor({ ranges: ['22:00-06:00'] })
+    const mercredi = screen.getByRole('checkbox', { name: 'Mer' }) as HTMLInputElement
+    fireEvent.click(mercredi)
+    expect(mercredi.checked).toBe(true)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Les jours entièrement en heures creuses n'ont pas pu être enregistrés"))
+    expect(mercredi.checked).toBe(false)
+  })
+
+  it('ne lance aucun enregistrement si le composant est désactivé', async () => {
+    renderEditor({ ranges: ['22:00-06:00'] }, true)
+    const mercredi = screen.getByRole('checkbox', { name: 'Mer' }) as HTMLInputElement
+    expect(mercredi.disabled).toBe(true)
+    fireEvent.click(mercredi)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(pdlApi.updateContract).not.toHaveBeenCalled()
+    expect(mercredi.checked).toBe(false)
+  })
+
+  it('affiche le libellé et l’icône CalendarDays dans le bloc des jours', () => {
+    const view = renderEditor({ ranges: ['22:00-06:00'] })
+    const bloc = view.container.querySelector('[data-tour="pdl-offpeak-full-days"]')
+    expect(bloc).not.toBeNull()
+    if (!bloc) throw new Error('Bloc des jours introuvable')
+    expect(within(bloc as HTMLElement).getByText('Jours entièrement en heures creuses')).toBeTruthy()
+    expect(bloc.querySelector('svg.lucide-calendar-days')).not.toBeNull()
   })
 })
