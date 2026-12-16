@@ -58,7 +58,9 @@ async def test_liste_et_tri(contexte):
     assert lignes[b.id] == []
     assert [x["family"] for x in lignes[a.id]] == ["HomeAssistant", "MyElectricalData-Client"]
     assert lignes[a.id][0]["up_to_date"] is True and lignes[a.id][0]["ambiguous"] is False
+    assert lignes[a.id][0]["comparable"] is False  # HomeAssistant : sa version n'est pas celle de la passerelle
     assert lignes[a.id][1]["up_to_date"] is False and lignes[a.id][1]["ambiguous"] is True
+    assert lignes[a.id][1]["comparable"] is True
     assert (
         datetime.fromisoformat(lignes[a.id][0]["last_seen"].replace("Z", "+00:00")).date()
         == (t + timedelta(days=1)).date()
@@ -112,14 +114,16 @@ async def test_statistiques(contexte):
                 "family": "MyElectricalData-Client",
                 "users": 3,
                 "versions": [
-                    {"version": "2.49.2", "users": 2, "up_to_date": False, "ambiguous": False},
-                    {"version": "1.0", "users": 1, "up_to_date": False, "ambiguous": True},
+                    {"version": "2.49.2", "users": 2, "up_to_date": False, "ambiguous": False, "comparable": True},
+                    {"version": "1.0", "users": 1, "up_to_date": False, "ambiguous": True, "comparable": True},
                 ],
             },
             {
                 "family": "HomeAssistant",
                 "users": 1,
-                "versions": [{"version": "2024.12.1", "users": 1, "up_to_date": False, "ambiguous": False}],
+                "versions": [
+                    {"version": "2024.12.1", "users": 1, "up_to_date": False, "ambiguous": False, "comparable": False}
+                ],
             },
         ],
     }

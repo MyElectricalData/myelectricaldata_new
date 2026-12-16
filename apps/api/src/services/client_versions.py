@@ -1,8 +1,10 @@
 """Versions des clients qui appellent la passerelle (MED-249).
 
-Chaque appel authentifié par client_secret porte un User-Agent ; son premier jeton donne la famille
-de l'outil (`MyElectricalData-Client`, `HomeAssistant`, `python-requests`…) et sa version. On garde
-UNE ligne par (utilisateur, famille) dans `user_client_versions`, pour l'administration.
+Chaque appel d'un outil (client_secret en Bearer, ou JWT obtenu par POST /accounts/token et envoyé dans
+l'en-tête Authorization, cas de Home Assistant ; jamais le cookie du navigateur) porte un User-Agent ;
+son premier jeton donne la famille de l'outil (`MyElectricalData-Client`, `HomeAssistant`,
+`python-requests`…) et sa version. On garde UNE ligne par (utilisateur, famille) dans
+`user_client_versions`, pour l'administration.
 
 Chemin chaud de l'auth (MED-156, MED-240) : la capture n'émet aucune requête SQL dans la requête. Elle
 parse l'en-tête, consulte un throttle en mémoire (par worker) et planifie une écriture de fond sur sa
@@ -69,6 +71,15 @@ def _clean(value: str, limit: int) -> str:
 
 def is_ambiguous(family: str, version: str) -> bool:
     return family == MED_CLIENT_FAMILY and version == AMBIGUOUS_MED_VERSION
+
+
+def is_comparable(family: str) -> bool:
+    """Vrai si les numéros de version de la famille sont ceux de la passerelle.
+
+    Seul `MyElectricalData-Client` suit APP_VERSION. Le User-Agent de HomeAssistant donne la version de Home
+    Assistant, ceux des scripts leur propre numéro : les dire « obsolètes » face à la passerelle serait faux.
+    """
+    return family == MED_CLIENT_FAMILY
 
 
 def _numeric_version(version: str) -> Optional[tuple[int, ...]]:
@@ -169,11 +180,16 @@ async def record_client_version(user_id: str, info: ClientInfo, now: Optional[da
             await session.execute(stmt)
             await session.commit()
     except Exception as exc:  # best-effort : jamais d'effet sur l'appelant
+        # Écriture ratée (pool saturé, base indisponible) : sans ceci, le throttle garderait l'instant noté par
+        # should_record() et l'utilisateur ne serait retenté qu'une heure plus tard.
+        _forget(user_id, info)
         logger.warning("[CLIENT_VERSIONS] écriture ignorée (%s): %s", info.family, type(exc).__name__)
     return None
 
 
 async def _record_safely(user_id: str, info: ClientInfo) -> None:
+    # record_client_version avale déjà ses erreurs (et oublie l'entrée du throttle) ; ce filet couvre le reste
+    # (annulation exclue : CancelledError n'est pas une Exception).
     try:
         await record_client_version(user_id, info)
     except Exception as exc:

@@ -35,9 +35,10 @@ La page affiche tous les utilisateurs avec :
 
 ### Colonne Clients
 
-La passerelle note, pour chaque compte, la famille et la version de l'outil qui l'appelle avec son `client_secret` : premier jeton du `User-Agent` (`MyElectricalData-Client/2.50.1`, `HomeAssistant/2024.12.1`, `curl/8.4.0`…). Un compte qui utilise plusieurs outils a une ligne par famille. Les navigateurs sont ignorés, de même que les connexions par cookie (session web).
+La passerelle note, pour chaque compte, la famille et la version de l'outil qui l'appelle avec son `client_secret` (ou avec le JWT obtenu par `POST /accounts/token` et envoyé en `Authorization: Bearer`, cas de Home Assistant) : premier jeton du `User-Agent` (`MyElectricalData-Client/2.50.1`, `HomeAssistant/2024.12.1`, `curl/8.4.0`…). Un compte qui utilise plusieurs outils a une ligne par famille. Les navigateurs sont ignorés, de même que les connexions par cookie (session web).
 
-- **À jour** : comparaison à la version de la passerelle. Pour `MyElectricalData-Client`, une version égale ou plus récente est à jour (le client peut avoir un correctif d'avance) ; pour les autres familles, seule l'égalité compte.
+- **À jour** : comparaison à la version de la passerelle. Pour `MyElectricalData-Client`, une version égale ou plus récente est à jour (le client peut avoir un correctif d'avance) ; les autres familles ne sont pas comparables (leur numéro est celui de l'outil, pas de la passerelle) et s'affichent en gris, jamais « obsolètes ».
+- **Non comparable** : `HomeAssistant`, scripts et autres outils, dont le numéro de version n'est pas celui de la passerelle.
 - **Indéterminée** : `MyElectricalData-Client/1.0` désigne le client V1 (jusqu'à 1.22.0) ou la 2.0.0, publiée sans numéro de version : les deux sont indiscernables.
 - **HomeAssistant** : la version est celle de Home Assistant, pas celle de l'intégration.
 - La mise à jour est approximative : une écriture au plus par heure et par couple compte/famille, sauf changement de version.

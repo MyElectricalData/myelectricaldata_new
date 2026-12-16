@@ -68,3 +68,16 @@ async def test_erreur_base_avalee(monkeypatch):
         raise RuntimeError('base indisponible')
     monkeypatch.setattr(database, 'async_session_maker', panne)
     assert await cv.record_client_version('u', cv.parse_client_ua('Client/1')) is None
+
+async def test_erreur_base_oublie_le_throttle(monkeypatch):
+    """Une écriture ratée (pool saturé) ne doit pas masquer l'utilisateur pendant une heure."""
+    cv.reset_throttle()
+    def panne():
+        raise RuntimeError('base indisponible')
+    monkeypatch.setattr(database, 'async_session_maker', panne)
+    info = cv.parse_client_ua('Client/1')
+    assert cv.should_record('u', info) is True
+    assert cv.should_record('u', info) is False  # noté : throttle actif
+    await cv.record_client_version('u', info)
+    assert cv.should_record('u', info) is True  # écriture ratée : retentée au prochain appel
+    cv.reset_throttle()

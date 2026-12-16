@@ -14,15 +14,23 @@ function afficher(families: unknown[]) {
   render(<Dashboard />, { wrapper })
 }
 it('affiche les familles, comptes, versions et statut', async () => {
-  afficher([{ family: 'MyElectricalData-Client', users: 3, versions: [{ version: '2.49.2', users: 2, up_to_date: false, ambiguous: false }] }])
+  afficher([{ family: 'MyElectricalData-Client', users: 3, versions: [{ version: '2.49.2', users: 2, up_to_date: false, ambiguous: false, comparable: true }] }])
   expect(await screen.findByText('Versions des clients')).toBeTruthy()
   const nom = screen.getByText('MyElectricalData-Client')
   expect(nom).toBeTruthy()
   expect(screen.getByText('2.49.2')).toBeTruthy()
   expect(screen.queryByText(/obsolète/i) || screen.queryByTitle(/obsolète/i) || screen.queryByLabelText(/obsolète/i)).toBeTruthy()
-  const zone = nom.closest('section') || nom.parentElement?.parentElement
-  expect(zone && within(zone as HTMLElement).getByText(/3/)).toBeTruthy()
-  expect(zone && within(zone as HTMLElement).getByText(/2/)).toBeTruthy()
+  const carte = nom.closest('.card') as HTMLElement
+  expect(within(carte).getByText('3 utilisateurs')).toBeTruthy()
+  // le compteur de la version est un vrai texte (pas du contenu CSS), lu dans la ligne de sa version
+  const ligne = screen.getByText('2.49.2').closest('li') as HTMLElement
+  expect(within(ligne).getByText('2', { exact: true })).toBeTruthy()
+})
+it('ne dit pas obsolète une famille non comparable à la passerelle', async () => {
+  afficher([{ family: 'HomeAssistant', users: 1, versions: [{ version: '2024.12.1', users: 1, up_to_date: false, ambiguous: false, comparable: false }] }])
+  expect(await screen.findByText('HomeAssistant')).toBeTruthy()
+  expect(screen.queryByLabelText(/obsolète/i)).toBeNull()
+  expect(screen.getByLabelText(/Non comparable/i)).toBeTruthy()
 })
 it('affiche un état vide', async () => {
   afficher([])

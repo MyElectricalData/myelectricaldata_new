@@ -43,6 +43,8 @@ bearer_scheme = HTTPBearer(auto_error=False)
 def _capture_client(request: Request, user: User) -> None:
     """MED-249: note la version du client (User-Agent), best-effort, sans SQL ni attente dans la requête."""
     try:
+        if settings.CLIENT_MODE:  # base SQLite du client local : table jamais écrite (MED-194), pas de capture
+            return
         client_versions.capture_client_version(request, user)
     except Exception:  # jamais d'effet sur l'authentification
         logger.debug("[AUTH] capture de version client ignorée", exc_info=True)
@@ -108,6 +110,9 @@ async def get_current_user(
     """Get current authenticated user from JWT token (cookie or header) or API key"""
     # Priority order: httpOnly cookie > Bearer header > OAuth2 token
     token = None
+    # MED-249: only a token from the Authorization header is a client tool (HomeAssistant & co log in by
+    # POST /accounts/token then send the JWT as Bearer); the httpOnly cookie is the web app's browser session.
+    from_header = False
 
     # CLIENT MODE: Auto-authenticate as local user (no token required)
     if settings.CLIENT_MODE:
@@ -125,11 +130,13 @@ async def get_current_user(
     # 2. Fallback to Bearer header (for API clients)
     if not token and bearer_token:
         token = bearer_token.credentials
+        from_header = True
         logger.debug("[AUTH] Token from Bearer header")
 
     # 3. Fallback to OAuth2 token
     if not token and oauth_token:
         token = oauth_token
+        from_header = True
         logger.debug("[AUTH] Token from OAuth2 scheme")
 
     if not token:
@@ -156,6 +163,8 @@ async def get_current_user(
                             detail="Email not verified. Please check your email for verification link.",
                         )
                     logger.debug("[AUTH] User authenticated successfully")
+                    if from_header:
+                        _capture_client(request, user)
                     return user
                 else:
                     logger.debug("[AUTH] User is inactive")
@@ -193,6 +202,9 @@ async def get_current_user_optional(
 
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header[7:]
+    # MED-249: a JWT is a client tool only when it comes from the Authorization header (not the OAuth
+    # callback query param, not the browser cookie)
+    from_header = bool(token)
 
     # Try to get token from query params (for OAuth callbacks)
     if not token:
@@ -215,6 +227,8 @@ async def get_current_user_optional(
             user = result.scalar_one_or_none()
             await _release_auth_transaction(db, owned)
             if user and user.is_active:
+                if from_header:
+                    _capture_client(request, user)
                 return user
 
     # Try API key (client_secret)

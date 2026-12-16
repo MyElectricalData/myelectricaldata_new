@@ -4,6 +4,7 @@ import { adminApi } from '@/api/admin'
 import { Users, Activity, XCircle, ChevronDown, ChevronUp, ArrowUpDown, ArrowUp, ArrowDown, Trash2, AlertTriangle } from 'lucide-react'
 import { LoadingOverlay } from '@/components/LoadingOverlay'
 import { toast } from '@/stores/notificationStore'
+import { clientVersionStatus } from './clientVersionStatus'
 
 type SortField = 'total' | 'cached' | 'no_cache'
 type SortDirection = 'asc' | 'desc'
@@ -14,6 +15,7 @@ interface ClientVersionRow {
   users: number
   up_to_date: boolean
   ambiguous: boolean
+  comparable: boolean
 }
 interface ClientFamilyRow {
   family: string
@@ -190,25 +192,17 @@ export default function Dashboard() {
                   </div>
                   <ul className="space-y-1">
                     {family.versions.map((v: ClientVersionRow) => {
-                      const label = v.ambiguous
-                        ? 'Version indéterminée (V1 ou 2.0.0)'
-                        : v.up_to_date ? 'Version à jour' : 'Version obsolète'
+                      const { label, dotClass } = clientVersionStatus(v)
                       return (
                         <li key={v.version} className="flex items-center gap-2 text-sm">
                           <span
                             role="img"
                             aria-label={label}
                             title={label}
-                            className={`inline-block w-2 h-2 rounded-full ${
-                              v.ambiguous ? 'bg-gray-400' : v.up_to_date ? 'bg-green-500' : 'bg-amber-500'
-                            }`}
+                            className={`inline-block w-2 h-2 rounded-full ${dotClass}`}
                           />
                           <span className="font-mono">{v.version || 'sans version'}</span>
-                          <span
-                            data-users={v.users}
-                            title={`${v.users} utilisateurs`}
-                            className="ml-auto text-gray-500 after:content-[attr(data-users)]"
-                          />
+                          <span title={`${v.users} utilisateurs`} className="ml-auto text-gray-500">{v.users}</span>
                         </li>
                       )
                     })}

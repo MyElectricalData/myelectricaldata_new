@@ -59,3 +59,9 @@ def test_a_jour():
     assert cv.is_up_to_date('HomeAssistant', '2.50.0', '2.50.0') is True
     assert cv.is_up_to_date('HomeAssistant', '2099.1.1', '2.50.0') is False
     assert cv.is_up_to_date('MyElectricalData-Client', '1.0', '1.0') is False
+
+
+def test_comparable_seule_la_famille_de_la_passerelle():
+    assert cv.is_comparable('MyElectricalData-Client') is True
+    assert cv.is_comparable('HomeAssistant') is False
+    assert cv.is_comparable('python-requests') is False
