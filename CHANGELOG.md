@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.51.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.50.1...2.51.0) (2026-12-16)
+
+### Features
+
+* **api:** MED-249 / capture de la version cliente dans get_current_user(_optional) ([f33b5d7](https://github.com/MyElectricalData/myelectricaldata_new/commit/f33b5d7712cb40a6c4a185753b6c88cd59bf0fcb))
+* **api:** MED-249 / capture des versions de clients, modèle et migration ([d47362a](https://github.com/MyElectricalData/myelectricaldata_new/commit/d47362a29bf96d9e4ead7ccc4e75cc62f7ac7d4a))
+* **api:** MED-249 / clients par utilisateur et répartition famille/version en admin ([abbe3a8](https://github.com/MyElectricalData/myelectricaldata_new/commit/abbe3a87631aca58b60e5e8a654e8a64e4a75f80))
+* **codex:** MED-249 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Dépôt : myelectricaldata_new (passerelle FastAPI + front React). Tâche M ([afd984b](https://github.com/MyElectricalData/myelectricaldata_new/commit/afd984b4eca9b4e0d8cd92636d3d135f29abb6bf))
+* **web:** MED-249 / colonne Clients en admin et encart Versions des clients ([896261b](https://github.com/MyElectricalData/myelectricaldata_new/commit/896261bf943c5c0f8e510f742f8edb9c3ce6579e))
+
+### Refactoring
+
+* **web:** MED-249 / revue, types de l'encart versions et style du test admin ([a5f198f](https://github.com/MyElectricalData/myelectricaldata_new/commit/a5f198f2a7512a2f81066c043b79dd0165da70fc))
+
 ## [2.50.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.50.0...2.50.1) (2026-12-15)
 
 ### Bug Fixes
