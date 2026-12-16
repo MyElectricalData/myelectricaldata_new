@@ -153,13 +153,84 @@ describe('jours entièrement HC : enregistrement auto', () => {
     expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
   })
 
-  it("annule l'enregistrement au démontage", async () => {
+  // Revue MED-250 (Codex #3) : « Enregistré automatiquement » doit tenir même si la carte se ferme avant 500 ms
+  it("envoie aussitôt le choix en attente au démontage, une seule fois", async () => {
     const view = renderEditor({ ranges: ['22:00-06:00'] })
     fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
     await act(async () => { vi.advanceTimersByTime(400) })
     view.unmount()
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
+    const [, payload] = pdlApi.updateContract.mock.calls[0] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
+    expect(payload.offpeak_hours.full_offpeak_weekdays).toEqual([2])
+  })
+
+  it("n'envoie rien au démontage quand aucun choix n'est en attente", async () => {
+    const view = renderEditor({ ranges: ['22:00-06:00'] })
+    view.unmount()
     await act(async () => { vi.advanceTimersByTime(500) })
     expect(pdlApi.updateContract).not.toHaveBeenCalled()
+  })
+
+  // Revue MED-250 (Codex #1) : un second envoi attend la fin du premier, l'ordre des clics est gardé
+  it("n'envoie pas un second enregistrement tant que le premier est en cours", async () => {
+    let finishFirst: (v: { success: boolean }) => void = () => {}
+    pdlApi.updateContract
+      .mockImplementationOnce(() => new Promise((resolve) => { finishFirst = resolve }))
+      .mockImplementation(() => Promise.resolve({ success: true }))
+    renderEditor({ ranges: ['22:00-06:00'] })
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mer' }))
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Sam' }))
+    await act(async () => { vi.advanceTimersByTime(500) })
+    expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
+    await act(async () => { finishFirst({ success: true }) })
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(2))
+    const calls = pdlApi.updateContract.mock.calls as unknown as [string, { offpeak_hours: Record<string, unknown> }][]
+    expect(calls.map(([, p]) => p.offpeak_hours.full_offpeak_weekdays)).toEqual([[2], [2, 5]])
+  })
+
+  // Revue MED-250 (Codex #2) : l'échec d'un ancien envoi ne remet pas les cases en arrière
+  it("garde le choix plus récent à l'écran quand un ancien envoi échoue", async () => {
+    let failFirst: (e: Error) => void = () => {}
+    pdlApi.updateContract
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failFirst = reject }))
+      .mockImplementation(() => Promise.resolve({ success: true }))
+    renderEditor({ ranges: ['22:00-06:00'] })
+    const mercredi = screen.getByRole('checkbox', { name: 'Mer' }) as HTMLInputElement
+    const samedi = screen.getByRole('checkbox', { name: 'Sam' }) as HTMLInputElement
+    fireEvent.click(mercredi)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    fireEvent.click(samedi)
+    await act(async () => { failFirst(new Error('boom')) })
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(mercredi.checked).toBe(true)
+    expect(samedi.checked).toBe(true)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(2))
+    const [, payload] = pdlApi.updateContract.mock.calls[1] as unknown as [string, { offpeak_hours: Record<string, unknown> }]
+    expect(payload.offpeak_hours.full_offpeak_weekdays).toEqual([2, 5])
+  })
+
+  it("une relecture du PDL n'efface pas un choix encore en attente d'envoi", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const wrap = (hours: unknown) => (
+      <QueryClientProvider client={client}><SeasonalOffpeakEditor pdlId="PDL1" offpeakHours={hours} /></QueryClientProvider>
+    )
+    const view = render(wrap({ ranges: ['22:00-06:00'] }))
+    const samedi = screen.getByRole('checkbox', { name: 'Sam' }) as HTMLInputElement
+    fireEvent.click(samedi)
+    // relecture arrivée pendant l'attente, avec des jours enregistrés différents
+    view.rerender(wrap({ ranges: ['22:00-06:00'], full_offpeak_weekdays: [2] }))
+    expect(samedi.checked).toBe(true)
+    await act(async () => { vi.advanceTimersByTime(500) })
+    await waitFor(() => expect(pdlApi.updateContract).toHaveBeenCalledTimes(1))
+    // confirmée par le serveur, la valeur relue reprend la main
+    view.rerender(wrap({ ranges: ['22:00-06:00'], full_offpeak_weekdays: [5] }))
+    await waitFor(() => expect(samedi.checked).toBe(true))
+    expect((screen.getByRole('checkbox', { name: 'Mer' }) as HTMLInputElement).checked).toBe(false)
   })
 
   it("ne montre pas de toast de succès après l'enregistrement", async () => {

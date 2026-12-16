@@ -122,9 +122,8 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const [fullDays, setFullDays] = useState<number[]>(() => parseFullOffpeakDays(offpeakHours))
   // Enregistrement auto des jours, 500 ms après le dernier clic (même délai que la puissance dans PDLCard)
   const daysTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  useEffect(() => () => {
-    if (daysTimeoutRef.current) clearTimeout(daysTimeoutRef.current)
-  }, [])
+  // Dernière liste choisie, pas encore confirmée par le serveur (null : rien en attente)
+  const pendingDaysRef = useRef<number[] | null>(null)
 
   // Nouvelles valeurs du PDL (enregistrement, synchronisation) : saisons et jours se réinitialisent à part
   useEffect(() => {
@@ -133,6 +132,8 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     setRanges(initialRanges(saved, base))
   }, [saved, base])
   useEffect(() => {
+    // Une relecture du PDL n'efface pas un choix plus récent encore en route vers le serveur
+    if (pendingDaysRef.current) return
     setFullDays(parseFullOffpeakDays(offpeakHours))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullDaysKey])
@@ -161,17 +162,32 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const daysMutation = useMutation({
     mutationFn: (days: number[]) =>
       pdlApi.updateContract(pdlId, { offpeak_hours: { ...current(), [FULL_OFFPEAK_KEY]: days } }),
+    // Envois en file, dans l'ordre des clics : un ancien envoi ne peut pas écraser un choix plus récent
+    scope: { id: `pdl-full-offpeak-days-${pdlId}` },
     // Enregistrement silencieux, comme les autres réglages de la carte : seul l'échec se signale,
-    // et les cases reviennent alors aux jours enregistrés
-    onSuccess: () => {
+    // et les cases reviennent alors aux jours enregistrés, sauf si un choix plus récent est en route
+    onSuccess: (_data, days) => {
+      if (pendingDaysRef.current === days) pendingDaysRef.current = null
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
       queryClient.invalidateQueries({ queryKey: ['pdl'] })
     },
-    onError: () => {
-      setFullDays(parseFullOffpeakDays(offpeakHours))
+    onError: (_error, days) => {
+      if (pendingDaysRef.current === days) {
+        pendingDaysRef.current = null
+        setFullDays(parseFullOffpeakDays(offpeakHours))
+      }
       toast.error("Les jours entièrement en heures creuses n'ont pas pu être enregistrés")
     },
   })
+  const { mutate: saveDays } = daysMutation
+
+  // Démontage pendant l'attente (section repliée, page quittée) : envoi immédiat, rien ne se perd
+  useEffect(() => () => {
+    if (!daysTimeoutRef.current) return
+    clearTimeout(daysTimeoutRef.current)
+    daysTimeoutRef.current = null
+    if (pendingDaysRef.current) saveDays(pendingDaysRef.current)
+  }, [saveDays])
 
   const update = (season: OffpeakSeason, index: number, field: keyof Range, value: string) =>
     setRanges((prev) => ({ ...prev, [season]: prev[season].map((r, i) => (i === index ? { ...r, [field]: value } : r)) }))
@@ -185,10 +201,11 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     if (disabled) return
     const next = (fullDays.includes(index) ? fullDays.filter((d) => d !== index) : [...fullDays, index]).sort((a, b) => a - b)
     setFullDays(next)
+    pendingDaysRef.current = next
     if (daysTimeoutRef.current) clearTimeout(daysTimeoutRef.current)
     daysTimeoutRef.current = setTimeout(() => {
       daysTimeoutRef.current = null
-      daysMutation.mutate(next)
+      saveDays(next)
     }, 500)
   }
 
