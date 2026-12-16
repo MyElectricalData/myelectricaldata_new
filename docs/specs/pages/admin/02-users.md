@@ -23,6 +23,7 @@ Fichier : `apps/web/src/pages/Admin/Users.tsx`
 | Actions utilisateurs   | FAIT   |
 | Creation utilisateur   | FAIT   |
 | Statistiques           | FAIT   |
+| Versions des clients   | FAIT   |
 
 ## Details implementation
 
@@ -35,6 +36,7 @@ Tableau avec colonnes :
 - Role
 - Statut (actif/inactif)
 - Mode debug (oui/non)
+- Clients (MED-249) : famille et version de chaque outil vu sur le compte, pastille a jour / obsolete / indeterminee
 - Date de creation
 - Actions
 
@@ -79,7 +81,7 @@ Tableau avec colonnes :
 
 ## API utilisee
 
-- `GET /admin/users` : Liste des utilisateurs
+- `GET /admin/users` : Liste des utilisateurs, avec `clients[]` par utilisateur (`family`, `version`, `last_seen`, `up_to_date`, `ambiguous`, table `user_client_versions`)
 - `POST /admin/users` : Creer un utilisateur
 - `PUT /admin/users/{id}` : Modifier un utilisateur
 - `DELETE /admin/users/{id}` : Supprimer un utilisateur
