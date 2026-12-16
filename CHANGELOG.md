@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.52.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.51.0...2.52.0) (2026-12-16)
+
+### Features
+
+* **codex:** MED-250 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Depot : myelectricaldata (front React + Vite + vitest dans apps/web). Ta ([d3b07d1](https://github.com/MyElectricalData/myelectricaldata_new/commit/d3b07d1c86ccba1646a28b8777bc9851b410d46b))
+* **web:** MED-250 / bloc des jours entièrement HC aligné sur la carte, enregistrement auto ([d49f83e](https://github.com/MyElectricalData/myelectricaldata_new/commit/d49f83ee12fa6bbedfd37af7d3d43981635e70eb))
+
+### Bug Fixes
+
+* **web:** MED-250 / revue, envois des jours en file, choix récent gardé, envoi au démontage ([0b5d452](https://github.com/MyElectricalData/myelectricaldata_new/commit/0b5d452c4e7dc7f0765f819068747866463f5ecf))
+
 ## [2.51.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.50.1...2.51.0) (2026-12-16)
 
 ### Features
