@@ -18,6 +18,7 @@ from ..services.price_update_service import PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
 from ..config.version import APP_VERSION
+from ..services.client_version_history import RETENTION_DAYS as CLIENT_HISTORY_DAYS, history as client_versions_history
 from ..services.client_versions import is_ambiguous, is_comparable, is_up_to_date, version_sort_key
 from ..logging_config import LOG_LEVELS, log_list_key
 from ..adapters.enedis_format import as_point, contract_v5_to_2026, extract_points
@@ -646,6 +647,17 @@ async def toggle_user_debug_mode(
             "debug_mode": user.debug_mode
         }
     )
+
+
+@router.get("/client-versions/history", response_model=APIResponse)
+async def get_client_versions_history(
+    current_user: User = Depends(require_permission('admin_dashboard')),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    family: str = Query(..., min_length=1, max_length=64),
+    days: Annotated[int, Query(ge=1, le=CLIENT_HISTORY_DAYS)] = 30,
+) -> APIResponse:
+    """MED-249: nombre de comptes vus par jour et par version, pour une famille d'outil (onglet Statistiques)."""
+    return APIResponse(success=True, data=await client_versions_history(db, family, days))
 
 
 @router.get("/stats", response_model=APIResponse)

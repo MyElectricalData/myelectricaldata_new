@@ -59,6 +59,11 @@ export const adminApi = {
     return apiClient.get('admin/stats', params)
   },
 
+  // MED-249 : comptes vus par jour et par version pour une famille d'outil
+  getClientVersionsHistory: async (family: string, days: number) => {
+    return apiClient.get('admin/client-versions/history', { family, days })
+  },
+
   getLogs: async (level?: string, limit?: number, offset?: number) => {
     const params: Record<string, string | number> = {}
     if (level) params.level = level

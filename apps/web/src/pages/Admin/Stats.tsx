@@ -4,6 +4,7 @@ import { XCircle } from 'lucide-react'
 import { adminApi } from '@/api/admin'
 import { LoadingOverlay } from '@/components/LoadingOverlay'
 import { clientVersionStatus } from './clientVersionStatus'
+import ClientVersionsHistory from './ClientVersionsHistory'
 
 // MED-249 : répartition des versions de clients (GET /admin/stats, client_versions)
 interface ClientVersionRow {
@@ -115,6 +116,9 @@ export default function Stats() {
               ))}
             </div>
           )}
+          <div className="mt-6">
+            <ClientVersionsHistory families={clientVersions.families.map((f) => f.family)} />
+          </div>
         </div>
       )}
     </div>

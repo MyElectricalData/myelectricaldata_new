@@ -20,6 +20,7 @@ Fichier : `apps/web/src/pages/Admin/Stats.tsx`
 | -------------------- | ------ |
 | Versions des clients | FAIT   |
 | Periode d'observation | FAIT  |
+| Historique quotidien | FAIT   |
 
 ## Details implementation
 
@@ -32,6 +33,15 @@ Une carte par famille d'outil (`MyElectricalData-Client`, `HomeAssistant`…), a
 
 - **Periode** : selecteur « Clients vus » (depuis le debut, 90, 30 ou 7 derniers jours) : ne compte que les lignes dont `last_seen` tombe dans la fenetre, pour ecarter les comptes dormants. Parametre `client_days` (1 a 365) de `GET /admin/stats`, absent = tous ; la reponse le renvoie dans `client_versions.days`. Un ancien backend ignore le parametre.
 
+### Historique quotidien (FAIT, MED-249)
+
+Graphe en barres empilees sous les cartes (`ClientVersionsHistory.tsx`) : comptes vus chaque jour, par version, pour une famille choisie (premiere famille par defaut) sur 30, 90 ou 365 jours. Au-dela de 6 versions, les moins vues sur la periode sont regroupees dans « Autres » (`historyChart.ts`).
+
+- **Releve** : tache de fond `snapshot_client_versions_task` (leader seul, MED-174), toutes les 10 minutes environ ; elle compte les lignes de `user_client_versions` dont `last_seen` tombe dans le jour UTC courant, par famille et version, et remplace les lignes de ce jour dans `client_version_daily`. Le dernier releve du jour fait foi.
+- **Donnees** : agregats seuls (jour, famille, version, nombre de comptes), aucun identifiant de compte. Retention 400 jours (`RETENTION_DAYS`, `apps/api/src/services/client_version_history.py`).
+- **Limite** : un compte qui change de version dans la journee n'est compte que dans sa derniere version ; un jour sans releve (pods arretes) manque au graphe.
+- **Ancien backend** : la route repond 404, le graphe affiche « Historique indisponible » sans casser l'onglet.
+
 Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` des appels authentifies par `client_secret` en Bearer ou par un JWT envoye dans l'en-tete `Authorization` (cas de Home Assistant ; navigateurs et cookie de session exclus, capture best-effort et throttlee).
 
 ## Permissions requises
@@ -42,6 +52,7 @@ Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` d
 ## API utilisee
 
 - `GET /admin/stats?client_days=<1-365>` : `client_versions` (`latest`, `days`, `families[]` avec `users` et `versions[]`)
+- `GET /admin/client-versions/history?family=<famille>&days=<1-400>` : `{family, days, versions[], points[{day, versions{version: comptes}}]}`, versions de la plus recente a la plus ancienne
 
 ## Notes
 
