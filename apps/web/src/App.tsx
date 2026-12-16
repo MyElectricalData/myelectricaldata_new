@@ -16,6 +16,7 @@ import ConsentRedirect from './pages/ConsentRedirect'
 import Settings from './pages/Settings'
 import VerifyEmail from './pages/VerifyEmail'
 import AdminDashboard from './pages/Admin/Dashboard'
+import AdminStats from './pages/Admin/Stats'
 import AdminUsers from './pages/Admin/Users'
 import AdminRoles from './pages/Admin/Roles'
 import AdminOffers from './pages/Admin/Offers'
@@ -477,6 +478,18 @@ function App() {
             <PermissionRoute resource="admin_dashboard">
               <Layout>
                 <AdminDashboard />
+              </Layout>
+            </PermissionRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/stats"
+        element={
+          <ProtectedRoute>
+            <PermissionRoute resource="admin_dashboard">
+              <Layout>
+                <AdminStats />
               </Layout>
             </PermissionRoute>
           </ProtectedRoute>

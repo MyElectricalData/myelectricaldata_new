@@ -18,7 +18,7 @@ from ..services.price_update_service import PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
 from ..config.version import APP_VERSION
-from ..services.client_versions import is_ambiguous, is_comparable, is_up_to_date
+from ..services.client_versions import is_ambiguous, is_comparable, is_up_to_date, version_sort_key
 from ..logging_config import LOG_LEVELS, log_list_key
 from ..adapters.enedis_format import as_point, contract_v5_to_2026, extract_points
 import redis.asyncio as redis
@@ -115,7 +115,7 @@ async def _client_versions_stats(db: AsyncSession) -> dict[str, Any]:
         families.setdefault(family, []).append((version, count))
     result: list[dict[str, Any]] = []
     for family, versions in families.items():
-        versions.sort(key=lambda v: (-v[1], v[0]))
+        versions.sort(key=lambda v: version_sort_key(v[0]), reverse=True)  # la plus récente d'abord
         result.append({
             "family": family,
             "users": sum(count for _, count in versions),

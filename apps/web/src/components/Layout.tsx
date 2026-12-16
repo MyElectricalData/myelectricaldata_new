@@ -126,6 +126,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   // Admin submenu items
   const adminSubItems = [
     { to: '/admin', label: 'Tableau de bord' },
+    { to: '/admin/stats', label: 'Statistiques' },
     { to: '/admin/users', label: 'Utilisateurs' },
     { to: '/admin/rte', label: 'API RTE' },
     { to: '/admin/tempo', label: 'Tempo' },

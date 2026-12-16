@@ -65,3 +65,11 @@ def test_comparable_seule_la_famille_de_la_passerelle():
     assert cv.is_comparable('MyElectricalData-Client') is True
     assert cv.is_comparable('HomeAssistant') is False
     assert cv.is_comparable('python-requests') is False
+
+
+def test_tri_des_versions():
+    """Numérique (2.50 > 2.9), préversion sous sa version finale, version illisible ou absente en dernier."""
+    attendu = ['2026.12.2', '2.50.1', '2.50.0', '2.50.0rc1', '2.9.0', '1.0', 'dev', '²', '']
+    assert sorted(reversed(attendu), key=cv.version_sort_key, reverse=True)[:6] == attendu[:6]
+    assert set(sorted(attendu, key=cv.version_sort_key, reverse=True)[6:]) == {'dev', '²', ''}
+    assert sorted(attendu, key=cv.version_sort_key, reverse=True)[-1] == ''

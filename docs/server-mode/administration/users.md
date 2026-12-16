@@ -35,7 +35,7 @@ La page affiche tous les utilisateurs avec :
 
 ### Colonne Clients
 
-La passerelle note, pour chaque compte, la famille et la version de l'outil qui l'appelle avec son `client_secret` (ou avec le JWT obtenu par `POST /accounts/token` et envoyé en `Authorization: Bearer`, cas de Home Assistant) : premier jeton du `User-Agent` (`MyElectricalData-Client/2.50.1`, `HomeAssistant/2024.12.1`, `curl/8.4.0`…). Un compte qui utilise plusieurs outils a une ligne par famille. Les navigateurs sont ignorés, de même que les connexions par cookie (session web).
+La passerelle note, pour chaque compte, la famille et la version de l'outil qui l'appelle avec son `client_secret` (ou avec le JWT obtenu par `POST /accounts/token` et envoyé en `Authorization: Bearer`, cas de Home Assistant) : premier jeton du `User-Agent` (`MyElectricalData-Client/2.50.1`, `HomeAssistant/2024.12.1`, `curl/8.4.0`…). Un compte qui utilise plusieurs outils a une ligne par famille. Les navigateurs sont ignorés, de même que les connexions par cookie (session web). La répartition globale par outil et par version, de la plus récente à la plus ancienne, est dans l'onglet **Statistiques** de l'administration.
 
 - **À jour** : comparaison à la version de la passerelle. Pour `MyElectricalData-Client`, une version égale ou plus récente est à jour (le client peut avoir un correctif d'avance) ; les autres familles ne sont pas comparables (leur numéro est celui de l'outil, pas de la passerelle) et s'affichent en gris, jamais « obsolètes ».
 - **Non comparable** : `HomeAssistant`, scripts et autres outils, dont le numéro de version n'est pas celui de la passerelle.

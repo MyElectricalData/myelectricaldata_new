@@ -11,6 +11,7 @@ interface Tab {
 
 const tabs: Tab[] = [
   { name: 'Tableau de bord', path: '/admin' },
+  { name: 'Statistiques', path: '/admin/stats', permission: 'admin_dashboard' },
   { name: 'Gestion des utilisateurs', path: '/admin/users', permission: 'users' },
   { name: 'API RTE', path: '/admin/rte', permission: 'admin_dashboard' },
   { name: 'Gestion Tempo', path: '/admin/tempo' },
