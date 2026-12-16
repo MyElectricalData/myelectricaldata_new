@@ -36,6 +36,15 @@ const renderModal = (mode: 'client' | 'server', onClose = vi.fn()) => {
   return { onClose, user: userEvent.setup() }
 }
 
+// jsdom n'implémente pas Blob#text()
+const lireBlob = (blob: Blob) =>
+  new Promise<string>((resolve, reject) => {
+    const lecteur = new FileReader()
+    lecteur.onload = () => resolve(String(lecteur.result))
+    lecteur.onerror = () => reject(lecteur.error)
+    lecteur.readAsText(blob)
+  })
+
 const echappe = (texte: string) => new RegExp(texte.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')
 const lien = (nom: string | RegExp) => screen.getByRole('link', { name: nom })
 
@@ -161,7 +170,7 @@ describe('rapport de debug : mode client', () => {
     expect(nom).toMatch(/^debug-report.*\.txt$/)
     expect(blobs).toHaveLength(1)
     expect(blobs[0].type).toMatch(/^text\/plain/)
-    expect(await blobs[0].text()).toBe(apercu.value)
+    expect(await lireBlob(blobs[0])).toBe(apercu.value)
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:rapport')
   })
 

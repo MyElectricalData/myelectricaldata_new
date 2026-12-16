@@ -1,6 +1,4 @@
 import { describe, it, expect } from 'vitest'
-import { existsSync } from 'node:fs'
-import path from 'node:path'
 import {
   DISCORD_COMMUNITY_URL,
   DISCORD_SUPPORT_URL,
@@ -11,7 +9,10 @@ import {
 } from '../githubIssue'
 
 // MED-251 : liens d'issue GitHub vers les formulaires de .github/ISSUE_TEMPLATE
-const TEMPLATES_DIR = path.resolve(__dirname, '../../../../../.github/ISSUE_TEMPLATE')
+// (import.meta.glob : pas de types Node dans ce projet, et la liste est celle des fichiers réellement présents)
+const FORMULAIRES = Object.keys(
+  import.meta.glob('../../../../../.github/ISSUE_TEMPLATE/*.yml', { query: '?url', import: 'default' })
+).map((chemin) => chemin.split('/').pop())
 
 describe('constantes', () => {
   it('vise le dépôt de la passerelle', () => {
@@ -43,7 +44,7 @@ describe('constantes', () => {
   })
 
   it.each(ISSUE_TYPES.map((t) => [t.template]))('le formulaire %s existe dans .github/ISSUE_TEMPLATE', (template) => {
-    expect(existsSync(path.join(TEMPLATES_DIR, template))).toBe(true)
+    expect(FORMULAIRES).toContain(template)
   })
 })
 
