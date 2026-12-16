@@ -49,6 +49,7 @@ class FauxDb:
 
     async def execute(self, requete):
         self.etat.selects += 1
+        self.etat.transaction = True
         lignes = list(self.etat.lignes)
         return SimpleNamespace(
             scalars=lambda: SimpleNamespace(all=lambda: lignes),
@@ -57,19 +58,20 @@ class FauxDb:
 
     async def commit(self):
         self.etat.commits += 1
+        self.etat.transaction = False
 
     async def refresh(self, objet):
         pass
 
     def in_transaction(self):
-        return False
+        return self.etat.transaction
 
 
 @pytest.fixture
 def environnement(monkeypatch):
     valkey = Valkey()
     monkeypatch.setattr(cache_service, "redis_client", valkey)
-    etat = SimpleNamespace(selects=0, commits=0, lignes=[un_pdl("12345678901234", "Maison")],
+    etat = SimpleNamespace(selects=0, commits=0, transaction=False, lignes=[un_pdl("12345678901234", "Maison")],
                            methode="client_secret", utilisateur="u1")
     db = FauxDb(etat)
 
@@ -187,3 +189,18 @@ async def test_get_current_user_marque_l_authentification_par_client_secret(monk
     )
     assert trouve is utilisateur
     assert getattr(request.state, "auth_method", None) == "client_secret"
+
+
+async def test_miss_rend_la_connexion_avant_l_ecriture_valkey(client, environnement):
+    """Revue : sur un miss, la transaction de lecture est close AVANT d'attendre Valkey (sinon la connexion PG
+    reste idle in transaction pendant l'écriture du cache, en pleine rafale)."""
+    transactions_a_l_ecriture = []
+    setex = environnement.valkey.setex
+
+    async def setex_observe(cle, secondes, valeur):
+        transactions_a_l_ecriture.append(environnement.transaction)
+        return await setex(cle, secondes, valeur)
+
+    environnement.valkey.setex = setex_observe
+    assert (await client.get(URL)).status_code == 200
+    assert transactions_a_l_ecriture == [False]

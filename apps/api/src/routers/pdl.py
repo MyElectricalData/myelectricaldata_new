@@ -130,6 +130,9 @@ async def list_pdls(
         return response
     # Corps rendu comme FastAPI le rendrait (response_model) : même JSON servi par le cache et par la base
     body = JSONResponse(content=jsonable_encoder(response)).body
+    # Lecture seule : la connexion PG retourne au pool avant l'attente Valkey (expire_on_commit=False)
+    if db.in_transaction():
+        await db.commit()
     await pdl_list_cache.store(current_user.id, version, bytes(body))
     return Response(content=body, media_type="application/json")
 
