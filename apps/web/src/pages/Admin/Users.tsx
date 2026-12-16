@@ -125,7 +125,7 @@ const ClientsCell = memo(({ clients }: { clients?: ClientVersion[] }) => {
               className={`inline-block w-2 h-2 rounded-full ${dotClass}`}
             />
             <span title={`Vu le ${new Date(c.last_seen).toLocaleDateString('fr-FR')}`}>{c.family} {c.version}</span>
-            {c.ambiguous && <span className="text-gray-500">(V1 ou 2.0.0)</span>}
+            {c.ambiguous && <span className="text-gray-500">(1.9.0 à 2.0.0)</span>}
           </li>
         )
       })}

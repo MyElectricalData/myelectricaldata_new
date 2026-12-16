@@ -39,7 +39,7 @@ La passerelle note, pour chaque compte, la famille et la version de l'outil qui 
 
 - **À jour** : comparaison à la version de la passerelle. Pour `MyElectricalData-Client`, une version égale ou plus récente est à jour (le client peut avoir un correctif d'avance) ; les autres familles ne sont pas comparables (leur numéro est celui de l'outil, pas de la passerelle) et s'affichent en gris, jamais « obsolètes ».
 - **Non comparable** : `HomeAssistant`, scripts et autres outils, dont le numéro de version n'est pas celui de la passerelle.
-- **Indéterminée** : `MyElectricalData-Client/1.0` désigne le client V1 (jusqu'à 1.22.0) ou la 2.0.0, publiée sans numéro de version : les deux sont indiscernables.
+- **Indéterminée** : `MyElectricalData-Client/1.0` est envoyé tel quel par toutes les versions du client local de 1.9.0 à 2.0.0 (numéro codé en dur, corrigé en 2.0.1). Elles font les mêmes appels sans aucun en-tête propre, donc la passerelle ne peut pas les distinguer. Toutes sont antérieures à 2.0.1 : ces comptes sont à mettre à jour. Le client V1 (`myelectricaldata_import`) n'est pas concerné : il n'appelle pas cette passerelle.
 - **HomeAssistant** : la version est celle de Home Assistant, pas celle de l'intégration.
 - La mise à jour est approximative : une écriture au plus par heure et par couple compte/famille, sauf changement de version.
 

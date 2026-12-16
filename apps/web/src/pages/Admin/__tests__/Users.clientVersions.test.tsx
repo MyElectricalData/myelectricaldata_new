@@ -39,7 +39,9 @@ it('affiche les clients, leur statut et l’ambiguïté', async () => {
   expect(row.querySelectorAll('[aria-label="Version à jour"]')).toHaveLength(1)
   // Home Assistant : son numéro n'est pas celui de la passerelle, jamais « obsolète »
   expect(row.querySelectorAll('[aria-label*="Non comparable"]')).toHaveLength(1)
-  expect(within(row).queryByText(/V1 ou 2\.0\.0/i) || row.querySelector('[title*="V1 ou 2.0.0"]')).toBeTruthy()
+  // MED-249 : /1.0 = myelectricaldata_new 1.9.0 à 2.0.0 (le client V1 n'envoie pas ce User-Agent)
+  expect(within(row).queryByText(/1\.9\.0 à 2\.0\.0/) || row.querySelector('[title*="1.9.0 à 2.0.0"]')).toBeTruthy()
+  expect(row.textContent).not.toMatch(/V1/)
 })
 it('affiche un tiret pour un utilisateur sans client', async () => {
   afficher()

@@ -7,7 +7,7 @@ export interface ClientVersionStatusInput {
 }
 
 export function clientVersionStatus(c: ClientVersionStatusInput): { label: string; dotClass: string } {
-  if (c.ambiguous) return { label: 'Version indéterminée (V1 ou 2.0.0)', dotClass: 'bg-gray-400' }
+  if (c.ambiguous) return { label: 'Version indéterminée entre 1.9.0 et 2.0.0, à mettre à jour', dotClass: 'bg-gray-400' }
   if (c.comparable === false) return { label: 'Non comparable à la version de la passerelle', dotClass: 'bg-gray-400' }
   return c.up_to_date
     ? { label: 'Version à jour', dotClass: 'bg-green-500' }
