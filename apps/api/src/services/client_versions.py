@@ -68,6 +68,28 @@ def is_ambiguous(family: str, version: str) -> bool:
     return family == MED_CLIENT_FAMILY and version == AMBIGUOUS_MED_VERSION
 
 
+def _numeric_version(version: str) -> Optional[tuple[int, ...]]:
+    parts = version.split(".")
+    return tuple(int(p) for p in parts) if parts and all(p.isdigit() for p in parts) else None
+
+
+def is_up_to_date(family: str, version: str, latest: str) -> bool:
+    """Repère « à jour » face à la version de la passerelle (`latest`).
+
+    MyElectricalData-Client : >= (le client peut avoir un patch d'avance sur la passerelle). Autres familles :
+    égalité seulement, leurs numéros (Home Assistant, scripts) ne sont pas ceux de la passerelle. `1.0` ambigu :
+    jamais à jour (V1 ou 2.0.0, indiscernables).
+    """
+    if not version or is_ambiguous(family, version):
+        return False
+    if version == latest:
+        return True
+    if family != MED_CLIENT_FAMILY:
+        return False
+    mine, theirs = _numeric_version(version), _numeric_version(latest)
+    return mine is not None and theirs is not None and mine >= theirs
+
+
 def parse_client_ua(user_agent: Optional[str]) -> Optional[ClientInfo]:
     """Famille et version du premier jeton du User-Agent ; None si absent ou navigateur."""
     if not user_agent:
