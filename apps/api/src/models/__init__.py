@@ -1,5 +1,6 @@
 from .base import Base
 from .user import User
+from .user_client_version import UserClientVersion
 from .pdl import PDL
 from .token import Token
 from .email_verification import EmailVerificationToken
@@ -30,6 +31,7 @@ from .tempo_forecast_record import TempoForecastRecord
 __all__ = [
     "Base",
     "User",
+    "UserClientVersion",
     "PDL",
     "Token",
     "EmailVerificationToken",
