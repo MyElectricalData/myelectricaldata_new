@@ -1,8 +1,10 @@
 """Versions des clients qui appellent la passerelle (MED-249).
 
-Chaque appel authentifié par client_secret porte un User-Agent ; son premier jeton donne la famille
-de l'outil (`MyElectricalData-Client`, `HomeAssistant`, `python-requests`…) et sa version. On garde
-UNE ligne par (utilisateur, famille) dans `user_client_versions`, pour l'administration.
+Chaque appel d'un outil (client_secret en Bearer, ou JWT obtenu par POST /accounts/token et envoyé dans
+l'en-tête Authorization, cas de Home Assistant ; jamais le cookie du navigateur) porte un User-Agent ;
+son premier jeton donne la famille de l'outil (`MyElectricalData-Client`, `HomeAssistant`,
+`python-requests`…) et sa version. On garde UNE ligne par (utilisateur, famille) dans
+`user_client_versions`, pour l'administration.
 
 Chemin chaud de l'auth (MED-156, MED-240) : la capture n'émet aucune requête SQL dans la requête. Elle
 parse l'en-tête, consulte un throttle en mémoire (par worker) et planifie une écriture de fond sur sa

@@ -70,7 +70,7 @@ Cards affichant :
 
 ### Versions des clients (FAIT, MED-249)
 
-Encart « Versions des clients » : une carte par famille d'outil (`MyElectricalData-Client`, `HomeAssistant`…), avec le nombre d'utilisateurs et la repartition par version (pastille a jour / obsolete / indeterminee / non comparable (hors `MyElectricalData-Client`) par rapport a `APP_VERSION` de la passerelle). Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` des appels authentifies par `client_secret` (navigateurs et cookie JWT exclus, capture best-effort et throttlee).
+Encart « Versions des clients » : une carte par famille d'outil (`MyElectricalData-Client`, `HomeAssistant`…), avec le nombre d'utilisateurs et la repartition par version (pastille a jour / obsolete / indeterminee / non comparable (hors `MyElectricalData-Client`) par rapport a `APP_VERSION` de la passerelle). Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` des appels authentifies par `client_secret` en Bearer ou par un JWT envoye dans l'en-tete `Authorization` (cas de Home Assistant ; navigateurs et cookie de session exclus, capture best-effort et throttlee).
 
 ### Actions rapides (FAIT)
 
