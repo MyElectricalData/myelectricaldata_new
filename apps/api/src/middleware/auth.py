@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import User
 from ..models.database import get_db
+from ..services import client_versions
 from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, remember_user
 from ..utils import decode_access_token
 from ..config import settings
@@ -37,6 +38,14 @@ oauth2_scheme = OAuth2(
 
 # HTTP Bearer for direct API access (fallback)
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def _capture_client(request: Request, user: User) -> None:
+    """MED-249: note la version du client (User-Agent), best-effort, sans SQL ni attente dans la requête."""
+    try:
+        client_versions.capture_client_version(request, user)
+    except Exception:  # jamais d'effet sur l'authentification
+        logger.debug("[AUTH] capture de version client ignorée", exc_info=True)
 
 
 def _cacheable(request: Request) -> bool:
@@ -162,6 +171,7 @@ async def get_current_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Email not verified. Please check your email for verification link.",
             )
+        _capture_client(request, user)
         return user
 
     logger.error("[AUTH] Authentication failed")
@@ -208,7 +218,10 @@ async def get_current_user_optional(
                 return user
 
     # Try API key (client_secret)
-    return await _active_user_by_client_secret(db, token, use_cache=_cacheable(request))
+    user = await _active_user_by_client_secret(db, token, use_cache=_cacheable(request))
+    if user is not None:
+        _capture_client(request, user)
+    return user
 
 
 def is_demo_user(user: User) -> bool:

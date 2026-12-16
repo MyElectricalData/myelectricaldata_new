@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Optional
 
+from sqlalchemy import select
+
 from ..models import database
 from ..models.user_client_version import UserClientVersion
 from .upsert import conflict_target, dialect_insert
@@ -37,6 +39,9 @@ THROTTLE_MAX_ENTRIES = 50_000
 # rafale d'un quart d'heure voudrait une écriture par utilisateur, en même temps, sur le pool PG (MED-240).
 # Au-delà, l'écriture est abandonnée et l'entrée du throttle effacée : elle sera retentée au prochain appel.
 MAX_INFLIGHT_WRITES = 4
+# Familles retenues par utilisateur : le premier jeton du User-Agent est libre, un compte authentifié pourrait
+# sinon créer des lignes à volonté en le variant. Une famille de plus que le plafond est ignorée.
+MAX_FAMILIES_PER_USER = 20
 
 # Navigateurs : l'UA ne dit rien de l'outil (front web, pages ouvertes à la main).
 BROWSER_FAMILIES = frozenset({"mozilla", "opera"})
@@ -111,6 +116,13 @@ async def record_client_version(user_id: str, info: ClientInfo, now: Optional[da
     try:
         seen = now or datetime.now(UTC)
         async with database.async_session_maker() as session:
+            known = (
+                await session.execute(
+                    select(UserClientVersion.family).where(UserClientVersion.user_id == user_id).limit(MAX_FAMILIES_PER_USER)
+                )
+            ).scalars().all()
+            if info.family not in known and len(known) >= MAX_FAMILIES_PER_USER:
+                return None
             stmt = dialect_insert(session, UserClientVersion).values(
                 user_id=user_id,
                 family=info.family,
