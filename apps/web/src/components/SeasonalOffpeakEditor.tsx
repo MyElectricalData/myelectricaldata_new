@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { CalendarRange, Minus, Plus, Save, Snowflake, Sun } from 'lucide-react'
+import { CalendarDays, CalendarRange, Minus, Plus, Save, Snowflake, Sun } from 'lucide-react'
 import { pdlApi } from '@/api/pdl'
 import { toast } from '@/stores/notificationStore'
 import { SEASONS_KEY, FULL_OFFPEAK_KEY, parseFullOffpeakDays, parseOffpeakHours, type OffpeakSeason, type OffpeakSeasonsConfig } from '@/utils/offpeakHours'
@@ -120,6 +120,10 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const [since, setSince] = useState(saved?.since || '')
   const [ranges, setRanges] = useState<Record<OffpeakSeason, Range[]>>(() => initialRanges(saved, base))
   const [fullDays, setFullDays] = useState<number[]>(() => parseFullOffpeakDays(offpeakHours))
+  // Enregistrement auto des jours, 500 ms après le dernier clic (même délai que la puissance dans PDLCard)
+  const daysTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Dernière liste choisie, pas encore confirmée par le serveur (null : rien en attente)
+  const pendingDaysRef = useRef<number[] | null>(null)
 
   // Nouvelles valeurs du PDL (enregistrement, synchronisation) : saisons et jours se réinitialisent à part
   useEffect(() => {
@@ -128,6 +132,8 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     setRanges(initialRanges(saved, base))
   }, [saved, base])
   useEffect(() => {
+    // Une relecture du PDL n'efface pas un choix plus récent encore en route vers le serveur
+    if (pendingDaysRef.current) return
     setFullDays(parseFullOffpeakDays(offpeakHours))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fullDaysKey])
@@ -156,13 +162,32 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const daysMutation = useMutation({
     mutationFn: (days: number[]) =>
       pdlApi.updateContract(pdlId, { offpeak_hours: { ...current(), [FULL_OFFPEAK_KEY]: days } }),
-    onSuccess: () => {
+    // Envois en file, dans l'ordre des clics : un ancien envoi ne peut pas écraser un choix plus récent
+    scope: { id: `pdl-full-offpeak-days-${pdlId}` },
+    // Enregistrement silencieux, comme les autres réglages de la carte : seul l'échec se signale,
+    // et les cases reviennent alors aux jours enregistrés, sauf si un choix plus récent est en route
+    onSuccess: (_data, days) => {
+      if (pendingDaysRef.current === days) pendingDaysRef.current = null
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
       queryClient.invalidateQueries({ queryKey: ['pdl'] })
-      toast.success('Jours entièrement en heures creuses enregistrés')
     },
-    onError: () => toast.error("Les jours entièrement en heures creuses n'ont pas pu être enregistrés"),
+    onError: (_error, days) => {
+      if (pendingDaysRef.current === days) {
+        pendingDaysRef.current = null
+        setFullDays(parseFullOffpeakDays(offpeakHours))
+      }
+      toast.error("Les jours entièrement en heures creuses n'ont pas pu être enregistrés")
+    },
   })
+  const { mutate: saveDays } = daysMutation
+
+  // Démontage pendant l'attente (section repliée, page quittée) : envoi immédiat, rien ne se perd
+  useEffect(() => () => {
+    if (!daysTimeoutRef.current) return
+    clearTimeout(daysTimeoutRef.current)
+    daysTimeoutRef.current = null
+    if (pendingDaysRef.current) saveDays(pendingDaysRef.current)
+  }, [saveDays])
 
   const update = (season: OffpeakSeason, index: number, field: keyof Range, value: string) =>
     setRanges((prev) => ({ ...prev, [season]: prev[season].map((r, i) => (i === index ? { ...r, [field]: value } : r)) }))
@@ -171,8 +196,18 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   const remove = (season: OffpeakSeason, index: number) =>
     setRanges((prev) => ({ ...prev, [season]: prev[season].filter((_, i) => i !== index) }))
 
-  const toggleDay = (index: number) =>
-    setFullDays((prev) => (prev.includes(index) ? prev.filter((d) => d !== index) : [...prev, index]))
+  // Liste envoyée calculée sur le nouvel état ; des clics rapprochés ne partent qu'en un enregistrement
+  const toggleDay = (index: number) => {
+    if (disabled) return
+    const next = (fullDays.includes(index) ? fullDays.filter((d) => d !== index) : [...fullDays, index]).sort((a, b) => a - b)
+    setFullDays(next)
+    pendingDaysRef.current = next
+    if (daysTimeoutRef.current) clearTimeout(daysTimeoutRef.current)
+    daysTimeoutRef.current = setTimeout(() => {
+      daysTimeoutRef.current = null
+      saveDays(next)
+    }, 500)
+  }
 
   const save = () => {
     const clean = (list: Range[]) => list.filter((r) => r.start && r.end && r.start !== r.end).map((r) => `${r.start}-${r.end}`)
@@ -190,7 +225,7 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   }
 
   return (
-    <div className="space-y-3 pt-3 border-t border-gray-200 dark:border-gray-700" data-tour="pdl-offpeak-seasons">
+    <div className="space-y-3 pt-3 pb-3 border-t border-gray-200 dark:border-gray-700" data-tour="pdl-offpeak-seasons">
       <label className="flex items-center gap-2 cursor-pointer">
         <CalendarRange size={16} className="text-gray-600 dark:text-gray-400" />
         <span className="flex-1 text-gray-600 dark:text-gray-400">Heures creuses saisonnières</span>
@@ -291,29 +326,32 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
         </div>
       )}
 
-      <div className="space-y-2 pt-3 border-t border-gray-200 dark:border-gray-700" data-tour="pdl-offpeak-full-days">
-        <span className="block text-gray-600 dark:text-gray-400">Jours entièrement en heures creuses</span>
+      <div className="space-y-3 pt-4 border-t border-gray-200 dark:border-gray-700" data-tour="pdl-offpeak-full-days">
+        <div className="flex items-center gap-2 text-gray-600 dark:text-gray-400">
+          <CalendarDays size={16} />
+          <span>Jours entièrement en heures creuses</span>
+        </div>
         <p className="text-xs text-gray-500 dark:text-gray-400">
           Pour une offre dont certains jours sont en heures creuses du matin au soir (week-end, mercredi…).
-          Sans effet avec une offre Tempo, dont la grille est fixée par le fournisseur.
+          Sans effet avec une offre Tempo, dont la grille est fixée par le fournisseur. Enregistré automatiquement.
         </p>
-        <div className="flex flex-wrap gap-3">
+        <div className="grid grid-cols-4 sm:grid-cols-7 gap-2 p-2.5 bg-blue-50/30 dark:bg-blue-900/5 border border-blue-200 dark:border-blue-800/20 rounded-lg">
           {WEEKDAYS.map(({ index, label }) => (
-            <label key={index} className="flex items-center gap-1 text-xs">
-              <input type="checkbox" checked={fullDays.includes(index)} onChange={() => toggleDay(index)} disabled={disabled} />
+            <label
+              key={index}
+              className={`flex items-center gap-1.5 text-sm text-gray-700 dark:text-gray-300 ${disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}
+            >
+              <input
+                type="checkbox"
+                checked={fullDays.includes(index)}
+                onChange={() => toggleDay(index)}
+                disabled={disabled}
+                className="w-4 h-4 flex-shrink-0 accent-blue-600 dark:accent-blue-500 cursor-pointer disabled:cursor-not-allowed"
+              />
               {label}
             </label>
           ))}
         </div>
-        <button
-          type="button"
-          onClick={() => daysMutation.mutate(fullDays.slice().sort((a, b) => a - b))}
-          disabled={disabled || daysMutation.isPending}
-          className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm disabled:opacity-50 transition-all"
-        >
-          <Save size={16} />
-          <span>{daysMutation.isPending ? 'Enregistrement…' : 'Enregistrer les jours'}</span>
-        </button>
       </div>
     </div>
   )
