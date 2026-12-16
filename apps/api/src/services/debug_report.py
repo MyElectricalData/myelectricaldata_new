@@ -17,7 +17,9 @@ from urllib.parse import urlsplit
 MASK = "***"
 
 # Identifiants d'une URL : schéma://utilisateur:mot_de_passe@hôte (utilisateur éventuellement vide)
-_URL_CREDENTIALS = re.compile(r"(?P<scheme>\b[a-zA-Z][\w+.-]*://)[^\s/:@]*:[^\s/@]+@")
+# Gourmand jusqu'au DERNIER « @ » avant ?/#, « / » compris : un mot de passe qui contient « @ » ou « / »
+# ne doit pas laisser sa fin lisible (un analyseur d'URL strict la lirait comme hôte ou chemin).
+_URL_CREDENTIALS = re.compile(r"(?P<scheme>\b[a-zA-Z][\w+.-]*://)[^\s?#]*@")
 
 # Jeton porteur : « Bearer <jeton> » (en-tête Authorization), casse indifférente
 _BEARER = re.compile(r"(?i)\b(?P<word>bearer)[ \t]+[A-Za-z0-9\-_.~+/=]+")
@@ -68,13 +70,13 @@ def _mask_kv(match: re.Match[str]) -> str:
 def mask_secrets(text: str, extra_secrets: Iterable[str] = ()) -> str:
     """Masque les secrets d'un texte (multiligne compris), idempotent.
 
-    `extra_secrets` : valeurs connues (client_secret de la config…) retirées telles quelles, en filet
-    des motifs ci-dessous (une valeur de moins de 6 caractères n'est pas cherchée : trop de faux positifs).
+    `extra_secrets` : valeurs connues (client_secret, mots de passe de la base et des exports…) retirées
+    telles quelles, en filet des motifs ci-dessous (moins de 4 caractères : trop de faux positifs).
     """
     if not text:
         return text
-    for secret in extra_secrets:
-        if secret and len(secret) >= 6:
+    for secret in sorted(extra_secrets, key=len, reverse=True):
+        if secret and len(secret) >= 4:
             text = text.replace(secret, MASK)
     text = _URL_CREDENTIALS.sub(lambda m: f"{m.group('scheme')}{MASK}:{MASK}@", text)
     text = _BEARER.sub(lambda m: f"{m.group('word')} {MASK}", text)
@@ -121,11 +123,12 @@ def read_log_tail(path: Path | str, max_bytes: int = 512_000) -> list[str]:
     return [line.rstrip("\r") for line in lines]
 
 
-def recent_problems(lines: Sequence[str], limit: int = 40) -> list[str]:
+def recent_problems(lines: Sequence[str], limit: int = 40, extra_secrets: Sequence[str] = ()) -> list[str]:
     """Erreurs, alertes et critiques du log, avec la trace qui les suit, les `limit` lignes les plus récentes.
 
     Une ligne sans en-tête daté (trace Python) appartient à l'entrée qui la précède ; une trace qui suit
-    un INFO ou un DEBUG est donc écartée avec lui. Lignes masquées.
+    un INFO ou un DEBUG est donc écartée avec lui. Lignes masquées EN ENTIER avant d'être tronquées
+    (une coupe avant le masquage laisserait la moitié d'un secret sans le motif qui le reconnaît).
     """
     records: list[list[str]] = []
     keep_current = False
@@ -147,7 +150,7 @@ def recent_problems(lines: Sequence[str], limit: int = 40) -> list[str]:
         kept.extend(record)
 
     recent = kept[-limit:] if limit > 0 else []
-    return [mask_secrets(line[:_MAX_LINE_CHARS]) for line in recent]
+    return [mask_secrets(line, extra_secrets)[:_MAX_LINE_CHARS] for line in recent]
 
 
 def _host_of_url(value: str) -> str | None:
@@ -202,6 +205,35 @@ def export_summary(configs: Iterable[Any]) -> list[dict[str, Any]]:
             }
         )
     return summary
+
+
+_SECRET_CONFIG_KEY = re.compile(r"(?i)secret|password|passwd|token|api[_-]?key")
+
+
+def known_secrets(database_url: str, *values: str, configs: Iterable[Any] = ()) -> list[str]:
+    """Valeurs secrètes connues du client : mot de passe de la base, secrets de la config, identifiants des exports."""
+    found: list[str] = [v for v in values if v]
+    try:
+        password = urlsplit(database_url).password
+    except ValueError:
+        password = None
+    if password:
+        found.append(password)
+    for item in configs:
+        config = getattr(item, "config", None)
+        if not isinstance(config, dict):
+            continue
+        for key, value in config.items():
+            if isinstance(value, str) and value and _SECRET_CONFIG_KEY.search(str(key)):
+                found.append(value)
+            elif isinstance(value, str) and "://" in value:
+                try:
+                    url_password = urlsplit(value).password
+                except ValueError:
+                    url_password = None
+                if url_password:
+                    found.append(url_password)
+    return found
 
 
 def _or_none(value: Any, none: str = "aucune") -> str:

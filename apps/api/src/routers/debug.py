@@ -21,7 +21,7 @@ from ..logging_config import LOG_FILE as _APP_LOG_FILE
 from ..models.client_mode import ExportConfig, SyncStatus
 from ..models.database import get_db
 from ..schemas import APIResponse
-from ..services.debug_report import build_report, export_summary, read_log_tail, recent_problems
+from ..services.debug_report import build_report, export_summary, known_secrets, read_log_tail, recent_problems
 
 logger = logging.getLogger(__name__)
 
@@ -67,16 +67,17 @@ async def get_debug_report(db: AsyncSession = Depends(get_db, scope="function"))
     from ..scheduler import scheduler
 
     exports = (await db.execute(select(ExportConfig).order_by(ExportConfig.name))).scalars().all()
+    # Valeurs secrètes connues : retirées même là où aucun motif ne les reconnaît (log, message d'erreur)
+    secrets = known_secrets(settings.DATABASE_URL, settings.MED_CLIENT_SECRET, settings.SECRET_KEY, configs=exports)
     report = build_report(
         version=APP_VERSION,
         environment=_environment(),
         sync_statuses=await _sync_statuses(db),
         last_scheduled_sync=scheduler.last_sync_run,
         exports=export_summary(exports),
-        problems=recent_problems(read_log_tail(LOG_FILE)),
+        problems=recent_problems(read_log_tail(LOG_FILE), extra_secrets=secrets),
         generated_at=datetime.now(UTC),
-        # Filet : les valeurs connues sont retirées même là où aucun motif ne les reconnaît
-        extra_secrets=[s for s in (settings.MED_CLIENT_SECRET, settings.SECRET_KEY) if s],
+        extra_secrets=secrets,
     )
     logger.info("[DEBUG] Rapport de debug généré")
     return APIResponse(success=True, data=report)

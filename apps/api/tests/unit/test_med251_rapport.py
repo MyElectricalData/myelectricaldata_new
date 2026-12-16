@@ -106,6 +106,14 @@ class TestRecentProblems:
         assert PDL not in texte
         assert "0122…9129" in texte
 
+    def test_masque_avant_de_tronquer_une_ligne_tres_longue(self):
+        # un secret à cheval sur la borne de troncature ne doit pas rester à moitié lisible
+        secret = "SECRET-A-CHEVAL-ZZ"
+        longue = ligne("ERROR", 1, "x" * 980 + f" mot de passe {secret} fin")
+        texte = "\n".join(recent_problems([longue], extra_secrets=[secret]))
+        assert secret not in texte
+        assert "SECRET-A" not in texte
+
     def test_rien_a_signaler(self):
         assert recent_problems([INFO, ligne("DEBUG", 1)]) == []
         assert recent_problems([]) == []

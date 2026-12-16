@@ -113,3 +113,33 @@ def test_texte_multiligne_trace_python_comprise():
 
 def test_chaine_vide():
     assert mask_secrets("") == ""
+
+
+# --- Revue de sécurité : cas limites du masquage -----------------------------------------------
+
+
+def test_url_dont_le_mot_de_passe_contient_arobase_ou_barre():
+    sortie = mask_secrets("mqtt://ha:p@ss/w0rd-ZZ@broker.local:1883/topic échouée")
+    sans(sortie, "p@ss", "w0rd-ZZ", "ss/w0rd")
+    assert "broker.local:1883/topic" in sortie
+
+
+def test_valeur_connue_retiree_meme_sans_motif():
+    sortie = mask_secrets("échec de connexion avec hunter2-ZZ sur la base", extra_secrets=["hunter2-ZZ"])
+    sans(sortie, "hunter2-ZZ")
+    assert "échec de connexion avec" in sortie
+
+
+def test_known_secrets_reprend_base_config_et_exports():
+    from types import SimpleNamespace
+
+    from src.services.debug_report import known_secrets
+
+    exports = [
+        SimpleNamespace(config={"mqtt_password": "mqtt-pw-ZZ", "ha_token": "tok-ZZ", "broker": "h", "url": "http://u:urlpw-ZZ@vm:8428"}),
+        SimpleNamespace(config=None),
+    ]
+    trouves = known_secrets("postgresql+asyncpg://med:dbpw-ZZ@db:5432/med", "cs-ZZ-1", "", configs=exports)
+    for attendu in ("dbpw-ZZ", "cs-ZZ-1", "mqtt-pw-ZZ", "tok-ZZ", "urlpw-ZZ"):
+        assert attendu in trouves
+    assert "h" not in trouves
