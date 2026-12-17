@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ClipboardCopy, Download, ExternalLink, Github, Loader2, MessageCircle, X } from 'lucide-react'
 import { useAppMode } from '@/hooks/useAppMode'
@@ -19,6 +19,10 @@ interface ReportIssueModalProps {
 }
 
 const EXTERNAL = { target: '_blank', rel: 'noopener noreferrer' } as const
+
+// Éléments atteignables au clavier : sert à garder Tab dans le dialogue actif
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
 const linkClass =
   'flex items-center gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-700 hover:border-primary-400 dark:hover:border-primary-500 hover:bg-gray-50 dark:hover:bg-gray-700/40 transition-colors'
@@ -49,6 +53,10 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
   const [reportLoading, setReportLoading] = useState(false)
   const [reportError, setReportError] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [copyError, setCopyError] = useState(false)
+  const previewRef = useRef<HTMLTextAreaElement>(null)
+  // Numéro de la génération en cours : une réponse qui arrive après la fermeture (ou une autre demande) est ignorée
+  const generationRef = useRef(0)
 
   // --- Partage avec un administrateur (client seul) ---
   const [sharing, setSharing] = useState<boolean | null>(null) // null = pas encore lu ou illisible
@@ -59,6 +67,10 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
 
   const confirmingRef = useRef(confirming)
   confirmingRef.current = confirming
+
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const confirmRef = useRef<HTMLDivElement>(null)
+  const sharingBoxRef = useRef<HTMLInputElement>(null)
 
   // Échap ferme la confirmation d'abord, puis le popup
   useEffect(() => {
@@ -71,6 +83,23 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [isOpen, onClose])
+
+  // Focus : dans le dialogue à l'ouverture, rendu au bouton d'origine à la fermeture
+  useEffect(() => {
+    if (!isOpen) return
+    const origin = document.activeElement instanceof HTMLElement ? document.activeElement : null
+    dialogRef.current?.focus()
+    return () => origin?.focus()
+  }, [isOpen])
+
+  // La confirmation prend le focus (sur « Annuler », le geste sûr), puis le rend à la case
+  useEffect(() => {
+    if (confirming) {
+      confirmRef.current?.querySelector<HTMLElement>('button')?.focus()
+      return
+    }
+    if (document.activeElement === document.body) sharingBoxRef.current?.focus()
+  }, [confirming])
 
   // L'état du partage se lit à l'ouverture, jamais avant (rien n'est collecté popup fermé)
   useEffect(() => {
@@ -99,39 +128,59 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
   // À la fermeture, rien ne reste en mémoire : un rapport périmé ne doit pas réapparaître
   useEffect(() => {
     if (isOpen) return
+    generationRef.current += 1 // une génération encore en vol n'a plus d'écran où atterrir
     setReport(null)
+    setReportLoading(false)
     setReportError(false)
     setCopied(false)
+    setCopyError(false)
     setSharingError(false)
     setConfirming(false)
   }, [isOpen])
 
   const generateReport = useCallback(async () => {
+    const ticket = ++generationRef.current
     setReportLoading(true)
     setReportError(false)
     setCopied(false)
+    setCopyError(false)
     try {
       const response = await debugApi.getReport()
       const text = response.success ? response.data?.text : undefined
       if (!text) throw new Error('rapport vide')
-      setReport(`${text.trimEnd()}\n\n${browserInfo()}\n`)
+      if (ticket === generationRef.current) setReport(`${text.trimEnd()}\n\n${browserInfo()}\n`)
     } catch {
-      setReport(null)
-      setReportError(true)
+      if (ticket === generationRef.current) {
+        setReport(null)
+        setReportError(true)
+      }
     } finally {
-      setReportLoading(false)
+      if (ticket === generationRef.current) setReportLoading(false)
     }
   }, [])
 
   const copyReport = async () => {
     if (report === null) return
+    setCopyError(false)
     try {
       await navigator.clipboard.writeText(report)
       setCopied(true)
+      return
     } catch {
       setCopied(false)
-      setReportError(true)
     }
+    // Pas de presse-papiers (page en http:// sur le réseau local) : sélection du texte, puis copie « à l'ancienne »
+    const preview = previewRef.current
+    preview?.focus()
+    preview?.select()
+    let copiedByCommand = false
+    try {
+      copiedByCommand = typeof document.execCommand === 'function' && document.execCommand('copy')
+    } catch {
+      // refusée aussi : reste la copie manuelle sur le texte sélectionné
+    }
+    setCopied(copiedByCommand)
+    setCopyError(!copiedByCommand)
   }
 
   const downloadReport = () => {
@@ -145,6 +194,22 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
     URL.revokeObjectURL(url)
   }
 
+  // Relit l'état sur la passerelle ; illisible : la case n'affirme plus rien plutôt que d'afficher un état périmé
+  const readSharing = async () => {
+    try {
+      const response = await debugApi.getAdminSharing()
+      if (response.success && typeof response.data?.enabled === 'boolean') {
+        setSharing(response.data.enabled)
+        setSharingState('ready')
+        return
+      }
+    } catch {
+      // traité comme illisible, ci-dessous
+    }
+    setSharing(null)
+    setSharingState('unreadable')
+  }
+
   const writeSharing = async (enabled: boolean) => {
     setSharingBusy(true)
     setSharingError(false)
@@ -154,7 +219,9 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
       // L'état affiché est celui de la passerelle, pas celui demandé (un autre appareil a pu changer entre-temps)
       setSharing(response.data.enabled)
     } catch {
+      // Résultat inconnu (la réponse a pu se perdre APRÈS l'écriture) : on relit au lieu de garder l'ancienne valeur
       setSharingError(true)
+      await readSharing()
     } finally {
       setSharingBusy(false)
       setConfirming(false)
@@ -166,6 +233,25 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
     else setConfirming(true)
   }
 
+  // Tab reste dans le dialogue actif (la confirmation quand elle est ouverte), jamais derrière lui
+  const keepTabInside = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Tab') return
+    const root = confirming ? confirmRef.current : dialogRef.current
+    if (!root) return
+    const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))
+    const active = document.activeElement
+    if (items.length === 0) {
+      event.preventDefault()
+      root.focus()
+    } else if (event.shiftKey && (active === items[0] || active === root || !root.contains(active))) {
+      event.preventDefault()
+      items[items.length - 1].focus()
+    } else if (!event.shiftKey && (active === items[items.length - 1] || !root.contains(active))) {
+      event.preventDefault()
+      items[0].focus()
+    }
+  }
+
   if (!isOpen) return null
 
   const bugClientPrefilled = report !== null && issueLink('bug_client.yml', report).prefilled
@@ -175,10 +261,13 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
       <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
 
       <div
+        ref={dialogRef}
+        tabIndex={-1}
+        onKeyDown={keepTabInside}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto animate-fade-in-up"
+        className="outline-none relative bg-white dark:bg-gray-800 rounded-2xl shadow-2xl max-w-xl w-full max-h-[90vh] overflow-y-auto animate-fade-in-up"
       >
         <div className="sticky top-0 z-10 flex items-center justify-between gap-4 px-6 py-4 bg-white dark:bg-gray-800 border-b border-gray-200 dark:border-gray-700 rounded-t-2xl">
           <div className="flex items-center gap-3">
@@ -229,11 +318,13 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
               ) : (
                 <div className="space-y-3">
                   <textarea
+                    ref={previewRef}
                     aria-label="Rapport de debug"
                     value={report}
                     onChange={(event) => {
                       setReport(event.target.value)
                       setCopied(false)
+                      setCopyError(false)
                     }}
                     rows={10}
                     spellCheck={false}
@@ -273,6 +364,12 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
                       Rapport copié dans le presse-papiers.
                     </p>
                   )}
+                  {copyError && (
+                    <p role="alert" className="text-sm text-amber-700 dark:text-amber-400">
+                      Copie automatique indisponible (le navigateur la bloque sur une page en http:// ouverte depuis le réseau
+                      local). Le texte est sélectionné : copiez-le avec Ctrl+C (⌘C sur Mac).
+                    </p>
+                  )}
                   {!bugClientPrefilled && (
                     <p className="text-sm text-amber-700 dark:text-amber-400">
                       Le rapport est trop long pour être prérempli : copiez-le, puis collez le rapport dans le champ
@@ -283,7 +380,7 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
               )}
               {reportError && (
                 <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                  Impossible de générer ou de copier le rapport de debug. Vérifiez que le client est démarré, puis réessayez.
+                  Impossible de générer le rapport de debug. Vérifiez que le client est démarré, puis réessayez.
                 </p>
               )}
             </section>
@@ -339,6 +436,7 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
               <>
                 <label className="flex items-start gap-3 cursor-pointer">
                   <input
+                    ref={sharingBoxRef}
                     type="checkbox"
                     checked={sharing === true}
                     disabled={sharingState !== 'ready' || sharingBusy}
@@ -359,7 +457,7 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
                 )}
                 {sharingError && (
                   <p role="alert" className="text-sm text-red-600 dark:text-red-400">
-                    Impossible de modifier le partage. L’état affiché est celui de la passerelle, réessayez plus tard.
+                    La passerelle n’a pas confirmé la modification du partage. Vérifiez l’état de la case avant de réessayer.
                   </p>
                 )}
               </>
@@ -378,6 +476,8 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
         {confirming && (
           <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/50 rounded-2xl">
             <div
+              ref={confirmRef}
+              tabIndex={-1}
               role="alertdialog"
               aria-modal="true"
               aria-labelledby={`${titleId}-confirm`}

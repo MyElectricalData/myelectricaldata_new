@@ -335,3 +335,108 @@ describe('partage avec un administrateur : mode client', () => {
     await waitFor(() => expect(case_).toBeDisabled())
   })
 })
+
+// --- Revue MED-251 : cas que la première série ne couvrait pas ---
+
+const renderRouvrable = (isOpen: boolean) => {
+  vi.mocked(useAppMode).mockReturnValue({ mode: 'client', isClientMode: true, isServerMode: false })
+  const onClose = vi.fn()
+  const arbre = (ouvert: boolean) => (
+    <MemoryRouter>
+      <button type="button">Déclencheur</button>
+      <ReportIssueModal isOpen={ouvert} onClose={onClose} />
+    </MemoryRouter>
+  )
+  const rendu = render(arbre(isOpen))
+  return { ...rendu, definir: (ouvert: boolean) => rendu.rerender(arbre(ouvert)), user: userEvent.setup() }
+}
+
+describe('revue : écriture dont le résultat est inconnu', () => {
+  it('relit la passerelle : l’activation a eu lieu malgré la réponse perdue', async () => {
+    vi.mocked(debugApi.setAdminSharing).mockRejectedValue(new Error('réseau coupé'))
+    const { user } = renderModal('client')
+    const case_ = await screen.findByRole('checkbox', { name: /administrateur/i })
+    await waitFor(() => expect(case_).toBeEnabled())
+    vi.mocked(debugApi.getAdminSharing).mockResolvedValue({ success: true, data: { enabled: true } }) // relecture
+
+    await user.click(case_)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Activer le partage$/i }))
+
+    await waitFor(() => expect(debugApi.getAdminSharing).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(case_).toBeChecked())
+  })
+
+  it('relecture impossible : la case n’affirme plus rien et le dit', async () => {
+    vi.mocked(debugApi.setAdminSharing).mockRejectedValue(new Error('réseau coupé'))
+    const { user } = renderModal('client')
+    const case_ = await screen.findByRole('checkbox', { name: /administrateur/i })
+    await waitFor(() => expect(case_).toBeEnabled())
+    vi.mocked(debugApi.getAdminSharing).mockRejectedValue(new Error('réseau coupé'))
+
+    await user.click(case_)
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /^Activer le partage$/i }))
+
+    await waitFor(() => expect(case_).toBeDisabled())
+    expect(screen.getByText(/illisible/i)).toBeInTheDocument()
+    expect(case_).not.toBeChecked()
+  })
+})
+
+describe('revue : copie sans presse-papiers (client en HTTP sur le réseau local)', () => {
+  it('sélectionne le texte et explique la copie manuelle, sans accuser le client', async () => {
+    const { user } = renderModal('client')
+    await user.click(screen.getByRole('button', { name: /Générer le rapport de debug/i }))
+    const apercu = (await screen.findByRole('textbox', { name: /rapport/i })) as HTMLTextAreaElement
+    vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('contexte non sécurisé'))
+
+    await user.click(screen.getByRole('button', { name: /Copier/i }))
+
+    const alerte = await screen.findByRole('alert')
+    expect(alerte).toHaveTextContent(/copie automatique indisponible/i)
+    expect(alerte).not.toHaveTextContent(/client est démarré/i)
+    expect(apercu.selectionStart).toBe(0)
+    expect(apercu.selectionEnd).toBe(apercu.value.length)
+    expect(screen.queryByText(/copié/i)).not.toBeInTheDocument()
+  })
+})
+
+describe('revue : clavier et focus', () => {
+  it('place le focus dans le dialogue, le contient, puis le rend au déclencheur', async () => {
+    const { user, definir } = renderRouvrable(false)
+    const declencheur = screen.getByRole('button', { name: 'Déclencheur' })
+    declencheur.focus()
+
+    definir(true)
+    const dialogue = await screen.findByRole('dialog')
+    await waitFor(() => expect(dialogue).toContainElement(document.activeElement as HTMLElement))
+
+    const focalisables = Array.from(
+      dialogue.querySelectorAll<HTMLElement>('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])')
+    )
+    focalisables[focalisables.length - 1].focus()
+    await user.tab()
+    expect(document.activeElement).toBe(focalisables[0]) // Tab au dernier : retour au premier
+    await user.tab({ shift: true })
+    expect(document.activeElement).toBe(focalisables[focalisables.length - 1]) // Maj+Tab au premier : dernier
+
+    definir(false)
+    await waitFor(() => expect(declencheur).toHaveFocus())
+  })
+})
+
+describe('revue : génération terminée après la fermeture', () => {
+  it('le rapport tardif ne réapparaît pas à l’ouverture suivante', async () => {
+    let livrer: (valeur: { success: boolean; data: { text: string } }) => void = () => undefined
+    vi.mocked(debugApi.getReport).mockReturnValue(new Promise((resolve) => (livrer = resolve)))
+    const { user, definir } = renderRouvrable(true)
+
+    await user.click(screen.getByRole('button', { name: /Générer le rapport de debug/i }))
+    definir(false)
+    livrer({ success: true, data: { text: RAPPORT } })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    definir(true)
+
+    expect(await screen.findByRole('button', { name: /Générer le rapport de debug/i })).toBeEnabled()
+    expect(screen.queryByRole('textbox', { name: /rapport/i })).not.toBeInTheDocument()
+  })
+})
