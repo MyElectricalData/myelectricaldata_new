@@ -37,6 +37,11 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "doc",
+      id: "local-client/signaler-un-probleme",
+      label: "Signaler un problème",
+    },
+    {
+      type: "doc",
       id: "local-client/configuration",
       label: "Configuration",
     },

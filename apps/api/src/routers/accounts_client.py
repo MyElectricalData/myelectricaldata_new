@@ -5,8 +5,17 @@ Provides minimal account endpoints for client mode (local installation).
 Only includes endpoints that the frontend expects to exist.
 """
 
-from fastapi import APIRouter, Depends, Response
+import httpx
+from fastapi import APIRouter, Depends, HTTPException, Response
+from pydantic import BaseModel, ConfigDict, StrictBool
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from ..adapters.myelectricaldata import (
+    AdminSharingUnreadableError,
+    GatewayResponseError,
+    RateLimitExceededError,
+    get_med_adapter,
+)
 
 from ..models import User
 from ..models.database import get_db
@@ -136,3 +145,48 @@ async def delete_analysis_period(
     db.add(current_user)
     await db.commit()
     return APIResponse(success=True, data={"analysis_period": None})
+
+
+# --- Partage avec un administrateur (MED-251) ------------------------------------------------------------
+# L'état vit sur la passerelle (compte MyElectricalData), pas dans la base locale : le client le relaie.
+# 502 quand la passerelle ne dit pas l'état, jamais un faux « désactivé ».
+
+
+class AdminSharingUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: StrictBool
+
+
+def _gateway_error(error: Exception) -> HTTPException:
+    if isinstance(error, RateLimitExceededError):
+        return HTTPException(status_code=429, detail=f"Quota de la passerelle atteint : {error}")
+    logger.warning("[ADMIN_SHARING] Passerelle injoignable ou illisible : %s", error)
+    return HTTPException(status_code=502, detail=f"Passerelle MyElectricalData injoignable ou illisible : {error}")
+
+
+_GATEWAY_ERRORS = (AdminSharingUnreadableError, GatewayResponseError, RateLimitExceededError, httpx.HTTPError, ValueError)
+
+
+@router.get("/admin-sharing", response_model=APIResponse)
+async def get_admin_sharing(current_user: User = Depends(get_current_user)) -> APIResponse:
+    """État du partage des données avec les administrateurs de la passerelle."""
+    try:
+        enabled = await get_med_adapter().get_admin_sharing()
+    except _GATEWAY_ERRORS as error:
+        raise _gateway_error(error) from error
+    return APIResponse(success=True, data={"enabled": enabled})
+
+
+@router.put("/admin-sharing", response_model=APIResponse)
+async def put_admin_sharing(
+    body: AdminSharingUpdate,
+    current_user: User = Depends(get_current_user),
+) -> APIResponse:
+    """Amène le partage admin à l'état voulu et rend l'état réel de la passerelle."""
+    try:
+        enabled = await get_med_adapter().set_admin_sharing(body.enabled)
+    except _GATEWAY_ERRORS as error:
+        raise _gateway_error(error) from error
+    logger.info("[ADMIN_SHARING] Partage admin demandé %s, état réel %s", body.enabled, enabled)
+    return APIResponse(success=True, data={"enabled": enabled})

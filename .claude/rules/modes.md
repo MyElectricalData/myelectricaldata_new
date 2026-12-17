@@ -94,6 +94,8 @@ const routes = isServerMode ? serverRoutes : clientRoutes;
 | `contribute.py`          |   ✅    |      ✅      | Local vs API distante |
 | `sync.py`                |   ❌    |      ✅      | Sync depuis API       |
 | `export.py`              |   ❌    |      ✅      | Configuration exports |
+| `accounts_client.py`     |   ❌    |      ✅      | Période d'analyse, partage admin (relais passerelle) |
+| `debug.py`               |   ❌    |      ✅      | `GET /debug/report` : rapport masqué pour une issue GitHub (MED-251) |
 
 ### Services spécifiques au mode client
 

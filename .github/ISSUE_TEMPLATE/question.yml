@@ -1,0 +1,24 @@
+name: ❓ Question ou demande d'aide
+description: Une question sur l'installation ou l'utilisation, quand la FAQ, la documentation et Discord n'ont pas suffi.
+title: "[Question] "
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Avant d'ouvrir une question, pensez à la FAQ, à la documentation et aux salons Discord (liens sur la page de choix du formulaire) : la réponse y est souvent plus rapide.
+
+        Une issue est **publique**, tout son contenu est public : n'y mettez ni identifiant, ni mot de passe, ni numéro de PDL complet.
+  - type: textarea
+    id: question
+    attributes:
+      label: Votre question
+    validations:
+      required: true
+  - type: textarea
+    id: contexte
+    attributes:
+      label: Contexte
+      description: Client local ou site, version, ce que vous avez déjà essayé.
+    validations:
+      required: false
