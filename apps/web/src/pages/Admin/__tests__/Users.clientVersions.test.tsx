@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router-dom'
 
@@ -39,7 +39,9 @@ it('affiche les clients, leur statut et l’ambiguïté', async () => {
   expect(row.querySelectorAll('[aria-label="Version à jour"]')).toHaveLength(1)
   // Home Assistant : son numéro n'est pas celui de la passerelle, jamais « obsolète »
   expect(row.querySelectorAll('[aria-label*="Non comparable"]')).toHaveLength(1)
-  expect(within(row).queryByText(/V1 ou 2\.0\.0/i) || row.querySelector('[title*="V1 ou 2.0.0"]')).toBeTruthy()
+  // MED-249 : /1.0 = myelectricaldata_new 1.9.0 à 2.0.0 (le client V1 n'envoie pas ce User-Agent)
+  expect(within(row).queryByText(/1\.9\.0 à 2\.0\.0/) || row.querySelector('[title*="1.9.0 à 2.0.0"]')).toBeTruthy()
+  expect(row.textContent).not.toMatch(/V1/)
 })
 it('affiche un tiret pour un utilisateur sans client', async () => {
   afficher()
@@ -48,4 +50,26 @@ it('affiche un tiret pour un utilisateur sans client', async () => {
   const index = headers.findIndex(h => /Clients/i.test(h.textContent || ''))
   expect(index).toBeGreaterThanOrEqual(0)
   expect(within(row).getAllByRole('cell')[index].textContent?.trim()).toBe('-')
+})
+// MED-249 : filtre par état du client, mêmes règles que les pastilles (HomeAssistant n'est jamais « obsolète »)
+const emails = () => screen.getAllByRole('row').slice(1).map((r) => r.querySelector('td')?.textContent ?? '').map((t) => t.match(/[a-z-]+@example\.test/)?.[0]).filter(Boolean)
+it.each([
+  ['obsolete', ['vieux@example.test']],
+  ['ambiguous', ['indetermine@example.test']],
+  ['to_update', ['vieux@example.test', 'indetermine@example.test']],
+  ['up_to_date', ['ajour@example.test']],
+  ['none', ['sans@example.test']],
+  ['all', ['vieux@example.test', 'indetermine@example.test', 'ajour@example.test', 'ha@example.test', 'sans@example.test']],
+])('filtre Client = %s', async (valeur, attendus) => {
+  adminApi.listUsers.mockResolvedValue({ success: true, data: { users: [
+    user('vieux', [client('MyElectricalData-Client', '2.22.0', false)]),
+    user('indetermine', [client('MyElectricalData-Client', '1.0', false, true)]),
+    user('ajour', [client('MyElectricalData-Client', '2.53.0', true)]),
+    user('ha', [client('HomeAssistant', '2026.12.2', false)]),
+    user('sans', []),
+  ] } })
+  afficher()
+  await screen.findByText('vieux@example.test')
+  fireEvent.change(screen.getByLabelText('Filtrer par client'), { target: { value: valeur } })
+  expect(emails().sort()).toEqual([...attendus].sort())
 })

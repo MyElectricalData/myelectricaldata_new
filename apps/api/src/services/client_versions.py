@@ -52,7 +52,8 @@ BROWSER_FAMILIES = frozenset({"mozilla", "opera"})
 _NUMERIC_VERSION = re.compile(r"[0-9]+(\.[0-9]+)*")
 _VERSION_PREFIX = re.compile(r"([0-9]+(?:\.[0-9]+)*)(.*)", re.DOTALL)
 
-# V1 <= 1.22.0 et 2.0.0 (publiée sans version) envoient tous deux `MyElectricalData-Client/1.0`.
+# myelectricaldata_new de 1.9.0 à 1.22.0 et la 2.0.0 envoient tous `MyElectricalData-Client/1.0` (codé en dur,
+# mêmes appels, aucun en-tête X-MED) : indiscernables. Le client V1 (myelectricaldata_import) n'envoie pas ce User-Agent.
 MED_CLIENT_FAMILY = "MyElectricalData-Client"
 AMBIGUOUS_MED_VERSION = "1.0"
 
@@ -107,7 +108,7 @@ def is_up_to_date(family: str, version: str, latest: str) -> bool:
 
     MyElectricalData-Client : >= (le client peut avoir un patch d'avance sur la passerelle). Autres familles :
     égalité seulement, leurs numéros (Home Assistant, scripts) ne sont pas ceux de la passerelle. `1.0` ambigu :
-    jamais à jour (V1 ou 2.0.0, indiscernables).
+    jamais à jour (une version de 1.9.0 à 2.0.0, toutes antérieures à 2.0.1).
     """
     if not version or is_ambiguous(family, version):
         return False

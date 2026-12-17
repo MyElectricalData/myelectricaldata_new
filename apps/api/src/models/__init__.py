@@ -1,6 +1,7 @@
 from .base import Base
 from .user import User
 from .user_client_version import UserClientVersion
+from .client_version_daily import ClientVersionDaily
 from .pdl import PDL
 from .token import Token
 from .email_verification import EmailVerificationToken
@@ -32,6 +33,7 @@ __all__ = [
     "Base",
     "User",
     "UserClientVersion",
+    "ClientVersionDaily",
     "PDL",
     "Token",
     "EmailVerificationToken",

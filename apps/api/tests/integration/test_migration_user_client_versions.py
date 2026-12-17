@@ -44,4 +44,7 @@ def test_upgrade_downgrade_preserve_autres_tables(tmp_path):
     commande(url, 'downgrade', rev.down_revision)
     apres = tables(path)
     assert TABLE not in apres
-    assert avant - {TABLE} <= apres
+    # Une base SQLite vide naît à la tête (create_all + stamp heads, alembic/env.py) : le downgrade
+    # défait aussi les migrations postérieures, dont les tables partent légitimement.
+    posterieures = {'client_version_daily'}
+    assert avant - {TABLE} - posterieures <= apres

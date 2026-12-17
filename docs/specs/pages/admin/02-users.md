@@ -45,6 +45,7 @@ Tableau avec colonnes :
 - Barre de recherche par email
 - Filtre par role (admin, user, etc.)
 - Filtre par statut (actif/inactif)
+- Filtre par client (MED-249) : a mettre a jour, obsolete, indeterminee (1.9.0 a 2.0.0), a jour, aucun client ; meme classement que les pastilles (`clientVersionState`, `clientVersionStatus.ts`)
 - Tri par colonne
 
 ### Actions sur les utilisateurs (FAIT)
