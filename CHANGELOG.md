@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.56.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.2...2.56.3) (2026-12-17)
+
+### Bug Fixes
+
+* **api:** MED-252 / accepte un Host avec point final (www.v2.myelectricaldata.fr.) ([26575a5](https://github.com/MyElectricalData/myelectricaldata_new/commit/26575a5f14f9d3d803ced4ba4c53b91d6668ea1f)), closes [#283](https://github.com/MyElectricalData/myelectricaldata_new/issues/283)
+* **api:** MED-252 / normalise aussi les entrées ALLOWED_HOSTS écrites avec un point final ([d5e38e7](https://github.com/MyElectricalData/myelectricaldata_new/commit/d5e38e7e7f9b9df187364cd8efc8aa52d3e5136b)), closes [#283](https://github.com/MyElectricalData/myelectricaldata_new/issues/283)
+
 ## [2.56.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.1...2.56.2) (2026-12-17)
 
 ### Bug Fixes
