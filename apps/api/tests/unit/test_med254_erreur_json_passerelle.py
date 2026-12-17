@@ -28,7 +28,7 @@ async def test_saturation_indique_le_delai_de_reprise(adaptateur, statut):
     with pytest.raises(ValueError) as exc:
         await adaptateur.get_usage_points()
     assert _is_gateway_unavailable(exc.value)
-    assert str(exc.value) == f"HTTP {statut} sur GET /pdl : SERVICE_UNAVAILABLE: {MESSAGE_SATURATION} (reessayer dans 60 s)"
+    assert str(exc.value) == f"HTTP {statut} sur GET /pdl : SERVICE_UNAVAILABLE: {MESSAGE_SATURATION} (réessayer dans 60 s)"
 
 
 async def test_erreur_interne_conserve_le_statut_et_le_message(adaptateur):
