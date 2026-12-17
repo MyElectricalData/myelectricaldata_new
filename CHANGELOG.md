@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.55.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.54.0...2.55.0) (2026-12-17)
+
+### Features
+
+* **client:** MED-251 / rapport de debug masque, partage admin et formulaires d'issue GitHub ([7f6096b](https://github.com/MyElectricalData/myelectricaldata_new/commit/7f6096b6c0d2b8c8a83db6f218817a012923b8f5))
+* **web:** MED-251 / bouton GitHub, popup Signaler un probleme, rapport de debug et partage admin ([067bc7a](https://github.com/MyElectricalData/myelectricaldata_new/commit/067bc7ab42b77b008839e6b6ee281ab7aad49515))
+
+### Bug Fixes
+
+* **client:** MED-251 / masquage jusqu'au dernier @ d'une URL, masquage avant troncature, secrets connus ([181a36a](https://github.com/MyElectricalData/myelectricaldata_new/commit/181a36abeccbe340124c56b48be0ef2725898cdf))
+* **client:** MED-251 / masquage par union de zones (motifs et valeurs connues sur le texte d'origine) ([853a4f7](https://github.com/MyElectricalData/myelectricaldata_new/commit/853a4f79871b4fee8ea54ab4221a1009841416d3))
+* **client:** MED-251 / revue : masquage des valeurs a guillemets et etat reel du partage admin ([63bac84](https://github.com/MyElectricalData/myelectricaldata_new/commit/63bac849a6a681cac3e61646aefcd9ba7241d051))
+* **client:** MED-251 / URL a identifiants gourmande jusqu'au dernier @, motifs avant valeurs connues ([98c3819](https://github.com/MyElectricalData/myelectricaldata_new/commit/98c381928462205c844616b32d39c6f22331a9b5))
+* **web:** MED-251 / revue : popup signalement, relecture du partage, copie sans presse-papiers, focus ([9592488](https://github.com/MyElectricalData/myelectricaldata_new/commit/9592488a3c58fe419f447ec7cc2e276da6ded1ea))
+* **web:** MED-251 / verify : Tab reste dans le popup meme quand le focus tombe sur le body ([06eb200](https://github.com/MyElectricalData/myelectricaldata_new/commit/06eb2007ae610a58b36e4c31c5bca78d802ed94b))
+
 ## [2.54.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.53.0...2.54.0) (2026-12-17)
 
 ### Features
