@@ -471,50 +471,51 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
             )}
           </section>
         </div>
+      </div>
 
-        {confirming && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/50 rounded-2xl">
-            <div
-              ref={confirmRef}
-              tabIndex={-1}
-              role="alertdialog"
-              aria-modal="true"
-              aria-labelledby={`${titleId}-confirm`}
-              className="bg-white dark:bg-gray-800 rounded-xl shadow-xl p-5 max-w-md w-full space-y-3"
-            >
-              <h4 id={`${titleId}-confirm`} className="font-semibold text-gray-900 dark:text-white">
-                Partager vos données avec un administrateur ?
-              </h4>
-              <p className="text-sm text-gray-700 dark:text-gray-300">
-                Les administrateurs de la passerelle pourront voir vos PDL, vos données de consommation et de production en
-                cache, ainsi que votre contrat (offre, puissance, heures creuses). Ils ne voient ni vos mots de passe ni
-                votre configuration locale.
-              </p>
-              <p className="text-sm text-gray-700 dark:text-gray-300">
-                Vous pouvez le révoquer à tout moment en décochant la case : l’accès s’arrête aussitôt.
-              </p>
-              <div className="flex justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => setConfirming(false)}
-                  disabled={sharingBusy}
-                  className="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
-                >
-                  Annuler
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void writeSharing(true)}
-                  disabled={sharingBusy}
-                  className="px-4 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-medium disabled:opacity-60"
-                >
-                  Activer le partage
-                </button>
-              </div>
+      {/* Confirmation hors de la boîte qui défile (overflow-y-auto) : en `absolute` dedans, elle restait accrochée en haut du contenu */}
+      {confirming && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center p-4 bg-black/50">
+          <div
+            ref={confirmRef}
+            tabIndex={-1}
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby={`${titleId}-confirm`}
+            className="bg-white dark:bg-gray-800 rounded-xl shadow-xl p-5 max-w-md w-full space-y-3"
+          >
+            <h4 id={`${titleId}-confirm`} className="font-semibold text-gray-900 dark:text-white">
+              Partager vos données avec un administrateur ?
+            </h4>
+            <p className="text-sm text-gray-700 dark:text-gray-300">
+              Les administrateurs de la passerelle pourront voir vos PDL, vos données de consommation et de production en
+              cache, ainsi que votre contrat (offre, puissance, heures creuses). Ils ne voient ni vos mots de passe ni
+              votre configuration locale.
+            </p>
+            <p className="text-sm text-gray-700 dark:text-gray-300">
+              Vous pouvez le révoquer à tout moment en décochant la case : l’accès s’arrête aussitôt.
+            </p>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirming(false)}
+                disabled={sharingBusy}
+                className="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700"
+              >
+                Annuler
+              </button>
+              <button
+                type="button"
+                onClick={() => void writeSharing(true)}
+                disabled={sharingBusy}
+                className="px-4 py-2 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-medium disabled:opacity-60"
+              >
+                Activer le partage
+              </button>
             </div>
           </div>
-        )}
-      </div>
+        </div>
+      )}
     </div>
   )
 }
