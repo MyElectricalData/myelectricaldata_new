@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.56.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.0...2.56.1) (2026-12-17)
+
+### Bug Fixes
+
+* **web:** MED-251 / la confirmation du partage couvre tout l'ecran meme quand le popup a defile ([f9cf8b3](https://github.com/MyElectricalData/myelectricaldata_new/commit/f9cf8b303ce82241069ba2032578165ec73f0b81))
+
 ## [2.56.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.55.0...2.56.0) (2026-12-17)
 
 ### Features
