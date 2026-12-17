@@ -26,16 +26,23 @@ _URL_CREDENTIALS = re.compile(r"(?P<scheme>\b[a-zA-Z][\w+.-]*://)[^\s]*@")
 _BEARER = re.compile(r"(?i)\b(?P<word>bearer)[ \t]+[A-Za-z0-9\-_.~+/=]+")
 
 # Paire clé/valeur dont la clé désigne un secret : la valeur seule est masquée, le nom du champ reste.
-# Valeur entre guillemets : jusqu'au guillemet fermant (elle peut contenir des espaces) ; sinon jusqu'à
-# un blanc ou un séparateur. `[ \t]*` et jamais `\s*` : la paire ne traverse pas les lignes.
+# Valeur entre guillemets : jusqu'au guillemet fermant de LA MÊME sorte (elle peut contenir des espaces,
+# l'autre sorte de guillemet et un guillemet échappé par « \ ») ; sinon jusqu'à un blanc ou un séparateur,
+# sans que le premier caractère soit un guillemet (un « ' » au milieu d'un mot de passe nu en fait partie).
+# Guillemet jamais refermé (ligne coupée) : tout le reste de la ligne est masqué, par prudence.
+# `[ \t]*` et jamais `\s*` : la paire ne traverse pas les lignes.
 _SECRET_KV = re.compile(
     r"""(?ix)
     (?P<key>\b[\w.-]*(?:secret|password|passwd|token|api[_-]?key)[\w.-]*)
     (?P<sep>["']?[ \t]*[:=][ \t]*)
     (?:
-        (?P<quote>["'])(?P<quoted>[^"'\n]*)(?P=quote)
+        "(?P<double>(?:\\.|[^"\\\n])*)"
         |
-        (?P<bare>[^\s"'&;,})\]]+)
+        '(?P<single>(?:\\.|[^'\\\n])*)'
+        |
+        (?P<bare>[^\s"'&;,})\]][^\s&;,})\]]*)
+        |
+        ["'](?P<open>[^\n]*)
     )
     """
 )
@@ -75,7 +82,7 @@ def _spans(text: str, extra_secrets: Iterable[str]) -> list[tuple[int, int, int,
         start = word_end + len(text[word_end : m.end()]) - len(text[word_end : m.end()].lstrip(" \t"))
         found.append((start, m.end(), _P_KV, MASK))
     for m in _SECRET_KV.finditer(text):
-        group = "quoted" if m.group("quote") else "bare"
+        group = next(name for name in ("double", "single", "bare", "open") if m.group(name) is not None)
         found.append((m.start(group), m.end(group), _P_KV, MASK))
     for m in _PDL.finditer(text):
         found.append((m.start(), m.end(), _P_PDL, mask_pdl(m.group(0))))

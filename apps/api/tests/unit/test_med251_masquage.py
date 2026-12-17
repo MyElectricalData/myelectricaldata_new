@@ -170,3 +170,27 @@ def test_valeurs_connues_et_motifs_idempotents():
     brut = f"mqtt://u:pw@h/x PDL {PDL} mqtt_password=p,ass-ZZ Bearer abc.def"
     une_fois = mask_secrets(brut, extra_secrets=["p,ass-ZZ", "0122"])
     assert mask_secrets(une_fois, extra_secrets=["p,ass-ZZ", "0122"]) == une_fois
+
+
+@pytest.mark.parametrize(
+    "brut, secret, reste",
+    [
+        ('{"password": "pa\'ss-ZZ"}', "pa'ss-ZZ", '{"password": "***"}'),
+        ("password=\"it's-ZZ secret\" échec", "it's-ZZ", 'password="***" échec'),
+        ("{'password': \"it's-ZZ\", 'ok': 1}", "it's-ZZ", "{'password': \"***\", 'ok': 1}"),
+        ("db_password=pa'ss-ZZ échec", "ss-ZZ", "db_password=*** échec"),
+        ('{"token": "a\\"b-ZZ", "ok": 1}', "b-ZZ", '{"token": "***", "ok": 1}'),
+        ("secret='a\"b-ZZ' fin", 'a"b-ZZ', "secret='***' fin"),
+    ],
+)
+def test_valeur_avec_l_autre_sorte_de_guillemet_ou_un_guillemet_echappe(brut, secret, reste):
+    # Revue MED-251 : « [^"']* » laissait en clair tout mot de passe contenant l'AUTRE sorte de guillemet
+    sortie = mask_secrets(brut)
+    sans(sortie, secret)
+    assert sortie == reste
+
+
+def test_guillemet_jamais_refermé_masque_le_reste_de_la_ligne():
+    sortie = mask_secrets('connexion password="abc-ZZ def-ZZ')
+    sans(sortie, "abc-ZZ", "def-ZZ")
+    assert sortie.startswith("connexion password=")
