@@ -9,8 +9,14 @@ from src.adapters.myelectricaldata import RateLimitExceededError
 from src.models.client_mode import SyncStatusType
 from src.services.sync import SyncService, _is_gateway_unavailable
 
-from .test_med153_adapter_5xx import adaptateur as adaptateur, installer
-from .test_med153_sync_resilience import PLANNED, energie, preparer, quota_libre as quota_libre, service as service
+from . import test_med153_adapter_5xx as _adapter_5xx, test_med153_sync_resilience as _sync_resilience
+from .test_med153_adapter_5xx import installer
+from .test_med153_sync_resilience import PLANNED, energie, preparer
+
+# Fixtures partagées : réexposées au niveau du module pour que pytest les trouve
+adaptateur = _adapter_5xx.adaptateur
+quota_libre = _sync_resilience.quota_libre
+service = _sync_resilience.service
 
 
 MESSAGE_SATURATION = "La passerelle est temporairement saturee, reessayez dans un instant"
