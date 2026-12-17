@@ -179,7 +179,7 @@ for point in payload["data"]["grandeur"][0]["points"]:
 ## Intégration CSV/Excel
 
 Le client n'a pas d'export CSV ni Excel intégré : ni paramètre `format=csv` sur l'API, ni bouton
-d'export dans l'interface (demande suivie dans l'[issue #258](https://github.com/MyElectricalData/myelectricaldata_new/issues/258)).
+d'export dans l'interface. Un tel export n'est pas prévu à ce jour (voir l'[issue #258](https://github.com/MyElectricalData/myelectricaldata_new/issues/258)).
 
 Pour un fichier ponctuel :
 
