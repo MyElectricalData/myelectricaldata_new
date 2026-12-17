@@ -441,6 +441,21 @@ describe('revue : focus tombé sur le body (élément désactivé ou retiré)', 
   })
 })
 
+describe('revue : confirmation du partage et défilement du popup', () => {
+  it('la confirmation est hors de la boîte qui défile, sinon elle reste accrochée en haut du contenu', async () => {
+    const { user } = renderModal('client')
+    const case_ = await screen.findByRole('checkbox', { name: /administrateur/i })
+    await waitFor(() => expect(case_).toBeEnabled())
+    await user.click(case_)
+
+    const confirmation = await screen.findByRole('alertdialog')
+    const boite = screen.getByRole('dialog', { name: 'Signaler un problème' })
+    expect(boite).not.toContainElement(confirmation)
+    // le fond assombri de la confirmation couvre l'écran (position fixe ou absolue sur le conteneur plein écran)
+    expect(confirmation.parentElement?.className).toMatch(/inset-0/)
+  })
+})
+
 describe('revue : génération terminée après la fermeture', () => {
   it('le rapport tardif ne réapparaît pas à l’ouverture suivante', async () => {
     let livrer: (valeur: { success: boolean; data: { text: string } }) => void = () => undefined
