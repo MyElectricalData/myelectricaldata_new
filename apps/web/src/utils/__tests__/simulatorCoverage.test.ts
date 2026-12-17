@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeSimulatorCoverage, coveredDaysFromReadings, COVERAGE_TRAILING_TOLERANCE_DAYS } from '../simulatorCoverage'
+import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, COVERAGE_TRAILING_TOLERANCE_DAYS } from '../simulatorCoverage'
 
 const range = (from: string, to: string): string[] => {
   const days: string[] = []
@@ -234,5 +234,38 @@ describe('Couverture du simulateur', () => {
     const days = range('2025-06-01', '2025-12-31')
     const coverage = computeSimulatorCoverage('2025-01-01', '2025-12-31', days, { oldestAvailableDate })
     expect(coverage.missingBeforeOldestAvailable).toBe(0)
+  })
+})
+
+describe('Texte de l’avertissement de couverture', () => {
+  it('ne dit rien pour une année complète', () => {
+    const coverage = computeSimulatorCoverage('2025-01-01', '2025-12-31', range('2025-01-01', '2025-12-31'))
+    expect(describeSimulatorCoverage(coverage)).toBeNull()
+  })
+
+  it('donne la plage réellement couverte et le nombre de jours pour l’issue #279', () => {
+    const coverage = computeSimulatorCoverage('2025-12-17', '2026-12-16', range('2026-08-01', '2026-12-16'))
+    const lines = describeSimulatorCoverage(coverage)
+    expect(lines?.[0]).toBe(
+      'Seuls 138 jours sur 365 ont des données : la simulation couvre du 1 août 2026 au 16 décembre 2026, ' +
+        'pas toute la période demandée (17 décembre 2025 au 16 décembre 2026).',
+    )
+    expect(lines?.[1]).toBe('227 jours manquants (227 jours en début de période) : les coûts sont calculés sans eux.')
+    expect(lines).toHaveLength(2)
+  })
+
+  it('cite la première date disponible quand des jours manquants la précèdent', () => {
+    const coverage = computeSimulatorCoverage('2025-01-01', '2025-12-31', range('2025-06-01', '2025-12-31'), {
+      oldestAvailableDate: '2025-03-01',
+    })
+    expect(describeSimulatorCoverage(coverage, '2025-03-01')?.[2]).toBe(
+      'Enedis ne fournit pas de données avant le 1 mars 2025 (59 jours de la période ne pourront pas être récupérés).',
+    )
+  })
+
+  it('accorde au singulier un jour isolé manquant en cours de période', () => {
+    const days = range('2025-01-01', '2025-12-31').filter(day => day !== '2025-07-14')
+    const coverage = computeSimulatorCoverage('2025-01-01', '2025-12-31', days)
+    expect(describeSimulatorCoverage(coverage)?.[1]).toBe('1 jour manquant (1 jour sans mesure en cours de période) : les coûts sont calculés sans eux.')
   })
 })

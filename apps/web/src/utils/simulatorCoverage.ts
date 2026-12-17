@@ -112,3 +112,44 @@ export function computeSimulatorCoverage(
     isPartial: missingDays > 0,
   }
 }
+
+/** Jour YYYY-MM-DD en toutes lettres (« 1 août 2026 »), sans décalage de fuseau. */
+export function formatCoverageDay(day: string): string {
+  return new Date(day + 'T00:00:00Z').toLocaleDateString('fr-FR', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  })
+}
+
+const plural = (count: number, word: string): string => `${count} ${word}${count > 1 ? 's' : ''}`
+
+/**
+ * Phrases de l'avertissement de couverture partielle, communes au bandeau et au PDF.
+ * `null` quand la plage est couverte (à la tolérance de fin près).
+ */
+export function describeSimulatorCoverage(coverage: SimulatorCoverage, oldestAvailableDate?: string | null): string[] | null {
+  if (!coverage.isPartial) return null
+  const lines: string[] = []
+  if (coverage.firstCoveredDay && coverage.lastCoveredDay) {
+    lines.push(
+      `Seuls ${plural(coverage.coveredDays, 'jour')} sur ${coverage.requestedDays} ont des données : ` +
+        `la simulation couvre du ${formatCoverageDay(coverage.firstCoveredDay)} au ${formatCoverageDay(coverage.lastCoveredDay)}, ` +
+        `pas toute la période demandée (${formatCoverageDay(coverage.requestedStart)} au ${formatCoverageDay(coverage.requestedEnd)}).`,
+    )
+  }
+  const parts: string[] = []
+  if (coverage.missingLeadingDays > 0) parts.push(`${plural(coverage.missingLeadingDays, 'jour')} en début de période`)
+  if (coverage.missingGapDays > 0) parts.push(`${plural(coverage.missingGapDays, 'jour')} sans mesure en cours de période`)
+  const trailing = coverage.missingTrailingDays - coverage.toleratedTrailingDays
+  if (trailing > 0) parts.push(`${plural(trailing, 'jour')} en fin de période`)
+  lines.push(`${plural(coverage.missingDays, 'jour')} manquant${coverage.missingDays > 1 ? 's' : ''} (${parts.join(', ')}) : les coûts sont calculés sans eux.`)
+  if (coverage.missingBeforeOldestAvailable > 0 && oldestAvailableDate) {
+    lines.push(
+      `Enedis ne fournit pas de données avant le ${formatCoverageDay(oldestAvailableDate.slice(0, 10))} ` +
+        `(${plural(coverage.missingBeforeOldestAvailable, 'jour')} de la période ne pourront pas être récupérés).`,
+    )
+  }
+  return lines
+}

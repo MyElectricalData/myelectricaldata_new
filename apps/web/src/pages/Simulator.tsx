@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { Calculator, AlertCircle, Loader2, ChevronDown, FileDown, ArrowUpDown, ArrowUp, ArrowDown, Filter, Info, ArrowRight, ExternalLink, Users, X } from 'lucide-react'
+import { Calculator, AlertCircle, AlertTriangle, Loader2, ChevronDown, FileDown, ArrowUpDown, ArrowUp, ArrowDown, Filter, Info, ArrowRight, ExternalLink, Users, X } from 'lucide-react'
 import { useQuery, useQueryClient, useIsRestoring } from '@tanstack/react-query'
 import { LoadingOverlay } from '@/components/LoadingOverlay'
 import { LoadingPlaceholder } from '@/components/LoadingPlaceholder'
@@ -13,9 +13,11 @@ import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZ
 import { isOffpeakHourInConfig as isOffpeakHour, isOffpeakTime, offpeakConfigResolver } from '@/utils/offpeakHours'
 import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
+import { Link } from 'react-router-dom'
 import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
+import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { useIsDemo } from '@/hooks/useIsDemo'
@@ -199,6 +201,8 @@ export default function Simulator() {
   // Simulation state
   const [isSimulating, setIsSimulating] = useState(false)
   const [simulationResult, setSimulationResult] = useState<any>(null)
+  // Couverture des données de la dernière simulation (MED-255, #279)
+  const [simulationCoverage, setSimulationCoverage] = useState<SimulatorCoverage | null>(null)
   const [_fetchProgress, setFetchProgress] = useState<{current: number, total: number, phase: string}>({current: 0, total: 0, phase: ''})
   const [simulationError, setSimulationError] = useState<string | null>(null)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
@@ -440,6 +444,7 @@ export default function Simulator() {
   // Clear simulation result when PDL changes
   useEffect(() => {
     setSimulationResult(null)
+    setSimulationCoverage(null)
     setSimulationError(null)
     setHasAutoLaunched(false)
     setIsInitialLoadingFromCache(false)
@@ -553,6 +558,14 @@ export default function Simulator() {
         throw new Error(`Aucune donnée en cache pour la période ${startDate} - ${endDate}. Veuillez d'abord récupérer les données depuis la page Consommation.`)
       }
 
+      // Plage demandée contre jours réellement couverts : signalée si partielle (MED-255, #279)
+      const coverage = computeSimulatorCoverage(startDate, endDate, coveredDaysFromReadings(allPoints), {
+        oldestAvailableDate: pdl?.oldest_available_data_date,
+      })
+      if (coverage.isPartial) {
+        logger.log(`[Simulator] Couverture partielle : ${coverage.coveredDays}/${coverage.requestedDays} jours (${coverage.firstCoveredDay} -> ${coverage.lastCoveredDay})`)
+      }
+
       // Create response structure compatible with the rest of the code
       const response = {
         success: true,
@@ -643,6 +656,7 @@ export default function Simulator() {
       }
 
       setSimulationResult(result)
+      setSimulationCoverage(coverage)
     } catch (error: any) {
       console.error('Simulation error:', error)
       const errorMessage = error.message || 'Erreur inconnue'
@@ -1577,6 +1591,33 @@ export default function Simulator() {
   }
   */
 
+  // Texte de l'avertissement de couverture partielle, partagé par le bandeau et les PDF
+  // (calcul simple, pas de hook : la fonction a déjà rendu plus haut pour le chargement des PDL)
+  const simulationCoverageLines = simulationCoverage
+    ? describeSimulatorCoverage(simulationCoverage, selectedPDLDetails?.oldest_available_data_date)
+    : null
+
+  // Encadré ambre de couverture partielle dans un PDF ; renvoie la nouvelle ordonnée
+  const addCoverageWarningToPDF = (pdf: jsPDF, y: number, margin: number, pageWidth: number): number => {
+    if (!simulationCoverageLines) return y
+    const width = pageWidth - 2 * margin
+    pdf.setFontSize(8)
+    const wrapped = simulationCoverageLines.flatMap((line) => pdf.splitTextToSize(line, width - 6) as string[])
+    const height = 7 + wrapped.length * 3.6
+    pdf.setFillColor(255, 251, 235)
+    pdf.setDrawColor(245, 158, 11)
+    pdf.rect(margin, y - 2, width, height, 'FD')
+    pdf.setFont('helvetica', 'bold')
+    pdf.setFontSize(9)
+    pdf.setTextColor(146, 64, 14)
+    pdf.text('Données incomplètes sur la période simulée', margin + 3, y + 2)
+    pdf.setFont('helvetica', 'normal')
+    pdf.setFontSize(8)
+    pdf.text(wrapped, margin + 3, y + 6)
+    pdf.setTextColor(0, 0, 0)
+    return y + height + 3
+  }
+
   const exportToPDF = async () => {
     if (!simulationResult || simulationResult.length === 0) return
 
@@ -1619,7 +1660,11 @@ export default function Simulator() {
       infoY += 5
     }
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')}`, margin, infoY)
-    infoY += 10
+    infoY += 5
+    pdf.text(`Période analysée: ${simulationStartDate} - ${simulationEndDate}`, margin, infoY)
+    infoY += 7
+    infoY = addCoverageWarningToPDF(pdf, infoY, margin, pageWidth)
+    infoY += 3
 
     // Summary Box
     pdf.setFontSize(11)
@@ -2164,7 +2209,8 @@ export default function Simulator() {
     pdf.text(`Periode analysee: ${simulationStartDate} - ${simulationEndDate}`, margin, y)
     y += 4
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}`, margin, y)
-    y += 8
+    y += 7
+    y = addCoverageWarningToPDF(pdf, y, margin, pageWidth) + 1
 
     // ===== COST SUMMARY BOX =====
     pdf.setFillColor(240, 249, 244) // Light green background
@@ -2789,6 +2835,34 @@ export default function Simulator() {
 
           {simulationResult && Array.isArray(simulationResult) && simulationResult.length > 0 && (
             <>
+
+            {/* Couverture partielle des données (MED-255, #279) */}
+            {simulationCoverageLines && (
+              <div
+                role="alert"
+                data-testid="simulator-coverage-warning"
+                className="mx-6 mb-4 p-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-700"
+              >
+                <div className="flex items-start gap-3">
+                  <AlertTriangle className="flex-shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" size={20} />
+                  <div className="text-sm text-amber-800 dark:text-amber-200 space-y-1">
+                    <p className="font-semibold">Données incomplètes sur la période simulée</p>
+                    {simulationCoverageLines.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                    {simulationCoverage && simulationCoverage.missingDays > simulationCoverage.missingBeforeOldestAvailable && (
+                      <p>
+                        Pour compléter l'historique, récupérez les données manquantes depuis la page{' '}
+                        <Link to="/consumption_kwh" className="font-semibold underline hover:text-amber-900 dark:hover:text-amber-100">
+                          Consommation
+                        </Link>
+                        , puis relancez la simulation.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">
@@ -3910,7 +3984,16 @@ export default function Simulator() {
                 <div className="flex-1 text-sm text-blue-800 dark:text-blue-200">
                   <p className="font-semibold mb-1">À propos de cette simulation</p>
                   <p className="text-blue-700 dark:text-blue-300 leading-relaxed">
-                    Cette simulation est basée sur <strong>votre consommation réelle sur les {periodLabel}</strong> ({simulationStartDate} → {simulationEndDate}).
+                    {simulationCoverage?.isPartial && simulationCoverage.firstCoveredDay && simulationCoverage.lastCoveredDay ? (
+                      <>
+                        Cette simulation est basée sur <strong>votre consommation réelle du {formatCoverageDay(simulationCoverage.firstCoveredDay)} au {formatCoverageDay(simulationCoverage.lastCoveredDay)}</strong>{' '}
+                        ({simulationCoverage.coveredDays} jours sur les {simulationCoverage.requestedDays} des {periodLabel} demandés : voir l'avertissement ci-dessus).
+                      </>
+                    ) : (
+                      <>
+                        Cette simulation est basée sur <strong>votre consommation réelle sur les {periodLabel}</strong> ({simulationStartDate} → {simulationEndDate}).
+                      </>
+                    )}
                     Certaines offres comme <strong>Tempo</strong> ou <strong>Zen Flex</strong> appliquent des tarifs majorés sur quelques jours spécifiques
                     (22 jours rouges pour Tempo, 20 jours de sobriété pour Zen Flex).
                   </p>
