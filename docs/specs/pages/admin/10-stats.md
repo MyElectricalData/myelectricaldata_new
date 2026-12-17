@@ -42,7 +42,7 @@ Graphe en barres empilees sous les cartes (`ClientVersionsHistory.tsx`) : compte
 - **Limite** : un compte qui change de version dans la journee n'est compte que dans sa derniere version ; un jour sans releve (pods arretes) manque au graphe.
 - **Ancien backend** : la route repond 404, le graphe affiche « Historique indisponible » sans casser l'onglet.
 
-Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` des appels authentifies par `client_secret` en Bearer ou par un JWT envoye dans l'en-tete `Authorization` (cas de Home Assistant ; navigateurs et cookie de session exclus, capture best-effort et throttlee).
+Source : `client_versions` de `GET /admin/stats`, alimente par le `User-Agent` des appels authentifies par `client_secret` en Bearer ou par un JWT envoye dans l'en-tete `Authorization` (cas de Home Assistant ; navigateurs et cookie de session exclus, capture best-effort et throttlee : `last_seen` n'est reecrit que si la version change ou apres 1 h, donc la fenetre « Clients vus » et le releve quotidien ont une precision d'environ une heure).
 
 ## Permissions requises
 
