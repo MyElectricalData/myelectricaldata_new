@@ -109,6 +109,7 @@ async def test_statistiques(contexte):
     assert "total_users" in data
     assert data["client_versions"] == {
         "latest": "2.50.0",
+        "days": None,
         "families": [
             {
                 "family": "MyElectricalData-Client",
@@ -153,4 +154,44 @@ async def test_statistiques_vides(contexte):
     session, _ = contexte
     data = (await admin.get_global_stats(current_user=utilisateur(99), db=session)).data
     assert "total_users" in data
-    assert data["client_versions"] == {"latest": "2.50.0", "families": []}
+    assert data["client_versions"] == {"latest": "2.50.0", "days": None, "families": []}
+
+
+async def test_statistiques_clients_vus_depuis_n_jours(contexte):
+    """client_days ne garde que les lignes vues dans la fenêtre ; sans lui, tout (comportement d'avant)."""
+    session, _ = contexte
+    a, b, c = [utilisateur(i) for i in range(3)]
+    session.add_all([a, b, c])
+    await session.flush()
+    now = datetime.now(timezone.utc)
+    session.add_all(
+        [
+            client(a, "MyElectricalData-Client", "2.53.0", now - timedelta(hours=2)),
+            client(b, "MyElectricalData-Client", "2.22.0", now - timedelta(days=10)),
+            client(c, "HomeAssistant", "2026.1.0", now - timedelta(days=60)),
+        ]
+    )
+    await session.commit()
+
+    def vues(data):
+        return {(f["family"], v["version"]) for f in data["families"] for v in f["versions"]}
+
+    tout = (await admin.get_global_stats(current_user=a, db=session)).data["client_versions"]
+    assert tout["days"] is None and len(vues(tout)) == 3
+    sept = (await admin.get_global_stats(current_user=a, db=session, client_days=7)).data["client_versions"]
+    assert sept["days"] == 7
+    assert vues(sept) == {("MyElectricalData-Client", "2.53.0")}
+    assert sept["families"][0]["users"] == 1
+    trente = (await admin.get_global_stats(current_user=a, db=session, client_days=30)).data["client_versions"]
+    assert vues(trente) == {("MyElectricalData-Client", "2.53.0"), ("MyElectricalData-Client", "2.22.0")}
+
+
+def test_client_days_borne():
+    """Paramètre de requête borné (1 à 365 jours) : FastAPI rejette le reste en 422."""
+    route = next(r for r in admin.router.routes if getattr(r, "path", "") == "/admin/stats")
+    params = {p.name: p for p in route.dependant.query_params}
+    assert "client_days" in params
+    champ = params["client_days"].field_info
+    bornes = {type(m).__name__: m for m in champ.metadata}
+    assert bornes["Ge"].ge == 1 and bornes["Le"].le == 365
+

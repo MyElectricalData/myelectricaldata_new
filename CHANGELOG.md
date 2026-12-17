@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.54.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.53.0...2.54.0) (2026-12-17)
+
+### Features
+
+* **admin:** MED-249 / filtre des utilisateurs par état de leur client ([afcc3be](https://github.com/MyElectricalData/myelectricaldata_new/commit/afcc3be63633493c0a1dcb96adbda6b88a25ddac))
+* **admin:** MED-249 / historique quotidien des versions de clients ([03af641](https://github.com/MyElectricalData/myelectricaldata_new/commit/03af641ba92dccd08a5da5835bec8c066d7cffc3))
+* **admin:** MED-249 / statistiques des clients vus sur 7, 30 ou 90 jours ([846ae20](https://github.com/MyElectricalData/myelectricaldata_new/commit/846ae20ae7d996cd57151b13c0ef3d96b204cd14))
+
+### Bug Fixes
+
+* **admin:** MED-249 / MyElectricalData-Client/1.0 = client local 1.9.0 à 2.0.0, pas le client V1 ([e9d2ac1](https://github.com/MyElectricalData/myelectricaldata_new/commit/e9d2ac14d34e40c9e1e73f73b62c65c3b1d7a2f4))
+
 ## [2.53.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.52.1...2.53.0) (2026-12-16)
 
 ### Features

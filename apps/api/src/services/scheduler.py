@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..config import settings
 from ..models.database import async_session_maker
 from ..models.refresh_tracker import RefreshTracker
+from .client_version_history import snapshot_day
 from .edf_zen_flex import edf_zen_flex_service
 from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .rte import rte_service
@@ -240,6 +241,21 @@ async def refresh_zen_flex_cache_task() -> None:
         await asyncio.sleep(600)
 
 
+async def snapshot_client_versions_task() -> None:
+    """MED-249 : instantané du jour des versions de clients (toutes les 10 minutes, jour UTC courant seulement)"""
+    while True:
+        try:
+            async with async_session_maker() as db:
+                if await should_refresh(db, 'client_versions_daily', 9):
+                    written = await snapshot_day(db)
+                    logger.debug(f"[SCHEDULER] versions des clients : {written} lignes pour aujourd'hui")
+                    await update_refresh_time(db, 'client_versions_daily')
+        except Exception as e:
+            logger.warning(f"[SCHEDULER] instantané des versions de clients en échec : {type(e).__name__}: {e}")
+
+        await asyncio.sleep(600)
+
+
 def start_background_tasks() -> list["asyncio.Task[None]"]:
     """Start all background tasks ; rend les tâches pour qu'un pod qui perd la main puisse les annuler."""
     tasks = [
@@ -249,8 +265,9 @@ def start_background_tasks() -> list["asyncio.Task[None]"]:
         asyncio.create_task(refresh_consumption_france_cache_task()),
         asyncio.create_task(refresh_generation_forecast_cache_task()),
         asyncio.create_task(refresh_zen_flex_cache_task()),
+        asyncio.create_task(snapshot_client_versions_task()),
     ]
-    logger.info("[SCHEDULER] Background tasks started (Tempo, EcoWatt, Tempo Forecast, Consumption France, Generation Forecast, Zen Flex)")
+    logger.info("[SCHEDULER] Background tasks started (Tempo, EcoWatt, Tempo Forecast, Consumption France, Generation Forecast, Zen Flex, versions des clients)")
     return tasks
 
 
