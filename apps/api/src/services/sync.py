@@ -31,6 +31,7 @@ from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from .edf_zen_flex import OFFER_START, paris_today
+from .consumption_france_cache import invalidate_consumption_france_cache
 from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
 from .upsert import (
@@ -3070,6 +3071,8 @@ class SyncService:
                         result["errors"].append(str(e))
 
             await self.db.commit()
+            # MED-240 : la route locale /consumption-france ne sert plus l'ancienne réponse
+            await invalidate_consumption_france_cache()
             logger.info(
                 f"[SYNC] Consumption France sync complete: "
                 f"{result['created']} created, {result['updated']} updated"

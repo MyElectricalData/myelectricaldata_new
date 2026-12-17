@@ -62,7 +62,7 @@ def vues(monkeypatch) -> list[bool]:
 
 
 def requete() -> SimpleNamespace:
-    return SimpleNamespace(method="GET", cookies={})
+    return SimpleNamespace(method="GET", cookies={}, state=SimpleNamespace())
 
 
 async def authentifier(db: AsyncSession) -> User:

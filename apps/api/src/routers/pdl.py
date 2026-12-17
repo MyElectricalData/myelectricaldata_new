@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, status, Path, Body
+from fastapi import APIRouter, Depends, status, Path, Body, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse, Response
 import httpx
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +15,7 @@ from ..middleware import get_current_user, require_permission, require_not_demo
 from ..routers.enedis import enedis_http_status, enedis_refusal_status, get_global_client_token, get_valid_token
 from ..adapters import enedis_adapter
 from ..services.enedis_contract import apply_contract_to_pdl, merge_offpeak_hours
+from ..services import pdl_list_cache
 import logging
 
 
@@ -75,8 +78,10 @@ class PDLUpdateOrder(BaseModel):
 
 @router.get("", response_model=APIResponse)
 async def list_pdls(
-    current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")
-) -> APIResponse:
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db, scope="function"),
+) -> APIResponse | Response:
     """
     Liste tous vos points de livraison (PDL)
 
@@ -84,6 +89,13 @@ async def list_pdls(
     à utiliser dans les autres endpoints de l'API Enedis.
     """
     logger.info(f"[PDL] list_pdls called for user: {current_user.email}")
+    # MED-240 : micro-cache réservé aux clients (client_secret) ; le front web (JWT) lit toujours la base
+    cacheable = getattr(request.state, "auth_method", None) == "client_secret"
+    version: str | None = None
+    if cacheable:
+        version, cached = await pdl_list_cache.read(current_user.id)
+        if cached is not None:
+            return Response(content=cached, media_type="application/json")
     result = await db.execute(
         select(PDL)
         .where(PDL.user_id == current_user.id)
@@ -113,7 +125,16 @@ async def list_pdls(
         for pdl in pdls
     ]
 
-    return APIResponse(success=True, data=[pdl.model_dump() for pdl in pdl_responses])
+    response = APIResponse(success=True, data=[pdl.model_dump() for pdl in pdl_responses])
+    if not cacheable:
+        return response
+    # Corps rendu comme FastAPI le rendrait (response_model) : même JSON servi par le cache et par la base
+    body = JSONResponse(content=jsonable_encoder(response)).body
+    # Lecture seule : la connexion PG retourne au pool avant l'attente Valkey (expire_on_commit=False)
+    if db.in_transaction():
+        await db.commit()
+    await pdl_list_cache.store(current_user.id, version, bytes(body))
+    return Response(content=body, media_type="application/json")
 
 
 @router.post("", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
@@ -153,6 +174,7 @@ async def create_pdl(
 
     db.add(pdl)
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     # Try to fetch contract info from Enedis automatically
@@ -220,6 +242,7 @@ async def create_pdl(
                 logger.warning("[CREATE PDL] Could not detect PDL type, defaulting to CONSUMPTION")
 
             await db.commit()
+            await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
             await db.refresh(pdl)
     except Exception as e:
         # Don't fail PDL creation if contract fetch fails
@@ -302,6 +325,7 @@ async def delete_pdl(
 
     await db.delete(pdl)
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
 
     return APIResponse(success=True, data={"message": "PDL deleted successfully"})
 
@@ -323,6 +347,7 @@ async def update_pdl_name(
     pdl.name = name_data.name
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     return APIResponse(
@@ -357,6 +382,7 @@ async def update_pdl_type(
     pdl.has_production = type_data.has_production
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     return APIResponse(
@@ -390,6 +416,7 @@ async def toggle_pdl_active(
     pdl.is_active = active_data.is_active
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     return APIResponse(
@@ -446,6 +473,7 @@ async def update_pdl_pricing_option(
     pdl.pricing_option = pricing_data.pricing_option
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     return APIResponse(
@@ -487,6 +515,7 @@ async def update_pdl_selected_offer(
     if offer_data.selected_offer_id is None:
         pdl.selected_offer_id = None
         await db.commit()
+        await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
         await db.refresh(pdl)
 
         return APIResponse(
@@ -515,6 +544,7 @@ async def update_pdl_selected_offer(
     pdl.pricing_option = offer.offer_type  # type: ignore[assignment]
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     return APIResponse(
@@ -571,6 +601,7 @@ async def link_production_pdl(
     if link_data.linked_production_pdl_id is None:
         consumption_pdl.linked_production_pdl_id = None
         await db.commit()
+        await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
         await db.refresh(consumption_pdl)
 
         return APIResponse(
@@ -616,6 +647,7 @@ async def link_production_pdl(
     consumption_pdl.linked_production_pdl_id = production_pdl.id
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(consumption_pdl)
 
     return APIResponse(
@@ -667,6 +699,7 @@ async def update_pdl_contract(
         pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, contract_data.offpeak_hours)  # type: ignore
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
     await db.refresh(pdl)
 
     return APIResponse(
@@ -709,6 +742,7 @@ async def reorder_pdls(
             pdl.display_order = item.order
 
     await db.commit()
+    await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
 
     return APIResponse(success=True, data={"message": "PDL order updated successfully"})
 
@@ -859,6 +893,7 @@ async def admin_add_pdl(
     db.add(pdl)
     try:
         await db.commit()
+        await pdl_list_cache.invalidate(target_user_id)  # MED-240 : liste en cache des clients
     except IntegrityError:
         # Course : le même PRM a été rattaché entre le contrôle et l'écriture
         await db.rollback()
@@ -972,6 +1007,7 @@ async def fetch_contract_from_enedis(
             logger.warning("[FETCH CONTRACT] Could not detect PDL type, defaulting to CONSUMPTION")
 
         await db.commit()
+        await pdl_list_cache.invalidate(current_user.id)  # MED-240 : liste en cache des clients
         await db.refresh(pdl)
 
         return APIResponse(

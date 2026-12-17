@@ -14,6 +14,7 @@ from ..models import TempoColor, TempoDay
 from ..models.ecowatt import EcoWatt
 from ..models.consumption_france import ConsumptionFrance
 from ..models.generation_forecast import GenerationForecast
+from .consumption_france_cache import invalidate_consumption_france_cache
 
 logger = logging.getLogger(__name__)
 
@@ -667,6 +668,8 @@ class RTEService:
                         continue
 
             await db.commit()
+            # MED-240 : la route /consumption-france ne sert plus l'ancienne fenêtre (tous les pods)
+            await invalidate_consumption_france_cache()
             logger.info(f"[RTE] Updated {updated_count} consumption records")
             return updated_count
 
