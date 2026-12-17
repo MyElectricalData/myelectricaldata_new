@@ -21,6 +21,7 @@ async def websocket_ok(websocket: WebSocket) -> None:
 def application(hotes: list[str]) -> Starlette:
     app = Starlette(routes=[
         Route("/api/x", lambda request: PlainTextResponse("x")),
+        Route("/api/host", lambda request: PlainTextResponse(request.headers["host"])),
         Route("/ping", lambda request: PlainTextResponse("pong")),
         WebSocketRoute("/ws", websocket_ok),
     ])
@@ -103,3 +104,30 @@ def test_inscription_avec_cors_et_hote_avec_point_final():
         headers={"host": "www.v2.myelectricaldata.fr.", "origin": "https://www.v2.myelectricaldata.fr."},
     )
     assert reponse.status_code == 201
+
+
+@pytest.mark.parametrize(("hotes", "envoye", "recu"), [
+    (HOTES_SERVEUR, "www.v2.myelectricaldata.fr.", "www.v2.myelectricaldata.fr"),
+    (HOTES_SERVEUR, "www.v2.myelectricaldata.fr.:443", "www.v2.myelectricaldata.fr:443"),
+    (HOTES_SERVEUR, "www.v2.myelectricaldata.fr", "www.v2.myelectricaldata.fr"),
+    (["*"], "med.maison.lan.:8443", "med.maison.lan:8443"),
+])
+def test_application_voit_hote_sans_point_avec_port(hotes, envoye, recu):
+    """MED-252 / #283 (revue) : l'application reçoit l'hôte sans point final, port conservé, mode client compris."""
+    reponse = TestClient(application(hotes)).get("/api/host", headers={"host": envoye})
+    assert reponse.status_code == 200
+    assert reponse.text == recu
+
+
+@pytest.mark.parametrize("hotes", [["med.maison.lan."], ["*.maison.lan."]])
+@pytest.mark.parametrize("envoye", ["med.maison.lan.", "med.maison.lan.:8443", "med.maison.lan"])
+def test_hote_configure_avec_point_final_reste_autorise(hotes, envoye):
+    """MED-252 / #283 (revue) : une entrée ALLOWED_HOSTS écrite avec son point final autorise toujours son hôte."""
+    assert TestClient(application(hotes)).get("/api/x", headers={"host": envoye}).status_code == 200
+
+
+def test_hote_configure_avec_point_final_refuse_les_autres():
+    """MED-252 / #283 (revue) : normaliser l'entrée configurée n'ouvre pas la porte à un autre domaine."""
+    client = TestClient(application(["*.maison.lan."]))
+    assert client.get("/api/x", headers={"host": "evil.example.com."}).status_code == 400
+    assert client.get("/api/x", headers={"host": "maison.lan.evil.com"}).status_code == 400

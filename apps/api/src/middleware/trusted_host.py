@@ -1,9 +1,10 @@
 """Contrôle de l'en-tête Host, sauf pour la sonde de santé /ping"""
 
 import re
+from collections.abc import Sequence
 
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.types import Receive, Scope, Send
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 HEALTH_PATHS = frozenset({"/ping"})
 
@@ -44,7 +45,12 @@ class TrustedHostExceptHealthMiddleware(TrustedHostMiddleware):
     """Host header check, except for /ping: Docker and Kubernetes probes reach it by localhost or the pod IP.
 
     An absolute domain name (trailing dot) is checked, and seen by the application, without its dot.
+    Allowed host patterns get the same treatment, so `med.lan.` or `*.lan.` in ALLOWED_HOSTS still match.
     """
+
+    def __init__(self, app: ASGIApp, allowed_hosts: Sequence[str] | None = None, www_redirect: bool = True) -> None:
+        super().__init__(app, allowed_hosts=allowed_hosts, www_redirect=www_redirect)
+        self.allowed_hosts = [strip_trailing_dot(pattern) for pattern in self.allowed_hosts]
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http" and scope["path"] in HEALTH_PATHS:
