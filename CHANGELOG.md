@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.56.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.1...2.56.2) (2026-12-17)
+
+### Bug Fixes
+
+* **admin:** MED-249 / couleurs et ordre du graphe d'historique des versions ([41746cf](https://github.com/MyElectricalData/myelectricaldata_new/commit/41746cf841c8f6fec9b83d08ebb5f7eaec666ad7))
+
 ## [2.56.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.0...2.56.1) (2026-12-17)
 
 ### Bug Fixes
