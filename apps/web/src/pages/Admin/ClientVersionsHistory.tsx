@@ -6,8 +6,9 @@ import { OTHERS, toChartSeries, type ClientVersionsHistoryData } from './history
 
 // MED-249 : historique quotidien des versions d'une famille d'outil (relevé une fois par jour)
 const HISTORY_PERIODS = [30, 90, 365]
-const COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2']
-const OTHERS_COLOR = '#9ca3af'
+// Dégradé de teintes voisines, même clarté : de la version la plus récente (vert) à la plus ancienne (rose)
+const COLORS = ['#34d399', '#22d3ee', '#60a5fa', '#818cf8', '#c084fc', '#f472b6']
+const OTHERS_COLOR = '#94a3b8'
 
 export default function ClientVersionsHistory({ families }: { families: string[] }) {
   const [picked, setPicked] = useState('')
@@ -66,17 +67,36 @@ export default function ClientVersionsHistory({ families }: { families: string[]
       ) : (
         <div className="h-72">
           <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={series.rows}>
-              <CartesianGrid strokeDasharray="3 3" />
-              <XAxis dataKey="day" fontSize={12} />
-              <YAxis allowDecimals={false} fontSize={12} />
-              <Tooltip />
-              <Legend />
+            {/* key : recharts empile dans l'ordre de montage des séries ; sans remontage, une version
+                apparue après un changement de famille ou de période se retrouverait en haut de la pile */}
+            <BarChart key={series.keys.join('|')} data={series.rows}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#9CA3AF" opacity={0.25} vertical={false} />
+              <XAxis dataKey="day" fontSize={12} stroke="#9CA3AF" tickLine={false} />
+              <YAxis allowDecimals={false} fontSize={12} stroke="#9CA3AF" tickLine={false} axisLine={false} />
+              <Tooltip
+                cursor={{ fill: 'rgba(59, 130, 246, 0.1)' }}
+                contentStyle={{
+                  backgroundColor: '#1F2937',
+                  border: '1px solid #374151',
+                  borderRadius: '8px',
+                  color: '#F9FAFB',
+                }}
+                itemStyle={{ padding: 0, fontSize: 13 }}
+                wrapperStyle={{ zIndex: 10 }}
+                itemSorter={(item) => series.keys.indexOf(String(item.dataKey))}
+              />
+              <Legend
+                itemSorter={null}
+                iconType="circle"
+                iconSize={10}
+                formatter={(value) => <span className="text-sm text-gray-600 dark:text-gray-300">{value}</span>}
+              />
               {series.keys.map((key, i) => (
                 <Bar
                   key={key}
                   dataKey={key}
                   stackId="versions"
+                  maxBarSize={48}
                   fill={key === OTHERS ? OTHERS_COLOR : COLORS[i % COLORS.length]}
                 />
               ))}
