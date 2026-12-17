@@ -30,7 +30,9 @@ Dans la fenêtre, **Générer le rapport de debug** rassemble ce qu'il faut pour
 - les exports configurés (type, nom, état, hôte visé), **sans identifiant ni mot de passe** ;
 - les dernières erreurs et alertes de `app.log`.
 
-Rien n'est envoyé : le rapport s'affiche dans un aperçu que vous pouvez relire et modifier, puis vous le **copiez** ou le **téléchargez** (`.txt`). Quand il est assez court, le lien du formulaire de bug le préremplit ; sinon, copiez-le et collez-le dans le champ « Rapport de debug ».
+Rien n'est envoyé : le rapport s'affiche dans un aperçu que vous pouvez relire et modifier, puis vous le **copiez** ou le **téléchargez** (`.txt`). Un rapport complet est trop long pour tenir dans l'adresse d'un lien : en pratique, copiez-le et collez-le dans le champ « Rapport de debug » du formulaire (le lien ne le préremplit que s'il est très court).
+
+Si votre navigateur bloque la copie automatique (client ouvert en `http://` depuis un autre appareil du réseau local), le texte est sélectionné : copiez-le avec Ctrl+C (⌘C sur Mac) ou utilisez le téléchargement.
 
 ### Ce qui est masqué
 
@@ -38,7 +40,7 @@ Le masquage se fait dans le client, avant que le texte ne sorte :
 
 | Donnée | Rendu |
 | --- | --- |
-| `client_secret`, `SECRET_KEY`, mots de passe, jetons, clés d'API | `***` (le nom du champ reste lisible) |
+| `client_secret`, `SECRET_KEY`, mots de passe, jetons, clés d'API (valeur nue ou entre guillemets, même avec une apostrophe) | `***` (le nom du champ reste lisible) |
 | En-tête `Authorization: Bearer …` | `Bearer ***` |
 | Identifiants dans une URL (`mqtt://utilisateur:mot_de_passe@hôte`) | `mqtt://***:***@hôte` (hôte, port et chemin gardés) |
 | Numéro de PDL (14 chiffres) | `0122…9129` |
