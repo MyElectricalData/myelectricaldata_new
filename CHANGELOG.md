@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.56.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.55.0...2.56.0) (2026-12-17)
+
+### Features
+
+* **api:** MED-240 / cache partagé de /api/consumption-france ([5ec707d](https://github.com/MyElectricalData/myelectricaldata_new/commit/5ec707d8f9952549121963eec3e4537582765a1d))
+* **api:** MED-240 / micro-cache de GET /api/pdl pour les clients client_secret ([44b4016](https://github.com/MyElectricalData/myelectricaldata_new/commit/44b4016eb8b340d0457ba2069cb491cf30557482))
+
+### Bug Fixes
+
+* **api:** MED-240 / /api/pdl rend la connexion PG avant l'écriture du micro-cache ([5ae5b1d](https://github.com/MyElectricalData/myelectricaldata_new/commit/5ae5b1d91e60ebd563570c6ed24fe49a6e2f362d))
+
 ## [2.55.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.54.0...2.55.0) (2026-12-17)
 
 ### Features
