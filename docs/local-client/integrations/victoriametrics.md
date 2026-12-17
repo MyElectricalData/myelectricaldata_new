@@ -134,9 +134,10 @@ relevés, pour ne rien perdre de ce que la synchro écrivait au même moment.
 ### Rattrapage d'une période
 
 La section **Rattrapage de l'historique** de la page renvoie une période choisie (dates incluses ;
-vides = tout l'historique en base) : relevés quotidiens et courbe selon les cases cochées, sans
-statistiques. Elle ne change pas le suivi de l'export incrémental. Utile pour remplir une base vidée
-ou une nouvelle cible sans changer l'URL.
+vides = tout l'historique en base) : relevés quotidiens et courbe selon les cases cochées, avec la
+ventilation heures creuses / pleines de la courbe (plages actuelles), sans statistiques. Elle ne change
+pas le suivi de l'export incrémental. Utile pour remplir une base vidée ou une nouvelle cible sans
+changer l'URL.
 
 ```bash
 # Équivalent par l'API du client (start et end facultatifs)
@@ -329,11 +330,12 @@ Limites :
 
 - **Plages actuelles sur tout l'historique** : comme la V1, Home Assistant et MQTT, la ventilation suit les
   plages d'heures creuses enregistrées aujourd'hui, y compris pour les années passées.
-- **Changement de plages** : toute la ventilation repart à l'export suivant. InfluxDB remplace les points ;
-  VictoriaMetrics les garde **en double**, et avec `-dedup.minScrapeInterval` la plus grande valeur gagne, ce
-  qui garde l'ancienne valeur d'un pas passé d'heures creuses en heures pleines. Avant de changer les plages
-  sur VictoriaMetrics, supprimer la série (`POST /api/v1/admin/tsdb/delete_series?match[]={__name__=~"electricity_hchp_h.*"}`),
-  puis exporter.
+- **Changement de plages** : toute la ventilation repart à l'export suivant. InfluxDB remplace les points.
+  VictoriaMetrics ne les remplace pas : mesuré sur la v1.158, chaque pas dont la ventilation change reste lu à
+  son **ancienne** valeur. Sur VictoriaMetrics, après avoir changé les plages, supprimer la série
+  (`POST /api/v1/admin/tsdb/delete_series?match[]={__name__=~"electricity_hchp_h.*"}`), puis lancer un
+  **rattrapage** de tout l'historique (voir [Rattrapage d'une période](#rattrapage-dune-période)) : l'export
+  suivant seul ne renverrait plus rien. Mesuré : nouvelle ventilation relue sur tous les pas.
 - **Sans ventilation** : contrat BASE ou sans plage d'heures creuses (aucune ligne `electricity_hchp`), PDL en
   production seule, case **Données détaillées** décochée, ou jours sans courbe de charge (un relevé quotidien
   ne se ventile pas).
