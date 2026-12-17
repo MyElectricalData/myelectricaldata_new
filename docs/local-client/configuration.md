@@ -174,6 +174,11 @@ Reprise après un incident :
 ALLOWED_HOSTS=med.maison.lan,192.168.1.10
 ```
 
+Un nom de domaine écrit avec son point final (`med.maison.lan.`, forme absolue que certains navigateurs ou
+raccourcis envoient) est accepté comme le même nom sans point, port compris (`med.maison.lan.:8443`), et
+l'application voit l'hôte sans point. Une entrée de la liste écrite avec son point final est lue de la même
+façon. Un hôte mal formé (`.`, `..med.maison.lan.`) reste refusé (400, MED-252).
+
 La sonde de santé `/ping` n'est pas soumise à ce contrôle : le healthcheck Docker (`localhost`) et les
 sondes Kubernetes (IP du pod) continuent de répondre.
 
