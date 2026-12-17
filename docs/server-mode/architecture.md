@@ -90,6 +90,7 @@ const routes = [
   { path: '/settings', component: Settings },
   // Routes admin
   { path: '/admin', component: AdminDashboard },
+  { path: '/admin/stats', component: AdminStats },
   { path: '/admin/users', component: AdminUsers },
   { path: '/admin/roles', component: AdminRoles },
   { path: '/admin/pdl', component: AdminPDL },

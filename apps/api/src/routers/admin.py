@@ -2,12 +2,12 @@ from fastapi import APIRouter, Depends, Request, HTTPException, Path, Query
 from sqlalchemy import select, func, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
-from datetime import datetime, UTC
+from datetime import datetime, timedelta, UTC
 import logging
 import json
 import asyncio
-from typing import Optional, List, Any
-from ..models import User, PDL, EnergyProvider, EnergyOffer
+from typing import Annotated, Optional, List, Any
+from ..models import User, PDL, EnergyProvider, EnergyOffer, UserClientVersion
 from ..models.database import get_db
 from ..middleware import require_admin, require_admin_flag, require_permission
 from ..schemas import APIResponse, ErrorDetail
@@ -17,6 +17,9 @@ from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
+from ..config.version import APP_VERSION
+from ..services.client_version_history import RETENTION_DAYS as CLIENT_HISTORY_DAYS, history as client_versions_history
+from ..services.client_versions import is_ambiguous, is_comparable, is_up_to_date, version_sort_key
 from ..logging_config import LOG_LEVELS, log_list_key
 from ..adapters.enedis_format import as_point, contract_v5_to_2026, extract_points
 import redis.asyncio as redis
@@ -95,6 +98,44 @@ def _update_scraper_progress(step: str, progress: int) -> None:
 router = APIRouter(prefix="/admin", tags=["Admin"])
 
 
+def _utc_iso(value: datetime) -> str:
+    """ISO 8601 en UTC ; SQLite relit des dates naïves (prises pour de l'UTC)."""
+    return (value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)).isoformat()
+
+
+async def _client_versions_stats(db: AsyncSession, days: Optional[int] = None) -> dict[str, Any]:
+    """MED-249: répartition famille / version des clients vus, avec le repère « à jour » (APP_VERSION).
+
+    `days` : seulement les lignes vues dans les `days` derniers jours (comptes dormants exclus) ; None = toutes.
+    """
+    query = select(UserClientVersion.family, UserClientVersion.version, func.count())
+    if days is not None:
+        query = query.where(UserClientVersion.last_seen >= datetime.now(UTC) - timedelta(days=days))
+    rows = (await db.execute(query.group_by(UserClientVersion.family, UserClientVersion.version))).all()
+    families: dict[str, list[tuple[str, int]]] = {}
+    for family, version, count in rows:
+        families.setdefault(family, []).append((version, count))
+    result: list[dict[str, Any]] = []
+    for family, versions in families.items():
+        versions.sort(key=lambda v: version_sort_key(v[0]), reverse=True)  # la plus récente d'abord
+        result.append({
+            "family": family,
+            "users": sum(count for _, count in versions),
+            "versions": [
+                {
+                    "version": version,
+                    "users": count,
+                    "up_to_date": is_up_to_date(family, version, APP_VERSION),
+                    "ambiguous": is_ambiguous(family, version),
+                    "comparable": is_comparable(family),
+                }
+                for version, count in versions
+            ],
+        })
+    result.sort(key=lambda f: (-int(f["users"]), str(f["family"])))
+    return {"latest": APP_VERSION, "days": days, "families": result}
+
+
 @router.get("/users", response_model=APIResponse)
 async def list_users(
     current_user: User = Depends(require_permission('users')),
@@ -107,6 +148,20 @@ async def list_users(
         select(User).options(selectinload(User.role)).order_by(User.created_at.desc())
     )
     users = result.scalars().all()
+
+    # MED-249: clients seen per user, one query for the whole list
+    clients_by_user: dict[str, list[dict[str, Any]]] = {}
+    for row in (
+        await db.execute(select(UserClientVersion).order_by(UserClientVersion.last_seen.desc(), UserClientVersion.family))
+    ).scalars():
+        clients_by_user.setdefault(row.user_id, []).append({
+            "family": row.family,
+            "version": row.version,
+            "last_seen": _utc_iso(row.last_seen),
+            "up_to_date": is_up_to_date(row.family, row.version, APP_VERSION),
+            "ambiguous": is_ambiguous(row.family, row.version),
+            "comparable": is_comparable(row.family),
+        })
 
     users_data = []
     for user in users:
@@ -131,6 +186,7 @@ async def list_users(
             "created_at": user.created_at.isoformat(),
             "pdl_count": pdl_count,
             "usage_stats": usage_stats,
+            "clients": clients_by_user.get(user.id, []),
             "role": {
                 "id": user.role.id if user.role else None,
                 "name": user.role.name if user.role else "visitor",
@@ -593,10 +649,23 @@ async def toggle_user_debug_mode(
     )
 
 
+@router.get("/client-versions/history", response_model=APIResponse)
+async def get_client_versions_history(
+    current_user: User = Depends(require_permission('admin_dashboard')),
+    db: AsyncSession = Depends(get_db, scope="function"),
+    family: str = Query(..., min_length=1, max_length=64),
+    days: Annotated[int, Query(ge=1, le=CLIENT_HISTORY_DAYS)] = 30,
+) -> APIResponse:
+    """MED-249: nombre de comptes vus par jour et par version, pour une famille d'outil (onglet Statistiques)."""
+    return APIResponse(success=True, data=await client_versions_history(db, family, days))
+
+
 @router.get("/stats", response_model=APIResponse)
 async def get_global_stats(
     current_user: User = Depends(require_permission('admin_dashboard')),
-    db: AsyncSession = Depends(get_db, scope="function")
+    db: AsyncSession = Depends(get_db, scope="function"),
+    # MED-249: fenêtre de la répartition des clients (onglet Statistiques) ; absent = tous les clients vus
+    client_days: Annotated[Optional[int], Query(ge=1, le=365)] = None,
 ) -> APIResponse:
     """Get global platform statistics (requires admin_dashboard permission)"""
 
@@ -760,6 +829,7 @@ async def get_global_stats(
             },
             "endpoint_stats": endpoint_stats,
             "top_users": top_users,
+            "client_versions": await _client_versions_stats(db, client_days),
             "date": today
         }
     )

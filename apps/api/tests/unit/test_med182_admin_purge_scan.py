@@ -81,6 +81,7 @@ class FakeDb:
             scalar_one_or_none=lambda: self.user,
             scalar=lambda: 0,
             scalars=lambda: SimpleNamespace(all=lambda: self.pdls),
+            all=lambda: [],  # GROUP BY des versions de clients (MED-249)
         )
 
 

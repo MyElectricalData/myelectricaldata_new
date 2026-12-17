@@ -1,0 +1,38 @@
+name: ✨ Demande d'évolution
+description: Proposer une nouvelle fonctionnalité ou une amélioration.
+title: "[Évolution] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci pour la proposition ! Vérifiez d'abord qu'une issue similaire n'existe pas déjà.
+
+        Une issue est **publique**, tout son contenu est public : n'y mettez aucune donnée personnelle.
+  - type: textarea
+    id: besoin
+    attributes:
+      label: Quel besoin ?
+      description: Le problème que vous rencontrez aujourd'hui, ou ce que vous aimeriez pouvoir faire.
+    validations:
+      required: true
+  - type: textarea
+    id: proposition
+    attributes:
+      label: Solution envisagée
+      description: Comment vous l'imaginez (écran, export, intégration…).
+    validations:
+      required: false
+  - type: dropdown
+    id: perimetre
+    attributes:
+      label: Concerne
+      multiple: true
+      options:
+        - Client local
+        - Site / passerelle
+        - Home Assistant
+        - Exports (MQTT, VictoriaMetrics, InfluxDB)
+        - Documentation
+    validations:
+      required: false

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo } from 'react'
 import { useLocation } from 'react-router-dom'
-import { TrendingUp, Sun, Calculator, Download, Lock, LayoutDashboard, Calendar, CalendarDays, Zap, Users, AlertCircle, BookOpen, Settings as SettingsIcon, Key, Shield, FileText, Activity, Euro, Scale, UserCheck, Radio, Home, Database, SlidersHorizontal } from 'lucide-react'
+import { TrendingUp, BarChart3, Sun, Calculator, Download, Lock, LayoutDashboard, Calendar, CalendarDays, Zap, Users, AlertCircle, BookOpen, Settings as SettingsIcon, Key, Shield, FileText, Activity, Euro, Scale, UserCheck, Radio, Home, Database, SlidersHorizontal } from 'lucide-react'
 import { useQuery, useQueryClient, useIsRestoring } from '@tanstack/react-query'
 import { pdlApi } from '@/api/pdl'
 import { adminApi } from '@/api/admin'
@@ -28,7 +28,7 @@ const PDL_SELECTOR_PAGES = [
   '/consumption_kwh', '/consumption_euro', '/production', '/balance', '/simulator', '/dashboard', '/tempo', '/zen-flex', '/ecowatt', '/france',
   '/contribute', '/contribute/mine', '/contribute/offers',
   '/faq', '/api-docs', '/api-docs/auth', '/settings',
-  '/admin', '/admin/users', '/admin/tempo', '/admin/ecowatt', '/admin/contributions', '/admin/offers', '/admin/roles', '/admin/logs', '/admin/add-pdl', '/admin/rte',
+  '/admin', '/admin/stats', '/admin/users', '/admin/tempo', '/admin/ecowatt', '/admin/contributions', '/admin/offers', '/admin/roles', '/admin/logs', '/admin/add-pdl', '/admin/rte',
   '/home-assistant', '/mqtt', '/victoriametrics'
 ]
 
@@ -55,6 +55,7 @@ const PAGE_CONFIG: Record<string, { title: string; icon: typeof TrendingUp; subt
   '/preferences': { title: 'Préférences', icon: SlidersHorizontal, subtitle: "Personnalisez l'affichage de vos données" },
   // Admin pages
   '/admin': { title: 'Administration', icon: Shield, subtitle: 'Vue d\'ensemble et statistiques de la plateforme' },
+  '/admin/stats': { title: 'Statistiques', icon: BarChart3, subtitle: 'Outils et versions qui appellent la passerelle' },
   '/admin/users': { title: 'Gestion des utilisateurs', icon: Users, subtitle: 'Gérez les comptes utilisateurs de la plateforme' },
   '/admin/tempo': { title: 'Gestion Tempo', icon: Calendar, subtitle: 'Gérez les données du calendrier Tempo RTE' },
   '/admin/ecowatt': { title: 'Administration EcoWatt', icon: Zap, subtitle: 'Gérez les données EcoWatt RTE' },

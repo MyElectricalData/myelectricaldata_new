@@ -4,6 +4,7 @@ import { adminApi } from '@/api/admin'
 import { rolesApi } from '@/api/roles'
 import { useAuth } from '@/hooks/useAuth'
 import { toast } from '@/stores/notificationStore'
+import { clientVersionStatus, matchesClientFilter, type ClientFilter } from './clientVersionStatus'
 import {
   RefreshCw, Users as UsersIcon, Copy, Trash2, Shield, Bug,
   ArrowUpDown, ArrowUp, ArrowDown, Filter, Search, UserPlus, Key, Power,
@@ -97,6 +98,43 @@ const StatsCards = memo(({
 })
 StatsCards.displayName = 'StatsCards'
 
+interface ClientVersion {
+  family: string
+  version: string
+  last_seen: string
+  up_to_date: boolean
+  ambiguous: boolean
+  comparable: boolean
+}
+
+// MED-249 : outils vus derrière le client_secret de l'utilisateur (famille + version du User-Agent)
+const ClientsCell = memo(({ clients }: { clients?: ClientVersion[] }) => {
+  if (!clients || clients.length === 0) {
+    return <span className="text-gray-400">-</span>
+  }
+  return (
+    <ul className="space-y-0.5">
+      {clients.map((c) => {
+        const { label, dotClass } = clientVersionStatus(c)
+        return (
+          <li key={`${c.family}/${c.version}`} className="flex items-center gap-1 whitespace-nowrap">
+            <span
+              role="img"
+              aria-label={label}
+              title={label}
+              className={`inline-block w-2 h-2 rounded-full ${dotClass}`}
+            />
+            <span title={`Vu le ${new Date(c.last_seen).toLocaleDateString('fr-FR')}`}>{c.family} {c.version}</span>
+            {c.ambiguous && <span className="text-gray-500">(1.9.0 à 2.0.0)</span>}
+          </li>
+        )
+      })}
+    </ul>
+  )
+})
+
+ClientsCell.displayName = 'ClientsCell'
+
 // Composant mémorisé pour une ligne du tableau (évite les re-renders de toutes les lignes)
 const UserRow = memo(({
   user,
@@ -158,6 +196,9 @@ const UserRow = memo(({
       <td className="py-2 px-2 text-center text-xs">
         <span className="font-medium">{user.usage_stats.no_cache_requests}</span>
         <span className="text-gray-500">/{user.usage_stats.no_cache_limit}</span>
+      </td>
+      <td className="py-2 px-2 text-xs">
+        <ClientsCell clients={user.clients} />
       </td>
       <td className="py-2 px-2 text-center">
         <div className="flex flex-col items-center gap-1">
@@ -274,6 +315,7 @@ export default function Users() {
   const [sortDirection, setSortDirection] = useState<SortDirection>('desc')
   const [filterRole, setFilterRole] = useState<string>('all')
   const [filterStatus, setFilterStatus] = useState<string>('all')
+  const [filterClient, setFilterClient] = useState<ClientFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [showCreateModal, setShowCreateModal] = useState(false)
   const [createEmail, setCreateEmail] = useState('')
@@ -533,6 +575,11 @@ export default function Users() {
       }
     }
 
+    // MED-249 : état des clients vus sur le compte
+    if (filterClient !== 'all') {
+      filtered = filtered.filter((user: any) => matchesClientFilter(user.clients, filterClient))
+    }
+
     // Apply sorting - create new array only for sorting
     const sorted = [...filtered]
     sorted.sort((a: any, b: any) => {
@@ -570,7 +617,7 @@ export default function Users() {
     })
 
     return sorted
-  }, [users, filterRole, filterStatus, sortColumn, sortDirection, searchQuery])
+  }, [users, filterRole, filterStatus, filterClient, sortColumn, sortDirection, searchQuery])
 
   return (
     <div className="w-full">
@@ -823,11 +870,29 @@ export default function Users() {
               </select>
             </div>
 
-            {(filterRole !== 'all' || filterStatus !== 'all' || searchQuery) && (
+            <div className="flex items-center gap-2">
+              <label className="text-xs text-gray-600 dark:text-gray-400">Client:</label>
+              <select
+                aria-label="Filtrer par client"
+                value={filterClient}
+                onChange={(e) => setFilterClient(e.target.value as ClientFilter)}
+                className="input text-xs py-1 px-2 w-auto"
+              >
+                <option value="all">Tous</option>
+                <option value="to_update">À mettre à jour</option>
+                <option value="obsolete">Version obsolète</option>
+                <option value="ambiguous">Indéterminée (1.9.0 à 2.0.0)</option>
+                <option value="up_to_date">À jour</option>
+                <option value="none">Aucun client vu</option>
+              </select>
+            </div>
+
+            {(filterRole !== 'all' || filterStatus !== 'all' || filterClient !== 'all' || searchQuery) && (
               <button
                 onClick={() => {
                   setFilterRole('all')
                   setFilterStatus('all')
+                  setFilterClient('all')
                   setSearchQuery('')
                 }}
                 className="text-xs text-primary-600 dark:text-primary-400 hover:underline"
@@ -879,6 +944,7 @@ export default function Users() {
                   </th>
                   <th className="text-center py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400">Cache</th>
                   <th className="text-center py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400">Sans</th>
+                  <th className="text-left py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400">Clients</th>
                   <th
                     className="text-center py-2 px-2 text-xs font-medium text-gray-600 dark:text-gray-400 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800 transition-colors"
                     onClick={() => handleSort('is_active')}

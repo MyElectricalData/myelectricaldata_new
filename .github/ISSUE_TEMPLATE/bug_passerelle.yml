@@ -1,0 +1,43 @@
+name: 🌐 Bug du site ou de la passerelle
+description: Un problème sur myelectricaldata.fr (compte, consentement Enedis, pages, API de la passerelle).
+title: "[Passerelle] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci de prendre le temps de signaler ce problème.
+
+        ⚠️ **Une issue est publique**, tout son contenu est public et lisible par tous : n'y collez jamais votre `client_secret`, un mot de passe, un jeton ni votre numéro de PDL complet (les 4 premiers et 4 derniers chiffres suffisent).
+
+        Pour qu'un administrateur puisse regarder vos données, activez le **partage avec un administrateur** dans *Mon compte* (révocable à tout moment).
+  - type: input
+    id: page
+    attributes:
+      label: Page ou appel concerné
+      placeholder: "https://www.myelectricaldata.fr/consumption ou GET /enedis/consumption/daily"
+    validations:
+      required: false
+  - type: textarea
+    id: description
+    attributes:
+      label: Que se passe-t-il ?
+      description: Ce que vous avez fait, ce que vous attendiez, ce qui s'est passé à la place (message d'erreur exact si possible).
+    validations:
+      required: true
+  - type: input
+    id: when
+    attributes:
+      label: Quand ?
+      description: Date et heure approximatives, utiles pour retrouver la trace côté serveur.
+      placeholder: "17/12/2026 vers 8 h 30"
+    validations:
+      required: false
+  - type: textarea
+    id: debug_report
+    attributes:
+      label: Rapport de debug
+      description: Facultatif. Si vous passez par le client local, collez son rapport de debug (bouton GitHub de la barre latérale).
+      render: text
+    validations:
+      required: false

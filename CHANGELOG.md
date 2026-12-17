@@ -1,5 +1,71 @@
 # Changelog
 
+## [2.55.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.54.0...2.55.0) (2026-12-17)
+
+### Features
+
+* **client:** MED-251 / rapport de debug masque, partage admin et formulaires d'issue GitHub ([7f6096b](https://github.com/MyElectricalData/myelectricaldata_new/commit/7f6096b6c0d2b8c8a83db6f218817a012923b8f5))
+* **web:** MED-251 / bouton GitHub, popup Signaler un probleme, rapport de debug et partage admin ([067bc7a](https://github.com/MyElectricalData/myelectricaldata_new/commit/067bc7ab42b77b008839e6b6ee281ab7aad49515))
+
+### Bug Fixes
+
+* **client:** MED-251 / masquage jusqu'au dernier @ d'une URL, masquage avant troncature, secrets connus ([181a36a](https://github.com/MyElectricalData/myelectricaldata_new/commit/181a36abeccbe340124c56b48be0ef2725898cdf))
+* **client:** MED-251 / masquage par union de zones (motifs et valeurs connues sur le texte d'origine) ([853a4f7](https://github.com/MyElectricalData/myelectricaldata_new/commit/853a4f79871b4fee8ea54ab4221a1009841416d3))
+* **client:** MED-251 / revue : masquage des valeurs a guillemets et etat reel du partage admin ([63bac84](https://github.com/MyElectricalData/myelectricaldata_new/commit/63bac849a6a681cac3e61646aefcd9ba7241d051))
+* **client:** MED-251 / URL a identifiants gourmande jusqu'au dernier @, motifs avant valeurs connues ([98c3819](https://github.com/MyElectricalData/myelectricaldata_new/commit/98c381928462205c844616b32d39c6f22331a9b5))
+* **web:** MED-251 / revue : popup signalement, relecture du partage, copie sans presse-papiers, focus ([9592488](https://github.com/MyElectricalData/myelectricaldata_new/commit/9592488a3c58fe419f447ec7cc2e276da6ded1ea))
+* **web:** MED-251 / verify : Tab reste dans le popup meme quand le focus tombe sur le body ([06eb200](https://github.com/MyElectricalData/myelectricaldata_new/commit/06eb2007ae610a58b36e4c31c5bca78d802ed94b))
+
+## [2.54.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.53.0...2.54.0) (2026-12-17)
+
+### Features
+
+* **admin:** MED-249 / filtre des utilisateurs par état de leur client ([afcc3be](https://github.com/MyElectricalData/myelectricaldata_new/commit/afcc3be63633493c0a1dcb96adbda6b88a25ddac))
+* **admin:** MED-249 / historique quotidien des versions de clients ([03af641](https://github.com/MyElectricalData/myelectricaldata_new/commit/03af641ba92dccd08a5da5835bec8c066d7cffc3))
+* **admin:** MED-249 / statistiques des clients vus sur 7, 30 ou 90 jours ([846ae20](https://github.com/MyElectricalData/myelectricaldata_new/commit/846ae20ae7d996cd57151b13c0ef3d96b204cd14))
+
+### Bug Fixes
+
+* **admin:** MED-249 / MyElectricalData-Client/1.0 = client local 1.9.0 à 2.0.0, pas le client V1 ([e9d2ac1](https://github.com/MyElectricalData/myelectricaldata_new/commit/e9d2ac14d34e40c9e1e73f73b62c65c3b1d7a2f4))
+
+## [2.53.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.52.1...2.53.0) (2026-12-16)
+
+### Features
+
+* **admin:** MED-249 / onglet Statistiques, versions des clients triées ([844186c](https://github.com/MyElectricalData/myelectricaldata_new/commit/844186c098edb423b107821f6a6f33f2a712e520))
+
+## [2.52.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.52.0...2.52.1) (2026-12-16)
+
+### Bug Fixes
+
+* **admin:** MED-249 / revue, famille non comparable, échec d'écriture retenté, mode client ([e46934c](https://github.com/MyElectricalData/myelectricaldata_new/commit/e46934cd5358f69d595ab4567a2697bca5e73bef))
+* **api:** MED-249 / capture aussi la version cliente des appels JWT en en-tête Authorization ([8b0339d](https://github.com/MyElectricalData/myelectricaldata_new/commit/8b0339d02b5e294c2adb7b8dcc865045dcf49410))
+
+## [2.52.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.51.0...2.52.0) (2026-12-16)
+
+### Features
+
+* **codex:** MED-250 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Depot : myelectricaldata (front React + Vite + vitest dans apps/web). Ta ([d3b07d1](https://github.com/MyElectricalData/myelectricaldata_new/commit/d3b07d1c86ccba1646a28b8777bc9851b410d46b))
+* **web:** MED-250 / bloc des jours entièrement HC aligné sur la carte, enregistrement auto ([d49f83e](https://github.com/MyElectricalData/myelectricaldata_new/commit/d49f83ee12fa6bbedfd37af7d3d43981635e70eb))
+
+### Bug Fixes
+
+* **web:** MED-250 / revue, envois des jours en file, choix récent gardé, envoi au démontage ([0b5d452](https://github.com/MyElectricalData/myelectricaldata_new/commit/0b5d452c4e7dc7f0765f819068747866463f5ecf))
+
+## [2.51.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.50.1...2.51.0) (2026-12-16)
+
+### Features
+
+* **api:** MED-249 / capture de la version cliente dans get_current_user(_optional) ([f33b5d7](https://github.com/MyElectricalData/myelectricaldata_new/commit/f33b5d7712cb40a6c4a185753b6c88cd59bf0fcb))
+* **api:** MED-249 / capture des versions de clients, modèle et migration ([d47362a](https://github.com/MyElectricalData/myelectricaldata_new/commit/d47362a29bf96d9e4ead7ccc4e75cc62f7ac7d4a))
+* **api:** MED-249 / clients par utilisateur et répartition famille/version en admin ([abbe3a8](https://github.com/MyElectricalData/myelectricaldata_new/commit/abbe3a87631aca58b60e5e8a654e8a64e4a75f80))
+* **codex:** MED-249 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Dépôt : myelectricaldata_new (passerelle FastAPI + front React). Tâche M ([afd984b](https://github.com/MyElectricalData/myelectricaldata_new/commit/afd984b4eca9b4e0d8cd92636d3d135f29abb6bf))
+* **web:** MED-249 / colonne Clients en admin et encart Versions des clients ([896261b](https://github.com/MyElectricalData/myelectricaldata_new/commit/896261bf943c5c0f8e510f742f8edb9c3ce6579e))
+
+### Refactoring
+
+* **web:** MED-249 / revue, types de l'encart versions et style du test admin ([a5f198f](https://github.com/MyElectricalData/myelectricaldata_new/commit/a5f198f2a7512a2f81066c043b79dd0165da70fc))
+
 ## [2.50.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.50.0...2.50.1) (2026-12-15)
 
 ### Bug Fixes

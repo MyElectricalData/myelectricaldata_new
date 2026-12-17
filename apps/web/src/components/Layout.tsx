@@ -1,5 +1,5 @@
 import { Link, useLocation } from 'react-router-dom'
-import { Home, LogOut, Sun, Heart, Shield, Calculator, Users, Menu, X, Calendar, CalendarDays, ChevronLeft, ChevronRight, HelpCircle, UserCircle, Zap, TrendingUp, Trash2, Scale, ChevronDown, Euro, Activity, Database, Radio, ExternalLink, SlidersHorizontal } from 'lucide-react'
+import { Home, LogOut, Sun, Heart, Shield, Calculator, Users, Menu, X, Calendar, CalendarDays, ChevronLeft, ChevronRight, HelpCircle, UserCircle, Zap, TrendingUp, Trash2, Scale, ChevronDown, Euro, Activity, Database, Radio, ExternalLink, SlidersHorizontal, Github } from 'lucide-react'
 import { useAuth } from '@/hooks/useAuth'
 import { useAppMode } from '@/hooks/useAppMode'
 import { usePermissions } from '@/hooks/usePermissions'
@@ -11,6 +11,7 @@ import HelpTabs from './HelpTabs'
 import ConsumptionTabs from './ConsumptionTabs'
 import ContributeTabs from './ContributeTabs'
 import DonationModal from './DonationModal'
+import ReportIssueModal from './ReportIssueModal'
 import PageHeader from './PageHeader'
 import { PageTransition } from './PageTransition'
 import { SEO } from './SEO'
@@ -38,6 +39,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [consumptionMenuOpen, setConsumptionMenuOpen] = useState(() => location.pathname.startsWith('/consumption'))
   const [adminMenuOpen, setAdminMenuOpen] = useState(false)
   const [showDonationModal, setShowDonationModal] = useState(false)
+  const [showReportModal, setShowReportModal] = useState(false)
   const queryClient = useQueryClient()
 
   // Fetch unread contributions count for regular users (server mode only)
@@ -126,6 +128,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   // Admin submenu items
   const adminSubItems = [
     { to: '/admin', label: 'Tableau de bord' },
+    { to: '/admin/stats', label: 'Statistiques' },
     { to: '/admin/users', label: 'Utilisateurs' },
     { to: '/admin/rte', label: 'API RTE' },
     { to: '/admin/tempo', label: 'Tempo' },
@@ -572,6 +575,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 {!sidebarCollapsed && <span className="font-medium">Passerelle</span>}
               </a>
             )}
+
+            {/* Signaler un problème : formulaires d'issue GitHub, rapport de debug, Discord (MED-251) */}
+            <button
+              type="button"
+              onClick={() => setShowReportModal(true)}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
+              title={sidebarCollapsed ? 'Signaler un problème (GitHub)' : ''}
+              aria-label="GitHub"
+            >
+              <Github size={20} className="flex-shrink-0" />
+              {!sidebarCollapsed && <span className="font-medium">GitHub</span>}
+            </button>
           </div>
 
           {/* User Actions with separator */}
@@ -947,6 +962,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
                 <span className="font-medium">Passerelle</span>
               </a>
             )}
+
+            {/* Signaler un problème (MED-251) */}
+            <button
+              type="button"
+              onClick={() => {
+                setMobileMenuOpen(false)
+                setShowReportModal(true)
+              }}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
+              aria-label="GitHub"
+            >
+              <Github size={20} />
+              <span className="font-medium">GitHub</span>
+            </button>
           </div>
 
           {/* Logout button - Server mode only */}
@@ -1012,6 +1041,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Donation Modal */}
       <DonationModal isOpen={showDonationModal} onClose={() => setShowDonationModal(false)} />
+      <ReportIssueModal isOpen={showReportModal} onClose={() => setShowReportModal(false)} />
     </div>
   )
 }

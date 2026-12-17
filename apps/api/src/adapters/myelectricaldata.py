@@ -119,6 +119,14 @@ class UsagePointsUnreadableError(RuntimeError):
     """
 
 
+class AdminSharingUnreadableError(RuntimeError):
+    """Partage admin illisible : réponse de /accounts/me ou de la bascule sans booléen `admin_data_sharing`.
+
+    Jamais lu comme « désactivé » : la bascule de la passerelle INVERSE l'état, la décider sur un état
+    supposé ferait l'inverse de ce que l'utilisateur demande (MED-251).
+    """
+
+
 class GatewayResponseError(RuntimeError):
     """Réponse 2xx de la passerelle dont le corps n'est pas du JSON (page de proxy, corps vide, MED-153).
 
@@ -662,6 +670,34 @@ class MyElectricalDataAdapter:
         """
         return await self._make_request("GET", "/generation-forecast/mix")
 
+
+    # =========================================================================
+    # Partage des données avec les administrateurs (MED-251)
+    # =========================================================================
+
+    @staticmethod
+    def _admin_sharing_of(response: Any, endpoint: str) -> bool:
+        data = response.get("data") if isinstance(response, dict) and response.get("success") is True else None
+        value = data.get("admin_data_sharing") if isinstance(data, dict) else None
+        if not isinstance(value, bool):
+            raise AdminSharingUnreadableError(f"Réponse inattendue de {endpoint} : état du partage admin illisible")
+        return value
+
+    async def get_admin_sharing(self) -> bool:
+        """État du partage admin du compte, lu sur /accounts/me de la passerelle."""
+        return self._admin_sharing_of(await self._make_request("GET", "/accounts/me"), "/accounts/me")
+
+    async def set_admin_sharing(self, enabled: bool) -> bool:
+        """Amène le partage admin à `enabled` et rend l'état RÉEL de la passerelle.
+
+        /accounts/toggle-admin-sharing inverse l'état : il n'est appelé que si l'état lu juste avant
+        diffère de celui voulu (un double clic ou un autre appareil ne fait pas l'inverse).
+        """
+        current = await self.get_admin_sharing()
+        if current == enabled:
+            return current
+        endpoint = "/accounts/toggle-admin-sharing"
+        return self._admin_sharing_of(await self._make_request("POST", endpoint), endpoint)
 
 # Singleton instance (only used when CLIENT_MODE is enabled)
 myelectricaldata_adapter: Optional[MyElectricalDataAdapter] = None

@@ -279,11 +279,14 @@ async def get_current_user_info(
     current_user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Get current user information"""
-    # Reload user with role and permissions relationships
+    # Reload user with role and permissions relationships. populate_existing : une authentification servie
+    # par le cache (MED-216) a posé une copie jusqu'à 5 s périmée dans la session, que la relecture
+    # laisserait telle quelle ; le client lit ici le partage admin avant de basculer (MED-251).
     result = await db.execute(
         select(User)
         .where(User.id == current_user.id)
         .options(selectinload(User.role).selectinload(Role.permissions))
+        .execution_options(populate_existing=True)
     )
     user = result.scalar_one()
 

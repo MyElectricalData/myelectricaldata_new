@@ -88,7 +88,7 @@ Cards affichant :
 
 ## API utilisee
 
-- `GET /admin/stats` : Statistiques generales
+- `GET /admin/stats` : Statistiques generales (la partie `client_versions` est affichee par l'onglet [Statistiques](./10-stats.md))
 - `GET /admin/alerts` : Alertes en cours
 - `POST /admin/cache/clear` : Vider le cache
 - `POST /admin/sync/tempo` : Forcer sync TEMPO

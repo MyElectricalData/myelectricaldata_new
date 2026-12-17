@@ -26,14 +26,15 @@ Ce document définit l'ordre d'affichage des éléments dans le menu de navigati
 | ---- | ---------------------- | ----------------- | ------------------- |
 | 10   | `/admin`               | Administration    | `Shield`            |
 | 10.1 | `/admin`               | → Tableau de bord |                     |
-| 10.2 | `/admin/users`         | → Utilisateurs    |                     |
-| 10.3 | `/admin/rte`           | → API RTE         |                     |
-| 10.4 | `/admin/tempo`         | → Tempo           |                     |
-| 10.5 | `/admin/ecowatt`       | → EcoWatt         |                     |
-| 10.6 | `/admin/contributions` | → Contributions   | Badge avec compteur |
-| 10.7 | `/admin/offers`        | → Offres          |                     |
-| 10.8 | `/admin/roles`         | → Rôles           |                     |
-| 10.9 | `/admin/logs`          | → Logs            |                     |
+| 10.2 | `/admin/stats`         | → Statistiques    |                     |
+| 10.3 | `/admin/users`         | → Utilisateurs    |                     |
+| 10.4 | `/admin/rte`           | → API RTE         |                     |
+| 10.5 | `/admin/tempo`         | → Tempo           |                     |
+| 10.6 | `/admin/ecowatt`       | → EcoWatt         |                     |
+| 10.7 | `/admin/contributions` | → Contributions   | Badge avec compteur |
+| 10.8 | `/admin/offers`        | → Offres          |                     |
+| 10.9 | `/admin/roles`         | → Rôles           |                     |
+| 10.10 | `/admin/logs`          | → Logs            |                     |
 | 11   | -                      | Vider le cache    | `Trash2` (rouge)    |
 
 ### Section Exports (Mode Client uniquement)
