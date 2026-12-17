@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, COVERAGE_TRAILING_TOLERANCE_DAYS } from '../simulatorCoverage'
+import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, localToday, COVERAGE_TRAILING_TOLERANCE_DAYS } from '../simulatorCoverage'
 
 const range = (from: string, to: string): string[] => {
   const days: string[] = []
@@ -267,5 +267,38 @@ describe('Texte de l’avertissement de couverture', () => {
     const days = range('2025-01-01', '2025-12-31').filter(day => day !== '2025-07-14')
     const coverage = computeSimulatorCoverage('2025-01-01', '2025-12-31', days)
     expect(describeSimulatorCoverage(coverage)?.[1]).toBe('1 jour manquant (1 jour sans mesure en cours de période) : les coûts sont calculés sans eux.')
+  })
+})
+
+describe('Tolérance de fin réservée aux jours récents (revue MED-255)', () => {
+  it('tolère les trois derniers jours de l’année glissante demandée la veille', () => {
+    const days = range('2025-12-17', '2026-12-13')
+    expect(computeSimulatorCoverage('2025-12-17', '2026-12-16', days, { today: '2026-12-17' })).toMatchObject({
+      toleratedTrailingDays: 3,
+      isPartial: false,
+    })
+  })
+
+  it('signale les trois derniers jours manquants d’une année ancienne', () => {
+    const days = range('2025-01-01', '2025-12-28')
+    expect(computeSimulatorCoverage('2025-01-01', '2025-12-31', days, { today: '2026-12-17' })).toMatchObject({
+      missingTrailingDays: 3,
+      toleratedTrailingDays: 0,
+      missingDays: 3,
+      isPartial: true,
+    })
+  })
+
+  it('signale une fin manquante dont le premier jour dépasse la marge de livraison', () => {
+    const days = range('2026-12-01', '2026-12-12')
+    expect(computeSimulatorCoverage('2026-12-01', '2026-12-14', days, { today: '2026-12-17' })).toMatchObject({
+      missingTrailingDays: 2,
+      toleratedTrailingDays: 0,
+      isPartial: true,
+    })
+  })
+
+  it('donne le jour local au format YYYY-MM-DD', () => {
+    expect(localToday(new Date(2026, 0, 5, 23, 30))).toBe('2026-01-05')
   })
 })

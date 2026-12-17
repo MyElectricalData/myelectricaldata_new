@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
-import { Calculator, AlertCircle, AlertTriangle, Loader2, ChevronDown, FileDown, ArrowUpDown, ArrowUp, ArrowDown, Filter, Info, ArrowRight, ExternalLink, Users, X } from 'lucide-react'
+import { Calculator, AlertCircle, Loader2, ChevronDown, FileDown, ArrowUpDown, ArrowUp, ArrowDown, Filter, Info, ArrowRight, ExternalLink, Users, X } from 'lucide-react'
 import { useQuery, useQueryClient, useIsRestoring } from '@tanstack/react-query'
 import { LoadingOverlay } from '@/components/LoadingOverlay'
 import { LoadingPlaceholder } from '@/components/LoadingPlaceholder'
@@ -13,13 +13,13 @@ import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZ
 import { isOffpeakHourInConfig as isOffpeakHour, isOffpeakTime, offpeakConfigResolver } from '@/utils/offpeakHours'
 import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
-import { Link } from 'react-router-dom'
 import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
-import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, type SimulatorCoverage } from '@/utils/simulatorCoverage'
+import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
+import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { useIsDemo } from '@/hooks/useIsDemo'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
@@ -561,6 +561,7 @@ export default function Simulator() {
       // Plage demandée contre jours réellement couverts : signalée si partielle (MED-255, #279)
       const coverage = computeSimulatorCoverage(startDate, endDate, coveredDaysFromReadings(allPoints), {
         oldestAvailableDate: pdl?.oldest_available_data_date,
+        today: localToday(),
       })
       if (coverage.isPartial) {
         logger.log(`[Simulator] Couverture partielle : ${coverage.coveredDays}/${coverage.requestedDays} jours (${coverage.firstCoveredDay} -> ${coverage.lastCoveredDay})`)
@@ -1597,6 +1598,12 @@ export default function Simulator() {
     ? describeSimulatorCoverage(simulationCoverage, selectedPDLDetails?.oldest_available_data_date)
     : null
 
+  // Plage du résultat affiché (enregistrée avec lui, pas celle du sélecteur, qui peut avoir changé depuis)
+  const simulatedRangeText = simulationCoverage?.firstCoveredDay && simulationCoverage.lastCoveredDay
+    ? `${simulationCoverage.firstCoveredDay} - ${simulationCoverage.lastCoveredDay}` +
+      (simulationCoverage.isPartial ? ` (demandée : ${simulationCoverage.requestedStart} - ${simulationCoverage.requestedEnd})` : '')
+    : `${simulationStartDate} - ${simulationEndDate}`
+
   // Encadré ambre de couverture partielle dans un PDF ; renvoie la nouvelle ordonnée
   const addCoverageWarningToPDF = (pdf: jsPDF, y: number, margin: number, pageWidth: number): number => {
     if (!simulationCoverageLines) return y
@@ -1661,7 +1668,7 @@ export default function Simulator() {
     }
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')}`, margin, infoY)
     infoY += 5
-    pdf.text(`Période analysée: ${simulationStartDate} - ${simulationEndDate}`, margin, infoY)
+    pdf.text(`Période analysée: ${simulatedRangeText}`, margin, infoY)
     infoY += 7
     infoY = addCoverageWarningToPDF(pdf, infoY, margin, pageWidth)
     infoY += 3
@@ -2206,7 +2213,7 @@ export default function Simulator() {
       pdf.text(`Puissance souscrite: ${currentPdl.subscribed_power} kVA`, margin, y)
       y += 4
     }
-    pdf.text(`Periode analysee: ${simulationStartDate} - ${simulationEndDate}`, margin, y)
+    pdf.text(`Période analysée: ${simulatedRangeText}`, margin, y)
     y += 4
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}`, margin, y)
     y += 7
@@ -2837,32 +2844,7 @@ export default function Simulator() {
             <>
 
             {/* Couverture partielle des données (MED-255, #279) */}
-            {simulationCoverageLines && (
-              <div
-                role="alert"
-                data-testid="simulator-coverage-warning"
-                className="mx-6 mb-4 p-4 rounded-lg bg-amber-50 dark:bg-amber-900/20 border border-amber-300 dark:border-amber-700"
-              >
-                <div className="flex items-start gap-3">
-                  <AlertTriangle className="flex-shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" size={20} />
-                  <div className="text-sm text-amber-800 dark:text-amber-200 space-y-1">
-                    <p className="font-semibold">Données incomplètes sur la période simulée</p>
-                    {simulationCoverageLines.map((line) => (
-                      <p key={line}>{line}</p>
-                    ))}
-                    {simulationCoverage && simulationCoverage.missingDays > simulationCoverage.missingBeforeOldestAvailable && (
-                      <p>
-                        Pour compléter l'historique, récupérez les données manquantes depuis la page{' '}
-                        <Link to="/consumption_kwh" className="font-semibold underline hover:text-amber-900 dark:hover:text-amber-100">
-                          Consommation
-                        </Link>
-                        , puis relancez la simulation.
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
+            <CoverageWarning coverage={simulationCoverage} oldestAvailableDate={selectedPDLDetails?.oldest_available_data_date} />
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">
@@ -3984,10 +3966,12 @@ export default function Simulator() {
                 <div className="flex-1 text-sm text-blue-800 dark:text-blue-200">
                   <p className="font-semibold mb-1">À propos de cette simulation</p>
                   <p className="text-blue-700 dark:text-blue-300 leading-relaxed">
-                    {simulationCoverage?.isPartial && simulationCoverage.firstCoveredDay && simulationCoverage.lastCoveredDay ? (
+                    {simulationCoverage?.firstCoveredDay && simulationCoverage.lastCoveredDay ? (
                       <>
-                        Cette simulation est basée sur <strong>votre consommation réelle du {formatCoverageDay(simulationCoverage.firstCoveredDay)} au {formatCoverageDay(simulationCoverage.lastCoveredDay)}</strong>{' '}
-                        ({simulationCoverage.coveredDays} jours sur les {simulationCoverage.requestedDays} des {periodLabel} demandés : voir l'avertissement ci-dessus).
+                        Cette simulation est basée sur <strong>votre consommation réelle du {formatCoverageDay(simulationCoverage.firstCoveredDay)} au {formatCoverageDay(simulationCoverage.lastCoveredDay)}</strong>
+                        {simulationCoverage.isPartial
+                          ? ` (${simulationCoverage.coveredDays} jours sur les ${simulationCoverage.requestedDays} de la période demandée : voir l'avertissement ci-dessus).`
+                          : '.'}
                       </>
                     ) : (
                       <>
