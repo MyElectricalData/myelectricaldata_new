@@ -3971,7 +3971,7 @@ export default function Simulator() {
                         Cette simulation est basée sur <strong>votre consommation réelle du {formatCoverageDay(simulationCoverage.firstCoveredDay)} au {formatCoverageDay(simulationCoverage.lastCoveredDay)}</strong>
                         {simulationCoverage.isPartial
                           ? ` (${simulationCoverage.coveredDays} jours sur les ${simulationCoverage.requestedDays} de la période demandée : voir l'avertissement ci-dessus).`
-                          : '.'}
+                          : '.'}{' '}
                       </>
                     ) : (
                       <>

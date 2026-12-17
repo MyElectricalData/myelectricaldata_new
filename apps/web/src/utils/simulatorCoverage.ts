@@ -44,10 +44,11 @@ export interface SimulatorCoverageOptions {
   trailingToleranceDays?: number
   oldestAvailableDate?: string | null
   /**
-   * Jour courant (YYYY-MM-DD). Fourni, la tolérance ne vaut que pour des jours
-   * manquants récents (au plus `trailingToleranceDays` jours avant lui) : sur une
-   * période ancienne, le retard de livraison Enedis est écoulé et la fin manquante
-   * est signalée. Omis, la tolérance s'applique quelle que soit la date.
+   * Jour courant (YYYY-MM-DD). Fourni, la tolérance ne vaut que si la FIN de la
+   * plage demandée est récente (au plus 2 x `trailingToleranceDays` jours avant lui :
+   * la tolérance, plus le décalage des périodes glissantes qui finissent à J-2) :
+   * sur une période ancienne, le retard de livraison Enedis est écoulé et la fin
+   * manquante est signalée. Omis, la tolérance s'applique quelle que soit la date.
    */
   today?: string
 }
@@ -98,7 +99,7 @@ export function computeSimulatorCoverage(
   const missingLeadingDays = first === null ? requestedDays : first - startIndex
   const missingTrailingDays = last === null ? 0 : endIndex - last
   const missingGapDays = first === null || last === null ? 0 : last - first + 1 - covered.size
-  const trailingIsRecent = last === null || !options.today || last + 1 >= dayIndex(options.today) - tolerance
+  const trailingIsRecent = !options.today || endIndex >= dayIndex(options.today) - 2 * tolerance
   const toleratedTrailingDays = missingTrailingDays <= tolerance && trailingIsRecent ? missingTrailingDays : 0
   const missingDays = missingLeadingDays + missingGapDays + missingTrailingDays - toleratedTrailingDays
 

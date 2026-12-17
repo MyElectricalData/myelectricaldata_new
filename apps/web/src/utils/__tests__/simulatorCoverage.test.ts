@@ -289,9 +289,17 @@ describe('Tolérance de fin réservée aux jours récents (revue MED-255)', () =
     })
   })
 
-  it('signale une fin manquante dont le premier jour dépasse la marge de livraison', () => {
-    const days = range('2026-12-01', '2026-12-12')
-    expect(computeSimulatorCoverage('2026-12-01', '2026-12-14', days, { today: '2026-12-17' })).toMatchObject({
+  it('tolère les trois derniers jours d’une année glissante qui finit à J-2', () => {
+    const days = range('2025-12-17', '2026-12-13')
+    expect(computeSimulatorCoverage('2025-12-17', '2026-12-16', days, { today: '2026-12-18' })).toMatchObject({
+      toleratedTrailingDays: 3,
+      isPartial: false,
+    })
+  })
+
+  it('signale une fin manquante sur une plage terminée depuis plus de six jours', () => {
+    const days = range('2026-12-01', '2026-12-08')
+    expect(computeSimulatorCoverage('2026-12-01', '2026-12-10', days, { today: '2026-12-17' })).toMatchObject({
       missingTrailingDays: 2,
       toleratedTrailingDays: 0,
       isPartial: true,
