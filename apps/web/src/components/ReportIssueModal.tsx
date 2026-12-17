@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ClipboardCopy, Download, ExternalLink, Github, Loader2, MessageCircle, X } from 'lucide-react'
 import { useAppMode } from '@/hooks/useAppMode'
@@ -72,10 +72,29 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
   const confirmRef = useRef<HTMLDivElement>(null)
   const sharingBoxRef = useRef<HTMLInputElement>(null)
 
-  // Échap ferme la confirmation d'abord, puis le popup
+  // Échap ferme la confirmation d'abord, puis le popup. Tab reste dans le dialogue actif (la confirmation quand
+  // elle est ouverte), jamais derrière lui : écouté sur `document`, car un focus tombé sur le body (bouton
+  // retiré ou désactivé) n'émet plus rien depuis le dialogue.
   useEffect(() => {
     if (!isOpen) return
+    const keepTabInside = (event: KeyboardEvent) => {
+      const root = confirmingRef.current ? confirmRef.current : dialogRef.current
+      if (!root) return
+      const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))
+      const active = document.activeElement
+      if (items.length === 0) {
+        event.preventDefault()
+        root.focus()
+      } else if (event.shiftKey && (active === items[0] || active === root || !root.contains(active))) {
+        event.preventDefault()
+        items[items.length - 1].focus()
+      } else if (!event.shiftKey && (active === items[items.length - 1] || !root.contains(active))) {
+        event.preventDefault()
+        items[0].focus()
+      }
+    }
     const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') keepTabInside(event)
       if (event.key !== 'Escape') return
       if (confirmingRef.current) setConfirming(false)
       else onClose()
@@ -233,25 +252,6 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
     else setConfirming(true)
   }
 
-  // Tab reste dans le dialogue actif (la confirmation quand elle est ouverte), jamais derrière lui
-  const keepTabInside = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Tab') return
-    const root = confirming ? confirmRef.current : dialogRef.current
-    if (!root) return
-    const items = Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE))
-    const active = document.activeElement
-    if (items.length === 0) {
-      event.preventDefault()
-      root.focus()
-    } else if (event.shiftKey && (active === items[0] || active === root || !root.contains(active))) {
-      event.preventDefault()
-      items[items.length - 1].focus()
-    } else if (!event.shiftKey && (active === items[items.length - 1] || !root.contains(active))) {
-      event.preventDefault()
-      items[0].focus()
-    }
-  }
-
   if (!isOpen) return null
 
   const bugClientPrefilled = report !== null && issueLink('bug_client.yml', report).prefilled
@@ -263,7 +263,6 @@ export default function ReportIssueModal({ isOpen, onClose }: ReportIssueModalPr
       <div
         ref={dialogRef}
         tabIndex={-1}
-        onKeyDown={keepTabInside}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

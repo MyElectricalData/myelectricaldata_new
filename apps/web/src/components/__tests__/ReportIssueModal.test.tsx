@@ -424,6 +424,23 @@ describe('revue : clavier et focus', () => {
   })
 })
 
+describe('revue : focus tombé sur le body (élément désactivé ou retiré)', () => {
+  it('Tab ramène le focus dans le dialogue au lieu de partir derrière lui', async () => {
+    const { user } = renderRouvrable(true)
+    const dialogue = await screen.findByRole('dialog')
+    await user.click(screen.getByRole('button', { name: /Générer le rapport de debug/i }))
+    await screen.findByRole('textbox', { name: /rapport/i }) // le bouton cliqué a disparu : le focus est sur le body
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    expect(document.body).toHaveFocus()
+
+    await user.tab()
+    expect(dialogue).toContainElement(document.activeElement as HTMLElement)
+    ;(document.activeElement as HTMLElement | null)?.blur()
+    await user.tab({ shift: true })
+    expect(dialogue).toContainElement(document.activeElement as HTMLElement)
+  })
+})
+
 describe('revue : génération terminée après la fermeture', () => {
   it('le rapport tardif ne réapparaît pas à l’ouverture suivante', async () => {
     let livrer: (valeur: { success: boolean; data: { text: string } }) => void = () => undefined
