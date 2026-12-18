@@ -238,6 +238,37 @@ async def test_delete_cache_trois_motifs_en_un_seul_passage(
     )
 
 
+async def test_delete_cache_commit_avant_purge(
+    valkey: FakeValkey, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """La transaction de lecture du propriétaire doit être terminée avant le SCAN Valkey."""
+    def verifier(*args):
+        events.append("ownership")
+        return True
+
+    monkeypatch.setattr(enedis, "verify_pdl_ownership", AsyncMock(side_effect=verifier))
+    app = make_app(FakeDb([PDL_A], events), make_user())
+
+    reponse = await appel(app, "DELETE", f"/enedis/cache/{PDL_A}")
+
+    assert reponse.status_code == 200
+    assert {"ownership", "commit", "scan"}.issubset(events), f"étape manquante dans la purge : {events}"
+    assert events.index("ownership") < events.index("commit") < events.index("scan"), f"ordre de purge incorrect : {events}"
+
+
+async def test_delete_cache_acces_refuse_sans_scan(
+    valkey: FakeValkey, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Un refus de propriété doit interrompre la purge avant tout parcours du cache."""
+    monkeypatch.setattr(enedis, "verify_pdl_ownership", AsyncMock(return_value=False))
+    app = make_app(FakeDb([], events), make_user())
+
+    reponse = await appel(app, "DELETE", f"/enedis/cache/{PDL_A}")
+
+    assert reponse.json()["error"]["code"] == "ACCESS_DENIED", "le compte ne possède pas ce PDL"
+    assert "scan" not in events, "la purge a parcouru le cache malgré le refus"
+
+
 # --- regenerate_secret / suppression de compte : commit d'abord, réponse sans attendre ----
 
 ROUTES_AVEC_PURGE = [
