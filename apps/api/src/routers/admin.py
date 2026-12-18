@@ -638,6 +638,7 @@ async def toggle_user_debug_mode(
     # Toggle debug mode
     user.debug_mode = not user.debug_mode
     await db.commit()
+    await invalidate_user_auth(user_id)
 
     return APIResponse(
         success=True,

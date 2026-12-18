@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import User
 from ..models.database import get_db
 from ..services import client_versions
-from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, remember_user
+from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, get_shared_user, remember_user
 from ..utils import decode_access_token
 from ..config import settings
 from .access import DEMO_EMAIL, Principal, Requirement, can_access, guard
@@ -78,14 +78,16 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     the liveness probe on /ping timed out. The indexed lookup loads at most one row; the
     constant-time comparison on that row is kept as a guard (database collation, padding).
 
-    MED-216: a hit of the short in-process cache (services.auth_cache) skips the SQL lookup and
-    the PostgreSQL connection; the cached copy is attached to this session without SQL. Writes
-    (use_cache=False: any method but GET/HEAD) always read the row: a route that modifies the
-    user from a copy up to AUTH_CACHE_TTL_SECONDS old could write back stale columns (sharing
-    with admins, password).
+    MED-216, MED-240: GET and HEAD try the in-process cache (5 s), then the copy shared by all
+    workers and pods in Valkey (services.auth_cache), both checked against the user's epoch; a hit
+    skips the SQL lookup and the PostgreSQL connection, and is attached to this session without SQL.
+    Writes (use_cache=False: any method but GET/HEAD) always read the row: a route that modifies the
+    user from a cached copy could write back stale columns (sharing with admins, password).
     """
     key = auth_cache_key(token)
     cached = await get_cached_user(key) if use_cache else None
+    if use_cache and cached is None:
+        cached = await get_shared_user(token)
     if cached is not None:
         return await db.merge(cached, load=False)
     global_epoch = await current_global_epoch()  # before the lookup: see remember_user

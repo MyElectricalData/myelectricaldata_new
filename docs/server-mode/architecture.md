@@ -367,6 +367,14 @@ Valkey garde aussi les logs INFO et plus pour la page d'administration `/admin/l
 
 ## Flux d'authentification
 
+### Authentification par `client_secret` (MED-216, MED-240)
+
+Pour GET et HEAD, la passerelle consulte le cache local du processus (5 s), puis le cache partagé entre workers et pods dans Valkey. Si aucune copie valide ne répond ou si Valkey est indisponible, elle consulte PostgreSQL. Les écritures relisent toujours le compte en base.
+
+La clé `auth:user:<hex>` utilise le HMAC-SHA256 du secret client avec `settings.SECRET_KEY` comme clé. Fernet chiffre le profil JSON et son époque avec une clé dérivée du secret client. Valkey ne reçoit ni le secret, ni son empreinte SHA-256, ni le hash du mot de passe. Le réglage `AUTH_CACHE_SHARED_TTL_SECONDS` fixe la durée de vie partagée à 2 100 s par défaut (35 min).
+
+Après validation en base d'une modification du compte, la passerelle incrémente `auth:epoch`, puis `auth:epoch:<id>`. Chaque niveau rejette une copie dont l'époque utilisateur a changé ou est illisible. Si l'époque globale change pendant la lecture SQL, la passerelle ne publie la ligne dans aucun des deux caches. Si l'incrément échoue deux fois (Valkey joignable en lecture mais pas en écriture), la copie partagée reste valide jusqu'à son TTL : limite acceptée, signalée par un log ERROR `[AUTH_CACHE]`.
+
 ### OAuth2 Enedis
 
 ```

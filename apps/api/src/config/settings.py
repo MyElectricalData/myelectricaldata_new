@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # Redis Cache
     REDIS_URL: str = "redis://localhost:6379/0"
     CACHE_TTL_SECONDS: int = 86400
+    AUTH_CACHE_SHARED_TTL_SECONDS: int = 2100
     # Pool Valkey du cache (MED-164) : bloquant, une commande attend une connexion libre au lieu d'échouer.
     # redis-py 8.x plafonne sinon le pool à 100 et lève MaxConnectionsError pendant les rafales des clients.
     REDIS_MAX_CONNECTIONS: int = 256

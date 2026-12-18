@@ -1,11 +1,16 @@
-"""Short in-process cache of the API-key (client_secret) authentication (MED-216).
+"""Two-level cache of the API-key (client_secret) authentication (MED-216, MED-240).
 
 At the clients' synchronized bursts every request authenticates with its client_secret: one SQL
 lookup per request, with a PostgreSQL connection held meanwhile, on a process already saturated.
-This cache keeps the authenticated user a few seconds in the memory of the process.
 
-- Key: SHA-256 of the secret, never the secret itself.
-- Short TTL (AUTH_CACHE_TTL_SECONDS): a change missed by the invalidation lives that long at most.
+- Level 1 (MED-216): the authenticated user kept AUTH_CACHE_TTL_SECONDS (5 s) in the memory of the
+  process, keyed by the SHA-256 of the secret, never the secret itself.
+- Level 2 (MED-240): a copy shared by every worker and pod in Valkey, `auth:user:<HMAC-SHA256(SECRET_KEY,
+  secret)>`, kept settings.AUTH_CACHE_SHARED_TTL_SECONDS (2100 s: longer than the 30 min between two
+  bursts). The value is a JSON profile encrypted by Fernet with a key derived from the secret; neither
+  the secret, nor its SHA-256, nor the password hash is ever written. A shared hit rebuilds the user
+  with client_secret taken from the token and hashed_password left unloaded.
+- Reads only (GET, HEAD): writes always read the row (see middleware.auth).
 - Immediate invalidation across processes and pods: each mutation that changes who a secret
   authenticates (secret regenerated, account deactivated or deleted, role changed) increments a
   per-user epoch in Valkey (`auth:epoch:<user id>`) after its commit; a cache hit compares the epoch
@@ -18,13 +23,18 @@ This cache keeps the authenticated user a few seconds in the memory of the proce
 """
 
 import hashlib
+import hmac
+import json
 import logging
 import time
 from dataclasses import dataclass
+from datetime import datetime
 
 from sqlalchemy.orm import make_transient_to_detached
 
+from ..config import settings
 from ..models import User
+from ..models.base import TZDateTime
 from .cache import cache_service
 
 logger = logging.getLogger(__name__)
@@ -75,10 +85,10 @@ async def _read_epoch(key: str) -> int | None:
         return None
     try:
         raw = await client.get(key)
+        return 0 if raw is None else int(raw)
     except Exception as exc:  # Valkey down or slow: fall back to PostgreSQL, never refuse
         logger.debug(f"[AUTH_CACHE] epoch unreadable, cache bypassed: {type(exc).__name__}")
         return None
-    return int(raw) if raw else 0
 
 
 async def get_cached_user(key: str) -> User | None:
@@ -109,33 +119,94 @@ async def remember_user(key: str, user: User, global_epoch: int | None) -> None:
     epoch = await _current_epoch(user.id)
     if epoch is None or await current_global_epoch() != global_epoch:
         return
+    copy = User(**{col.key: vars(user)[col.key] for col in User.__table__.columns if col.key in vars(user)})
+    make_transient_to_detached(copy)
+    _remember_local(key, copy, epoch)
+    await publish_shared_user(user.client_secret, copy, epoch)
+
+
+def _remember_local(key: str, copy: User, epoch: int) -> None:
     if len(auth_cache) >= AUTH_CACHE_MAX_ENTRIES:
         now = _now()
         for stale in [k for k, e in auth_cache.items() if e.expires_at <= now]:
             del auth_cache[stale]
         if len(auth_cache) >= AUTH_CACHE_MAX_ENTRIES:
             auth_cache.clear()
-    copy = User(**{column.key: getattr(user, column.key) for column in User.__table__.columns})
-    make_transient_to_detached(copy)
     auth_cache[key] = _Entry(expires_at=_now() + AUTH_CACHE_TTL_SECONDS, epoch=epoch, user=copy)
+
+
+_SHARED_COLUMNS = tuple(col for col in User.__table__.columns if col.key not in {"client_secret", "hashed_password"})
+
+
+def _shared_key(secret: str) -> str:
+    digest = hmac.new(settings.SECRET_KEY.encode(), secret.encode(), hashlib.sha256).hexdigest()
+    return f"auth:user:{digest}"
+
+
+async def publish_shared_user(secret: str, user: User, epoch: int) -> None:
+    client = cache_service.redis_client
+    if client is None:
+        return
+    try:
+        profile = {col.key: vars(user)[col.key] for col in _SHARED_COLUMNS}
+        payload = json.dumps({"epoch": epoch, "user": profile}, default=datetime.isoformat)
+        encrypted = cache_service._get_cipher(secret).encrypt(payload.encode())
+        await client.setex(_shared_key(secret), settings.AUTH_CACHE_SHARED_TTL_SECONDS, encrypted)
+    except Exception as exc:
+        logger.debug("[AUTH_CACHE] shared write failed: %s", type(exc).__name__)
+
+
+async def get_shared_user(secret: str) -> User | None:
+    client = cache_service.redis_client
+    if client is None:
+        return None
+    try:
+        encrypted = await client.get(_shared_key(secret))
+        if not encrypted:
+            return None
+        payload = json.loads(cache_service._get_cipher(secret).decrypt(encrypted))
+        profile = payload["user"]
+        if profile["is_active"] is not True:
+            return None
+        epoch = await _current_epoch(profile["id"])
+        if epoch is None or epoch != payload["epoch"]:
+            return None
+        fields = {}
+        for col in _SHARED_COLUMNS:
+            value = profile[col.key]
+            if isinstance(col.type, TZDateTime) and value is not None:
+                value = datetime.fromisoformat(value)
+            fields[col.key] = value
+        copy = User(client_secret=secret, **fields)
+        make_transient_to_detached(copy)
+    except Exception as exc:
+        logger.debug("[AUTH_CACHE] shared read failed: %s", type(exc).__name__)
+        return None
+    _remember_local(auth_cache_key(secret), copy, epoch)
+    return copy
 
 
 async def invalidate_user_auth(user_id: str) -> None:
     """Revoke every cached authentication of this user, in all processes and pods.
 
     To call AFTER the commit of the mutation (a reader in between would cache the old row under
-    the new epoch). A Valkey failure is logged and swallowed: the other processes then keep their
-    entry until the TTL (AUTH_CACHE_TTL_SECONDS) at most.
+    the new epoch). A Valkey failure is retried once, then logged and swallowed: the other processes
+    then keep their local entry up to AUTH_CACHE_TTL_SECONDS and the shared entry stays valid up to
+    AUTH_CACHE_SHARED_TTL_SECONDS (both levels stay bypassed for as long as Valkey cannot be read).
     """
     for key in [k for k, e in auth_cache.items() if e.user.id == user_id]:
         auth_cache.pop(key, None)
     client = cache_service.redis_client
     if client is None:
         return
-    try:
-        # Global first (blocks the caching of lookups in flight), then the user's (revokes the hits)
-        await client.incr(GLOBAL_EPOCH_KEY)
-        await client.incr(_epoch_key(user_id))
-    except Exception as exc:
-        logger.warning(f"[AUTH_CACHE] epoch of user {user_id} not incremented ({type(exc).__name__}): "
-                       f"other processes keep it up to {AUTH_CACHE_TTL_SECONDS:.0f} s")
+    error: Exception | None = None
+    for _ in range(2):
+        try:
+            # Global first (blocks the caching of lookups in flight), then the user's (revokes the hits)
+            await client.incr(GLOBAL_EPOCH_KEY)
+            await client.incr(_epoch_key(user_id))
+            return
+        except Exception as exc:
+            error = exc
+    logger.error(f"[AUTH_CACHE] epoch of user {user_id} not incremented ({type(error).__name__}): its shared "
+                 f"authentication may stay valid up to {settings.AUTH_CACHE_SHARED_TTL_SECONDS} s")
