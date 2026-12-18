@@ -4,8 +4,10 @@ Full-featured exporter to VictoriaMetrics time-series database.
 Uses the InfluxDB line protocol for easy data insertion.
 
 Metrics exported:
-- electricity_consumption{usage_point_id, granularity} value_wh, value_kwh
-- electricity_production{usage_point_id, granularity} value_wh, value_kwh
+- electricity_consumption{usage_point_id, granularity} value_wh, value_kwh ; granularity=detailed adds
+  energy_wh, energy_kwh (real energy of the slot) and power_w (average power, also what value_wh holds there,
+  kept for existing dashboards), MED-257
+- electricity_production{usage_point_id, granularity} same fields
 - electricity_stats{usage_point_id, direction, period, tempo_color} value_wh, value_kwh, value_euro
 - electricity_hchp{usage_point_id} hc_wh, hp_wh, hc_kwh, hp_kwh : one point per curve slot, at the timestamp of
   electricity_consumption{granularity=detailed}, split pro rata of the off-peak minutes (MED-253, #284)
@@ -300,18 +302,40 @@ class VictoriaMetricsExporter(BaseExporter):
                 timestamp_ns = int(dt.timestamp() * 1e9)
             except (ValueError, AttributeError):
                 continue
-            lines.append(self._raw_line(direction, usage_point_id, granularity, record.get("value", 0), timestamp_ns))
+            # Pas connu seulement s'il est déclaré : sans lui, pas d'énergie inventée sur 30 min (MED-257)
+            minutes = declared_interval_minutes(record.get("raw_data")) if granularity == "detailed" else None
+            lines.append(self._raw_line(
+                direction, usage_point_id, granularity, record.get("value", 0), timestamp_ns, minutes
+            ))
 
         if lines:
             await self._send_lines(lines)
             logger.info(f"[VM] Exported {direction} for {usage_point_id}: {len(lines)} records")
         return len(lines)
 
-    def _raw_line(self, direction: str, usage_point_id: str, granularity: str, value: int, timestamp_ns: int) -> str:
+    def _raw_line(
+        self,
+        direction: str,
+        usage_point_id: str,
+        granularity: str,
+        value: int,
+        timestamp_ns: int,
+        minutes: int | None = None,
+    ) -> str:
+        """Raw point: value_wh/value_kwh as stored (a detailed curve holds W there, kept for existing dashboards)
+
+        minutes (step of a detailed slot, MED-257): adds energy_wh/energy_kwh, the real energy of the slot
+        (W x step / 60, same as Home Assistant, MQTT and HC/HP), always floats, and power_w, the average power,
+        always an integer (a field changing type rejects the whole batch on InfluxDB 1.8).
+        """
+        fields: dict[str, Any] = {"value_wh": value, "value_kwh": value / 1000}
+        if minutes is not None:
+            energy_wh = float(slot_wh(value or 0, minutes))
+            fields.update(energy_wh=energy_wh, energy_kwh=energy_wh / 1000, power_w=int(value or 0))
         return self._to_line_protocol(
             measurement=f"electricity_{direction}",
             tags={"usage_point_id": usage_point_id, "granularity": granularity},
-            fields={"value_wh": value, "value_kwh": value / 1000},
+            fields=fields,
             timestamp_ns=timestamp_ns,
         )
 
@@ -658,6 +682,23 @@ class VictoriaMetricsExporter(BaseExporter):
         from ...models.client_mode import ConsumptionData, DataGranularity, ProductionData
 
         model = ProductionData if direction == "production" else ConsumptionData
+        if granularity == "detailed":
+            # Curve (MED-257): the step of each slot gives its real energy, so the slots go through the same
+            # walk as HC/HP (raw_data loaded, step inferred from whole days)
+            async for slots in self._iter_curve_slots(db, model, usage_point_id, since=since, start=start, end=end):
+                chunk = []
+                for day, interval_start, value, minutes in slots:
+                    try:
+                        timestamp_ns = self._slot_timestamp_ns(day, interval_start)
+                    except ValueError as e:
+                        logger.debug(f"[VM] Skip {usage_point_id} {day} {interval_start}: {e}")
+                        continue
+                    chunk.append(self._raw_line(direction, usage_point_id, granularity, value, timestamp_ns, minutes))
+                if chunk:
+                    yield chunk
+            return
+
+        # Daily: already Wh, and its raw_data has no step (#251): never converted
         conditions = [
             model.usage_point_id == usage_point_id,
             model.granularity == DataGranularity(granularity),
@@ -721,9 +762,51 @@ class VictoriaMetricsExporter(BaseExporter):
         since: only the slots written since this instant, but the step is still inferred from every slot of
         their days (a lone slot of an hourly curve would otherwise fall back to 30 min).
         """
-        from ...models.client_mode import ConsumptionData, DataGranularity
+        from ...models.client_mode import ConsumptionData
 
-        model = ConsumptionData
+        async for slots in self._iter_curve_slots(
+            db, ConsumptionData, usage_point_id, since=since, start=start, end=end
+        ):
+            chunk = []
+            for day, interval_start, value, minutes in slots:
+                fraction = offpeak_slot_fraction(
+                    day, interval_start, ranges, profile.weekend_offpeak, minutes, profile.full_offpeak_days
+                )
+                if fraction is None:
+                    continue
+                try:
+                    timestamp_ns = self._slot_timestamp_ns(day, interval_start)
+                except ValueError as e:
+                    logger.debug(f"[VM] Skip HC/HP {usage_point_id} {day} {interval_start}: {e}")
+                    continue
+                wh = slot_wh(value or 0, minutes)
+                chunk.append(self._hchp_line(
+                    "electricity_hchp", {"usage_point_id": usage_point_id},
+                    wh * fraction, wh * (1 - fraction), timestamp_ns,
+                ))
+            if chunk:
+                yield chunk
+
+    async def _iter_curve_slots(
+        self,
+        db: AsyncSession,
+        model: Any,
+        usage_point_id: str,
+        *,
+        since: datetime | None = None,
+        start: date | None = None,
+        end: date | None = None,
+    ) -> AsyncIterator[list[tuple[date, str | None, int, int]]]:
+        """Slots (day, interval_start, value in W, step in minutes) of a detailed curve, one civil month per query
+
+        Step: the one Enedis declares (raw_data "p"), else inferred from the interval_start of the whole day
+        (30 min when the day has a single slot). Shared by the raw detailed points and the HC/HP split (MED-257).
+
+        since: only the slots written since this instant, but their whole days are read so the step is still
+        inferred from every slot (a lone fresh slot of an hourly curve would otherwise fall back to 30 min).
+        """
+        from ...models.client_mode import DataGranularity
+
         base = [
             model.usage_point_id == usage_point_id,
             model.granularity == DataGranularity.DETAILED,
@@ -737,32 +820,17 @@ class VictoriaMetricsExporter(BaseExporter):
             columns.append(fresh.label("fresh"))
 
         async for rows in self._iter_month_rows(db, model, conditions, columns):
-            chunk = []
+            slots = []
             for day, day_rows in groupby(rows, key=lambda row: row[0]):
-                slots = list(day_rows)
-                inferred = infer_interval_minutes(row[1] for row in slots)
-                for row in slots:
-                    _, interval_start, value, raw_data = row[:4]
+                day_slots = list(day_rows)
+                inferred = infer_interval_minutes(row[1] for row in day_slots)
+                for row in day_slots:
                     if since is not None and not row[4]:
                         continue
-                    minutes = declared_interval_minutes(raw_data) or inferred
-                    fraction = offpeak_slot_fraction(
-                        day, interval_start, ranges, profile.weekend_offpeak, minutes, profile.full_offpeak_days
-                    )
-                    if fraction is None:
-                        continue
-                    try:
-                        timestamp_ns = self._slot_timestamp_ns(day, interval_start)
-                    except ValueError as e:
-                        logger.debug(f"[VM] Skip HC/HP {usage_point_id} {day} {interval_start}: {e}")
-                        continue
-                    wh = slot_wh(value or 0, minutes)
-                    chunk.append(self._hchp_line(
-                        "electricity_hchp", {"usage_point_id": usage_point_id},
-                        wh * fraction, wh * (1 - fraction), timestamp_ns,
-                    ))
-            if chunk:
-                yield chunk
+                    _, interval_start, value, raw_data = row[:4]
+                    slots.append((day, interval_start, value, declared_interval_minutes(raw_data) or inferred))
+            if slots:
+                yield slots
 
     def _hchp_line(self, measurement: str, tags: dict[str, str], hc_wh: float, hp_wh: float, timestamp_ns: int) -> str:
         hc_wh, hp_wh = float(hc_wh), float(hp_wh)
