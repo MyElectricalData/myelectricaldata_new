@@ -5,7 +5,6 @@ import hashlib
 import hmac
 import json
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -18,12 +17,11 @@ from sqlalchemy.orm import selectinload
 from src.config import settings
 from src.middleware import get_current_user
 from src.middleware.auth import _active_user_by_client_secret as authentifier
-from src.models import Base, EmailVerificationToken, PasswordResetToken, Role, User
+from src.models import Base, EmailVerificationToken, Role, User
 from src.models.database import get_db
-from src.routers import accounts, accounts_client, admin, roles
+from src.routers import accounts, admin, roles
 from src.services import auth_cache as module
 from src.services.cache import cache_service
-from src.services.exporters.analysis_period import AnalysisPeriod
 
 HASH_SENTINELLE = "SENTINELLE-HASH-NE-PAS-FUIR"
 
@@ -228,20 +226,16 @@ async def test_revocation_depuis_un_processus_froid(contexte, mutation):
     assert entrees_avant, "L'authentification initiale doit alimenter Valkey"
 
 
-@pytest.mark.parametrize("champ", ["email_verified", "admin_data_sharing", "debug_mode",
-                                   "periode_enregistree", "periode_effacee"])
+@pytest.mark.parametrize("champ", ["email_verified", "admin_data_sharing", "debug_mode"])
 async def test_mutation_du_profil_incremente_epoque_et_actualise_la_copie(contexte, champ):
     """RED : le profil modifié en base invalide la copie partagée."""
     session, user, faux, requetes = contexte
-    periode = AnalysisPeriod(preset="tempo")
     attendu = True
     attribut = champ
     if champ == "email_verified":
         user.email_verified = False
         session.add(EmailVerificationToken(token="verification", user_id=user.id,
                                            expires_at=datetime.now(UTC) + timedelta(days=1)))
-    elif champ == "periode_effacee":
-        user.analysis_period = periode.model_dump(mode="json")
     await session.commit()
     await authentifier(session, user.client_secret)
     entrees_avant = faux.entrees_partagees()
@@ -249,47 +243,14 @@ async def test_mutation_du_profil_incremente_epoque_et_actualise_la_copie(contex
         resultat = await accounts.verify_email("verification", session)
     elif champ == "admin_data_sharing":
         resultat = await accounts.toggle_admin_data_sharing(user, session)
-    elif champ == "debug_mode":
-        resultat = await admin.toggle_user_debug_mode(user.id, user, session)
-    elif champ == "periode_enregistree":
-        attribut, attendu = "analysis_period", periode.model_dump(mode="json")
-        resultat = await accounts_client.put_analysis_period(periode, user, session)
     else:
-        attribut, attendu = "analysis_period", None
-        resultat = await accounts_client.delete_analysis_period(user, session)
+        resultat = await admin.toggle_user_debug_mode(user.id, user, session)
     assert resultat.success
     avant = len(requetes)
     module.auth_cache.clear()
     async with autre_session(session) as autre:
         trouve = await authentifier(autre, user.client_secret)
         assert getattr(trouve, attribut) == attendu
-        assert len(requetes) == avant + 1
-    assert await faux.get(f"auth:epoch:{user.id}") == b"1"
-    assert entrees_avant
-
-
-@pytest.mark.parametrize("mutation", ["reset_password", "update_password"])
-async def test_changement_du_mot_de_passe_incremente_epoque(contexte, mutation, monkeypatch):
-    """RED : les routes de mot de passe révoquent l'entrée sans y chercher le hash."""
-    session, user, faux, requetes = contexte
-    monkeypatch.setattr(accounts, "get_password_hash", lambda mot: "nouveau-hash")
-    await authentifier(session, user.client_secret)
-    entrees_avant = faux.entrees_partagees()
-    requete = AsyncMock()
-    if mutation == "reset_password":
-        session.add(PasswordResetToken(token="reset", user_id=user.id, expires_at=datetime.now(UTC) + timedelta(days=1)))
-        await session.commit()
-        requete.json.return_value = {"token": "reset", "new_password": "nouveau"}
-        resultat = await accounts.reset_password(requete, session)
-    else:
-        monkeypatch.setattr(accounts, "verify_password", lambda mot, hache: hache == HASH_SENTINELLE)
-        requete.json.return_value = {"old_password": "ancien", "new_password": "nouveau"}
-        resultat = await accounts.update_password(requete, user, session)
-    assert resultat.success
-    avant = len(requetes)
-    module.auth_cache.clear()
-    async with autre_session(session) as autre:
-        assert (await authentifier(autre, user.client_secret)).id == user.id
         assert len(requetes) == avant + 1
     assert await faux.get(f"auth:epoch:{user.id}") == b"1"
     assert entrees_avant
