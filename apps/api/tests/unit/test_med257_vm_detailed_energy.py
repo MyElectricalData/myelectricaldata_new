@@ -217,9 +217,11 @@ async def test_export_consumption_records(lots, raw_data):
     assert await exporteur().export_consumption(PDL_ID, [record], "detailed") == 1
     point, = serie([lire_ligne(ligne) for lot in lots for ligne in lot])
     if raw_data is None:
+        # Pas inconnu : la puissance est connue (power_w), l'énergie non (pas de 30 min inventé)
         ts = int(datetime(2026, 12, 3, 22).timestamp()) * 10**9
         assert point.texte == (
-            f"electricity_consumption,granularity=detailed,usage_point_id={PDL_ID} value_wh=1000i,value_kwh=1.0 {ts}"
+            f"electricity_consumption,granularity=detailed,usage_point_id={PDL_ID} "
+            f"value_wh=1000i,value_kwh=1.0,power_w=1000i {ts}"
         )
     else:
         verifier_energie(point, "500.0", "0.5", "1000i")

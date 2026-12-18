@@ -452,9 +452,14 @@ sum by (usage_point_id) (last_over_time(electricity_consumption_value_kwh{granul
 electricity_consumption_energy_kwh{granularity="detailed"}
 # Puissance moyenne de chaque pas (W)
 electricity_consumption_power_w{granularity="detailed"}
-# Consommation par jour depuis la courbe (kWh)
+# Énergie des 24 heures qui précèdent chaque point du graphique (kWh, fenêtre glissante)
 sum by (usage_point_id) (sum_over_time(electricity_consumption_energy_kwh{granularity="detailed"}[1d]))
 ```
+
+`[1d]` est une fenêtre glissante, pas une journée civile : à midi, elle additionne la fin de la veille et le
+matin du jour. Pour la consommation d'un jour civil, prenez la série `granularity="daily"` (plus haut). Sur
+VictoriaMetrics sans `-dedup.minScrapeInterval=1ms`, un pas réécrit compte deux fois dans `sum_over_time`
+(voir [Points réécrits et doublons](#points-réécrits-et-doublons)).
 
 `electricity_consumption_value_kwh{granularity="detailed"}` est une puissance en kW, pas une énergie : ne pas
 la sommer (voir [Courbe de charge : énergie et puissance](#courbe-de-charge--énergie-et-puissance)).

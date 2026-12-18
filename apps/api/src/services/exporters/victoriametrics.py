@@ -302,7 +302,7 @@ class VictoriaMetricsExporter(BaseExporter):
                 timestamp_ns = int(dt.timestamp() * 1e9)
             except (ValueError, AttributeError):
                 continue
-            # Pas connu seulement s'il est déclaré : sans lui, pas d'énergie inventée sur 30 min (MED-257)
+            # Pas connu seulement s'il est déclaré : sans lui, power_w seul, pas d'énergie inventée sur 30 min (MED-257)
             minutes = declared_interval_minutes(record.get("raw_data")) if granularity == "detailed" else None
             lines.append(self._raw_line(
                 direction, usage_point_id, granularity, record.get("value", 0), timestamp_ns, minutes
@@ -324,14 +324,17 @@ class VictoriaMetricsExporter(BaseExporter):
     ) -> str:
         """Raw point: value_wh/value_kwh as stored (a detailed curve holds W there, kept for existing dashboards)
 
-        minutes (step of a detailed slot, MED-257): adds energy_wh/energy_kwh, the real energy of the slot
-        (W x step / 60, same as Home Assistant, MQTT and HC/HP), always floats, and power_w, the average power,
-        always an integer (a field changing type rejects the whole batch on InfluxDB 1.8).
+        A detailed slot (MED-257) adds power_w, the average power, always an integer (a field changing type
+        rejects the whole batch on InfluxDB 1.8). minutes (its step), when known, adds energy_wh/energy_kwh, the
+        real energy of the slot (W x step / 60, same as Home Assistant, MQTT and HC/HP), always floats: without
+        a known step, no energy invented on 30 min.
         """
         fields: dict[str, Any] = {"value_wh": value, "value_kwh": value / 1000}
         if minutes is not None:
             energy_wh = float(slot_wh(value or 0, minutes))
-            fields.update(energy_wh=energy_wh, energy_kwh=energy_wh / 1000, power_w=int(value or 0))
+            fields.update(energy_wh=energy_wh, energy_kwh=energy_wh / 1000)
+        if granularity == "detailed":
+            fields["power_w"] = int(value or 0)
         return self._to_line_protocol(
             measurement=f"electricity_{direction}",
             tags={"usage_point_id": usage_point_id, "granularity": granularity},
