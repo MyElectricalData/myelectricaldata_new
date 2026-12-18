@@ -56,6 +56,16 @@ TEMPO_QUOTAS = {
 BATCH_SIZE = 5000
 BATCH_PAUSE_SECONDS = 0.25
 CURSOR_MARGIN = timedelta(minutes=5)
+# Relecture VictoriaMetrics (MED-259) : fenêtre commune au listage (start) et aux
+# rollups PromQL. Sans elle, le listage ne rend que les noms vus depuis la veille
+# et la requête instantanée ne voit pas un point de plusieurs jours. 30 ans couvrent
+# tout historique Linky exportable, même sur une VM à -retentionPeriod long : VM ne
+# parcourt que les partitions qui existent, la fenêtre au-delà de la rétention est gratuite.
+VM_READ_WINDOW_DAYS = 30 * 365
+VM_READ_WINDOW_SECONDS = VM_READ_WINDOW_DAYS * 86400
+# Lectures de valeurs encadrées par deux lectures d'horodatages : un export concurrent
+# qui ajoute un point entre les deux se voit, et la lecture est rejouée.
+VM_READ_ATTEMPTS = 3
 _sleep = asyncio.sleep
 
 
@@ -1194,6 +1204,8 @@ class VictoriaMetricsExporter(BaseExporter):
             async with httpx.AsyncClient(timeout=10.0) as client:
                 listing = await client.get(
                     f"{self.url}/api/v1/label/__name__/values",
+                    # VictoriaMetrics ne liste par défaut que les noms vus depuis la veille
+                    params={"start": str(int(datetime.now(UTC).timestamp()) - VM_READ_WINDOW_SECONDS)},
                     auth=self._get_auth(),
                 )
         except httpx.RequestError as e:
@@ -1246,41 +1258,90 @@ class VictoriaMetricsExporter(BaseExporter):
         ]
         logger.info(f"[VM] Found {len(queries)} metrics to query")
 
+        window = f"[{VM_READ_WINDOW_DAYS}d]"
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
+
+                async def vector(query: str) -> list[dict[str, Any]]:
+                    """Instant vector of one rollup; ValueError carries the reason"""
+                    response = await client.get(
+                        f"{self.url}/api/v1/query",
+                        params={"query": query},
+                        auth=self._get_auth(),
+                    )
+                    if response.status_code != 200:
+                        raise ValueError(f"Erreur {response.status_code}")
+                    data = response.json()
+                    if data.get("status") != "success":
+                        raise ValueError(f"Réponse en échec : {data.get('error', data.get('status'))}")
+                    return list(data.get("data", {}).get("result", []))
+
+                def series_key(labels: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+                    # Les rollups retirent __name__ : appariement sur les autres labels
+                    return tuple(sorted((str(k), str(v)) for k, v in labels.items() if k != "__name__"))
+
                 for base_query in queries:
                     try:
                         if pdls and not self._is_global(base_query):
-                            query = f'{base_query}{{usage_point_id=~"{"|".join(pdls)}"}}'
+                            selector = f'{base_query}{{usage_point_id=~"{"|".join(pdls)}"}}'
                         else:
-                            query = base_query
+                            selector = base_query
 
-                        response = await client.get(
-                            f"{self.url}/api/v1/query",
-                            params={"query": query},
-                            auth=self._get_auth(),
-                        )
-                        if response.status_code != 200:
-                            errors.append(f"Erreur {response.status_code} pour {base_query}")
-                            continue
-                        data = response.json()
-                        if data.get("status") != "success":
-                            errors.append(f"Réponse en échec pour {base_query}: {data.get('error', data.get('status'))}")
-                            continue
-                        for result in data.get("data", {}).get("result", []):
+                        # Valeur ET horodatage du dernier point de la fenêtre : une requête
+                        # instantanée rendrait l'heure de l'évaluation, pas celle du point.
+                        # Les deux rollups sont deux lectures : les valeurs sont encadrées par
+                        # deux lectures d'horodatages, une série dont l'horodatage a bougé entre
+                        # les deux (export concurrent) est relue, jamais appariée à tort.
+                        async def stamp_map(sel: str = selector) -> dict[tuple[tuple[str, str], ...], Any]:
+                            stamps: dict[tuple[tuple[str, str], ...], Any] = {}
+                            for result in await vector(f"tlast_over_time({sel}{window})"):
+                                stamp_tuple = result.get("value", [])
+                                if len(stamp_tuple) >= 2:
+                                    stamps[series_key(result.get("metric", {}))] = stamp_tuple[1]
+                            return stamps
+
+                        before = await stamp_map()
+                        for _attempt in range(VM_READ_ATTEMPTS):
+                            values = await vector(f"last_over_time({selector}{window})")
+                            stamp_by_key = await stamp_map()
+                            unstable = {
+                                key for key in before.keys() | stamp_by_key.keys()
+                                if before.get(key) != stamp_by_key.get(key)
+                            }
+                            if not unstable:
+                                break
+                            before = stamp_by_key
+
+                        unmatched = 0
+                        skipped_unstable = 0
+                        for result in values:
                             labels = result.get("metric", {})
                             value_tuple = result.get("value", [])
                             if len(value_tuple) < 2:
                                 continue
-                            timestamp, value = value_tuple
+                            key = series_key(labels)
+                            if key in unstable:
+                                skipped_unstable += 1
+                                continue
+                            stamp = stamp_by_key.get(key)
+                            if stamp is None:
+                                unmatched += 1
+                                continue
+                            value = value_tuple[1]
                             metrics.append({
-                                "name": labels.get("__name__", base_query),
+                                "name": base_query,
                                 "category": self._category_for(base_query),
                                 "pdl": labels.get("usage_point_id"),
                                 "value": float(value) if value != "NaN" else None,
-                                "timestamp": datetime.fromtimestamp(float(timestamp)).isoformat(),
+                                "timestamp": datetime.fromtimestamp(float(stamp)).isoformat(),
                                 "tags": {k: v for k, v in labels.items() if k != "__name__"},
                             })
+                        if unmatched:
+                            errors.append(f"Horodatage introuvable pour {unmatched} série(s) de {base_query}")
+                        if skipped_unstable:
+                            errors.append(
+                                f"Lecture instable (export en cours) pour {skipped_unstable} série(s) de {base_query}"
+                            )
                     except httpx.RequestError as e:
                         errors.append(f"Erreur requête {base_query}: {e.__class__.__name__} {e}")
                     except (ValueError, TypeError, AttributeError) as e:

@@ -421,7 +421,15 @@ curl -X POST "http://localhost:8428/write?db=myelectricaldata" \
 ```
 
 La page **VictoriaMetrics** relit ensuite les séries par l'API Prometheus de VictoriaMetrics
-(`/api/v1/label/__name__/values`, puis `/api/v1/query`). Une réponse qui porte l'en-tête
+(`/api/v1/label/__name__/values`, puis `/api/v1/query`), sur une fenêtre de 30 ans (tout l'historique
+exportable, même avec un `-retentionPeriod` long) : le listage part de `start` = maintenant moins 30 ans
+(sans lui, VictoriaMetrics ne rend que les noms vus depuis la veille), et chaque série est lue par
+`last_over_time(…[10950d])` pour la valeur et `tlast_over_time(…[10950d])` pour l'horodatage réel du
+point (une requête instantanée rendrait l'heure de la requête). Un point de courbe vieux de plusieurs
+jours est donc relu avec sa vraie date. La lecture des valeurs est encadrée par deux lectures des
+horodatages : si un export en cours ajoute un point entre les deux, la série est relue (3 essais), et
+signalée « Lecture instable (export en cours) » plutôt qu'affichée avec une valeur et une date qui ne
+vont pas ensemble. Une réponse qui porte l'en-tête
 `X-Influxdb-Version` désigne InfluxDB, relu en InfluxQL (`SHOW MEASUREMENTS`, puis le dernier point
 de chaque série). Un listage illisible ou refusé est une erreur affichée, jamais une liste vide.
 
@@ -618,5 +626,5 @@ apps/api/src/services/exporters/victoriametrics.py
 - `store_export_state` : fusion de l'état dans la configuration, abandonnée si la cible a changé entre-temps
 - `_to_line_protocol` : une ligne `mesure,tag=valeur champ=valeur horodatage_ns`
 - `read_metrics` : relecture pour la page VictoriaMetrics ; détecte InfluxDB (`X-Influxdb-Version`),
-  relit VictoriaMetrics en PromQL et InfluxDB en InfluxQL (`_read_influx_metrics`) ; 0 métrique avec
+  relit VictoriaMetrics en PromQL sur 30 ans (`last_over_time` encadré par deux `tlast_over_time`, appariés par labels) et InfluxDB en InfluxQL (`_read_influx_metrics`) ; 0 métrique avec
   une erreur = `success: false`
