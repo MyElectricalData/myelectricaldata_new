@@ -391,4 +391,8 @@ async def test_series_existantes_identiques_en_base_et_hchp(db, pdl, courbe, pas
         assert points == sorted(serie(base, mesure), key=cle)
         for point in points:
             assert point.tags.keys() == etiquettes
-            assert point.champs.keys() == {"value_wh", "value_kwh"}
+            # La courbe detailed porte en plus energy_wh/energy_kwh et power_w (MED-257), HC/HP ou non
+            attendus = {"value_wh", "value_kwh"}
+            if point.tags.get("granularity") == "detailed":
+                attendus |= {"energy_wh", "energy_kwh", "power_w"}
+            assert point.champs.keys() == attendus
