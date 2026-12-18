@@ -180,6 +180,25 @@ async def test_pas_horaire_deduit_sans_raw_data(courbe, passage):
     verifier_creneaux(lignes, [(1000, 0)] * 3)
 
 
+async def test_pas_declare_par_enedis_prioritaire(courbe, passage):
+    """Revue MED-253 : une journee trouee (10 h et 12 h seulement) ne double pas l'energie, le pas declare gagne"""
+    for releve in courbe("10:00", "12:00"):
+        releve.raw_data = {"d": "x", "v": 1000, "p": "PT30M"}
+    lignes, _ = await passage()
+    verifier_creneaux(lignes, [(0, 500), (0, 500)])
+
+
+async def test_ordre_des_plages_sans_reecriture(pdl, courbe, passage):
+    """Revue MED-253 : les memes plages dans un autre ordre gardent l'empreinte, rien n'est renvoye"""
+    pdl.offpeak_hours = {"ranges": ["22:00-23:00", "01:00-06:00"]}
+    courbe("22:30", "23:00")
+    lignes, etat = await passage()
+    verifier_creneaux(lignes, [(500, 0), (0, 500)])
+    pdl.offpeak_hours = {"ranges": ["01:00-06:00", "22:00-23:00"]}
+    second, _ = await passage(export_state=etat)
+    assert serie(second, HCHP) == []
+
+
 @pytest.mark.parametrize("option", [None, "BASE"])
 async def test_base_conserve_la_consommation_sans_hchp(pdl, courbe, passage, option):
     pdl.pricing_option = option
@@ -301,6 +320,20 @@ async def test_backfill_limite_aux_deux_bornes(db, courbe, lots, passage):
     assert resultat["errors"] == []
     lignes = [lire_ligne(ligne) for lot in lots for ligne in lot]
     verifier_creneaux(lignes, [(500, 0)] * 2, timestamps_bruts(reference)[1:3])
+
+
+async def test_backfill_hchp_seul_sans_le_brut(db, courbe, lots, passage):
+    """Revue MED-253 : reconstruire electricity_hchp sur VictoriaMetrics sans redoubler la courbe brute"""
+    courbe("05:30", "06:00")
+    journalier(db)
+    reference, _ = await passage()
+    lots.clear()
+    resultat = await exporteur().run_backfill(db, [PDL_ID], hchp_only=True)
+    assert resultat["errors"] == []
+    assert (resultat["consumption"], resultat["production"], resultat["hchp"]) == (0, 0, 2)
+    lignes = [lire_ligne(ligne) for lot in lots for ligne in lot]
+    assert serie(lignes, CONSO) == []
+    verifier_creneaux(lignes, [(500, 0), (0, 500)], timestamps_bruts(reference))
 
 
 @pytest.mark.parametrize("mode", ["actif", "desactive", "base", "sans_courbe"])

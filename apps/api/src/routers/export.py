@@ -135,6 +135,10 @@ class ExportBackfillRequest(BaseModel):
 
     start: Optional[date] = Field(default=None, description="Premier jour (inclus), absent = premier relevé en base")
     end: Optional[date] = Field(default=None, description="Dernier jour (inclus), absent = dernier relevé en base")
+    hchp_only: bool = Field(
+        default=False,
+        description="Ventilation heures creuses / pleines seule (MED-253), sans renvoyer la courbe brute",
+    )
 
 
 class ExportConfigResponse(BaseModel):
@@ -665,6 +669,7 @@ async def backfill_export(
         export_consumption=config.export_consumption,
         export_production=config.export_production,
         export_detailed=config.export_detailed,
+        hchp_only=data.hchp_only,
     )
     logger.info(f"[EXPORT] Rattrapage VictoriaMetrics '{config.name}' {data.start} → {data.end} : {results}")
 
@@ -677,6 +682,7 @@ async def backfill_export(
             "end": data.end.isoformat() if data.end else None,
             "consumption_metrics": results["consumption"],
             "production_metrics": results["production"],
+            "hchp_metrics": results["hchp"],
             "batches": results["batches"],
             "errors": results["errors"] or None,
         },
@@ -1002,10 +1008,8 @@ async def _run_victoriametrics_full_export(
         config.export_count += 1
 
         if export_results.get("errors"):
-            if export_results["consumption"] == 0 and export_results["stats"] == 0:
-                config.last_export_status = "failed"
-            else:
-                config.last_export_status = "partial"
+            sent = sum(export_results.get(key, 0) for key in ("consumption", "hchp", "stats"))
+            config.last_export_status = "partial" if sent else "failed"
             config.last_export_error = "; ".join(export_results["errors"][:3])
         else:
             config.last_export_status = "success"
@@ -1023,6 +1027,7 @@ async def _run_victoriametrics_full_export(
                 "details": {
                     "consumption_metrics": export_results.get("consumption", 0),
                     "production_metrics": export_results.get("production", 0),
+                    "hchp_metrics": export_results.get("hchp", 0),
                     "stats_metrics": export_results.get("stats", 0),
                     "tempo_metrics": export_results.get("tempo", 0),
                     "ecowatt_metrics": export_results.get("ecowatt", 0),

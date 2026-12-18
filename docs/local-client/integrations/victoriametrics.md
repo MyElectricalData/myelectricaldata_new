@@ -143,6 +143,10 @@ changer l'URL.
 # Équivalent par l'API du client (start et end facultatifs)
 curl -X POST "http://localhost:8100/api/export/configs/<id>/backfill" \
   -H "Content-Type: application/json" -d '{"start": "2026-11-01", "end": "2026-11-30"}'
+
+# Ventilation heures creuses / pleines seule, sans la courbe brute (voir Heures creuses et pleines)
+curl -X POST "http://localhost:8100/api/export/configs/<id>/backfill" \
+  -H "Content-Type: application/json" -d '{"hchp_only": true}'
 ```
 
 ### Bouton Tester
@@ -301,7 +305,8 @@ electricity_hchp,usage_point_id=12345678901234 hc_wh=500.0,hp_wh=0.0,hc_kwh=0.5,
 ```
 
 - **Énergie du pas** : la courbe donne une puissance moyenne (W) ; `hc_wh + hp_wh` est l'énergie du pas
-  (puissance × durée, le pas étant déduit des horaires de la journée : 30 min, 1 h…).
+  (puissance × durée). Le pas est celui que déclare Enedis pour chaque relevé, comme dans Home Assistant et
+  MQTT ; à défaut, il est déduit des horaires de la journée (30 min, 1 h…).
 - **Au prorata** : un pas à cheval sur le début ou la fin d'une plage (23h32-5h32 sur une courbe 30 min) est
   partagé selon ses minutes creuses (28/30 et 2/30).
 - **Deux champs toujours écrits**, 0 compris : `sum_over_time(electricity_hchp_hc_kwh[1d])` donne directement
@@ -333,10 +338,17 @@ Limites :
 - **Changement de plages** : toute la ventilation repart à l'export suivant. InfluxDB remplace les points.
   VictoriaMetrics les garde **en double** (voir [Points réécrits et doublons](#points-réécrits-et-doublons)) :
   mesuré sur la v1.158, deux échantillons par pas, une requête peut rendre l'ancienne valeur et
-  `sum_over_time` compte les deux. Sur VictoriaMetrics, après avoir changé les plages, supprimer la série
-  (`POST /api/v1/admin/tsdb/delete_series?match[]={__name__=~"electricity_hchp_h.*"}`), puis lancer un
-  **rattrapage** de tout l'historique (voir [Rattrapage d'une période](#rattrapage-dune-période)) : l'export
-  suivant seul ne renverrait plus rien. Mesuré : nouvelle ventilation relue sur tous les pas.
+  `sum_over_time` compte les deux. Sur VictoriaMetrics, après avoir changé les plages :
+  1. laisser passer un export (ou cliquer **Lancer**) : il envoie la nouvelle ventilation ;
+  2. supprimer la ventilation de **ce PDL et de cette base** seulement (une instance VictoriaMetrics peut
+     servir plusieurs clients) :
+     `POST /api/v1/admin/tsdb/delete_series` avec
+     `match[]={__name__=~"electricity_hchp_h.*",usage_point_id="<PDL>",db="<Base de données>"}` ;
+  3. la renvoyer par le **rattrapage de la ventilation seule** (`{"hchp_only": true}`, voir
+     [Rattrapage d'une période](#rattrapage-dune-période)). Le rattrapage ordinaire renverrait aussi la courbe
+     brute, en double à son tour ; l'export suivant, lui, ne renverrait plus rien.
+
+  Mesuré : nouvelle ventilation relue sur tous les pas.
 - **Sans ventilation** : contrat BASE ou sans plage d'heures creuses (aucune ligne `electricity_hchp`), PDL en
   production seule, case **Données détaillées** décochée, ou jours sans courbe de charge (un relevé quotidien
   ne se ventile pas).

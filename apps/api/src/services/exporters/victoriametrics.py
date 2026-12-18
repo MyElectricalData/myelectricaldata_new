@@ -31,7 +31,13 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base import BaseExporter
-from .tariff import TariffProfile, infer_interval_minutes, offpeak_slot_fraction, slot_wh
+from .tariff import (
+    TariffProfile,
+    declared_interval_minutes,
+    infer_interval_minutes,
+    offpeak_slot_fraction,
+    slot_wh,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -95,12 +101,13 @@ def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> s
 
     Stored in export_state ("<pdl>:hchp:<fingerprint>"): new off-peak ranges, seasons or full off-peak days give
     another key, and the whole curve history is split again. SeasonalRanges is a list: its seasons are read
-    explicitly. sha256 of a sorted JSON, never hash() (salted per process: history sent again at each restart).
+    explicitly, and every list of ranges is sorted (the same minutes written in another order are the same split).
+    sha256 of a sorted JSON, never hash() (salted per process: history sent again at each restart).
     """
     payload = {
-        "ranges": [list(r) for r in ranges],
-        "summer": [list(r) for r in getattr(ranges, "summer", [])],
-        "winter": [list(r) for r in getattr(ranges, "winter", [])],
+        "ranges": sorted(list(r) for r in ranges),
+        "summer": sorted(list(r) for r in getattr(ranges, "summer", [])),
+        "winter": sorted(list(r) for r in getattr(ranges, "winter", [])),
         "since": str(getattr(ranges, "since", None) or ""),
         "weekend": profile.weekend_offpeak,
         "full_days": sorted(profile.full_offpeak_days),
@@ -485,20 +492,25 @@ class VictoriaMetricsExporter(BaseExporter):
         export_consumption: bool = True,
         export_production: bool = True,
         export_detailed: bool = True,
+        hchp_only: bool = False,
     ) -> dict[str, Any]:
         """Send the raw history of a period again (MED-233), whatever the cursor
 
         start/end None: from the first to the last record in base. Raw data only (statistics, Tempo
         and EcoWatt are timestamped now and belong to run_full_export). The cursor of run_full_export
         is neither read nor moved: the caller keeps export_state as it is.
+        hchp_only: the HC/HP split only (MED-253), to rebuild electricity_hchp after deleting it on
+        VictoriaMetrics without sending the raw curve again (a point sent twice is a duplicate there).
         """
         results: dict[str, Any] = {"consumption": 0, "production": 0, "hchp": 0, "batches": 0, "errors": []}
         lines: list[str] = []
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
         for pdl in usage_point_ids:
-            for series in self._raw_series(pdl, export_consumption and pdl not in no_consumption,
-                                           export_production, export_detailed):
+            raw_series = [] if hchp_only else self._raw_series(
+                pdl, export_consumption and pdl not in no_consumption, export_production, export_detailed
+            )
+            for series in raw_series:
                 _, direction, granularity = series.split(":")
                 try:
                     async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, start=start, end=end):
@@ -698,8 +710,10 @@ class VictoriaMetricsExporter(BaseExporter):
     ) -> AsyncIterator[list[str]]:
         """electricity_hchp lines: one point per curve slot, at the timestamp of the raw detailed point
 
-        The curve holds an average power (W) over the slot: energy = W x step / 60, the step being inferred
-        from the interval_start of the whole day (raw_data is not loaded). The energy is split pro rata of
+        The curve holds an average power (W) over the slot: energy = W x step / 60, the step being the one
+        Enedis declares (raw_data "p", like Home Assistant and MQTT), else inferred from the interval_start of
+        the whole day (30 min by default for HA and MQTT, wrong for an hourly curve imported without step).
+        The energy is split pro rata of
         the off-peak minutes of the slot (23:32-05:32 on a 30 min curve: 28/30 and 2/30), with the CURRENT
         ranges for the whole history, like V1, Home Assistant and MQTT. Both fields are always written, 0
         included, as floats (an int then a float is a field type conflict for InfluxDB 1.8).
@@ -715,7 +729,7 @@ class VictoriaMetricsExporter(BaseExporter):
             model.granularity == DataGranularity.DETAILED,
             *self._period_conditions(model, start, end),
         ]
-        columns = [model.date, model.interval_start, model.value]
+        columns = [model.date, model.interval_start, model.value, model.raw_data]
         conditions = list(base)
         if since is not None:
             fresh = model.updated_at >= since
@@ -726,11 +740,12 @@ class VictoriaMetricsExporter(BaseExporter):
             chunk = []
             for day, day_rows in groupby(rows, key=lambda row: row[0]):
                 slots = list(day_rows)
-                minutes = infer_interval_minutes(row[1] for row in slots)
+                inferred = infer_interval_minutes(row[1] for row in slots)
                 for row in slots:
-                    _, interval_start, value = row[:3]
-                    if since is not None and not row[3]:
+                    _, interval_start, value, raw_data = row[:4]
+                    if since is not None and not row[4]:
                         continue
+                    minutes = declared_interval_minutes(raw_data) or inferred
                     fraction = offpeak_slot_fraction(
                         day, interval_start, ranges, profile.weekend_offpeak, minutes, profile.full_offpeak_days
                     )
