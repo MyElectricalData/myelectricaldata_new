@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.57.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.57.0...2.57.1) (2026-12-18)
+
+### Bug Fixes
+
+* **client:** MED-254 / message lisible pour l'enveloppe d'erreur JSON de la passerelle ([ab3b1fc](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab3b1fc69cabb74c3fed1f7f2178d65b564359c4))
+* **client:** MED-254 / POST /sync/pdl-list répond un 502 explicite quand la passerelle est indisponible ([78dd0d2](https://github.com/MyElectricalData/myelectricaldata_new/commit/78dd0d2a01a7f8a3e149489505a11e51f35c2b3c)), closes [#281](https://github.com/MyElectricalData/myelectricaldata_new/issues/281)
+
 ## [2.57.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.3...2.57.0) (2026-12-18)
 
 ### Features
