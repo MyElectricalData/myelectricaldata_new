@@ -417,6 +417,7 @@ async def verify_email(
     user_obj.email_verified = True
     await db.delete(email_token)
     await db.commit()
+    await invalidate_user_auth(user_obj.id)
 
     logger.info(f"[EMAIL_VERIFICATION] Email verified for user {user_obj.email}")
 
@@ -656,6 +657,7 @@ async def toggle_admin_data_sharing(
         current_user.admin_data_sharing_enabled_at = None
 
     await db.commit()
+    await invalidate_user_auth(current_user.id)
 
     action = "enabled" if current_user.admin_data_sharing else "disabled"
     logger.info(f"[ADMIN_SHARING] User {current_user.email} {action} admin data sharing")

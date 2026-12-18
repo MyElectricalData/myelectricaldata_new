@@ -344,8 +344,6 @@ Limite connue : plusieurs workers uvicorn ou plusieurs réplicas partageraient l
 
 `GET /consumption-france` (MED-240, rafale de 07:00Z, clé `consumption_france:response:…`, TTL de 120 s, `services/consumption_france_cache.py`) suit le même modèle. Sans paramètre, la fenêtre par défaut (24 h avant, 24 h après) est **arrondie à la minute** : toutes les requêtes d'une même minute partagent une clé, donc un seul calcul par minute (au pire un par worker sur cache froid, 6 en production) au lieu d'une lecture de ~48 h de mesures RTE par client. Le calcul ouvre sa propre session de base (il peut survivre à la requête qui l'a lancé), une erreur n'est jamais mise en cache, et l'invalidation (incrément de l'époque) suit chaque écriture de la consommation nationale : mise à jour RTE (`update_consumption_france_cache`) et synchronisation d'un client.
 
-`GET /pdl` (MED-240, `services/pdl_list_cache.py`) a un **micro-cache par compte, réservé aux appelants authentifiés par `client_secret`** (population de la rafale ; le front web, en JWT, lit toujours la base, une invalidation oubliée ne peut donc pas lui montrer une liste périmée). Clé `pdl:list:<id du compte>:v<version>`, TTL de 15 s, corps JSON identique à celui de la base ; un hit ne prend aucune connexion PostgreSQL (l'authentification client_secret garde son propre cache de 5 s par worker). Chaque écriture de `routers/pdl.py` (création, suppression, nom, type, activation, option tarifaire, offre, liaison de production…) incrémente la version du compte (`pdl:list:ver:<id>`) après le commit : un calcul lancé avant l'invalidation écrit sous l'ancienne version et n'est jamais relu. Les écritures hors `pdl.py` (OAuth Enedis, mises à jour en masse des offres) sont bornées par le TTL de 15 s. Un hit rend l'enveloppe telle que mise en cache, `timestamp` compris (heure du calcul). Sans Valkey, lecture directe en base.
-
 Dans les deux cas, la connexion PostgreSQL est rendue (commit de la lecture) avant l'attente Valkey : une transaction ouverte pendant une attente réseau était ce qui remplissait les pools aux :00 et :30.
 
 Les clés portent les dates demandées par le client : un client qui envoie des dates inhabituelles crée sa propre entrée, qui vit 300 s. Leur nombre est borné par la mémoire de Valkey (`maxmemory` avec éviction `allkeys-lru` sur le déploiement de production).
@@ -368,6 +366,14 @@ Valkey garde aussi les logs INFO et plus pour la page d'administration `/admin/l
 ---
 
 ## Flux d'authentification
+
+### Authentification par `client_secret` (MED-216, MED-240)
+
+Pour GET et HEAD, la passerelle consulte le cache local du processus (5 s), puis le cache partagé entre workers et pods dans Valkey. Si aucune copie valide ne répond ou si Valkey est indisponible, elle consulte PostgreSQL. Les écritures relisent toujours le compte en base.
+
+La clé `auth:user:<hex>` utilise le HMAC-SHA256 du secret client avec `settings.SECRET_KEY` comme clé. Fernet chiffre le profil JSON et son époque avec une clé dérivée du secret client. Valkey ne reçoit ni le secret, ni son empreinte SHA-256, ni le hash du mot de passe. Le réglage `AUTH_CACHE_SHARED_TTL_SECONDS` fixe la durée de vie partagée à 2 100 s par défaut (35 min), prolongée à chaque hit valide : sans cela, des clients qui n'envoient que des GET toutes les 30 min reliraient leur compte en base une rafale sur deux (copie lue à la rafale suivante sans être prolongée, puis expirée).
+
+Après validation en base d'une modification du compte, la passerelle incrémente `auth:epoch`, puis `auth:epoch:<id>`. Chaque niveau rejette une copie dont l'époque utilisateur a changé ou est illisible. Une clé d'époque absente (jamais écrite, ou évincée : Valkey tourne en `allkeys-lru` en production) est recréée avec une graine neuve (`SET NX`, horodatage en nanosecondes), jamais relue comme 0, et l'incrément d'une mutation passe par la même graine : une éviction ne peut que provoquer des ratés, jamais rendre valide la copie d'un secret révoqué. Une lecture Valkey en échec sur la copie partagée envoie la requête directement à PostgreSQL, sans seconde attente du pool Valkey. Si l'époque globale change pendant la lecture SQL, la passerelle ne publie la ligne dans aucun des deux caches. Si l'incrément échoue deux fois (Valkey joignable en lecture mais pas en écriture), la copie partagée reste valide jusqu'à son TTL : limite acceptée, signalée par un log ERROR `[AUTH_CACHE]`.
 
 ### OAuth2 Enedis
 
