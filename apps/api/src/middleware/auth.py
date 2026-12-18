@@ -86,11 +86,13 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     """
     key = auth_cache_key(token)
     cached = await get_cached_user(key) if use_cache else None
+    valkey_answered = True
     if use_cache and cached is None:
-        cached = await get_shared_user(token)
+        cached, valkey_answered = await get_shared_user(token)
     if cached is not None:
         return await db.merge(cached, load=False)
-    global_epoch = await current_global_epoch()  # before the lookup: see remember_user
+    # Before the lookup (see remember_user); Valkey already failed on this request: no second wait, no cache
+    global_epoch = await current_global_epoch() if valkey_answered else None
     owned = _session_is_idle(db)
     result = await db.execute(
         select(User).where(User.client_secret == token, User.is_active == True).limit(1)  # noqa: E712

@@ -7,14 +7,16 @@ lookup per request, with a PostgreSQL connection held meanwhile, on a process al
   process, keyed by the SHA-256 of the secret, never the secret itself.
 - Level 2 (MED-240): a copy shared by every worker and pod in Valkey, `auth:user:<HMAC-SHA256(SECRET_KEY,
   secret)>`, kept settings.AUTH_CACHE_SHARED_TTL_SECONDS (2100 s: longer than the 30 min between two
-  bursts). The value is a JSON profile encrypted by Fernet with a key derived from the secret; neither
+  bursts), extended by each valid hit. The value is a JSON profile encrypted by Fernet with a key derived from the secret; neither
   the secret, nor its SHA-256, nor the password hash is ever written. A shared hit rebuilds the user
   with client_secret taken from the token and hashed_password left unloaded.
 - Reads only (GET, HEAD): writes always read the row (see middleware.auth).
 - Immediate invalidation across processes and pods: each mutation that changes who a secret
   authenticates (secret regenerated, account deactivated or deleted, role changed) increments a
   per-user epoch in Valkey (`auth:epoch:<user id>`) after its commit; a cache hit compares the epoch
-  it was stored with to the current one (one Valkey GET, far cheaper than the SQL lookup).
+  it was stored with to the current one (one Valkey GET, far cheaper than the SQL lookup). A missing
+  epoch key (never written, or evicted under allkeys-lru) is recreated with a fresh seed, never 0: an
+  eviction can only cause misses, never revive a revoked copy (see _epoch_seed).
 - Race of a miss with a mutation: the lookup reads a global epoch (`auth:epoch`) BEFORE its SQL query
   and again after reading the user's epoch; a mutation increments the global epoch first, then the
   user's. A row read before the commit of a mutation is therefore never cached (see remember_user).
@@ -79,13 +81,31 @@ async def _current_epoch(user_id: str) -> int | None:
     return await _read_epoch(_epoch_key(user_id))
 
 
+def _epoch_seed() -> int:
+    """Value given to a missing epoch key (never written yet, or evicted: production runs allkeys-lru).
+
+    Never equal to an epoch a cached copy was stored with: read as 0, an evicted epoch would make the
+    copy published at 0 valid again after a revocation, for up to AUTH_CACHE_SHARED_TTL_SECONDS. Epochs
+    are only compared for equality, so a missing key can now only cause misses.
+    """
+    return time.time_ns()
+
+
+async def _seed_epoch(client, key: str) -> None:
+    # NX: the processes that find the key missing at the same time converge on the first seed
+    await client.set(key, _epoch_seed(), nx=True)
+
+
 async def _read_epoch(key: str) -> int | None:
     client = cache_service.redis_client
     if client is None:
         return None
     try:
         raw = await client.get(key)
-        return 0 if raw is None else int(raw)
+        if raw is None:
+            await _seed_epoch(client, key)
+            raw = await client.get(key)
+        return None if raw is None else int(raw)
     except Exception as exc:  # Valkey down or slow: fall back to PostgreSQL, never refuse
         logger.debug(f"[AUTH_CACHE] epoch unreadable, cache bypassed: {type(exc).__name__}")
         return None
@@ -156,21 +176,30 @@ async def publish_shared_user(secret: str, user: User, epoch: int) -> None:
         logger.debug("[AUTH_CACHE] shared write failed: %s", type(exc).__name__)
 
 
-async def get_shared_user(secret: str) -> User | None:
+async def get_shared_user(secret: str) -> tuple[User | None, bool]:
+    """Copy of the user shared in Valkey under this secret, if still valid; and whether Valkey answered.
+
+    `False` (Valkey down, or its pool saturated up to REDIS_POOL_TIMEOUT_SECONDS): the caller goes
+    straight to PostgreSQL without caching, instead of waiting for Valkey a second time on the global
+    epoch. A valid hit slides the TTL of the copy: clients that only send GET every 30 min would
+    otherwise reread their account at one burst out of two (copy read at the next burst, then expired).
+    """
     client = cache_service.redis_client
     if client is None:
-        return None
+        return None, True
+    key = _shared_key(secret)
     try:
-        encrypted = await client.get(_shared_key(secret))
-        if not encrypted:
-            return None
+        encrypted = await client.get(key)
+    except Exception as exc:
+        logger.debug("[AUTH_CACHE] shared read failed: %s", type(exc).__name__)
+        return None, False
+    if not encrypted:
+        return None, True
+    try:
         payload = json.loads(cache_service._get_cipher(secret).decrypt(encrypted))
         profile = payload["user"]
         if profile["is_active"] is not True:
-            return None
-        epoch = await _current_epoch(profile["id"])
-        if epoch is None or epoch != payload["epoch"]:
-            return None
+            return None, True
         fields = {}
         for col in _SHARED_COLUMNS:
             value = profile[col.key]
@@ -179,11 +208,20 @@ async def get_shared_user(secret: str) -> User | None:
             fields[col.key] = value
         copy = User(client_secret=secret, **fields)
         make_transient_to_detached(copy)
-    except Exception as exc:
-        logger.debug("[AUTH_CACHE] shared read failed: %s", type(exc).__name__)
-        return None
+    except Exception as exc:  # undecipherable or outdated copy: a miss, Valkey itself answered
+        logger.debug("[AUTH_CACHE] shared copy unreadable: %s", type(exc).__name__)
+        return None, True
+    epoch = await _current_epoch(copy.id)
+    if epoch is None:
+        return None, False
+    if epoch != payload["epoch"]:
+        return None, True
+    try:
+        await client.expire(key, settings.AUTH_CACHE_SHARED_TTL_SECONDS)
+    except Exception as exc:  # the copy stays valid, it only keeps its previous expiry
+        logger.debug("[AUTH_CACHE] shared TTL not extended: %s", type(exc).__name__)
     _remember_local(auth_cache_key(secret), copy, epoch)
-    return copy
+    return copy, True
 
 
 async def invalidate_user_auth(user_id: str) -> None:
@@ -202,9 +240,11 @@ async def invalidate_user_auth(user_id: str) -> None:
     error: Exception | None = None
     for _ in range(2):
         try:
-            # Global first (blocks the caching of lookups in flight), then the user's (revokes the hits)
-            await client.incr(GLOBAL_EPOCH_KEY)
-            await client.incr(_epoch_key(user_id))
+            # Global first (blocks the caching of lookups in flight), then the user's (revokes the hits).
+            # Seeded first: a bare INCR of an evicted key restarts at 1, an epoch a copy may already carry.
+            for key in (GLOBAL_EPOCH_KEY, _epoch_key(user_id)):
+                await _seed_epoch(client, key)
+                await client.incr(key)
             return
         except Exception as exc:
             error = exc

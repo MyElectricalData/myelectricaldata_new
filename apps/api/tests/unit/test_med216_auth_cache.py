@@ -36,6 +36,14 @@ class FauxValkey:
         self.valeurs[cle] = valeur
         return True
 
+    async def set(self, cle, valeur, ex=None, nx=False):
+        if self.panne:
+            raise ConnectionError("Valkey indisponible")
+        if nx and cle in self.valeurs:
+            return None
+        self.valeurs[cle] = valeur
+        return True
+
 
 @pytest.fixture
 async def contexte(monkeypatch):
@@ -124,6 +132,7 @@ async def test_mutation_invalide_immediatement_le_secret(contexte, mutation):
     session, utilisateur, faux, _ = contexte
     identifiant, secret = utilisateur.id, utilisateur.client_secret
     assert await _active_user_by_client_secret(session, secret) is not None
+    epoque_avant = await faux.get(f"auth:epoch:{identifiant}")
     if mutation == "regeneration":
         resultat = await accounts.regenerate_secret(BackgroundTasks(), utilisateur, session)
     elif mutation == "desactivation":
@@ -134,7 +143,7 @@ async def test_mutation_invalide_immediatement_le_secret(contexte, mutation):
         autre = User(id="admin-autre", email="admin@example.test", hashed_password="hash", client_id="admin-id", client_secret="admin-secret", is_active=True)
         resultat = await admin.delete_user(identifiant, autre, session)
     assert resultat.success
-    assert await faux.get(f"auth:epoch:{identifiant}") == b"1"
+    assert await faux.get(f"auth:epoch:{identifiant}") not in (None, epoque_avant)
     assert await _active_user_by_client_secret(session, secret) is None
 
 

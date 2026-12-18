@@ -37,13 +37,16 @@ class FauxValkey:
         self.temps = 0
         self.panne_lecture = False
         self.panne_ecriture = False
+        self.lectures = 0
 
     async def get(self, cle):
+        self.lectures += 1
         if self.panne_lecture:
             raise ConnectionError("Lecture Valkey indisponible")
         cle = octets(cle)
         if cle in self.expirations and self.temps >= self.expirations[cle]:
             self.valeurs.pop(cle, None)
+            self.expirations.pop(cle, None)
         return self.valeurs.get(cle)
 
     async def incr(self, cle):
@@ -54,14 +57,24 @@ class FauxValkey:
     async def setex(self, cle, ttl, valeur):
         return await self.set(cle, valeur, ex=ttl)
 
-    async def set(self, cle, valeur, ex=None):
+    async def set(self, cle, valeur, ex=None, nx=False):
         if self.panne_ecriture:
             raise ConnectionError("Écriture Valkey indisponible")
+        if nx and await self.get(cle) is not None:
+            return None
         cle = octets(cle)
         self.valeurs[cle] = octets(valeur)
         self.expirations.pop(cle, None)
         if ex is not None:
             self.expirations[cle] = self.temps + ex
+        return True
+
+    async def expire(self, cle, ttl):
+        if self.panne_ecriture:
+            raise ConnectionError("Écriture Valkey indisponible")
+        if await self.get(cle) is None:
+            return False
+        self.expirations[octets(cle)] = self.temps + ttl
         return True
 
     def entrees_partagees(self):
@@ -141,7 +154,7 @@ def test_ttl_local_inchange():
 
 
 async def test_ttl_configurable_et_expiration_dans_valkey(contexte, monkeypatch):
-    """RED : Valkey reçoit le TTL configuré et sert la copie jusqu'à son expiration."""
+    """RED : Valkey reçoit le TTL configuré, chaque hit le prolonge, la copie expire sans hit pendant un TTL."""
     session, user, faux, requetes = contexte
     ttl = 137
     assert hasattr(settings, "AUTH_CACHE_SHARED_TTL_SECONDS"), "TTL partagé non configurable"
@@ -149,11 +162,75 @@ async def test_ttl_configurable_et_expiration_dans_valkey(contexte, monkeypatch)
     await authentifier(session, user.client_secret)
     cle, = faux.entrees_partagees()
     assert faux.expirations[cle] - faux.temps == ttl
-    for instant, lectures in [(ttl - 1, 1), (ttl + 1, 2)]:
+    for instant, lectures in [(ttl - 1, 1), (2 * ttl - 2, 1), (3 * ttl, 2)]:
         faux.temps = instant
         module.auth_cache.clear()
         assert (await authentifier(session, user.client_secret)).id == user.id
         assert len(requetes) == lectures
+        assert faux.expirations[cle] - faux.temps == ttl
+
+
+async def test_hit_partage_prolonge_la_copie_d_une_rafale_a_l_autre(contexte):
+    """Revue MED-240 : une cohorte qui ne fait que des GET toutes les 30 min ne relit jamais son compte.
+
+    Avec un TTL fixe, la copie écrite à 06:30 est lue à 07:00 sans être prolongée, expire à 07:05 et
+    toute la cohorte relit PostgreSQL à 07:30 : une rafale sur deux.
+    """
+    session, user, faux, requetes = contexte
+    await authentifier(session, user.client_secret)  # rafale de 06:30 : SELECT
+    for rafale in range(1, 6):  # 07:00 ... 09:00
+        faux.temps = rafale * 1800
+        module.auth_cache.clear()
+        assert (await authentifier(session, user.client_secret)).id == user.id
+    assert len(requetes) == 1
+
+
+async def test_epoque_evincee_ne_ressuscite_pas_un_secret_revoque(contexte):
+    """Revue MED-240 : allkeys-lru (prod) peut évincer auth:epoch:<id> en gardant la copie de l'ancien secret.
+
+    Une époque absente relue comme 0 rendait valide la copie publiée à l'époque 0, après la rotation.
+    """
+    session, user, faux, requetes = contexte
+    ancien = user.client_secret
+    await authentifier(session, ancien)
+    assert (await accounts.regenerate_secret(BackgroundTasks(), user, session)).success
+    for cle in (f"auth:epoch:{user.id}", "auth:epoch"):
+        faux.valeurs.pop(octets(cle), None)  # éviction LRU des époques, la copie partagée reste
+    assert faux.entrees_partagees()
+    module.auth_cache.clear()
+    async with autre_session(session) as autre:
+        assert await authentifier(autre, ancien) is None
+
+
+async def test_epoque_evincee_avant_la_mutation_revoque_quand_meme(contexte):
+    """Revue MED-240 : l'incrément d'une époque évincée ne retombe pas sur une valeur déjà publiée."""
+    session, user, faux, _ = contexte
+    epoque = octets(f"auth:epoch:{user.id}")
+    await authentifier(session, user.client_secret)
+    faux.valeurs.pop(epoque)  # éviction, puis rotation : un INCR nu recrée l'époque à 1
+    assert (await accounts.regenerate_secret(BackgroundTasks(), user, session)).success
+    revoque = user.client_secret
+    await authentifier(session, revoque)  # copie de ce secret publiée à l'époque courante
+    assert (await accounts.regenerate_secret(BackgroundTasks(), user, session)).success
+    faux.valeurs.pop(epoque)  # nouvelle éviction, puis une mutation : un INCR nu retombe sur 1
+    assert (await accounts.toggle_admin_data_sharing(user, session)).success
+    module.auth_cache.clear()
+    async with autre_session(session) as autre:
+        assert await authentifier(autre, revoque) is None
+
+
+async def test_panne_valkey_sur_la_copie_partagee_va_droit_a_postgresql(contexte):
+    """Revue MED-240 : une lecture Valkey en échec (pool saturé, 5 s) n'est pas suivie d'une deuxième attente.
+
+    La copie partagée en échec était traitée comme absente, puis l'époque globale attendait encore Valkey
+    avant le repli SQL : jusqu'à 10 s d'authentification sur un worker au cache local froid.
+    """
+    session, user, faux, requetes = contexte
+    faux.panne_lecture = True
+    faux.lectures = 0
+    assert (await authentifier(session, user.client_secret)).id == user.id
+    assert faux.lectures == 1
+    assert len(requetes) == 1
 
 
 async def test_expiration_locale_utilise_valkey(contexte):
@@ -194,6 +271,7 @@ async def test_revocation_depuis_un_processus_froid(contexte, mutation):
     identifiant, secret = user.id, user.client_secret
     await authentifier(session, secret)
     entrees_avant = faux.entrees_partagees()
+    epoque_avant = await faux.get(f"auth:epoch:{identifiant}")
     if mutation == "epoque_distante":
         user.is_active = False
         await session.commit()
@@ -213,7 +291,7 @@ async def test_revocation_depuis_un_processus_froid(contexte, mutation):
             await session.commit()
             resultat = await roles.update_user_role(identifiant, {"role_id": role.id}, user, session)
         assert resultat.success
-    assert await faux.get(f"auth:epoch:{identifiant}") == b"1"
+    assert await faux.get(f"auth:epoch:{identifiant}") not in (None, epoque_avant)
     module.auth_cache.clear()
     avant = len(requetes)
     async with autre_session(session) as autre:
@@ -239,6 +317,7 @@ async def test_mutation_du_profil_incremente_epoque_et_actualise_la_copie(contex
     await session.commit()
     await authentifier(session, user.client_secret)
     entrees_avant = faux.entrees_partagees()
+    epoque_avant = await faux.get(f"auth:epoch:{user.id}")
     if champ == "email_verified":
         resultat = await accounts.verify_email("verification", session)
     elif champ == "admin_data_sharing":
@@ -252,7 +331,7 @@ async def test_mutation_du_profil_incremente_epoque_et_actualise_la_copie(contex
         trouve = await authentifier(autre, user.client_secret)
         assert getattr(trouve, attribut) == attendu
         assert len(requetes) == avant + 1
-    assert await faux.get(f"auth:epoch:{user.id}") == b"1"
+    assert await faux.get(f"auth:epoch:{user.id}") not in (None, epoque_avant)
     assert entrees_avant
 
 
