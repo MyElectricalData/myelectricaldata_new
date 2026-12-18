@@ -58,9 +58,14 @@ BATCH_PAUSE_SECONDS = 0.25
 CURSOR_MARGIN = timedelta(minutes=5)
 # Relecture VictoriaMetrics (MED-259) : fenêtre commune au listage (start) et aux
 # rollups PromQL. Sans elle, le listage ne rend que les noms vus depuis la veille
-# et la requête instantanée ne voit pas un point de plusieurs jours.
-VM_READ_WINDOW_DAYS = 5 * 365
+# et la requête instantanée ne voit pas un point de plusieurs jours. 30 ans couvrent
+# tout historique Linky exportable, même sur une VM à -retentionPeriod long : VM ne
+# parcourt que les partitions qui existent, la fenêtre au-delà de la rétention est gratuite.
+VM_READ_WINDOW_DAYS = 30 * 365
 VM_READ_WINDOW_SECONDS = VM_READ_WINDOW_DAYS * 86400
+# Lectures de valeurs encadrées par deux lectures d'horodatages : un export concurrent
+# qui ajoute un point entre les deux se voit, et la lecture est rejouée.
+VM_READ_ATTEMPTS = 3
 _sleep = asyncio.sleep
 
 
@@ -1283,22 +1288,42 @@ class VictoriaMetricsExporter(BaseExporter):
                             selector = base_query
 
                         # Valeur ET horodatage du dernier point de la fenêtre : une requête
-                        # instantanée rendrait l'heure de l'évaluation, pas celle du point
-                        values = await vector(f"last_over_time({selector}{window})")
-                        stamps = await vector(f"tlast_over_time({selector}{window})")
-                        stamp_by_key: dict[tuple[tuple[str, str], ...], Any] = {}
-                        for result in stamps:
-                            stamp_tuple = result.get("value", [])
-                            if len(stamp_tuple) >= 2:
-                                stamp_by_key[series_key(result.get("metric", {}))] = stamp_tuple[1]
+                        # instantanée rendrait l'heure de l'évaluation, pas celle du point.
+                        # Les deux rollups sont deux lectures : les valeurs sont encadrées par
+                        # deux lectures d'horodatages, une série dont l'horodatage a bougé entre
+                        # les deux (export concurrent) est relue, jamais appariée à tort.
+                        async def stamp_map(sel: str = selector) -> dict[tuple[tuple[str, str], ...], Any]:
+                            stamps: dict[tuple[tuple[str, str], ...], Any] = {}
+                            for result in await vector(f"tlast_over_time({sel}{window})"):
+                                stamp_tuple = result.get("value", [])
+                                if len(stamp_tuple) >= 2:
+                                    stamps[series_key(result.get("metric", {}))] = stamp_tuple[1]
+                            return stamps
+
+                        before = await stamp_map()
+                        for _attempt in range(VM_READ_ATTEMPTS):
+                            values = await vector(f"last_over_time({selector}{window})")
+                            stamp_by_key = await stamp_map()
+                            unstable = {
+                                key for key in before.keys() | stamp_by_key.keys()
+                                if before.get(key) != stamp_by_key.get(key)
+                            }
+                            if not unstable:
+                                break
+                            before = stamp_by_key
 
                         unmatched = 0
+                        skipped_unstable = 0
                         for result in values:
                             labels = result.get("metric", {})
                             value_tuple = result.get("value", [])
                             if len(value_tuple) < 2:
                                 continue
-                            stamp = stamp_by_key.get(series_key(labels))
+                            key = series_key(labels)
+                            if key in unstable:
+                                skipped_unstable += 1
+                                continue
+                            stamp = stamp_by_key.get(key)
                             if stamp is None:
                                 unmatched += 1
                                 continue
@@ -1313,6 +1338,10 @@ class VictoriaMetricsExporter(BaseExporter):
                             })
                         if unmatched:
                             errors.append(f"Horodatage introuvable pour {unmatched} série(s) de {base_query}")
+                        if skipped_unstable:
+                            errors.append(
+                                f"Lecture instable (export en cours) pour {skipped_unstable} série(s) de {base_query}"
+                            )
                     except httpx.RequestError as e:
                         errors.append(f"Erreur requête {base_query}: {e.__class__.__name__} {e}")
                     except (ValueError, TypeError, AttributeError) as e:

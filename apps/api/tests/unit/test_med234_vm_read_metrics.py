@@ -141,8 +141,8 @@ async def test_victoriametrics_filtre_pdl_et_epargne_wh(serveur):
     requetes = [r.url.params['query'] for r in serveur[1] if r.url.path.endswith('/query')]
     assert not any('_value_wh' in q for q in requetes)
     for fonction in ('last_over_time', 'tlast_over_time'):
-        assert f'{fonction}(electricity_consumption_value_kwh{{usage_point_id=~"11111111111111"}}[1825d])' in requetes
-        assert f'{fonction}(tempo_color_color_value[1825d])' in requetes
+        assert f'{fonction}(electricity_consumption_value_kwh{{usage_point_id=~"11111111111111"}}[10950d])' in requetes
+        assert f'{fonction}(tempo_color_color_value[10950d])' in requetes
 
 
 @pytest.mark.parametrize(('version', 'database', 'password'), [('1.8.10', 'energie', 'p'), ('v2.10.3', 'mon-bucket', 'jeton')], ids=['influxdb_1_8', 'influxdb_2_x'])
@@ -301,7 +301,12 @@ async def test_victoriametrics_filtre_pdl_vide_ne_rend_aucun_pdl(serveur):
     resultat = await exporteur(url='http://vm:8428').read_metrics([])
     assert resultat['success'] is True
     requetes = [r.url.params.get('query') for r in serveur[1] if r.url.path == '/api/v1/query']
-    assert requetes == ['last_over_time(tempo_color_color_value[1825d])', 'tlast_over_time(tempo_color_color_value[1825d])']
+    # Contrat MED-259 : valeurs encadrées par deux lectures d'horodatages
+    assert requetes == [
+        'tlast_over_time(tempo_color_color_value[10950d])',
+        'last_over_time(tempo_color_color_value[10950d])',
+        'tlast_over_time(tempo_color_color_value[10950d])',
+    ]
 
 
 @pytest.mark.parametrize('contenu', [{}, {"results": []}, {"results": [None]}], ids=['objet_vide', 'results_vide', 'results_null'])

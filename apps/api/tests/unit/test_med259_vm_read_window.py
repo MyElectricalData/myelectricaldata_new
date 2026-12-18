@@ -238,12 +238,57 @@ async def test_prefere_kwh_sans_interroger_wh(serveur):
     assert exclus.isdisjoint(serveur.noms_interroges)
 
 
-async def test_borne_la_fenetre_a_cinq_ans(serveur):
-    # Le même nom est découvert pour les deux PDL, seule leur ancienneté diffère.
+async def test_relit_un_pdl_ancien_sur_retention_longue(serveur):
+    # Revue MED-259 : une VM à -retentionPeriod long garde un PDL dont le dernier point a
+    # six ans ; il reste relu. Seul un point au-delà de 30 ans sort de la fenêtre.
     serveur.ajouter(VALEUR, [(serveur.now - 9 * AN // 2, 45)], pdl=PDL1)
     serveur.ajouter(VALEUR, [(serveur.now - 6 * AN, 60)], pdl=PDL2)
-    mesures = await relire([PDL1, PDL2])
-    assert [(m["pdl"], m["value"]) for m in mesures] == [(PDL1, 45)]
+    serveur.ajouter(VALEUR, [(serveur.now - 31 * AN, 99)], pdl="33333333333333")
+    mesures = await relire([PDL1, PDL2, "33333333333333"])
+    assert sorted((m["pdl"], m["value"]) for m in mesures) == [(PDL1, 45), (PDL2, 60)]
+
+
+def export_concurrent(serveur, ajouts):
+    """Ajouter un point plus récent juste après chacune des `ajouts` premières lectures de valeurs."""
+    serie = serveur.series[0]
+    handler = serveur.handler
+    lectures = []
+
+    def intercepter(request):
+        reponse = handler(request)
+        requete = parametres(request).get("query", "")
+        if request.url.path == REQUETE and requete.startswith("last_over_time"):
+            lectures.append(requete)
+            if len(lectures) <= ajouts:
+                dernier = serie["samples"][-1][0]
+                serie["samples"].append((dernier + 1800, 100 + len(lectures)))
+        return reponse
+
+    serveur.handler = intercepter
+    return lectures
+
+
+async def test_export_concurrent_ne_melange_pas_valeur_et_horodatage(serveur):
+    # Revue MED-259 : un point qui arrive entre la lecture des valeurs et celle des
+    # horodatages ne doit pas associer l'ancienne valeur à la nouvelle date.
+    ts = serveur.now - 3 * JOUR
+    serveur.ajouter(VALEUR, [(ts, 1)])
+    lectures = export_concurrent(serveur, ajouts=1)
+    mesures = await relire([PDL1])
+    assert len(lectures) == 2
+    assert [(m["value"], m["timestamp"]) for m in mesures] == [(101, horodatage(ts + 1800))]
+
+
+async def test_export_qui_ne_se_stabilise_pas_est_signale(serveur):
+    ts = serveur.now - 3 * JOUR
+    serveur.ajouter(VALEUR, [(ts, 1)])
+    serveur.ajouter(TEMPO, [(ts, 2)], pdl=None)
+    lectures = export_concurrent(serveur, ajouts=99)
+    exporteur = VictoriaMetricsExporter({"url": "http://vm:8428", "database": "med259"})
+    resultat = await exporteur.read_metrics([PDL1])
+    assert len([q for q in lectures if VALEUR in q]) == 3
+    assert [(m["name"], m["value"]) for m in resultat["metrics"]] == [(TEMPO, 2)]
+    assert resultat["errors"] == [f"Lecture instable (export en cours) pour 1 série(s) de {VALEUR}"]
 
 
 async def test_relit_valeur_de_la_derniere_minute(serveur):
