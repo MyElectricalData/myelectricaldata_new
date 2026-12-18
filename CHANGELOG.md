@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.60.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.0...2.60.1) (2026-12-18)
+
+### Bug Fixes
+
+* **api:** MED-259 / relecture VictoriaMetrics sur 5 ans avec l'horodatage réel des points ([162f075](https://github.com/MyElectricalData/myelectricaldata_new/commit/162f07527b031f535e21801f8933aaf772edea66))
+* **api:** MED-259 / revue : relecture VM encadrée par deux lectures d'horodatages, fenêtre de 30 ans ([a08bd02](https://github.com/MyElectricalData/myelectricaldata_new/commit/a08bd02dca26d4d473306dfaeed81dc70fe96b6b))
+
 ## [2.60.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.59.0...2.60.0) (2026-12-18)
 
 ### Features
