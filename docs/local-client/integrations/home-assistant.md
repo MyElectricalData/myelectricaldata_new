@@ -235,7 +235,9 @@ calculés à partir des données détaillées (courbe de charge, 30 min ou 15 mi
 | `sensor.myelectricaldata_linky_{pdl}_consumption_{periode}_hp` | Consommation en heures pleines |
 | `sensor.myelectricaldata_linky_{pdl}_consumption_{periode}_hc` | Consommation en heures creuses |
 
-`{periode}` vaut `yesterday`, `this_week`, `this_month` ou `this_year`.
+`{periode}` vaut `yesterday`, `this_week`, `this_month` ou `this_year`. Seule l'« année » suit la période
+d'analyse : `this_month` est toujours le mois civil entier (depuis le 1er du mois), même quand la période
+d'analyse commence en cours de mois.
 
 Les offres suivantes sont ventilées en heures pleines / heures creuses : `HC_HP`, `HC_WEEKEND`,
 `HC_NUIT_WEEKEND`, `WEEKEND`, `EJP`, `SEASONAL`, `ZEN_FLEX`. `HC_NUIT_WEEKEND` compte le samedi et le
