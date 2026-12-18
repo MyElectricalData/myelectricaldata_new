@@ -75,6 +75,10 @@ suivent le même chemin et envoient le même contenu :
   relit avec la même valeur ne repart pas. Un export sans changement n'envoie aucun relevé brut.
 - **Nouvelle série** (PDL ajouté, case Consommation, Production ou Données détaillées cochée) :
   son historique complet part à l'export suivant.
+- **Heures creuses et pleines** (`electricity_hchp`, voir [plus bas](#heures-creuses-et-pleines)) : même
+  suivi que la courbe de charge. Après la mise à jour qui l'ajoute, et après tout changement des plages
+  d'heures creuses, la ventilation de **tout l'historique de courbe** part une fois, sans renvoyer la
+  consommation brute.
 - **Statistiques, Tempo et EcoWatt** : recalculés et envoyés à chaque export.
 - **Cases de la page** : le bouton **Lancer** suit lui aussi les cases Consommation, Production et
   Données détaillées. Avant cette version, il envoyait toujours la courbe de charge (7 derniers jours) :
@@ -130,14 +134,19 @@ relevés, pour ne rien perdre de ce que la synchro écrivait au même moment.
 ### Rattrapage d'une période
 
 La section **Rattrapage de l'historique** de la page renvoie une période choisie (dates incluses ;
-vides = tout l'historique en base) : relevés quotidiens et courbe selon les cases cochées, sans
-statistiques. Elle ne change pas le suivi de l'export incrémental. Utile pour remplir une base vidée
-ou une nouvelle cible sans changer l'URL.
+vides = tout l'historique en base) : relevés quotidiens et courbe selon les cases cochées, avec la
+ventilation heures creuses / pleines de la courbe (plages actuelles), sans statistiques. Elle ne change
+pas le suivi de l'export incrémental. Utile pour remplir une base vidée ou une nouvelle cible sans
+changer l'URL.
 
 ```bash
 # Équivalent par l'API du client (start et end facultatifs)
 curl -X POST "http://localhost:8100/api/export/configs/<id>/backfill" \
   -H "Content-Type: application/json" -d '{"start": "2026-11-01", "end": "2026-11-30"}'
+
+# Ventilation heures creuses / pleines seule, sans la courbe brute (voir Heures creuses et pleines)
+curl -X POST "http://localhost:8100/api/export/configs/<id>/backfill" \
+  -H "Content-Type: application/json" -d '{"hchp_only": true}'
 ```
 
 ### Bouton Tester
@@ -222,6 +231,8 @@ electricity_consumption_value_kwh{db="myelectricaldata",granularity="daily",usag
 | `electricity_stats_value_wh` / `_kwh` | `usage_point_id`, `direction`, `period` | Totaux de l'année (période d'analyse, voir plus bas), du mois et de la semaine en cours |
 | `electricity_linear_value_wh` / `_kwh` | `usage_point_id`, `direction`, `offset` | Totaux sur 12 mois glissants (`year`), puis sur les 3 fenêtres de 12 mois précédentes |
 | `electricity_tempo_value_wh` / `_kwh` | `usage_point_id`, `color`, `period` | Consommation par couleur Tempo, année (période d'analyse) et mois en cours |
+| `electricity_hchp_hc_wh` / `_hc_kwh`, `electricity_hchp_hp_wh` / `_hp_kwh` | `usage_point_id` | Consommation en heures creuses et en heures pleines, un point par pas de la courbe de charge (voir [Heures creuses et pleines](#heures-creuses-et-pleines)) |
+| `electricity_hchp_stats_hc_wh` / `_hc_kwh`, `electricity_hchp_stats_hp_wh` / `_hp_kwh` | `usage_point_id`, `period` | Totaux heures creuses et heures pleines d'hier, de la semaine, du mois et de l'année (période d'analyse) |
 
 | Série | Labels propres | Contenu |
 | --- | --- | --- |
@@ -246,7 +257,7 @@ l'export, comme les `electricity_stats`, `electricity_linear` et `electricity_te
 | `usage_point_id` | identifiant du point de livraison (PDL) |
 | `granularity` | `daily` (un point par jour) ou `detailed` (un point par pas de 30 min) |
 | `direction` | `consumption` ou `production` |
-| `period` | `this_year`, `this_month`, `this_week` (`electricity_tempo` : les deux premiers) |
+| `period` | `this_year`, `this_month`, `this_week` (`electricity_tempo` : les deux premiers ; `electricity_hchp_stats` : les trois et `yesterday`) |
 | `offset` | `year`, `year_1`, `year_2`, `year_3` |
 | `color` | `BLUE`, `WHITE`, `RED` |
 | `day` | `today`, `tomorrow` (Tempo) ; `j0`, `j1`, `j2` (EcoWatt) |
@@ -281,6 +292,72 @@ La prise en compte des jours connus par leur seule courbe fait aussi une marche,
 les installations (période choisie ou non) : `this_year`, `this_month` et `this_week` gagnent les jours dont seul
 le relevé quotidien manquait, le plus souvent la veille.
 :::
+
+### Heures creuses et pleines
+
+Pour un PDL en heures creuses / heures pleines (ou Tempo, Zen Flex, offre à jours entièrement creux), chaque
+point de la courbe de charge est ventilé en heures creuses et en heures pleines, comme dans Home Assistant et
+MQTT :
+
+```text
+# line protocol envoyé, un point par pas de la courbe, au même horodatage que electricity_consumption{granularity="detailed"}
+electricity_hchp,usage_point_id=12345678901234 hc_wh=500.0,hp_wh=0.0,hc_kwh=0.5,hp_kwh=0.0 1733266800000000000
+```
+
+- **Énergie du pas** : la courbe donne une puissance moyenne (W) ; `hc_wh + hp_wh` est l'énergie du pas
+  (puissance × durée). Le pas est celui que déclare Enedis pour chaque relevé, comme dans Home Assistant et
+  MQTT ; à défaut, il est déduit des horaires de la journée (30 min, 1 h…).
+- **Au prorata** : un pas à cheval sur le début ou la fin d'une plage (23h32-5h32 sur une courbe 30 min) est
+  partagé selon ses minutes creuses (28/30 et 2/30).
+- **Deux champs toujours écrits**, 0 compris : `sum_over_time(electricity_hchp_hc_kwh[1d])` donne directement
+  la consommation creuse du jour.
+- **Agrégats** : `electricity_hchp_stats` (`period` = `yesterday`, `this_week`, `this_month`, `this_year`) porte
+  les mêmes chiffres que les capteurs HC/HP de Home Assistant et de MQTT (kWh arrondis à 2 décimales,
+  `this_year` = période d'analyse), recalculés à chaque export.
+- **Une mesure à part** : `electricity_consumption` et `electricity_stats` ne changent pas (ni tag ni champ en
+  plus), les tableaux existants ne doublent pas.
+
+Requêtes :
+
+```promql
+# Heures creuses et pleines par jour (VictoriaMetrics)
+sum by (usage_point_id) (sum_over_time(electricity_hchp_hc_kwh[1d]))
+sum by (usage_point_id) (sum_over_time(electricity_hchp_hp_kwh[1d]))
+```
+
+```sql
+-- InfluxDB (InfluxQL)
+SELECT sum("hc_kwh") AS "HC", sum("hp_kwh") AS "HP" FROM "electricity_hchp"
+WHERE time > now() - 30d GROUP BY time(1d) tz('Europe/Paris')
+```
+
+Limites :
+
+- **Plages actuelles sur tout l'historique** : comme la V1, Home Assistant et MQTT, la ventilation suit les
+  plages d'heures creuses enregistrées aujourd'hui, y compris pour les années passées.
+- **Changement de plages** : toute la ventilation repart à l'export suivant. InfluxDB remplace les points.
+  VictoriaMetrics les garde **en double** (voir [Points réécrits et doublons](#points-réécrits-et-doublons)) :
+  mesuré sur la v1.158, deux échantillons par pas, une requête peut rendre l'ancienne valeur et
+  `sum_over_time` compte les deux. Sur VictoriaMetrics, après avoir changé les plages :
+  1. laisser passer un export (ou cliquer **Lancer**) : il envoie la nouvelle ventilation ;
+  2. supprimer la ventilation de **ce PDL et de cette base** seulement (une instance VictoriaMetrics peut
+     servir plusieurs clients) :
+     `POST /api/v1/admin/tsdb/delete_series` avec
+     `match[]={__name__=~"electricity_hchp_h.*",usage_point_id="<PDL>",db="<Base de données>"}` ;
+  3. la renvoyer par le **rattrapage de la ventilation seule** (`{"hchp_only": true}`, voir
+     [Rattrapage d'une période](#rattrapage-dune-période)). Le rattrapage ordinaire renverrait aussi la courbe
+     brute, en double à son tour ; l'export suivant, lui, ne renverrait plus rien.
+
+  Mesuré : nouvelle ventilation relue sur tous les pas.
+- **Sans ventilation** : contrat BASE ou sans plage d'heures creuses (aucune ligne `electricity_hchp`), PDL en
+  production seule, case **Données détaillées** décochée, ou jours sans courbe de charge (un relevé quotidien
+  ne se ventile pas).
+- **Volume** : la première ventilation envoie autant de lignes que la courbe de charge (environ 17 500 par an
+  et par PDL). Vérifier la rétention de VictoriaMetrics avant (voir
+  [Avant le premier export](#avant-le-premier-export--la-rétention-de-la-cible)).
+- **Courbe horaire sans pas déclaré** : les agrégats `electricity_hchp_stats`, comme Home Assistant, comptent
+  30 min par point dont Enedis ne déclare pas le pas, alors que `electricity_hchp` déduit le pas des horaires :
+  sur une courbe horaire importée sans pas, les deux peuvent différer.
 
 ### PDL en production seule
 

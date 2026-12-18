@@ -127,6 +127,8 @@ export interface ExportTestResponse {
 export interface ExportBackfillRequest {
   start?: string | null
   end?: string | null
+  // MED-253 : ventilation heures creuses / pleines seule, sans la courbe brute
+  hchp_only?: boolean
 }
 
 export interface ExportBackfillResponse {
@@ -136,6 +138,7 @@ export interface ExportBackfillResponse {
   end: string | null
   consumption_metrics: number
   production_metrics: number
+  hchp_metrics?: number
   batches: number
   errors: string[] | null
 }

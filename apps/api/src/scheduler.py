@@ -520,7 +520,7 @@ class SyncScheduler:
                 export_state=(config.config or {}).get("export_state"),
             )
             total_exported += sum(
-                vm_results.get(key, 0) for key in ("consumption", "production", "stats", "tempo", "ecowatt")
+                vm_results.get(key, 0) for key in ("consumption", "production", "hchp", "stats", "tempo", "ecowatt")
             )
             if vm_results.get("errors"):
                 errors.extend(vm_results["errors"])

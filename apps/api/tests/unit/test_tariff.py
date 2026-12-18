@@ -247,6 +247,11 @@ def test_hp_hc_window_start(today: date, expected: date) -> None:
     assert hp_hc_window_start(today) == expected
 
 
+def test_hp_hc_window_start_analysis_period_mid_month() -> None:
+    """Revue MED-253 : periode d'analyse depuis le 15/12, export le vendredi 18 : le mois part du 1er"""
+    assert hp_hc_window_start(date(2026, 12, 18), date(2026, 12, 15)) == date(2026, 12, 1)
+
+
 def test_summarize_hp_hc_kwh_early_january() -> None:
     today = date(2027, 1, 2)  # samedi : semaine depuis lundi 28/12/2026, hier = 01/01/2027
     records = [

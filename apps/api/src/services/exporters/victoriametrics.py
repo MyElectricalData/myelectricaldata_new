@@ -7,15 +7,22 @@ Metrics exported:
 - electricity_consumption{usage_point_id, granularity} value_wh, value_kwh
 - electricity_production{usage_point_id, granularity} value_wh, value_kwh
 - electricity_stats{usage_point_id, direction, period, tempo_color} value_wh, value_kwh, value_euro
+- electricity_hchp{usage_point_id} hc_wh, hp_wh, hc_kwh, hp_kwh : one point per curve slot, at the timestamp of
+  electricity_consumption{granularity=detailed}, split pro rata of the off-peak minutes (MED-253, #284)
+- electricity_hchp_stats{usage_point_id, period} hc_wh, hp_wh, hc_kwh, hp_kwh : yesterday, this_week, this_month,
+  this_year (analysis period), same figures as Home Assistant and MQTT
 - tempo_color{date} color
 - tempo_days{color} total, remaining
 - ecowatt_level{day} value
 """
 
 import asyncio
+import hashlib
+import json
 import logging
 import math
 from collections.abc import AsyncIterator
+from itertools import groupby
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
 
@@ -24,6 +31,13 @@ from sqlalchemy import String, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base import BaseExporter
+from .tariff import (
+    TariffProfile,
+    declared_interval_minutes,
+    infer_interval_minutes,
+    offpeak_slot_fraction,
+    slot_wh,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -80,6 +94,25 @@ async def store_export_state(db: AsyncSession, config: Any, export_state: dict[s
         logger.info("[VM] Target changed during the export: cursor not stored")
         return
     config.config = {**current, "export_state": export_state}
+
+
+def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> str:
+    """Stable fingerprint of what the HC/HP split depends on (MED-253)
+
+    Stored in export_state ("<pdl>:hchp:<fingerprint>"): new off-peak ranges, seasons or full off-peak days give
+    another key, and the whole curve history is split again. SeasonalRanges is a list: its seasons are read
+    explicitly, and every list of ranges is sorted (the same minutes written in another order are the same split).
+    sha256 of a sorted JSON, never hash() (salted per process: history sent again at each restart).
+    """
+    payload = {
+        "ranges": sorted(list(r) for r in ranges),
+        "summer": sorted(list(r) for r in getattr(ranges, "summer", [])),
+        "winter": sorted(list(r) for r in getattr(ranges, "winter", [])),
+        "since": str(getattr(ranges, "since", None) or ""),
+        "weekend": profile.weekend_offpeak,
+        "full_days": sorted(profile.full_offpeak_days),
+    }
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
 class VictoriaMetricsWriteError(Exception):
@@ -326,6 +359,7 @@ class VictoriaMetricsExporter(BaseExporter):
         results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
+            "hchp": 0,
             "stats": 0,
             "tempo": 0,
             "ecowatt": 0,
@@ -380,6 +414,22 @@ class VictoriaMetricsExporter(BaseExporter):
                     logger.error(f"[VM] Raw {series} export failed: {e}")
                     results["errors"].append(f"{series}: {str(e)}")
 
+            # HC/HP split of the curve (MED-253): incremental like the raw data, an error holds the cursor back
+            if with_consumption_data and with_consumption and with_detailed:
+                try:
+                    tariff = await self._hchp_tariff(db, pdl)
+                    if tariff:
+                        key = f"{pdl}:hchp:{hchp_fingerprint(*tariff)}"
+                        enabled_series.append(key)
+                        since = cursor if key in known_series else None
+                        async for chunk in self._iter_hchp_lines(db, pdl, *tariff, since=since):
+                            lines.extend(chunk)
+                            results["hchp"] += len(chunk)
+                except Exception as e:
+                    raw_ok = False
+                    logger.error(f"[VM] HC/HP export failed for {pdl}: {e}")
+                    results["errors"].append(f"{pdl}:hchp: {str(e)}")
+
             # Statistics and Tempo: an error is reported but does not hold the cursor back
             try:
                 # Période d'analyse (MED-177) : lue une fois par PDL, partagée par les deux séries this_year
@@ -391,6 +441,8 @@ class VictoriaMetricsExporter(BaseExporter):
                 if self.export_stats_enabled:
                     directions = ("consumption", "production") if with_consumption else ("production",)
                     stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions, year_window)
+                    if with_consumption:
+                        stats_lines += await self._build_hchp_stats_lines(db, pdl, now_ns)
                     lines.extend(stats_lines)
                     results["stats"] += len(stats_lines)
 
@@ -425,7 +477,7 @@ class VictoriaMetricsExporter(BaseExporter):
 
         logger.info(
             f"[VM] Full export completed: raw consumption={results['consumption']} "
-            f"production={results['production']} stats={results['stats']} tempo={results['tempo']} "
+            f"production={results['production']} hchp={results['hchp']} stats={results['stats']} tempo={results['tempo']} "
             f"ecowatt={results['ecowatt']} batches={results['batches']} errors={len(results['errors'])}"
         )
         return results
@@ -440,20 +492,25 @@ class VictoriaMetricsExporter(BaseExporter):
         export_consumption: bool = True,
         export_production: bool = True,
         export_detailed: bool = True,
+        hchp_only: bool = False,
     ) -> dict[str, Any]:
         """Send the raw history of a period again (MED-233), whatever the cursor
 
         start/end None: from the first to the last record in base. Raw data only (statistics, Tempo
         and EcoWatt are timestamped now and belong to run_full_export). The cursor of run_full_export
         is neither read nor moved: the caller keeps export_state as it is.
+        hchp_only: the HC/HP split only (MED-253), to rebuild electricity_hchp after deleting it on
+        VictoriaMetrics without sending the raw curve again (a point sent twice is a duplicate there).
         """
-        results: dict[str, Any] = {"consumption": 0, "production": 0, "batches": 0, "errors": []}
+        results: dict[str, Any] = {"consumption": 0, "production": 0, "hchp": 0, "batches": 0, "errors": []}
         lines: list[str] = []
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
         for pdl in usage_point_ids:
-            for series in self._raw_series(pdl, export_consumption and pdl not in no_consumption,
-                                           export_production, export_detailed):
+            raw_series = [] if hchp_only else self._raw_series(
+                pdl, export_consumption and pdl not in no_consumption, export_production, export_detailed
+            )
+            for series in raw_series:
                 _, direction, granularity = series.split(":")
                 try:
                     async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, start=start, end=end):
@@ -462,6 +519,18 @@ class VictoriaMetricsExporter(BaseExporter):
                 except Exception as e:
                     logger.error(f"[VM] Backfill {series} failed: {e}")
                     results["errors"].append(f"{series}: {str(e)}")
+
+            # HC/HP split of the same period (MED-253), with the current off-peak ranges
+            if export_consumption and export_detailed and pdl not in no_consumption:
+                try:
+                    tariff = await self._hchp_tariff(db, pdl)
+                    if tariff:
+                        async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end):
+                            lines.extend(chunk)
+                            results["hchp"] += len(chunk)
+                except Exception as e:
+                    logger.error(f"[VM] Backfill HC/HP failed for {pdl}: {e}")
+                    results["errors"].append(f"{pdl}:hchp: {str(e)}")
 
         if lines:
             try:
@@ -473,7 +542,7 @@ class VictoriaMetricsExporter(BaseExporter):
 
         logger.info(
             f"[VM] Backfill {start or 'début'} → {end or 'fin'} completed: consumption={results['consumption']} "
-            f"production={results['production']} batches={results['batches']} errors={len(results['errors'])}"
+            f"production={results['production']} hchp={results['hchp']} batches={results['batches']} errors={len(results['errors'])}"
         )
         return results
 
@@ -525,6 +594,51 @@ class VictoriaMetricsExporter(BaseExporter):
     # DATA LINES BUILDERS
     # =========================================================================
 
+    @staticmethod
+    def _slot_timestamp_ns(day: date, interval_start: str | None) -> int:
+        """Timestamp of a raw record (naive datetime of the process, as since MED-233); ValueError if unreadable"""
+        if interval_start:
+            hour, minute = map(int, interval_start.split(":"))
+            dt = datetime.combine(day, datetime.min.time().replace(hour=hour, minute=minute))
+        else:
+            dt = datetime.combine(day, datetime.min.time())
+        return int(dt.timestamp() * 1e9)
+
+    @staticmethod
+    def _period_conditions(model: Any, start: date | None, end: date | None) -> list[Any]:
+        conditions = []
+        if start is not None:
+            conditions.append(model.date >= start)
+        if end is not None:
+            conditions.append(model.date <= end)
+        return conditions
+
+    async def _iter_month_rows(
+        self, db: AsyncSession, model: Any, conditions: list[Any], columns: list[Any]
+    ) -> AsyncIterator[list[Any]]:
+        """Rows (columns) matching conditions, one civil month per query, ordered by date then interval_start
+
+        Columns only (not the entity, whose raw_data JSON would be loaded for ~52 000 rows of curve), and
+        one short query per month: SQLite keeps no read lock between two months (MED-233).
+        """
+        first, last = (await db.execute(select(func.min(model.date), func.max(model.date)).where(*conditions))).one()
+        if first is None:
+            return
+
+        month = first.replace(day=1)
+        while month <= last:
+            month_end = _month_bounds(month)[1]
+            rows = (
+                await db.execute(
+                    select(*columns)
+                    .where(*conditions, model.date >= month, model.date <= month_end)
+                    .order_by(model.date, model.interval_start)
+                )
+            ).all()
+            if rows:
+                yield list(rows)
+            month = month_end + timedelta(days=1)
+
     async def _iter_raw_lines(
         self,
         db: AsyncSession,
@@ -540,8 +654,6 @@ class VictoriaMetricsExporter(BaseExporter):
 
         since: records written (updated_at) since this instant only; None = whole history.
         start/end: bounds of the period (inclusive), None = open.
-        Columns only (not the entity, whose raw_data JSON would be loaded for ~52 000 rows of curve), and
-        one short query per month: SQLite keeps no read lock between two months.
         """
         from ...models.client_mode import ConsumptionData, DataGranularity, ProductionData
 
@@ -549,43 +661,135 @@ class VictoriaMetricsExporter(BaseExporter):
         conditions = [
             model.usage_point_id == usage_point_id,
             model.granularity == DataGranularity(granularity),
+            *self._period_conditions(model, start, end),
         ]
         if since is not None:
             conditions.append(model.updated_at >= since)
-        if start is not None:
-            conditions.append(model.date >= start)
-        if end is not None:
-            conditions.append(model.date <= end)
 
-        first, last = (await db.execute(select(func.min(model.date), func.max(model.date)).where(*conditions))).one()
-        if first is None:
-            return
-
-        month = first.replace(day=1)
-        while month <= last:
-            month_end = _month_bounds(month)[1]
-            rows = (
-                await db.execute(
-                    select(model.date, model.interval_start, model.value)
-                    .where(*conditions, model.date >= month, model.date <= month_end)
-                    .order_by(model.date, model.interval_start)
-                )
-            ).all()
+        columns = [model.date, model.interval_start, model.value]
+        async for rows in self._iter_month_rows(db, model, conditions, columns):
             chunk = []
             for day, interval_start, value in rows:
                 try:
-                    if interval_start:
-                        hour, minute = map(int, interval_start.split(":"))
-                        dt = datetime.combine(day, datetime.min.time().replace(hour=hour, minute=minute))
-                    else:
-                        dt = datetime.combine(day, datetime.min.time())
+                    timestamp_ns = self._slot_timestamp_ns(day, interval_start)
                 except ValueError as e:
                     logger.debug(f"[VM] Skip {usage_point_id} {day} {interval_start}: {e}")
                     continue
-                chunk.append(self._raw_line(direction, usage_point_id, granularity, value, int(dt.timestamp() * 1e9)))
+                chunk.append(self._raw_line(direction, usage_point_id, granularity, value, timestamp_ns))
             if chunk:
                 yield chunk
-            month = month_end + timedelta(days=1)
+
+    # =========================================================================
+    # HC/HP (MED-253, #284)
+    # =========================================================================
+
+    async def _hchp_tariff(
+        self, db: AsyncSession, usage_point_id: str
+    ) -> tuple[TariffProfile, list[tuple[int, int]]] | None:
+        """Profile and CURRENT off-peak ranges of a PDL, None when nothing can be split (same guard as HA and MQTT)
+
+        BASE, or neither off-peak range nor full off-peak day: no HC/HP series at all.
+        """
+        profile, ranges, _ = await self._get_pdl_contract_info(db, usage_point_id)
+        if profile.family == "BASE" or (
+            not ranges and not profile.weekend_offpeak and not profile.full_offpeak_days
+        ):
+            return None
+        return profile, ranges
+
+    async def _iter_hchp_lines(
+        self,
+        db: AsyncSession,
+        usage_point_id: str,
+        profile: TariffProfile,
+        ranges: list[tuple[int, int]],
+        *,
+        since: datetime | None = None,
+        start: date | None = None,
+        end: date | None = None,
+    ) -> AsyncIterator[list[str]]:
+        """electricity_hchp lines: one point per curve slot, at the timestamp of the raw detailed point
+
+        The curve holds an average power (W) over the slot: energy = W x step / 60, the step being the one
+        Enedis declares (raw_data "p", like Home Assistant and MQTT), else inferred from the interval_start of
+        the whole day (30 min by default for HA and MQTT, wrong for an hourly curve imported without step).
+        The energy is split pro rata of
+        the off-peak minutes of the slot (23:32-05:32 on a 30 min curve: 28/30 and 2/30), with the CURRENT
+        ranges for the whole history, like V1, Home Assistant and MQTT. Both fields are always written, 0
+        included, as floats (an int then a float is a field type conflict for InfluxDB 1.8).
+
+        since: only the slots written since this instant, but the step is still inferred from every slot of
+        their days (a lone slot of an hourly curve would otherwise fall back to 30 min).
+        """
+        from ...models.client_mode import ConsumptionData, DataGranularity
+
+        model = ConsumptionData
+        base = [
+            model.usage_point_id == usage_point_id,
+            model.granularity == DataGranularity.DETAILED,
+            *self._period_conditions(model, start, end),
+        ]
+        columns = [model.date, model.interval_start, model.value, model.raw_data]
+        conditions = list(base)
+        if since is not None:
+            fresh = model.updated_at >= since
+            conditions.append(model.date.in_(select(model.date).where(*base, fresh)))
+            columns.append(fresh.label("fresh"))
+
+        async for rows in self._iter_month_rows(db, model, conditions, columns):
+            chunk = []
+            for day, day_rows in groupby(rows, key=lambda row: row[0]):
+                slots = list(day_rows)
+                inferred = infer_interval_minutes(row[1] for row in slots)
+                for row in slots:
+                    _, interval_start, value, raw_data = row[:4]
+                    if since is not None and not row[4]:
+                        continue
+                    minutes = declared_interval_minutes(raw_data) or inferred
+                    fraction = offpeak_slot_fraction(
+                        day, interval_start, ranges, profile.weekend_offpeak, minutes, profile.full_offpeak_days
+                    )
+                    if fraction is None:
+                        continue
+                    try:
+                        timestamp_ns = self._slot_timestamp_ns(day, interval_start)
+                    except ValueError as e:
+                        logger.debug(f"[VM] Skip HC/HP {usage_point_id} {day} {interval_start}: {e}")
+                        continue
+                    wh = slot_wh(value or 0, minutes)
+                    chunk.append(self._hchp_line(
+                        "electricity_hchp", {"usage_point_id": usage_point_id},
+                        wh * fraction, wh * (1 - fraction), timestamp_ns,
+                    ))
+            if chunk:
+                yield chunk
+
+    def _hchp_line(self, measurement: str, tags: dict[str, str], hc_wh: float, hp_wh: float, timestamp_ns: int) -> str:
+        hc_wh, hp_wh = float(hc_wh), float(hp_wh)
+        return self._to_line_protocol(
+            measurement=measurement,
+            tags=tags,
+            fields={"hc_wh": hc_wh, "hp_wh": hp_wh, "hc_kwh": hc_wh / 1000, "hp_kwh": hp_wh / 1000},
+            timestamp_ns=timestamp_ns,
+        )
+
+    async def _build_hchp_stats_lines(self, db: AsyncSession, usage_point_id: str, now_ns: int) -> list[str]:
+        """electricity_hchp_stats lines: HC/HP totals of yesterday, this week, this month and this year
+
+        Same figures as Home Assistant and MQTT (BaseExporter._get_hp_hc_summary, kWh rounded to 2 decimals,
+        "this_year" = analysis period). Nothing for BASE, without off-peak range or without curve.
+        A separate measurement: a tariff tag on electricity_stats would double a sum by (direction).
+        """
+        summary = await self._get_hp_hc_summary(db, usage_point_id, date.today())
+        if not summary:
+            return []
+        return [
+            self._hchp_line(
+                "electricity_hchp_stats", {"usage_point_id": usage_point_id, "period": period},
+                summary[f"{period}_hc_kwh"] * 1000, summary[f"{period}_hp_kwh"] * 1000, now_ns,
+            )
+            for period in ("yesterday", "this_week", "this_month", "this_year")
+        ]
 
     async def _build_stats_lines(
         self,
@@ -808,7 +1012,10 @@ class VictoriaMetricsExporter(BaseExporter):
     # =========================================================================
 
     # Mesures écrites par l'export, préfixe -> catégorie affichée
+    # Ordre utile : le premier préfixe qui correspond gagne (electricity_hchp_stats avant electricity_hchp)
     CATEGORY_MAPPING = {
+        "electricity_hchp_stats": "Heures creuses / pleines (statistiques)",
+        "electricity_hchp": "Heures creuses / pleines",
         "electricity_consumption": "Consommation",
         "electricity_production": "Production",
         "electricity_stats": "Statistiques",

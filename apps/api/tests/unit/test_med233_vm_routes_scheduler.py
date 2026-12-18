@@ -122,14 +122,26 @@ async def test_backfill_transmet_bornes_et_cases_sans_modifier_etat(monkeypatch)
     config = configuration()
     original = dict(config.config)
     db = session(config)
-    run = AsyncMock(return_value=dict(consumption=0, production=1, batches=1, errors=[]))
+    run = AsyncMock(return_value=dict(consumption=0, production=1, hchp=0, batches=1, errors=[]))
     monkeypatch.setattr(VictoriaMetricsExporter, "run_backfill", run, raising=False)
     debut, fin = date(2024, 1, 1), date(2024, 1, 31)
     await backfill_export("id", ExportBackfillRequest(start=debut, end=fin), db)
     run.assert_awaited_once_with(db, [PDL], start=debut, end=fin, export_consumption=False,
-                                export_production=True, export_detailed=True)
+                                export_production=True, export_detailed=True, hchp_only=False)
     assert config.config == original and config.config["export_state"] == ANCIEN
 
+
+
+async def test_backfill_hchp_seul_transmis_et_compte(monkeypatch):
+    """Revue MED-253 : la route transmet hchp_only et rend le nombre de points HC/HP renvoyes"""
+    from src.routers.export import ExportBackfillRequest, backfill_export
+    config = configuration()
+    db = session(config)
+    run = AsyncMock(return_value=dict(consumption=0, production=0, hchp=48, batches=1, errors=[]))
+    monkeypatch.setattr(VictoriaMetricsExporter, "run_backfill", run, raising=False)
+    reponse = await backfill_export("id", ExportBackfillRequest(hchp_only=True), db)
+    assert run.await_args.kwargs["hchp_only"] is True
+    assert reponse["data"]["hchp_metrics"] == 48
 
 async def test_export_manuel_pendant_synchro_envoie_mais_garde_ancien_etat(monkeypatch):
     """Revue MED-233 : le bouton Lancer pendant une synchro ne déplace pas le curseur

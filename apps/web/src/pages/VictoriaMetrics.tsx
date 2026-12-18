@@ -195,7 +195,7 @@ export default function VictoriaMetrics() {
     onSuccess: (response) => {
       const result = response.data
       if (response.success && result?.status === 'success') {
-        const total = result.consumption_metrics + result.production_metrics
+        const total = result.consumption_metrics + result.production_metrics + (result.hchp_metrics ?? 0)
         toast.success(`Rattrapage terminé : ${total} relevés renvoyés en ${result.batches} lot(s)`)
       } else {
         toast.error(`Rattrapage en échec : ${result?.errors?.join(' ; ') || response.error?.message || 'erreur inconnue'}`)

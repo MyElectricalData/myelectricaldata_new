@@ -253,6 +253,7 @@ L'export InfluxDB n'a donc pas disparu, mais les données n'ont plus la même fo
 | --- | --- | --- |
 | Consommation journalière | `consumption` (tags `usage_point_id`, `year`, `month` ; champs `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=daily` (champs `value_wh`, `value_kwh`) |
 | Courbe de charge | `consumption_detail` (tags `internal`, `measure_type` ; champs `W`, `kW`, `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=detailed` (champs `value_wh`, `value_kwh`) |
+| Heures creuses et pleines | `consumption_detail`, tag `measure_type` (`HC` ou `HP`) | `electricity_hchp` (champs `hc_wh`, `hp_wh`, `hc_kwh`, `hp_kwh`, un point par pas de courbe) et `electricity_hchp_stats` (totaux, tag `period`), voir [Heures creuses et pleines](./integrations/victoriametrics.md#heures-creuses-et-pleines) |
 | Production | `production`, `production_detail` | `electricity_production` (mêmes tags que la consommation) |
 | Tempo | `tempo` (champ `color`) | `tempo_color`, `tempo_days`, `electricity_tempo` |
 | EcoWatt | `ecowatt_daily`, `ecowatt_detail` | `ecowatt`, `ecowatt_hourly` |

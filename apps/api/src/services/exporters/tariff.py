@@ -454,11 +454,12 @@ def split_hp_hc_wh(
 def hp_hc_window_start(today: date, year_start: date | None = None) -> date:
     """Premier jour de données nécessaire à summarize_hp_hc_kwh
 
-    Le début d'année ne suffit pas : début janvier, la semaine (depuis lundi) et hier sont en décembre.
+    Le début d'année ne suffit pas : début janvier, la semaine (depuis lundi) et hier sont en décembre ; et une
+    période d'analyse qui commence en cours de mois ne couvre pas le début du mois (MED-253).
     `year_start` : début de la période d'analyse (MED-38), 1er janvier par défaut.
     """
     year_start = year_start or today.replace(month=1, day=1)
-    return min(year_start, today - timedelta(days=today.weekday()), today - timedelta(days=1))
+    return min(year_start, today.replace(day=1), today - timedelta(days=today.weekday()), today - timedelta(days=1))
 
 
 def summarize_hp_hc_kwh(

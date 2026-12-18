@@ -20,7 +20,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.models import User
-from src.models.client_mode import ConsumptionData, DataGranularity, MaxPowerData, ProductionData
+from src.models.client_mode import ConsumptionData, ContractData, DataGranularity, MaxPowerData, ProductionData
 from src.models.energy_provider import EnergyOffer
 from src.models.pdl import PDL
 from src.models.tempo_day import TempoColor, TempoDay
@@ -58,7 +58,7 @@ def clock(monkeypatch):
 async def db_user() -> AsyncIterator:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     async with engine.begin() as conn:
-        for table in (User.__table__, PDL.__table__, EnergyOffer.__table__, TempoDay.__table__,
+        for table in (User.__table__, PDL.__table__, EnergyOffer.__table__, ContractData.__table__, TempoDay.__table__,
                       ConsumptionData.__table__, ProductionData.__table__, MaxPowerData.__table__):
             await conn.run_sync(table.create)
     async with async_sessionmaker(engine, expire_on_commit=False)() as db:
