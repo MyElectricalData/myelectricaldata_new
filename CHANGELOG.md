@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.59.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.58.0...2.59.0) (2026-12-18)
+
+### Features
+
+* **api:** MED-240 / cache d'authentification client_secret partagé dans Valkey (C3) ([55fd5b4](https://github.com/MyElectricalData/myelectricaldata_new/commit/55fd5b4fe849f7ebae1229d9f982aafc2ae00b64))
+
+### Bug Fixes
+
+* **api:** MED-240 / cache d'auth partagé : époque évincée, TTL glissant, une seule attente Valkey ([08e322c](https://github.com/MyElectricalData/myelectricaldata_new/commit/08e322c7bbcc2f064fd2b4ffc1cacab1298a5df3))
+
+### Refactoring
+
+* **api:** MED-240 / retrait du micro-cache de GET /api/pdl (C2) ([cfe63d8](https://github.com/MyElectricalData/myelectricaldata_new/commit/cfe63d8546d8513667214c73e0936bf1017ccbec))
+
 ## [2.58.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.57.1...2.58.0) (2026-12-18)
 
 ### Features
