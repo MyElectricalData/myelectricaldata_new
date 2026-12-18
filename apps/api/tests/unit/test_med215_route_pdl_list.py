@@ -54,11 +54,48 @@ async def test_401_passerelle_donne_502_avec_message_du_planificateur(monkeypatc
 
 @pytest.mark.asyncio
 async def test_5xx_passerelle_non_masque_en_401(monkeypatch):
-    """Un 502 de la passerelle n'est pas un refus d'identifiants : l'erreur d'origine remonte comme avant."""
+    """Un 502 de la passerelle (page HTML du proxy) n'est pas un refus d'identifiants : 502 explicite qui garde
+    le statut d'origine (MED-254), jamais le message des identifiants."""
     requete = httpx.Request("GET", "https://gw.test/api/pdl")
-    erreur = httpx.HTTPStatusError("502", request=requete, response=httpx.Response(502, request=requete))
-    monkeypatch.setattr(SyncService, "sync_pdl_list", AsyncMock(side_effect=erreur))
-    with pytest.raises(httpx.HTTPStatusError):
+    erreur = httpx.HTTPStatusError("Server error '502 Bad Gateway'", request=requete, response=httpx.Response(502, request=requete))
+    capturee = await route_avec(monkeypatch, erreur)
+    assert capturee.status_code == 502
+    assert capturee.detail != GATEWAY_AUTH_REFUSED_MESSAGE
+    assert "indisponible" in capturee.detail and "502" in capturee.detail
+
+
+@pytest.mark.asyncio
+async def test_503_json_passerelle_donne_502_avec_message_et_delai(monkeypatch):
+    """Enveloppe JSON du répondeur d'erreur de l'ingress (MED-254, issue #281) : le message de l'adaptateur
+    (code, message, Retry-After) arrive à l'écran au lieu d'un INTERNAL_ERROR 500."""
+    requete = httpx.Request("GET", "https://gw.test/api/pdl")
+    http = httpx.HTTPStatusError("503", request=requete, response=httpx.Response(503, request=requete))
+    metier = ValueError(
+        "HTTP 503 sur GET /pdl : SERVICE_UNAVAILABLE: The MyElectricalData gateway is temporarily unavailable"
+        " or overloaded, please retry in a moment (réessayer dans 60 s)"
+    )
+    metier.__cause__ = http
+    capturee = await route_avec(monkeypatch, metier)
+    assert capturee.status_code == 502
+    assert "SERVICE_UNAVAILABLE" in capturee.detail and "réessayer dans 60 s" in capturee.detail
+
+
+@pytest.mark.asyncio
+async def test_passerelle_injoignable_donne_502(monkeypatch):
+    """Erreur réseau ou délai dépassé vers la passerelle : 502 explicite, pas un 500 générique."""
+    capturee = await route_avec(monkeypatch, httpx.ConnectError("connexion refusée"))
+    assert capturee.status_code == 502 and "indisponible" in capturee.detail
+
+
+@pytest.mark.asyncio
+async def test_erreur_metier_400_non_masquee(monkeypatch):
+    """Une erreur métier de la passerelle (4xx hors 401) n'est pas une indisponibilité : elle remonte telle quelle."""
+    requete = httpx.Request("GET", "https://gw.test/api/pdl")
+    http = httpx.HTTPStatusError("400", request=requete, response=httpx.Response(400, request=requete))
+    metier = ValueError("invalid_request: paramètre manquant")
+    metier.__cause__ = http
+    monkeypatch.setattr(SyncService, "sync_pdl_list", AsyncMock(side_effect=metier))
+    with pytest.raises(ValueError):
         await sync_router.sync_pdl_list(MagicMock())
 
 

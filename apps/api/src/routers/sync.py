@@ -19,6 +19,7 @@ from ..services.sync import (
     SharedPdlNotFoundError,
     SyncService,
     _is_gateway_auth_refused,
+    _is_gateway_unavailable,
 )
 
 from ..services.client_auth import get_or_create_local_user
@@ -57,11 +58,18 @@ async def sync_pdl_list(
     except RateLimitExceededError as e:
         raise HTTPException(status_code=429, detail="Quota de la passerelle atteint, réessayer plus tard") from e
     except Exception as e:
-        if not _is_gateway_auth_refused(e):
-            raise
-        # Identifiants refusés (MED-200) : le même message que le planificateur, au lieu d'un 500 générique.
-        # 502 et non 401 : l'écran lirait un 401 de cette route comme une session locale expirée
-        raise HTTPException(status_code=502, detail=GATEWAY_AUTH_REFUSED_MESSAGE) from e
+        if _is_gateway_auth_refused(e):
+            # Identifiants refusés (MED-200) : le même message que le planificateur, au lieu d'un 500 générique.
+            # 502 et non 401 : l'écran lirait un 401 de cette route comme une session locale expirée
+            raise HTTPException(status_code=502, detail=GATEWAY_AUTH_REFUSED_MESSAGE) from e
+        if _is_gateway_unavailable(e):
+            # 5xx, réseau ou délai (MED-254, issue #281) : le message de l'adaptateur (code, message, Retry-After
+            # de l'enveloppe JSON) ou le statut seul (page HTML du proxy), au lieu d'un INTERNAL_ERROR 500
+            cause = f"HTTP {e.response.status_code}" if isinstance(e, httpx.HTTPStatusError) else str(e)
+            raise HTTPException(
+                status_code=502, detail=f"Passerelle indisponible, réessayer plus tard : {cause}"
+            ) from e
+        raise
 
     return {
         "success": True,
