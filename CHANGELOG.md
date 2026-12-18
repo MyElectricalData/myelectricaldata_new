@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.60.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.59.0...2.60.0) (2026-12-18)
+
+### Features
+
+* **client:** MED-257 / export VictoriaMetrics/InfluxDB : energy_wh et power_w sur la courbe detailed ([b72fc1c](https://github.com/MyElectricalData/myelectricaldata_new/commit/b72fc1c4a2296a7360e211821a0a6878e1865f5c))
+
+### Refactoring
+
+* **client:** MED-257 / revue : power_w sans pas connu, exemple PromQL en fenêtre glissante ([24be852](https://github.com/MyElectricalData/myelectricaldata_new/commit/24be852a302c71a7a4ba33293b856aa5c3c59cd6))
+
 ## [2.59.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.58.0...2.59.0) (2026-12-18)
 
 ### Features
