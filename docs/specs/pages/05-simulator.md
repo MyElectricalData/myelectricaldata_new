@@ -25,6 +25,7 @@ Page permettant de **comparer automatiquement toutes les offres d'électricité*
 | Informations additionnelles | FAIT   |
 | Support 8 types d'offres    | FAIT   |
 | Cache partage               | FAIT   |
+| Alerte couverture partielle | FAIT   |
 
 ## Fichiers
 
@@ -129,6 +130,18 @@ Code : `apps/web/src/utils/simulatorSubscription.ts` (`billedMonthsFromDays`, `d
 - **Période courte ou trouée** : le nombre réel de mois est utilisé et affiché tel quel (ex. 41 jours = 1,35 mois). Les jours sans données ne sont pas comblés ni extrapolés à l'année.
 - **Arrondi** : le coût est calculé sur les mois arrondis au centième, pour que « prix mensuel × N mois » affiché retombe exactement sur le montant.
 - **Libellés** : « × 12 mois » et « €/an » (écran et PDF) seulement quand la période vaut 12 mois ; sinon « × 1,35 mois », « € » et « sur la période (N jours) ». Le prix mensuel s'affiche avec 2 à 5 décimales (`subscription_price` est un `Numeric(10, 5)`), zéros inutiles retirés.
+
+## Alerte de couverture partielle (#279, MED-255)
+
+Code : `apps/web/src/utils/simulatorCoverage.ts` (`computeSimulatorCoverage`, `describeSimulatorCoverage`), bandeau `apps/web/src/pages/Simulator/components/CoverageWarning.tsx`.
+
+Le simulateur calcule sur les seuls jours présents en cache. `handleSimulation` compare la plage demandée (année glissante, année Tempo, année civile, période libre : tous les modes) aux jours qui ont au moins un relevé, et garde le résultat (`simulationCoverage`) avec les offres calculées.
+
+- **Pas de donnée du tout** : erreur « Aucune donnée en cache pour la période … » (inchangé).
+- **Couverture partielle** : bandeau ambre au-dessus des résultats (plage réellement couverte, « N jours sur M », jours manquants au début / en cours de période / en fin), lien vers la page Consommation quand des jours restent récupérables, mention de `oldest_available_data_date` quand les jours manquants la précèdent.
+- **Tolérance de fin** : les 3 derniers jours manquants (`COVERAGE_TRAILING_TOLERANCE_DAYS`, retard de livraison Enedis, marge J-3 du client) ne déclenchent pas le bandeau, seulement si la FIN de la plage est récente (au plus 6 jours avant le jour courant) : une année passée à qui manquent ses derniers jours est signalée. Un jour isolé manquant en cours de période est compté, sans erreur.
+- **Texte « À propos de cette simulation »** et exports PDF : plage réellement couverte (premier et dernier jour avec relevés), pas la plage demandée ; les PDF lisent la couverture enregistrée avec le résultat, pas les dates du sélecteur. Le PDF comparatif porte l'encadré d'avertissement quand la couverture est partielle.
+- Cohérent avec l'abonnement ci-dessus, déjà proratisé sur les jours couverts : le bandeau explique pourquoi on voit N mois au lieu de 12.
 
 ## Types d'offres supportées
 

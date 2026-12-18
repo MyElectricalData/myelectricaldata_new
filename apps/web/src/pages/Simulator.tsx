@@ -16,8 +16,10 @@ import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
+import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
+import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { useIsDemo } from '@/hooks/useIsDemo'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
@@ -199,6 +201,8 @@ export default function Simulator() {
   // Simulation state
   const [isSimulating, setIsSimulating] = useState(false)
   const [simulationResult, setSimulationResult] = useState<any>(null)
+  // Couverture des données de la dernière simulation (MED-255, #279)
+  const [simulationCoverage, setSimulationCoverage] = useState<SimulatorCoverage | null>(null)
   const [_fetchProgress, setFetchProgress] = useState<{current: number, total: number, phase: string}>({current: 0, total: 0, phase: ''})
   const [simulationError, setSimulationError] = useState<string | null>(null)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
@@ -440,6 +444,7 @@ export default function Simulator() {
   // Clear simulation result when PDL changes
   useEffect(() => {
     setSimulationResult(null)
+    setSimulationCoverage(null)
     setSimulationError(null)
     setHasAutoLaunched(false)
     setIsInitialLoadingFromCache(false)
@@ -553,6 +558,15 @@ export default function Simulator() {
         throw new Error(`Aucune donnée en cache pour la période ${startDate} - ${endDate}. Veuillez d'abord récupérer les données depuis la page Consommation.`)
       }
 
+      // Plage demandée contre jours réellement couverts : signalée si partielle (MED-255, #279)
+      const coverage = computeSimulatorCoverage(startDate, endDate, coveredDaysFromReadings(allPoints), {
+        oldestAvailableDate: pdl?.oldest_available_data_date,
+        today: localToday(),
+      })
+      if (coverage.isPartial) {
+        logger.log(`[Simulator] Couverture partielle : ${coverage.coveredDays}/${coverage.requestedDays} jours (${coverage.firstCoveredDay} -> ${coverage.lastCoveredDay})`)
+      }
+
       // Create response structure compatible with the rest of the code
       const response = {
         success: true,
@@ -643,6 +657,7 @@ export default function Simulator() {
       }
 
       setSimulationResult(result)
+      setSimulationCoverage(coverage)
     } catch (error: any) {
       console.error('Simulation error:', error)
       const errorMessage = error.message || 'Erreur inconnue'
@@ -1577,6 +1592,39 @@ export default function Simulator() {
   }
   */
 
+  // Texte de l'avertissement de couverture partielle, partagé par le bandeau et les PDF
+  // (calcul simple, pas de hook : la fonction a déjà rendu plus haut pour le chargement des PDL)
+  const simulationCoverageLines = simulationCoverage
+    ? describeSimulatorCoverage(simulationCoverage, selectedPDLDetails?.oldest_available_data_date)
+    : null
+
+  // Plage du résultat affiché (enregistrée avec lui, pas celle du sélecteur, qui peut avoir changé depuis)
+  const simulatedRangeText = simulationCoverage?.firstCoveredDay && simulationCoverage.lastCoveredDay
+    ? `${simulationCoverage.firstCoveredDay} - ${simulationCoverage.lastCoveredDay}` +
+      (simulationCoverage.isPartial ? ` (demandée : ${simulationCoverage.requestedStart} - ${simulationCoverage.requestedEnd})` : '')
+    : `${simulationStartDate} - ${simulationEndDate}`
+
+  // Encadré ambre de couverture partielle dans un PDF ; renvoie la nouvelle ordonnée
+  const addCoverageWarningToPDF = (pdf: jsPDF, y: number, margin: number, pageWidth: number): number => {
+    if (!simulationCoverageLines) return y
+    const width = pageWidth - 2 * margin
+    pdf.setFontSize(8)
+    const wrapped = simulationCoverageLines.flatMap((line) => pdf.splitTextToSize(line, width - 6) as string[])
+    const height = 7 + wrapped.length * 3.6
+    pdf.setFillColor(255, 251, 235)
+    pdf.setDrawColor(245, 158, 11)
+    pdf.rect(margin, y - 2, width, height, 'FD')
+    pdf.setFont('helvetica', 'bold')
+    pdf.setFontSize(9)
+    pdf.setTextColor(146, 64, 14)
+    pdf.text('Données incomplètes sur la période simulée', margin + 3, y + 2)
+    pdf.setFont('helvetica', 'normal')
+    pdf.setFontSize(8)
+    pdf.text(wrapped, margin + 3, y + 6)
+    pdf.setTextColor(0, 0, 0)
+    return y + height + 3
+  }
+
   const exportToPDF = async () => {
     if (!simulationResult || simulationResult.length === 0) return
 
@@ -1619,7 +1667,11 @@ export default function Simulator() {
       infoY += 5
     }
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')}`, margin, infoY)
-    infoY += 10
+    infoY += 5
+    pdf.text(`Période analysée: ${simulatedRangeText}`, margin, infoY)
+    infoY += 7
+    infoY = addCoverageWarningToPDF(pdf, infoY, margin, pageWidth)
+    infoY += 3
 
     // Summary Box
     pdf.setFontSize(11)
@@ -2161,10 +2213,11 @@ export default function Simulator() {
       pdf.text(`Puissance souscrite: ${currentPdl.subscribed_power} kVA`, margin, y)
       y += 4
     }
-    pdf.text(`Periode analysee: ${simulationStartDate} - ${simulationEndDate}`, margin, y)
+    pdf.text(`Période analysée: ${simulatedRangeText}`, margin, y)
     y += 4
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}`, margin, y)
-    y += 8
+    y += 7
+    y = addCoverageWarningToPDF(pdf, y, margin, pageWidth) + 1
 
     // ===== COST SUMMARY BOX =====
     pdf.setFillColor(240, 249, 244) // Light green background
@@ -2789,6 +2842,9 @@ export default function Simulator() {
 
           {simulationResult && Array.isArray(simulationResult) && simulationResult.length > 0 && (
             <>
+
+            {/* Couverture partielle des données (MED-255, #279) */}
+            <CoverageWarning coverage={simulationCoverage} oldestAvailableDate={selectedPDLDetails?.oldest_available_data_date} />
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">
@@ -3910,7 +3966,18 @@ export default function Simulator() {
                 <div className="flex-1 text-sm text-blue-800 dark:text-blue-200">
                   <p className="font-semibold mb-1">À propos de cette simulation</p>
                   <p className="text-blue-700 dark:text-blue-300 leading-relaxed">
-                    Cette simulation est basée sur <strong>votre consommation réelle sur les {periodLabel}</strong> ({simulationStartDate} → {simulationEndDate}).
+                    {simulationCoverage?.firstCoveredDay && simulationCoverage.lastCoveredDay ? (
+                      <>
+                        Cette simulation est basée sur <strong>votre consommation réelle du {formatCoverageDay(simulationCoverage.firstCoveredDay)} au {formatCoverageDay(simulationCoverage.lastCoveredDay)}</strong>
+                        {simulationCoverage.isPartial
+                          ? ` (${simulationCoverage.coveredDays} jours sur les ${simulationCoverage.requestedDays} de la période demandée : voir l'avertissement ci-dessus).`
+                          : '.'}{' '}
+                      </>
+                    ) : (
+                      <>
+                        Cette simulation est basée sur <strong>votre consommation réelle sur les {periodLabel}</strong> ({simulationStartDate} → {simulationEndDate}).
+                      </>
+                    )}
                     Certaines offres comme <strong>Tempo</strong> ou <strong>Zen Flex</strong> appliquent des tarifs majorés sur quelques jours spécifiques
                     (22 jours rouges pour Tempo, 20 jours de sobriété pour Zen Flex).
                   </p>
