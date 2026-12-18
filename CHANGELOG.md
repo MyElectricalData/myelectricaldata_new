@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.57.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.3...2.57.0) (2026-12-18)
+
+### Features
+
+* **web:** MED-255 / alerte de couverture partielle dans le simulateur ([755e7c5](https://github.com/MyElectricalData/myelectricaldata_new/commit/755e7c577db0491148f418f2d192732a0de856b7))
+* **web:** MED-255 / utilitaire de couverture des donnees du simulateur ([4dce838](https://github.com/MyElectricalData/myelectricaldata_new/commit/4dce838569bac36b83f4aa4b61c48078e19cb6a4))
+
+### Bug Fixes
+
+* **web:** MED-255 / corrections de la revue de la couverture du simulateur ([3810c70](https://github.com/MyElectricalData/myelectricaldata_new/commit/3810c70d205643b6cf2013f84e8d3da7ac37954a))
+* **web:** MED-255 / tolerance de fin jugee sur la fin de la plage et espace du texte A propos ([7a05a17](https://github.com/MyElectricalData/myelectricaldata_new/commit/7a05a173a506ef9398cd43304295a99403052b32))
+
 ## [2.56.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.56.2...2.56.3) (2026-12-17)
 
 ### Bug Fixes
