@@ -320,7 +320,7 @@ electricity_consumption,granularity=detailed,usage_point_id=12345678901234 value
   sur la courbe de charge est annoncé : passez vos tableaux sur `energy_kwh` (énergie) ou `power_w`
   (puissance).
 - **Pas de rattrapage** : les nouveaux champs ne sont écrits que pour les points exportés à partir de la
-  version qui les introduit (versions postérieures à la 2.58.0) : relevés nouveaux ou modifiés, ou tout
+  version qui les introduit (versions postérieures à la 2.59.0) : relevés nouveaux ou modifiés, ou tout
   l'historique d'une série exportée pour la première fois. Un [rattrapage](#rattrapage-dune-période) manuel les
   remplirait sur l'historique, mais sur VictoriaMetrics il **réécrit aussi `value_wh`** et crée des
   [doublons](#points-réécrits-et-doublons) ; InfluxDB, qui remplace un point réécrit, n'a pas ce souci.
