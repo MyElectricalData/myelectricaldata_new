@@ -180,8 +180,6 @@ async def get_current_user(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Email not verified. Please check your email for verification link.",
             )
-        # MED-240 : les routes servies aux clients (micro-cache de /api/pdl) savent que l'appel vient d'un client_secret
-        request.state.auth_method = "client_secret"
         _capture_client(request, user)
         return user
 
