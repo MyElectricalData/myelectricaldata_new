@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.58.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.57.1...2.58.0) (2026-12-18)
+
+### Features
+
+* **exporter:** MED-253 / séries heures creuses et pleines de l'export VictoriaMetrics/InfluxDB ([cd6b16e](https://github.com/MyElectricalData/myelectricaldata_new/commit/cd6b16eca2f1cfc431ecccaeb5430cad183e504f))
+
+### Bug Fixes
+
+* **exporter:** MED-253 / total du mois HA, MQTT et VM juste si la période d'analyse commence en cours de mois, revue de l'export HC/HP ([d655730](https://github.com/MyElectricalData/myelectricaldata_new/commit/d65573027d53c490f47ef2e373fc516be43a74fc))
+
 ## [2.57.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.57.0...2.57.1) (2026-12-18)
 
 ### Bug Fixes
