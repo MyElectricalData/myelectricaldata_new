@@ -135,7 +135,11 @@ Reprise après un incident :
   fois, même si plusieurs créneaux ont été manqués ;
 - une réponse 5xx ou un délai dépassé de la passerelle (502 ou 504 le matin, quand elle est chargée)
   arrête la synchronisation du type de données en cours, qui reprend au passage suivant (30 min plus
-  tard le matin). L'erreur affichée porte le vrai statut HTTP ;
+  tard le matin). L'erreur affichée porte le vrai statut HTTP. Quand la passerelle répond par son
+  enveloppe JSON (503 de saturation, avec un en-tête `Retry-After`), l'erreur reprend son code et son
+  message, suivis du délai conseillé (par exemple « SERVICE_UNAVAILABLE: … (réessayer dans 60 s) »). Ce
+  délai est une indication : le client reprend de toute façon au passage planifié suivant. Une page
+  HTML d'un proxy ne laisse que le statut (`HTTP 503`), sans « Expecting value » (MED-254) ;
 - si la passerelle refuse les identifiants du client (HTTP 401, par exemple `MED_CLIENT_ID` ou
   `MED_CLIENT_SECRET` erroné ou révoqué), la synchronisation s'arrête dès ce premier refus : un seul
   appel est fait par passage, au lieu d'une centaine, et l'erreur affichée demande de vérifier ces deux
@@ -155,7 +159,9 @@ Reprise après un incident :
   (« Liste des PDL illisible chez la passerelle, réessayer plus tard ») sans toucher aux PDL, et 429
   quand le quota de la passerelle est atteint, et 502 aussi avec le message du planificateur
   (« identifiants refusés (HTTP 401), vérifier MED_CLIENT_ID et MED_CLIENT_SECRET ») quand la passerelle
-  refuse les identifiants du client ;
+  refuse les identifiants du client. Une passerelle qui répond 5xx, ne répond pas ou dépasse le délai
+  donne aussi un 502 (« Passerelle indisponible, réessayer plus tard : … » suivi du message de l'erreur
+  ou de `HTTP <statut>`), et non plus une erreur interne 500 ;
 - quand la passerelle refuse brièvement une mesure (file pleine `queue_full`, ou trop d'appels en vol
   `user_inflight`), la synchronisation s'arrête pour ce passage et reprend au suivant. Avec
   `SYNC_SHORT_REFUSAL_RETRY=true` (coupé par défaut), le client attend la reprise annoncée si elle tombe
