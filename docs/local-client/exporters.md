@@ -130,9 +130,17 @@ VictoriaMetrics ne garde par défaut qu'un mois de données et ne remplace pas u
 ```
 electricity_consumption_value_kwh{db="myelectricaldata", usage_point_id="xxx", granularity="daily"}
 electricity_production_value_kwh{db="myelectricaldata", usage_point_id="xxx", granularity="daily"}
+electricity_consumption_energy_kwh{db="myelectricaldata", usage_point_id="xxx", granularity="detailed"}
+electricity_consumption_power_w{db="myelectricaldata", usage_point_id="xxx", granularity="detailed"}
 tempo_color_color_value{db="myelectricaldata", day="tomorrow"}
 ecowatt_level{db="myelectricaldata", day="j0"}
 ```
+
+Sur la courbe de charge (`granularity="detailed"`), `value_wh` et `value_kwh` portent la puissance moyenne
+(W, kW) et non l'énergie : utilisez `energy_kwh` (énergie du pas) ou `power_w` (puissance). `value_wh` y est
+gardé pour les tableaux existants, son retrait est annoncé ; les nouveaux champs ne sont écrits que pour les
+points exportés depuis la version qui les introduit, sans rattrapage automatique (voir
+[Courbe de charge : énergie et puissance](./integrations/victoriametrics.md#courbe-de-charge--énergie-et-puissance)).
 
 ### Jeedom
 

@@ -252,7 +252,7 @@ L'export InfluxDB n'a donc pas disparu, mais les données n'ont plus la même fo
 | Donnée | Client V1 | Client V2 |
 | --- | --- | --- |
 | Consommation journalière | `consumption` (tags `usage_point_id`, `year`, `month` ; champs `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=daily` (champs `value_wh`, `value_kwh`) |
-| Courbe de charge | `consumption_detail` (tags `internal`, `measure_type` ; champs `W`, `kW`, `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=detailed` (champs `value_wh`, `value_kwh`) |
+| Courbe de charge | `consumption_detail` (tags `internal`, `measure_type` ; champs `W`, `kW`, `Wh`, `kWh`, `price`) | `electricity_consumption`, tag `granularity=detailed` (champs `energy_wh`, `energy_kwh` pour l'énergie du pas, `power_w` pour la puissance ; `value_wh` et `value_kwh` y portent la puissance, voir [Courbe de charge : énergie et puissance](./integrations/victoriametrics.md#courbe-de-charge--énergie-et-puissance)) |
 | Heures creuses et pleines | `consumption_detail`, tag `measure_type` (`HC` ou `HP`) | `electricity_hchp` (champs `hc_wh`, `hp_wh`, `hc_kwh`, `hp_kwh`, un point par pas de courbe) et `electricity_hchp_stats` (totaux, tag `period`), voir [Heures creuses et pleines](./integrations/victoriametrics.md#heures-creuses-et-pleines) |
 | Production | `production`, `production_detail` | `electricity_production` (mêmes tags que la consommation) |
 | Tempo | `tempo` (champ `color`) | `tempo_color`, `tempo_days`, `electricity_tempo` |

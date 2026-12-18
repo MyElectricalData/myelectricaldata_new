@@ -228,6 +228,8 @@ electricity_consumption_value_kwh{db="myelectricaldata",granularity="daily",usag
 | --- | --- | --- |
 | `electricity_consumption_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Consommation (tout l'historique au premier export, puis les relevés nouveaux ou modifiés, voir [Export incrémental](#export-incrémental-et-rattrapage)), horodatée à la date (ou à l'heure de début du pas de 30 min) |
 | `electricity_production_value_wh` / `_kwh` | `usage_point_id`, `granularity` | Production, même découpage |
+| `electricity_consumption_energy_wh` / `_energy_kwh`, `electricity_consumption_power_w` | `usage_point_id`, `granularity="detailed"` | Courbe de charge : énergie réelle du pas et puissance moyenne (voir [Courbe de charge : énergie et puissance](#courbe-de-charge--énergie-et-puissance)) |
+| `electricity_production_energy_wh` / `_energy_kwh`, `electricity_production_power_w` | `usage_point_id`, `granularity="detailed"` | Courbe de production, mêmes champs |
 | `electricity_stats_value_wh` / `_kwh` | `usage_point_id`, `direction`, `period` | Totaux de l'année (période d'analyse, voir plus bas), du mois et de la semaine en cours |
 | `electricity_linear_value_wh` / `_kwh` | `usage_point_id`, `direction`, `offset` | Totaux sur 12 mois glissants (`year`), puis sur les 3 fenêtres de 12 mois précédentes |
 | `electricity_tempo_value_wh` / `_kwh` | `usage_point_id`, `color`, `period` | Consommation par couleur Tempo, année (période d'analyse) et mois en cours |
@@ -255,7 +257,7 @@ l'export, comme les `electricity_stats`, `electricity_linear` et `electricity_te
 | --- | --- |
 | `db` | valeur du champ **Base de données** (`myelectricaldata` par défaut), sur toutes les séries |
 | `usage_point_id` | identifiant du point de livraison (PDL) |
-| `granularity` | `daily` (un point par jour) ou `detailed` (un point par pas de 30 min) |
+| `granularity` | `daily` (un point par jour) ou `detailed` (un point par pas de la courbe de charge, 30 min le plus souvent) |
 | `direction` | `consumption` ou `production` |
 | `period` | `this_year`, `this_month`, `this_week` (`electricity_tempo` : les deux premiers ; `electricity_hchp_stats` : les trois et `yesterday`) |
 | `offset` | `year`, `year_1`, `year_2`, `year_3` |
@@ -293,6 +295,36 @@ les installations (période choisie ou non) : `this_year`, `this_month` et `this
 le relevé quotidien manquait, le plus souvent la veille.
 :::
 
+### Courbe de charge : énergie et puissance
+
+Enedis livre la courbe de charge en **puissance moyenne** (W) sur chaque pas (30 min le plus souvent). Les
+champs historiques `value_wh` et `value_kwh` de `granularity="detailed"` portent cette puissance telle quelle,
+en W et en kW, et **non l'énergie du pas** : un pas de 30 min à 1000 W vaut 500 Wh, mais il est exporté
+`value_wh=1000`. Les relevés `granularity="daily"` ne sont pas concernés (ils sont déjà en Wh).
+
+Chaque point de la courbe porte donc trois champs de plus :
+
+```text
+# line protocol envoyé, pas de 30 min à 1000 W
+electricity_consumption,granularity=detailed,usage_point_id=12345678901234 value_wh=1000i,value_kwh=1.0,energy_wh=500.0,energy_kwh=0.5,power_w=1000i 1733266800000000000
+```
+
+| Champ | Contenu | Type |
+| --- | --- | --- |
+| `energy_wh` / `energy_kwh` | Énergie réelle du pas : puissance × durée du pas / 60, le même calcul que Home Assistant, MQTT et les [heures creuses et pleines](#heures-creuses-et-pleines) | toujours décimal (0.0 compris) |
+| `power_w` | Puissance moyenne du pas (W), la valeur que porte aussi `value_wh` | toujours entier |
+
+- **Pas** : celui que déclare Enedis pour chaque relevé ; à défaut, il est déduit des horaires de la journée
+  entière (30 min, 1 h…), même quand seul un pas de la journée est renvoyé par l'export incrémental.
+- **`value_wh` et `value_kwh` restent** inchangés pour ne pas casser les tableaux existants. Leur retrait
+  sur la courbe de charge est annoncé : passez vos tableaux sur `energy_kwh` (énergie) ou `power_w`
+  (puissance).
+- **Pas de rattrapage** : les nouveaux champs ne sont écrits que pour les points exportés à partir de la
+  version qui les introduit (versions postérieures à la 2.58.0) : relevés nouveaux ou modifiés, ou tout
+  l'historique d'une série exportée pour la première fois. Un [rattrapage](#rattrapage-dune-période) manuel les
+  remplirait sur l'historique, mais sur VictoriaMetrics il **réécrit aussi `value_wh`** et crée des
+  [doublons](#points-réécrits-et-doublons) ; InfluxDB, qui remplace un point réécrit, n'a pas ce souci.
+
 ### Heures creuses et pleines
 
 Pour un PDL en heures creuses / heures pleines (ou Tempo, Zen Flex, offre à jours entièrement creux), chaque
@@ -314,8 +346,8 @@ electricity_hchp,usage_point_id=12345678901234 hc_wh=500.0,hp_wh=0.0,hc_kwh=0.5,
 - **Agrégats** : `electricity_hchp_stats` (`period` = `yesterday`, `this_week`, `this_month`, `this_year`) porte
   les mêmes chiffres que les capteurs HC/HP de Home Assistant et de MQTT (kWh arrondis à 2 décimales,
   `this_year` = période d'analyse), recalculés à chaque export.
-- **Une mesure à part** : `electricity_consumption` et `electricity_stats` ne changent pas (ni tag ni champ en
-  plus), les tableaux existants ne doublent pas.
+- **Une mesure à part** : la ventilation n'ajoute ni tag ni champ à `electricity_consumption` et
+  `electricity_stats`, les tableaux existants ne doublent pas.
 
 Requêtes :
 
@@ -413,11 +445,19 @@ voit pas au-delà de 5 minutes. Pour la dernière valeur connue :
 sum by (usage_point_id) (last_over_time(electricity_consumption_value_kwh{granularity="daily"}[2d]))
 ```
 
-#### Consommation au pas de 30 minutes (kWh)
+#### Consommation au pas de la courbe de charge
 
 ```promql
-electricity_consumption_value_kwh{granularity="detailed"}
+# Énergie de chaque pas (kWh)
+electricity_consumption_energy_kwh{granularity="detailed"}
+# Puissance moyenne de chaque pas (W)
+electricity_consumption_power_w{granularity="detailed"}
+# Consommation par jour depuis la courbe (kWh)
+sum by (usage_point_id) (sum_over_time(electricity_consumption_energy_kwh{granularity="detailed"}[1d]))
 ```
+
+`electricity_consumption_value_kwh{granularity="detailed"}` est une puissance en kW, pas une énergie : ne pas
+la sommer (voir [Courbe de charge : énergie et puissance](#courbe-de-charge--énergie-et-puissance)).
 
 #### Totaux du mois en cours
 
