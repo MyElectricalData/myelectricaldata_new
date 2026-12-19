@@ -31,7 +31,7 @@ from .routers import (
 )
 from .routers.admin_rte import router as admin_rte_router
 from .schemas import APIResponse, ErrorDetail, HealthCheckResponse
-from .services import cache_service
+from .services import auth_cache_stats, cache_service
 from .services.request_budget import RequestStartMiddleware
 from .services.scheduler import run_background_tasks_as_leader
 from .services.startup_lock import SCHEDULER_LEADER_KEY, LeaderElection
@@ -125,6 +125,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         await asyncio.gather(leader_loop, return_exceptions=True)
     if settings.CLIENT_MODE:
         sync_scheduler.stop()
+    await auth_cache_stats.flush_all()  # MED-240: last minutes of the auth cache counters, before Valkey closes
     await cache_service.disconnect()
     await enedis_adapter.close()
 

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import User
 from ..models.database import get_db
 from ..services import client_versions
+from ..services import auth_cache_stats
 from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, get_shared_user, remember_user
 from ..utils import decode_access_token
 from ..config import settings
@@ -84,13 +85,18 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     Writes (use_cache=False: any method but GET/HEAD) always read the row: a route that modifies the
     user from a cached copy could write back stale columns (sharing with admins, password).
     """
+    started = auth_cache_stats.start()  # MED-240 step 16: outcome counters, no Valkey access on this path
     key = auth_cache_key(token)
     cached = await get_cached_user(key) if use_cache else None
+    outcome = "hit_local"
     valkey_answered = True
     if use_cache and cached is None:
         cached, valkey_answered = await get_shared_user(token)
+        outcome = "hit_shared"
     if cached is not None:
-        return await db.merge(cached, load=False)
+        merged = await db.merge(cached, load=False)
+        auth_cache_stats.record(outcome, started)
+        return merged
     # Before the lookup (see remember_user); Valkey already failed on this request: no second wait, no cache
     global_epoch = await current_global_epoch() if valkey_answered else None
     owned = _session_is_idle(db)
@@ -101,7 +107,9 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     await _release_auth_transaction(db, owned)
     if user is not None and secrets.compare_digest(user.client_secret, token):
         await remember_user(key, user, global_epoch)
+        auth_cache_stats.record("sql_found", started, write=not use_cache)
         return user
+    auth_cache_stats.record("sql_none", started, write=not use_cache)
     return None
 
 
