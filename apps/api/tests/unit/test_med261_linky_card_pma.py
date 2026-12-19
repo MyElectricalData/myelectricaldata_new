@@ -70,8 +70,8 @@ def curve(day: date = YESTERDAY, peak_time: str = "13:00", peak_watts: int = 192
     return records
 
 
-def pma(time: str | None = "18:42") -> MaxPowerData:
-    return MaxPowerData(usage_point_id=PDL, date=YESTERDAY, interval_start=time, value=3320)
+def pma(time: str | None = "18:42", value: int = 3320) -> MaxPowerData:
+    return MaxPowerData(usage_point_id=PDL, date=YESTERDAY, interval_start=time, value=value)
 
 
 async def export_mp(
@@ -175,3 +175,23 @@ async def test_repli_uniquement_les_jours_sans_pma(session: AsyncSession) -> Non
 
     assert result[DAY_BEFORE] == ("1.92", "2026-10-26T13:00:00", "false")
     assert result[YESTERDAY] == ("3.32", "2026-10-27T18:42:00", "false")
+
+
+async def test_petit_depassement_non_masque_par_l_arrondi(session: AsyncSession) -> None:
+    """6 001 VA sur 6 kVA est un dépassement, même si la PMA s'affiche arrondie à 6.0 kVA."""
+    result = await export_mp(session, [pma(value=6001)], subscribed_kva=6)
+
+    assert result[YESTERDAY] == ("6.0", "2026-10-27T18:42:00", "true")
+
+
+async def test_pma_pile_a_la_puissance_souscrite(session: AsyncSession) -> None:
+    result = await export_mp(session, [pma(value=6000)], subscribed_kva=6)
+
+    assert result[YESTERDAY] == ("6.0", "2026-10-27T18:42:00", "false")
+
+
+async def test_heure_de_pma_hors_plage(session: AsyncSession) -> None:
+    """Une heure illisible (25:61) ne produit pas d'horodatage invalide : PMA gardée, heure à -1."""
+    result = await export_mp(session, [pma(time="25:61")])
+
+    assert result[YESTERDAY] == ("3.32", "-1", "false")

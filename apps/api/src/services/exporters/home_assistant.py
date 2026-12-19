@@ -217,13 +217,16 @@ _TEMPO_EXPORT_LOCK = asyncio.Lock()
 
 
 def _hhmm(value: str | None) -> str | None:
-    """Heure d'un relevé ramenée à HH:MM ("13:00:00" -> "13:00"), None si absente ou illisible."""
+    """Heure d'un relevé ramenée à HH:MM ("13:00:00" -> "13:00"), None si absente ou illisible (25:61)."""
     if not value:
         return None
     parts = value.split(":")
     if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
         return None
-    return f"{int(parts[0]):02d}:{int(parts[1]):02d}"
+    hour, minute = int(parts[0]), int(parts[1])
+    if hour > 23 or minute > 59:
+        return None
+    return f"{hour:02d}:{minute:02d}"
 
 
 def _paris_time(now: datetime) -> datetime:
@@ -1821,10 +1824,12 @@ class HomeAssistantExporter(BaseExporter):
 
         # PMA relevée (VA → kVA) : prioritaire, y compris pour un PDL sans courbe souscrite (#211)
         for day_date, reading in max_power_history.items():
-            kva = float(reading["kva"])
-            daily_mp[day_date] = round(kva, 2)
+            daily_mp[day_date] = round(float(reading["kva"]), 2)
             daily_mp_time[day_date] = _hhmm(reading.get("time"))
-            daily_mp_over[day_date] = kva > subscribed_power_kva if subscribed_power_kva else False
+            # Comparaison en VA : "kva" est déjà arrondi (6 001 VA -> 6.0) et masquerait un petit dépassement
+            daily_mp_over[day_date] = (
+                int(reading["va"]) > subscribed_power_kva * 1000 if subscribed_power_kva else False
+            )
 
         # =====================================================================
         # ATTRIBUTS "HIER" (= dernier jour avec des données)
