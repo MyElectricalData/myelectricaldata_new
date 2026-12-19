@@ -216,6 +216,19 @@ TEMPO_OFFPEAK_START_HOUR = 22
 _TEMPO_EXPORT_LOCK = asyncio.Lock()
 
 
+def _hhmm(value: str | None) -> str | None:
+    """Heure d'un relevé ramenée à HH:MM ("13:00:00" -> "13:00"), None si absente ou illisible (25:61)."""
+    if not value:
+        return None
+    parts = value.split(":")
+    if len(parts) < 2 or not all(part.isdigit() for part in parts[:2]):
+        return None
+    hour, minute = int(parts[0]), int(parts[1])
+    if hour > 23 or minute > 59:
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
 def _paris_time(now: datetime) -> datetime:
     """Heure de Paris d'un instant ; un datetime naïf est déjà lu comme heure de Paris."""
     return now.replace(tzinfo=TEMPO_TZ) if now.tzinfo is None else now.astimezone(TEMPO_TZ)
@@ -1684,7 +1697,15 @@ class HomeAssistantExporter(BaseExporter):
             pdl, oldest_date, max_date, direction
         )
 
-        # 3. Couleurs Tempo pour les N derniers jours
+        # 3. Puissance maximale atteinte (PMA, VA) de chaque jour : la vraie PMA prime sur la courbe, dont
+        # les valeurs sont des puissances MOYENNES sur 30 min (issue #285). Consommation seule
+        max_power_history: dict[date, dict[str, Any]] = (
+            await stats.get_max_power_history(pdl, oldest_date, max_date)
+            if direction == "consumption"
+            else {}
+        )
+
+        # 4. Couleurs Tempo pour les N derniers jours
         tempo_colors: dict[str, str] = {}
         result = await db.execute(
             select(TempoDay.id, TempoDay.color)
@@ -1792,12 +1813,22 @@ class HomeAssistantExporter(BaseExporter):
             daily_hc[day_date] = int(hc_wh)
             if tempo_known:
                 daily_tempo_cost[day_date] = (cost_hc_eur, cost_hp_eur)
+            # Repli sur la courbe : un jour avec PMA est écrasé juste après
             daily_mp[day_date] = round(max_power_kw, 2)
-            daily_mp_time[day_date] = max_time
+            daily_mp_time[day_date] = _hhmm(max_time)
             daily_mp_over[day_date] = (
                 max_power_kw > subscribed_power_kva
                 if subscribed_power_kva
                 else False
+            )
+
+        # PMA relevée (VA → kVA) : prioritaire, y compris pour un PDL sans courbe souscrite (#211)
+        for day_date, reading in max_power_history.items():
+            daily_mp[day_date] = round(float(reading["kva"]), 2)
+            daily_mp_time[day_date] = _hhmm(reading.get("time"))
+            # Comparaison en VA : "kva" est déjà arrondi (6 001 VA -> 6.0) et masquerait un petit dépassement
+            daily_mp_over[day_date] = (
+                int(reading["va"]) > subscribed_power_kva * 1000 if subscribed_power_kva else False
             )
 
         # =====================================================================
@@ -2021,7 +2052,7 @@ class HomeAssistantExporter(BaseExporter):
                     costs_newest.append("-1")
 
             # Puissance max
-            if has_detailed and day in daily_mp:
+            if day in daily_mp:
                 mp_newest.append(str(daily_mp[day]))
                 mp_over_newest.append(str(daily_mp_over[day]).lower())
                 if daily_mp_time[day]:
