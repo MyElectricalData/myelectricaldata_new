@@ -197,6 +197,13 @@ périmée). Elle expose en attributs `value_kva`, `subscribed_power_kva`, `is_ov
 `load_ratio_percent`, `history_va` et `history_kva`. Sans historique de puissance maximale, aucun
 capteur n'est créé.
 
+Les attributs `dailyweek_MP`, `dailyweek_MP_time` et `dailyweek_MP_over` de la carte linky lisent la
+même puissance maximale atteinte (PMA) que ce capteur, jour par jour : valeur en kVA, heure de la PMA
+et dépassement de la puissance souscrite (comparé en VA). Un jour sans PMA relevée retombe sur la
+courbe de charge, dont les créneaux de 30 min sont des puissances **moyennes** et donnent donc une
+valeur plus basse. Une PMA sans heure publie `-1` comme heure, et un PDL sans courbe de charge
+affiche tout de même sa PMA.
+
 Les attributs annuels du capteur `consumption` suivent le vocabulaire de la carte content-card-linky :
 `current_year` (année en cours), `current_year_last_year` (même période l'an dernier),
 `yearly_evolution` (écart en %) et `last_year` (année précédente complète, en kWh).
