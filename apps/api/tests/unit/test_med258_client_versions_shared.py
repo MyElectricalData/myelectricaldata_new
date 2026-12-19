@@ -19,8 +19,12 @@ class FauxValkey:
     def __init__(self):
         self.cles = {}
         self.appels = []
+        self.px = {}
 
     async def set(self, name, value, ex=None, px=None, nx=False, **kw):
+        if px is not None:
+            self.px[name] = px
+            ex = -(-px // 1000)  # durée en secondes, arrondie au-dessus
         self.appels.append(("set", name, nx, ex))
         if nx and name in self.cles:
             return None
@@ -184,3 +188,30 @@ async def test_capture_sans_io_synchrone(contexte):
     capturer()
     assert valkey.appels == [], "Valkey appelé avant de rendre la main"
     assert requetes == [], "requête SQL exécutée avant de rendre la main"
+
+
+async def test_reservation_alignee_sur_la_capture(contexte, monkeypatch):
+    """Revue MED-258 : la clé expire une heure après la CAPTURE, pas après l'écriture retardée par la file."""
+    fabrique, valkey, requetes = contexte
+    horloge = [1000.0]
+    monkeypatch.setattr(cv, "_clock", lambda: horloge[0])
+    cle = "client_version:u1:Client:1"
+
+    capturer()  # capture à t = 1000 s, l'écrivain ne part qu'au prochain await
+    horloge[0] = 1005.0  # la file a retardé la réservation de 5 s
+    await cv.drain()
+    assert insertions(requetes) == 1
+    assert valkey.px[cle] == 3_595_000, "la clé doit expirer à capture + 1 h, en même temps que le throttle"
+
+    # Une heure après la capture : le throttle laisse passer ET la clé a expiré (Valkey l'aurait retirée).
+    valkey.cles.pop(cle)
+    horloge[0] = 4600.0
+    capturer()
+    await cv.drain()
+    assert insertions(requetes) == 2, "l'appel de l'heure suivante doit être écrit, pas reporté d'une heure"
+
+
+def test_reservation_minimale():
+    assert cv._shared_ttl_ms(None) == 3_600_000
+    ancienne = cv._clock() - 10 * 3600
+    assert cv._shared_ttl_ms(ancienne) == 1000, "une capture très ancienne garde une réservation d'une seconde"

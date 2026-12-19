@@ -151,10 +151,12 @@ def parse_client_ua(user_agent: Optional[str]) -> Optional[ClientInfo]:
 
 # (user_id, famille) -> (version, instant du dernier enregistrement)
 _throttle: dict[tuple[str, str], tuple[str, float]] = {}
-# Écritures en attente de l'écrivain unique du worker.
-_queue: deque[tuple[str, ClientInfo]] = deque()
+# Écritures en attente de l'écrivain unique du worker : (user_id, version, instant de la capture).
+_queue: deque[tuple[str, ClientInfo, float]] = deque()
 # Écrivain en cours (référence forte : asyncio ne garde qu'une référence faible aux tâches créées).
 _writer: Optional[asyncio.Task[None]] = None
+# Horloge du throttle et de la réservation partagée (remplacée par les tests).
+_clock = time.monotonic
 
 
 def reset_throttle() -> None:
@@ -163,7 +165,7 @@ def reset_throttle() -> None:
 
 def should_record(user_id: str, info: ClientInfo, now: Optional[float] = None) -> bool:
     """Vrai (et note l'instant) si cette version doit être écrite : nouvelle, changée, ou vue il y a >= 1 h."""
-    now = time.monotonic() if now is None else now
+    now = _clock() if now is None else now
     key = (user_id, info.family)
     previous = _throttle.get(key)
     if previous is not None and previous[0] == info.version and now - previous[1] < RECORD_INTERVAL_SECONDS:
@@ -183,8 +185,20 @@ def shared_key(user_id: str, info: ClientInfo) -> str:
     return f"{SHARED_KEY_PREFIX}:{user_id}:{info.family}:{info.version}"
 
 
-async def claim_shared(user_id: str, info: ClientInfo) -> bool:
-    """Réserve l'écriture de cette version pour une heure, tous workers et pods confondus (SET NX EX).
+def _shared_ttl_ms(captured_at: Optional[float]) -> int:
+    """Durée de la réservation : jusqu'à l'instant de la CAPTURE + 1 h, pas de l'écriture (MED-258, revue).
+
+    Le throttle local est noté à la capture ; la clé n'est posée qu'après l'attente dans la file. Avec la même
+    durée, la clé survivrait de quelques secondes au throttle : les clients appelant pile à :00 et :30, l'appel
+    suivant passerait le throttle, échouerait sur la clé encore vivante et réarmerait le throttle pour une
+    heure de plus (une écriture toutes les deux heures). Une seconde au moins.
+    """
+    elapsed = 0.0 if captured_at is None else max(0.0, _clock() - captured_at)
+    return max(1000, int((RECORD_INTERVAL_SECONDS - elapsed) * 1000))
+
+
+async def claim_shared(user_id: str, info: ClientInfo, captured_at: Optional[float] = None) -> bool:
+    """Réserve l'écriture de cette version pour une heure, tous workers et pods confondus (SET NX PX).
 
     Faux si un autre worker l'a déjà réservée, ou si Valkey est absent ou en panne (consigne MED-135 : pas
     d'écriture sans réservation partagée ; Valkey KO rend de toute façon la passerelle inutilisable).
@@ -193,7 +207,7 @@ async def claim_shared(user_id: str, info: ClientInfo) -> bool:
     if client is None:
         return False
     try:
-        return bool(await client.set(shared_key(user_id, info), "1", nx=True, ex=RECORD_INTERVAL_SECONDS))
+        return bool(await client.set(shared_key(user_id, info), "1", nx=True, px=_shared_ttl_ms(captured_at)))
     except Exception as exc:
         logger.warning("[CLIENT_VERSIONS] réservation Valkey impossible (%s): %s", info.family, type(exc).__name__)
         return False
@@ -250,10 +264,10 @@ async def record_client_version(user_id: str, info: ClientInfo, now: Optional[da
     return None
 
 
-async def _write_one(user_id: str, info: ClientInfo) -> None:
+async def _write_one(user_id: str, info: ClientInfo, captured_at: float) -> None:
     # Fonctions lues dans le module à chaque appel (les tests les remplacent).
     try:
-        if not await claim_shared(user_id, info):
+        if not await claim_shared(user_id, info, captured_at):
             # Déjà écrite par un autre worker dans l'heure, ou Valkey KO : throttle local gardé.
             return None
         await record_client_version(user_id, info)
@@ -267,15 +281,15 @@ async def _run_writer() -> None:
     # Pas d'await entre le test de la file vide et la fin de la tâche : une capture voit soit l'écrivain en
     # attente (il reprendra son élément), soit l'écrivain terminé (elle en relance un).
     while _queue:
-        user_id, info = _queue.popleft()
-        await _write_one(user_id, info)
+        user_id, info, captured_at = _queue.popleft()
+        await _write_one(user_id, info, captured_at)
 
 
 def _adopt_loop(loop: asyncio.AbstractEventLoop) -> None:
     """Oublie l'écrivain et la file d'une boucle précédente (fermée : cas des tests, une boucle par test)."""
     global _writer
     if _writer is not None and _writer.get_loop() is not loop:
-        for user_id, info in _queue:
+        for user_id, info, _captured_at in _queue:
             _forget(user_id, info)
         _queue.clear()
         _writer = None
@@ -297,13 +311,14 @@ def capture_client_version(request: Any, user: Any) -> None:
             return None
         user_id = str(user.id)
         loop = asyncio.get_running_loop()
-        if not should_record(user_id, info):
+        captured_at = _clock()
+        if not should_record(user_id, info, captured_at):
             return None
         _adopt_loop(loop)
         if len(_queue) >= WRITE_QUEUE_MAX:
             _forget(user_id, info)
             return None
-        _queue.append((user_id, info))
+        _queue.append((user_id, info, captured_at))
         _ensure_writer(loop)
     except Exception as exc:
         logger.debug("[CLIENT_VERSIONS] capture ignorée: %s", type(exc).__name__)
