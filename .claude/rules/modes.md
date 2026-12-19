@@ -70,7 +70,7 @@ const routes = isServerMode ? serverRoutes : clientRoutes;
 | Tempo               |   ✅    |       ✅        |
 | EcoWatt             |   ✅    |       ✅        |
 | **France**          |   ✅    |       ✅        |
-| Simulateur          |   ✅    |       ❌        |
+| Simulateur          |   ✅    |       ✅        |
 | FAQ                 |   ✅    |       ❌        |
 | Paramètres          |   ✅    |       ❌        |
 | Préférences         |   ❌    |       ✅        |

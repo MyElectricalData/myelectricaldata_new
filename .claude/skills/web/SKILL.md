@@ -63,7 +63,7 @@ Skill generique pour travailler sur **n'importe quelle page web** du projet. Det
 | `consumption-euro` | `pages/ConsumptionEuro/index.tsx` | `docs/specs/pages/consumption/`       | Serveur + Client   |
 | `production`       | `pages/Production/index.tsx`      | `docs/specs/pages/03-production.md`   | Serveur + Client   |
 | `balance`          | `pages/Balance/index.tsx`         | `docs/specs/pages/04-bilan.md`        | Serveur + Client   |
-| `simulator`        | `pages/Simulator.tsx`             | `docs/specs/pages/05-simulator.md`    | Serveur uniquement |
+| `simulator`        | `pages/Simulator.tsx`             | `docs/specs/pages/05-simulator.md`    | Serveur + Client   |
 | `contribute`       | `pages/Contribute/index.tsx`      | `docs/specs/pages/contributes/`       | Serveur uniquement |
 | `tempo`            | `pages/Tempo.tsx`                 | `docs/specs/pages/07-tempo.md`        | Serveur + Client   |
 | `ecowatt`          | `pages/EcoWatt.tsx`               | `docs/specs/pages/08-ecowatt.md`      | Serveur + Client   |

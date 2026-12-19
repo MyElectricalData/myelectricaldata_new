@@ -272,6 +272,7 @@ export const clientRouter = createBrowserRouter([
       { path: 'consumption/euro', element: <ConsumptionEuro /> },
       { path: 'production', element: <Production /> },
       { path: 'bilan', element: <Bilan /> },
+      { path: 'simulator', element: <Simulator /> },
       { path: 'contribute', element: <Contribute /> },
       { path: 'tempo', element: <Tempo /> },
       { path: 'ecowatt', element: <Ecowatt /> },
