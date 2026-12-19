@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.60.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.2...2.60.3) (2026-12-19)
+
+### Bug Fixes
+
+* **api:** MED-261 / dailyweek_MP de la carte Linky lu de la PMA au lieu de la courbe ([#285](https://github.com/MyElectricalData/myelectricaldata_new/issues/285)) ([564c07e](https://github.com/MyElectricalData/myelectricaldata_new/commit/564c07ee864e674ff3e0de402e69427308227025)), closes [#211](https://github.com/MyElectricalData/myelectricaldata_new/issues/211)
+* **api:** MED-261 / revue : dépassement comparé en VA, heure de PMA bornée ([5dde156](https://github.com/MyElectricalData/myelectricaldata_new/commit/5dde156dec1945089f6477046370a9ea0a63406c))
+
 ## [2.60.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.1...2.60.2) (2026-12-19)
 
 ### Performance
