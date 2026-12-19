@@ -3,7 +3,7 @@ name: simulator
 id: simulator
 path: /simulator
 description: Comparateur automatique des offres d'electricite
-mode_client: false
+mode_client: true
 mode_server: true
 menu: Simulateur
 ---

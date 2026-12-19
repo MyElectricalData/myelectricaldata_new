@@ -14,7 +14,7 @@ Ce document définit l'ordre d'affichage des éléments dans le menu de navigati
 | 2.2 | `/consumption_euro` | → En €          | `Euro`       | Tous    |
 | 3   | `/production`       | Production      | `Sun`        | Tous    |
 | 4   | `/balance`          | Bilan           | `Scale`      | Tous    |
-| 5   | `/simulator`        | Simulateur      | `Calculator` | Serveur |
+| 5   | `/simulator`        | Simulateur      | `Calculator` | Tous    |
 | 6   | `/contribute`       | Contribuer      | `Users`      | Serveur (badge compteur) |
 | 7   | `/tempo`            | Tempo           | `Calendar`   | Tous    |
 | 8   | `/ecowatt`          | EcoWatt         | `Zap`        | Tous    |

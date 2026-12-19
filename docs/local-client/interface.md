@@ -16,7 +16,7 @@ Le mode client propose une navigation simplifiée par rapport au mode serveur.
 │  │     └─ Euro                                                        │     │
 │  │  ⚡ Production                                                     │     │
 │  │  📈 Bilan                                                          │     │
-│  │  🎁 Contribuer                                                     │     │
+│  │  🧮 Simulateur                                                     │     │
 │  │  🔴 Tempo                                                          │     │
 │  │  🟢 EcoWatt                                                        │     │
 │  │  ───────────────────                                               │     │
@@ -27,7 +27,6 @@ Le mode client propose une navigation simplifiée par rapport au mode serveur.
 │  ✗ Page d'accueil (landing)                                                 │
 │  ✗ Inscription / Connexion                                                  │
 │  ✗ Administration                                                           │
-│  ✗ Simulateur                                                               │
 │  ✗ FAQ                                                                      │
 │  ✗ Paramètres avancés                                                       │
 │                                                                             │
@@ -147,6 +146,14 @@ Synthèse calculée à partir des données de la base locale.
 | Validation | Immédiate | Après envoi à l'API |
 
 **Mode client** : Les contributions sont envoyées vers l'API centrale pour bénéficier à la communauté.
+L'entrée « Contribuer » n'est pas dans le menu du client : on contribue depuis la passerelle (lien « Passerelle » du menu).
+
+### Simulateur
+
+Le simulateur est dans le menu du client, comme sur le portail : le calcul se fait dans le navigateur, à partir des
+données de consommation locales et du catalogue d'offres synchronisé depuis la passerelle. Le lien
+« Contribuez au simulateur » (fournisseur absent de la liste) ouvre la contribution aux offres sur la passerelle
+(`www.v2.myelectricaldata.fr/contribute/offers`), dans un nouvel onglet.
 
 ### Tempo
 
@@ -213,7 +220,7 @@ const clientMenuItems = [
   ]},
   { path: '/production', icon: Sun, label: 'Production' },
   { path: '/bilan', icon: BarChart, label: 'Bilan' },
-  { path: '/contribute', icon: Gift, label: 'Contribuer' },
+  { path: '/simulator', icon: Calculator, label: 'Simulateur' },
   { path: '/tempo', icon: Palette, label: 'Tempo' },
   { path: '/ecowatt', icon: Leaf, label: 'EcoWatt' },
   { type: 'separator' },
@@ -294,7 +301,7 @@ MODE SERVEUR                    MODE CLIENT
 /contribute                     /contribute
 /tempo                          /tempo
 /ecowatt                        /ecowatt
-/simulator                      ✗
+/simulator                      /simulator
 /faq                            ✗
 /settings                       ✗
                                 /preferences ← période d'analyse
