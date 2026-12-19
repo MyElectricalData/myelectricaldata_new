@@ -57,6 +57,7 @@ class Stats:
         # Demi-heures de 1000 W par défaut, soit 0,5 kWh chacune
         slots = slots or [("04:00", 1000), ("04:30", 1000), ("10:00", 1000), ("10:30", 1000)]
         total = sum(watts for _, watts in slots) // 2
+        self.get_max_power_history = AsyncMock(return_value={})  # Aucune PMA dans ces fixtures (MED-261).
         self.get_daily_totals_range = AsyncMock(return_value={DAY_BEFORE: total, YESTERDAY: total})
         records = []
         for day in (DAY_BEFORE, YESTERDAY):

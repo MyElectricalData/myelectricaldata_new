@@ -33,6 +33,7 @@ class Stats:
     """StatisticsService factice : 2 jours de données, 1 kWh de 4 h à 5 h (HC) et 1 kWh de 10 h à 11 h (HP), relevés au pas de 30 min"""
 
     def __init__(self) -> None:
+        self.get_max_power_history = AsyncMock(return_value={})  # Aucune PMA dans ces fixtures (MED-261).
         self.get_daily_totals_range = AsyncMock(return_value={DAY_BEFORE: 2000, YESTERDAY: 2000})
         records = []
         for day in (DAY_BEFORE, YESTERDAY):
