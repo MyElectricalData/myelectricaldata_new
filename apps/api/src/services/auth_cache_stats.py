@@ -6,18 +6,21 @@ AUTH_CACHE_SHARED_TTL_SECONDS), or do they come from elsewhere?
 
 For each client_secret authentication (one call of middleware.auth._active_user_by_client_secret):
 - one final outcome: `hit_local`, `hit_shared`, `sql_found`, `sql_none` (their sum = authentications);
-- for the SQL outcomes, why the cache did not serve: `cause_write` (not a GET/HEAD), `cause_absent`
-  (no shared copy: cold client, or unknown secret), `cause_epoch` (copy of an older epoch: secret
-  regenerated, account changed), `cause_unreadable` (copy undecipherable or inactive),
-  `cause_valkey_down` (Valkey unreachable or no client);
+- for the SQL outcomes, crossed with the outcome, why the cache did not serve: `<outcome>_write` (not a
+  GET/HEAD), `<outcome>_absent` (no shared copy: `sql_found_absent` = cold client served,
+  `sql_none_absent` = unknown secret), `<outcome>_epoch` (copy of an older epoch: secret regenerated,
+  account changed), `<outcome>_unreadable` (copy undecipherable or inactive), `<outcome>_valkey_down`
+  (Valkey unreachable or no client);
 - the duration of that authentication (Valkey waits and PostgreSQL pool wait included), by bucket:
   `t_<outcome>_lt100ms`, `_lt1s`, `_lt5s`, `_ge5s`.
 
 Nothing is added on the hot path: the counters live in the memory of the worker, keyed by UTC minute.
-The first authentication of a later minute hands the earlier minutes to a task that is not awaited:
+An authentication past second FLUSH_AFTER_SECOND of a later minute (never at the peak of the :00 and :30
+bursts, when every worker starts a new minute), or any authentication two minutes later, hands the
+earlier minutes to a task that is not awaited:
 one pipeline `HINCRBY` + `EXPIRE` (2 days) into the hash `auth_cache:stats:<YYYYmmddHHMM>`, shared by
 all workers and pods (HINCRBY adds them up), and one aggregated `[AUTH_CACHE] stats` log line. A minute
-is flushed only once a later authentication happens in that worker. No account data (id, e-mail,
+is flushed only once such a later authentication happens in that worker. No account data (id, e-mail,
 client_id, secret) is ever counted. A failed flush is dropped (debug log): counting never refuses or
 slows an authentication.
 """
@@ -34,10 +37,11 @@ from .cache import cache_service
 logger = logging.getLogger(__name__)
 
 OUTCOMES = ("hit_local", "hit_shared", "sql_found", "sql_none")
-CAUSES = ("write", "absent", "epoch", "unreadable", "valkey_down")
+CAUSES = ("write", "absent", "epoch", "unreadable", "valkey_down")  # fields <sql outcome>_<cause>
 STATS_KEY_PREFIX = "auth_cache:stats:"
 STATS_TTL_SECONDS = 2 * 24 * 3600
 _BUCKETS = ((0.1, "lt100ms"), (1.0, "lt1s"), (5.0, "lt5s"))
+FLUSH_AFTER_SECOND = 20
 
 # UTC minute -> counters of this worker, not yet flushed
 _pending: dict[int, Counter[str]] = {}
@@ -73,13 +77,15 @@ def _bucket(seconds: float) -> str:
 
 def record(outcome: str, started: float, write: bool = False) -> None:
     """Count the final outcome of one authentication started at `started` (see start())."""
-    minute = int(_wall() // 60)
+    wall = _wall()
+    minute = int(wall // 60)
     counts = _pending.setdefault(minute, Counter())
     counts[outcome] += 1
     if outcome.startswith("sql_"):
-        counts[f"cause_{'write' if write else (_miss_cause.get() or 'absent')}"] += 1
+        counts[f"{outcome}_{'write' if write else (_miss_cause.get() or 'absent')}"] += 1
     counts[f"t_{outcome}_{_bucket(_perf() - started)}"] += 1
-    for older in [m for m in _pending if m < minute]:
+    last = minute if wall % 60 >= FLUSH_AFTER_SECOND else minute - 1
+    for older in [m for m in _pending if m < last]:
         # popped here, not in the task: the burst's next authentications must not schedule it again
         task = asyncio.get_running_loop().create_task(_send(older, _pending.pop(older)))
         _tasks.add(task)
