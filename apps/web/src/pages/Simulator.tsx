@@ -20,6 +20,7 @@ import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCov
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
+import { ContributeLink } from './Simulator/components/ContributeLink'
 import { useIsDemo } from '@/hooks/useIsDemo'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
@@ -3985,7 +3986,7 @@ export default function Simulator() {
                     🎯 En réduisant simplement votre consommation ces quelques jours dans l'année, vous pouvez significativement diminuer votre facture avec ces offres.
                   </p>
                   <p className="text-blue-600 dark:text-blue-400 mt-2">
-                    💬 Votre fournisseur n'est pas listé ? <a href="/contribute" className="font-semibold underline hover:text-blue-800 dark:hover:text-blue-200">Contribuez au simulateur</a> en demandant son ajout !
+                    💬 Votre fournisseur n'est pas listé ? <ContributeLink /> en demandant son ajout !
                   </p>
                 </div>
               </div>

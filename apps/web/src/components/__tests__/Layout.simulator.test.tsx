@@ -40,8 +40,6 @@ vi.mock('@/api/admin', () => ({
 vi.mock('@/api/pdl', () => ({ pdlApi: { list: vi.fn().mockResolvedValue({ success: true, data: [] }) } }))
 vi.mock('@/api/info', () => ({ infoApi: { getInfo: vi.fn().mockResolvedValue({}) } }))
 
-const PASSERELLE_URL = 'https://www.v2.myelectricaldata.fr/dashboard'
-
 const renderLayout = (mode: 'client' | 'server') => {
   vi.mocked(useAppMode).mockReturnValue({
     mode,
