@@ -20,7 +20,7 @@ bursts, when every worker starts a new minute), or any authentication two minute
 earlier minutes to a task that is not awaited:
 one pipeline `HINCRBY` + `EXPIRE` (2 days) into the hash `auth_cache:stats:<YYYYmmddHHMM>`, shared by
 all workers and pods (HINCRBY adds them up), and one aggregated `[AUTH_CACHE] stats` log line. A minute
-is flushed only once such a later authentication happens in that worker. No account data (id, e-mail,
+is flushed once such a later authentication happens in that worker, or at its shutdown (flush_all). No account data (id, e-mail,
 client_id, secret) is ever counted. A failed flush is dropped (debug log): counting never refuses or
 slows an authentication.
 """
@@ -122,6 +122,13 @@ async def _send(minute: int, counts: Counter[str]) -> None:
 
 def pending() -> dict[int, Counter[str]]:
     return _pending
+
+
+async def flush_all() -> None:
+    """Shutdown of the worker (rollout, restart): hand every minute still in memory, the current one included."""
+    await drain()
+    for minute in sorted(_pending):
+        await flush(minute)
 
 
 async def drain() -> None:

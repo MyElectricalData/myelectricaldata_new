@@ -268,3 +268,15 @@ async def test_causes_croisees_avec_l_issue(ctx):
     c = courants()
     assert c["sql_found_absent"] == 1 and c["sql_none_absent"] == 1
     assert not any(k.startswith("cause_") for k in c)
+
+
+async def test_arret_du_worker_vide_toutes_les_minutes(ctx):
+    """RED (banc) : à l'arrêt du worker (rollout), la minute en cours et la précédente partent aussi."""
+    session, user, faux, requetes, horloge = ctx
+    await authentifier(session, user.client_secret)
+    horloge["minute"] += 1
+    horloge["seconde"] = 5.0
+    await authentifier(session, user.client_secret)
+    await stats.flush_all()
+    assert stats.pending() == {}
+    assert octets(CLE_0730) in faux.hashes and octets("auth_cache:stats:202612190731") in faux.hashes
