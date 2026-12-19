@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.60.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.1...2.60.2) (2026-12-19)
+
+### Performance
+
+* **api:** MED-240 / compteur d'auth : vidage des minutes restantes à l'arrêt du worker ([56e6651](https://github.com/MyElectricalData/myelectricaldata_new/commit/56e66511b0613b04640ecd6b2c51cea924346e8b))
+* **api:** MED-240 / compteur d'auth : vidage hors du pic, causes croisées avec l'issue ([223bb15](https://github.com/MyElectricalData/myelectricaldata_new/commit/223bb154f19f647ae65847a5f1177f8986d01577))
+* **api:** MED-240 / compteur par minute des issues du cache d'authentification client_secret ([149d7bb](https://github.com/MyElectricalData/myelectricaldata_new/commit/149d7bb1f31d93509f8dee6b214c83915180216f))
+
 ## [2.60.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.0...2.60.1) (2026-12-18)
 
 ### Bug Fixes
