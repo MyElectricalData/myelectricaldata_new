@@ -16,7 +16,7 @@ from src.routers import accounts
 from src.services import auth_cache_stats as stats
 from src.services.cache import cache_service
 
-from .test_med240_auth_cache_partage import FauxValkey, autre_session, authentifier, octets
+from .test_med240_auth_cache_partage import autre_session, authentifier, octets
 from .test_med240_auth_cache_partage import contexte as _contexte_c3  # noqa: F401  (fixture réutilisée)
 from src.services import auth_cache as module
 

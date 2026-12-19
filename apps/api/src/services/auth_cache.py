@@ -37,6 +37,7 @@ from sqlalchemy.orm import make_transient_to_detached
 from ..config import settings
 from ..models import User
 from ..models.base import TZDateTime
+from .auth_cache_stats import set_miss_cause
 from .cache import cache_service
 
 logger = logging.getLogger(__name__)
@@ -186,19 +187,23 @@ async def get_shared_user(secret: str) -> tuple[User | None, bool]:
     """
     client = cache_service.redis_client
     if client is None:
+        set_miss_cause("valkey_down")
         return None, True
     key = _shared_key(secret)
     try:
         encrypted = await client.get(key)
     except Exception as exc:
         logger.debug("[AUTH_CACHE] shared read failed: %s", type(exc).__name__)
+        set_miss_cause("valkey_down")
         return None, False
     if not encrypted:
+        set_miss_cause("absent")
         return None, True
     try:
         payload = json.loads(cache_service._get_cipher(secret).decrypt(encrypted))
         profile = payload["user"]
         if profile["is_active"] is not True:
+            set_miss_cause("unreadable")
             return None, True
         fields = {}
         for col in _SHARED_COLUMNS:
@@ -210,11 +215,14 @@ async def get_shared_user(secret: str) -> tuple[User | None, bool]:
         make_transient_to_detached(copy)
     except Exception as exc:  # undecipherable or outdated copy: a miss, Valkey itself answered
         logger.debug("[AUTH_CACHE] shared copy unreadable: %s", type(exc).__name__)
+        set_miss_cause("unreadable")
         return None, True
     epoch = await _current_epoch(copy.id)
     if epoch is None:
+        set_miss_cause("valkey_down")
         return None, False
     if epoch != payload["epoch"]:
+        set_miss_cause("epoch")
         return None, True
     try:
         await client.expire(key, settings.AUTH_CACHE_SHARED_TTL_SECONDS)
