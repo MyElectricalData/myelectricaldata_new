@@ -17,6 +17,7 @@ import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
+import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
@@ -230,7 +231,8 @@ export default function Simulator() {
   const [refOfferFilterType, setRefOfferFilterType] = useState<string>('all')
 
   // Period selection state - initialise depuis les preferences utilisateur
-  type PeriodOption = 'rolling' | '2025' | '2024' | 'profile' | 'custom' | 'tempo-season' | 'tempo-year'
+  // Années civiles tirées de la plage du cache (`year:2023`), plus de 2024 et 2025 en dur (MED-264, #286)
+  type PeriodOption = 'rolling' | 'profile' | 'custom' | 'tempo-season' | 'tempo-year' | `year:${number}`
   const { preset: userPreset, customDate: userCustomDate } = useDatePreferencesStore()
   const profileRange = useMemo(() => getDateRangeFromPreset(userPreset, userCustomDate), [userPreset, userCustomDate])
   const profileLabel = DATE_PRESET_LABELS[userPreset]
@@ -238,9 +240,21 @@ export default function Simulator() {
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodOption>(userPreset === 'rolling' ? 'rolling' : 'profile')
   const [customStartDate, setCustomStartDate] = useState<string>('')
   const [customEndDate, setCustomEndDate] = useState<string>('')
+  // Vrai dès que l'utilisateur choisit une période : la période initiale cesse alors de suivre le cache
+  const [userPickedPeriod, setUserPickedPeriod] = useState(false)
+  const choosePeriod = useCallback((period: PeriodOption) => {
+    setUserPickedPeriod(true)
+    setSelectedPeriod(period)
+  }, [])
+
+  // Plage des relevés en cache : la seule donnée que le calcul lit (MED-264, #286)
+  const cacheRange = useMemo(
+    () => (hasReadings(cachedConsumptionData?.data) ? cacheDayRange(getReadings(cachedConsumptionData.data)) : null),
+    [cachedConsumptionData],
+  )
 
   // Calculate actual dates based on period selection
-  const { simulationStartDate, simulationEndDate, periodLabel } = useMemo(() => {
+  const { simulationStartDate, simulationEndDate, periodLabel, periodFallback } = useMemo(() => {
     const today = new Date()
     const yesterday = new Date(today)
     yesterday.setDate(yesterday.getDate() - 1)
@@ -250,11 +264,10 @@ export default function Simulator() {
     let endDate: string
     let label: string
 
-    // Helper to get year period (Jan 1 to Dec 31 or yesterday if current year)
-    const getYearPeriod = (year: number) => {
-      const yearStart = `${year}-01-01`
-      const yearEnd = year === today.getFullYear() ? yesterdayStr : `${year}-12-31`
-      return { start: yearStart, end: yearEnd }
+    if (selectedPeriod.startsWith('year:')) {
+      const year = Number(selectedPeriod.slice(5))
+      const period = yearPeriod(year, localToday(today))
+      return { simulationStartDate: period.start, simulationEndDate: period.end, periodLabel: `Année ${year}`, periodFallback: false }
     }
 
     switch (selectedPeriod) {
@@ -326,20 +339,6 @@ export default function Simulator() {
         label = `Saison Tempo ${seasonStartYear}-${seasonEndYear}`
         break
       }
-      case '2025': {
-        const period = getYearPeriod(2025)
-        startDate = period.start
-        endDate = period.end
-        label = 'Année 2025'
-        break
-      }
-      case '2024': {
-        const period = getYearPeriod(2024)
-        startDate = period.start
-        endDate = period.end
-        label = 'Année 2024'
-        break
-      }
       case 'profile': {
         // Plage complete : 12 mois a partir du debut du preset
         // Ex: Tempo 01/09/2024 → 31/08/2025, Calendaire 01/01/2024 → 31/12/2024
@@ -389,8 +388,26 @@ export default function Simulator() {
       }
     }
 
-    return { simulationStartDate: startDate, simulationEndDate: endDate, periodLabel: label }
-  }, [selectedPeriod, customStartDate, customEndDate, profileRange, profileLabel])
+    // Premier accès sur un historique sans donnée récente (MED-264, #286) : tant que
+    // l'utilisateur n'a rien choisi, une période par défaut sans aucun jour en cache
+    // devient les 12 derniers mois du cache, avec une mention visible.
+    if (!userPickedPeriod && (selectedPeriod === 'profile' || selectedPeriod === 'rolling')) {
+      const initial = resolveInitialPeriod({ start: startDate, end: endDate }, cacheRange)
+      if (initial.fallback) {
+        return {
+          simulationStartDate: initial.start,
+          simulationEndDate: initial.end,
+          periodLabel: `12 derniers mois disponibles (jusqu'au ${formatCoverageDay(initial.end)})`,
+          periodFallback: true,
+        }
+      }
+    }
+
+    return { simulationStartDate: startDate, simulationEndDate: endDate, periodLabel: label, periodFallback: false }
+  }, [selectedPeriod, customStartDate, customEndDate, profileRange, profileLabel, userPickedPeriod, cacheRange])
+
+  // Années proposées en raccourci : celles qui ont des relevés en cache
+  const simulationYears = useMemo(() => availableSimulationYears(cacheRange), [cacheRange])
 
   // Get PDL details for demo auto-fetch
   const allPDLs: PDL[] = Array.isArray(pdlsData) ? pdlsData : []
@@ -458,7 +475,9 @@ export default function Simulator() {
 
   // Auto-recalculate simulation when period changes (if simulation was already run)
   useEffect(() => {
-    if (simulationResult && hasSimulationRun.current && !isSimulating) {
+    // Aussi après une erreur (« Aucune donnée en cache pour la période ») : le sélecteur
+    // est accessible avant le premier résultat (MED-264, #286)
+    if (((simulationResult && hasSimulationRun.current) || simulationError) && !isSimulating) {
       logger.log('[Simulator] Period changed, re-running simulation...')
       handleSimulation()
     }
@@ -2607,6 +2626,51 @@ export default function Simulator() {
     )
   }
 
+  // Sélecteur de période : accessible dès que le cache a des relevés, avant le premier
+  // résultat et sur l'erreur « Aucune donnée en cache » (MED-264, #286)
+  const periodSelector = (
+    <>
+      <PeriodSelector
+        startDate={simulationStartDate}
+        endDate={simulationEndDate}
+        onRangeChange={(start, end) => {
+          choosePeriod('custom')
+          setCustomStartDate(start)
+          setCustomEndDate(end)
+        }}
+        minDate={simulationMinDate(cacheRange, selectedPDLDetails?.oldest_available_data_date, selectedPDLDetails?.activation_date)}
+        availableDates={availableDates}
+        shortcuts={[
+          {
+            label: `Mon profil (${profileLabel})`,
+            onClick: () => choosePeriod('profile'),
+            active: selectedPeriod === 'profile' && !periodFallback
+          },
+          ...(userPreset !== 'tempo' ? [{
+            label: 'Année Tempo',
+            onClick: () => choosePeriod('tempo-year'),
+            active: selectedPeriod === 'tempo-year'
+          }] : []),
+          ...(userPreset !== 'rolling' ? [{
+            label: 'Année glissante',
+            onClick: () => choosePeriod('rolling'),
+            active: selectedPeriod === 'rolling' && !periodFallback
+          }] : []),
+          ...simulationYears.map((year) => ({
+            label: String(year),
+            onClick: () => choosePeriod(`year:${year}`),
+            active: selectedPeriod === `year:${year}`
+          }))
+        ]}
+      />
+      {periodFallback && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" data-testid="simulator-period-fallback">
+          Aucune donnée en cache sur la période par défaut : la simulation porte sur les {periodLabel}.
+        </p>
+      )}
+    </>
+  )
+
   return (
     <div className="w-full">
       {/* Error Banner */}
@@ -2781,6 +2845,13 @@ export default function Simulator() {
         </div>
       )}
 
+      {/* Sélecteur de période avant le premier résultat (MED-264, #286) */}
+      {!(simulationResult && Array.isArray(simulationResult) && simulationResult.length > 0) && availableDates.size > 0 && (
+        <div className="mb-6 p-4 rounded-xl shadow-md border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700" data-testid="simulator-period-early">
+          {periodSelector}
+        </div>
+      )}
+
       {/* Empty State - No simulation yet */}
       {!(simulationResult && Array.isArray(simulationResult) && simulationResult.length > 0) && !isSimulating && (
         <div className="rounded-xl shadow-md border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700 transition-colors duration-200">
@@ -2849,44 +2920,7 @@ export default function Simulator() {
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">
-              <PeriodSelector
-                startDate={simulationStartDate}
-                endDate={simulationEndDate}
-                onRangeChange={(start, end) => {
-                  setSelectedPeriod('custom')
-                  setCustomStartDate(start)
-                  setCustomEndDate(end)
-                }}
-                minDate={selectedPDLDetails?.oldest_available_data_date || selectedPDLDetails?.activation_date}
-                availableDates={availableDates}
-                shortcuts={[
-                  {
-                    label: `Mon profil (${profileLabel})`,
-                    onClick: () => setSelectedPeriod('profile'),
-                    active: selectedPeriod === 'profile'
-                  },
-                  ...(userPreset !== 'tempo' ? [{
-                    label: 'Année Tempo',
-                    onClick: () => setSelectedPeriod('tempo-year'),
-                    active: selectedPeriod === 'tempo-year'
-                  }] : []),
-                  ...(userPreset !== 'rolling' ? [{
-                    label: 'Année glissante',
-                    onClick: () => setSelectedPeriod('rolling'),
-                    active: selectedPeriod === 'rolling'
-                  }] : []),
-                  {
-                    label: '2025',
-                    onClick: () => setSelectedPeriod('2025'),
-                    active: selectedPeriod === '2025'
-                  },
-                  {
-                    label: '2024',
-                    onClick: () => setSelectedPeriod('2024'),
-                    active: selectedPeriod === '2024'
-                  }
-                ]}
-              />
+              {periodSelector}
             </div>
 
             {/* Filters */}
