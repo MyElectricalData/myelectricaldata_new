@@ -23,6 +23,9 @@ import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
 import { useIsDemo } from '@/hooks/useIsDemo'
+import { useAppMode } from '@/hooks/useAppMode'
+import { syncApi } from '@/api/sync'
+import { shouldSyncOfferCatalog } from '@/utils/simulatorCatalog'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
@@ -136,6 +139,36 @@ export default function Simulator() {
   const offersData = useMemo(() => {
     return allOffersIncludingExpired.filter((o) => !isOfferExpired(o))
   }, [allOffersIncludingExpired])
+
+  // Premier accès en mode client sans catalogue local (MED-264, #286) : copie du catalogue
+  // depuis la passerelle, une seule fois par visite, comme le Dashboard. La route sync/*
+  // n'existe pas en mode serveur.
+  const { isClientMode } = useAppMode()
+  const catalogSyncRequested = useRef(false)
+  const [catalogSync, setCatalogSync] = useState<'idle' | 'syncing' | 'error'>('idle')
+  useEffect(() => {
+    if (!shouldSyncOfferCatalog({
+      isClientMode,
+      offersCount: allOffersIncludingExpired.length,
+      providersCount: providersData.length,
+      loading: offersLoading || providersLoading,
+      alreadyRequested: catalogSyncRequested.current,
+    })) return
+    catalogSyncRequested.current = true
+    setCatalogSync('syncing')
+    logger.log('[Simulator] Catalogue local vide : copie depuis la passerelle')
+    syncApi.syncEnergyOffersNow()
+      .then((response) => {
+        if (response && response.success === false) throw new Error('copie refusée par le serveur')
+        setCatalogSync('idle')
+        queryClient.invalidateQueries({ queryKey: ['energy-providers'] })
+        queryClient.invalidateQueries({ queryKey: ['energy-offers'] })
+      })
+      .catch((error) => {
+        logger.warn('[Simulator] Copie du catalogue impossible :', error)
+        setCatalogSync('error')
+      })
+  }, [isClientMode, allOffersIncludingExpired.length, providersData.length, offersLoading, providersLoading, queryClient])
 
   // Selected PDL from global store + reference offer for shared PDLs
   const { selectedPdl, setSelectedPdl, impersonation, referenceOffers, setReferenceOffer } = usePdlStore()
@@ -2832,6 +2865,23 @@ export default function Simulator() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Copie du catalogue en cours ou impossible (MED-264, #286) */}
+      {catalogSync !== 'idle' && (
+        <div
+          data-testid="simulator-catalog-sync"
+          className={`mb-6 p-3 rounded-lg flex items-center gap-2 border ${catalogSync === 'syncing'
+            ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+            : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'}`}
+        >
+          {catalogSync === 'syncing' ? <Loader2 className="animate-spin flex-shrink-0" size={20} /> : <AlertCircle className="flex-shrink-0" size={20} />}
+          <p className="text-sm">
+            {catalogSync === 'syncing'
+              ? 'Copie du catalogue des offres depuis la passerelle, la simulation démarrera ensuite…'
+              : 'Le catalogue des offres n\'a pas pu être copié depuis la passerelle. Réessayez depuis le tableau de bord ou rechargez la page.'}
+          </p>
         </div>
       )}
 
