@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.61.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.3...2.61.0) (2026-12-20)
+
+### Features
+
+* **web:** MED-263 / simulateur visible dans le client local (menu, lien Contribuez vers la passerelle) ([0c3146c](https://github.com/MyElectricalData/myelectricaldata_new/commit/0c3146cd34cf09b7e822d362fbaf5160e4216751)), closes [#286](https://github.com/MyElectricalData/myelectricaldata_new/issues/286)
+
 ## [2.60.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.2...2.60.3) (2026-12-19)
 
 ### Bug Fixes
