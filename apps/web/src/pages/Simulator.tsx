@@ -118,7 +118,7 @@ export default function Simulator() {
   })
 
   // Fetch energy providers and offers
-  const { data: providersDataRaw, isLoading: providersLoading } = useQuery({
+  const { data: providersDataRaw, isLoading: providersLoading, isSuccess: providersLoaded } = useQuery({
     ...providersQueryOptions(),
     staleTime: 0,
   })
@@ -127,7 +127,7 @@ export default function Simulator() {
   const providersData = Array.isArray(providersDataRaw) ? providersDataRaw : []
 
   // Inclure l'historique pour pouvoir afficher l'offre utilisateur même si périmée
-  const { data: offersDataRaw, isLoading: offersLoading } = useQuery({
+  const { data: offersDataRaw, isLoading: offersLoading, isSuccess: offersLoaded } = useQuery({
     ...offersWithHistoryQueryOptions(),
     staleTime: 0, // Always refetch to ensure fresh data
   })
@@ -153,13 +153,25 @@ export default function Simulator() {
       isClientMode,
       offersCount: allOffersIncludingExpired.length,
       providersCount: providersData.length,
-      loading: offersLoading || providersLoading,
+      // Une lecture en échec n'est pas un catalogue vide : attendre une lecture réussie
+      loading: offersLoading || providersLoading || !offersLoaded || !providersLoaded,
       alreadyRequested: catalogSyncRequested.current,
     })) return
     catalogSyncRequested.current = true
     setCatalogSync('syncing')
     logger.log('[Simulator] Catalogue local vide : copie depuis la passerelle')
-    syncApi.syncEnergyOffersNow()
+    // Une copie déjà en cours (lancée par le Dashboard ou le planificateur) répond tout de suite
+    // `skipped` : redemander jusqu'à ce que la nôtre passe, sinon le catalogue resterait vide.
+    const syncCatalog = async () => {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const response = await syncApi.syncEnergyOffersNow()
+        const skipped = Boolean((response?.data as { skipped?: boolean } | undefined)?.skipped)
+        if (!skipped) return response
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+      }
+      throw new Error('copie du catalogue toujours en cours après une minute')
+    }
+    syncCatalog()
       .then((response) => {
         if (response && response.success === false) throw new Error('copie refusée par le serveur')
         setCatalogSync('idle')
@@ -170,7 +182,7 @@ export default function Simulator() {
         logger.warn('[Simulator] Copie du catalogue impossible :', error)
         setCatalogSync('error')
       })
-  }, [isClientMode, allOffersIncludingExpired.length, providersData.length, offersLoading, providersLoading, queryClient])
+  }, [isClientMode, allOffersIncludingExpired.length, providersData.length, offersLoading, providersLoading, offersLoaded, providersLoaded, queryClient])
 
   // Selected PDL from global store + reference offer for shared PDLs
   const { selectedPdl, setSelectedPdl, impersonation, referenceOffers, setReferenceOffer } = usePdlStore()
@@ -283,6 +295,22 @@ export default function Simulator() {
     setUserPickedPeriod(true)
     setSelectedPeriod(period)
   }, [])
+
+  // Extract available dates from cached data (dates with consumption data)
+  const availableDates = useMemo(() => {
+    const dates = new Set<string>()
+    if (hasReadings(cachedConsumptionData?.data)) {
+      const readings = getReadings(cachedConsumptionData.data)
+      readings.forEach((point) => {
+        if (point.date) {
+          // Extract just the date part (YYYY-MM-DD)
+          const dateStr = point.date.split(' ')[0].split('T')[0]
+          dates.add(dateStr)
+        }
+      })
+    }
+    return dates
+  }, [cachedConsumptionData])
 
   // Plage des relevés en cache : la seule donnée que le calcul lit (MED-264, #286)
   const cacheRange = useMemo(
@@ -429,7 +457,7 @@ export default function Simulator() {
     // l'utilisateur n'a rien choisi, une période par défaut sans aucun jour en cache
     // devient les 12 derniers mois du cache, avec une mention visible.
     if (!userPickedPeriod && (selectedPeriod === 'profile' || selectedPeriod === 'rolling')) {
-      const initial = resolveInitialPeriod({ start: startDate, end: endDate }, cacheRange)
+      const initial = resolveInitialPeriod({ start: startDate, end: endDate }, cacheRange, availableDates)
       if (initial.fallback) {
         return {
           simulationStartDate: initial.start,
@@ -441,10 +469,10 @@ export default function Simulator() {
     }
 
     return { simulationStartDate: startDate, simulationEndDate: endDate, periodLabel: label, periodFallback: false }
-  }, [selectedPeriod, customStartDate, customEndDate, profileRange, profileLabel, userPickedPeriod, cacheRange])
+  }, [selectedPeriod, customStartDate, customEndDate, profileRange, profileLabel, userPickedPeriod, cacheRange, availableDates])
 
   // Années proposées en raccourci : celles qui ont des relevés en cache
-  const simulationYears = useMemo(() => availableSimulationYears(cacheRange), [cacheRange])
+  const simulationYears = useMemo(() => availableSimulationYears(cacheRange, availableDates), [cacheRange, availableDates])
 
   // Get PDL details for demo auto-fetch
   const allPDLs: PDL[] = Array.isArray(pdlsData) ? pdlsData : []
@@ -465,21 +493,6 @@ export default function Simulator() {
     return hasReadings(cachedData?.data)
   }, [selectedPdl, queryClient, cachedConsumptionData])
 
-  // Extract available dates from cached data (dates with consumption data)
-  const availableDates = useMemo(() => {
-    const dates = new Set<string>()
-    if (hasReadings(cachedConsumptionData?.data)) {
-      const readings = getReadings(cachedConsumptionData.data)
-      readings.forEach((point) => {
-        if (point.date) {
-          // Extract just the date part (YYYY-MM-DD)
-          const dateStr = point.date.split(' ')[0].split('T')[0]
-          dates.add(dateStr)
-        }
-      })
-    }
-    return dates
-  }, [cachedConsumptionData])
 
   // Set first active PDL as selected by default
   useEffect(() => {
@@ -511,15 +524,28 @@ export default function Simulator() {
     hasSimulationRun.current = false
   }, [selectedPdl])
 
-  // Auto-recalculate simulation when period changes (if simulation was already run)
+  // Recalcul quand la période change : après un résultat, après une erreur, ou dès que
+  // l'utilisateur a choisi une période (sélecteur accessible avant le premier résultat, même
+  // sur un historique trop court pour l'auto-lancement). Un changement pendant un calcul est
+  // rejoué à sa fin, sinon le résultat de l'ancienne période s'afficherait sous les nouvelles
+  // dates (MED-264, #286).
+  const pendingPeriodRerun = useRef(false)
   useEffect(() => {
-    // Aussi après une erreur (« Aucune donnée en cache pour la période ») : le sélecteur
-    // est accessible avant le premier résultat (MED-264, #286)
-    if (((simulationResult && hasSimulationRun.current) || simulationError) && !isSimulating) {
-      logger.log('[Simulator] Period changed, re-running simulation...')
-      handleSimulation()
+    if (!((simulationResult && hasSimulationRun.current) || simulationError || userPickedPeriod)) return
+    if (isSimulating) {
+      pendingPeriodRerun.current = true
+      return
     }
+    logger.log('[Simulator] Period changed, re-running simulation...')
+    handleSimulation()
   }, [simulationStartDate, simulationEndDate]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (isSimulating || !pendingPeriodRerun.current) return
+    pendingPeriodRerun.current = false
+    logger.log('[Simulator] Period changed during the computation, re-running simulation...')
+    handleSimulation()
+  }, [isSimulating]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mark simulation as having run when results are set
   useEffect(() => {
@@ -2487,7 +2513,7 @@ export default function Simulator() {
 
         currentPage = checkNewPage(30, currentPage)
 
-        pdf.text(`  🟢 JOURS NORMAUX (~345 jours/an):`, margin + 3, y)
+        pdf.text(`  🟢 JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
         y += 5
         const ejpNormalCost = result.breakdown.ejpNormalKwh * result.offer.ejp_normal
         pdf.text(`    -> ${result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_normal, 5)} €/kWh = ${ejpNormalCost.toFixed(2)} €`, margin + 3, y)
@@ -3605,12 +3631,12 @@ export default function Simulator() {
                                         <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
                                           <span className="flex-shrink-0 text-base">⚠️</span>
                                           <div>
-                                            <strong>Estimation des jours de pointe :</strong> Les 20 jours EJP sont estimés à partir des 20 premiers jours Tempo Rouge.
-                                            {result.breakdown.ejpPeakDaysCount < 20 && (
-                                              <> Seulement <strong>{result.breakdown.ejpPeakDaysCount} jours détectés</strong> sur votre période (saison Tempo incomplète). Le tarif EJP utilise 20 jours de pointe par an (novembre à mars).</>
+                                            <strong>Estimation des jours de pointe :</strong> Les 22 jours EJP de chaque saison (1er novembre au 31 mars) sont estimés à partir des 22 premiers jours Tempo Rouge de la saison.
+                                            {result.breakdown.ejpPeakDaysCount < 22 && (
+                                              <> Seulement <strong>{result.breakdown.ejpPeakDaysCount} jours détectés</strong> sur votre période (saison incomplète ou hors saison).</>
                                             )}
-                                            {result.breakdown.ejpPeakDaysCount >= 20 && (
-                                              <> {result.breakdown.ejpPeakDaysCount} jours retenus sur la période.</>
+                                            {result.breakdown.ejpPeakDaysCount >= 22 && (
+                                              <> {result.breakdown.ejpPeakDaysCount} jours retenus sur la période (22 au plus par saison).</>
                                             )}
                                             {' '}Les jours EJP réels sont signalés par EDF et peuvent différer.
                                           </div>
@@ -4017,8 +4043,8 @@ export default function Simulator() {
                                             {result.offerType === 'EJP' && (
                                               <div className="space-y-2">
                                                 <p className="text-xs text-gray-600 dark:text-gray-400 italic">
-                                                  L'option EJP applique un tarif normal 345 jours/an et un tarif de pointe mobile 20 jours/an. Les jours de pointe sont estimés à partir des 20 premiers jours Tempo Rouge.
-                                                  {result.breakdown.ejpPeakDaysCount < 20 && (
+                                                  L'option EJP applique un tarif de pointe mobile 22 jours par saison (1er novembre au 31 mars) et un tarif normal les autres jours. Les jours de pointe sont estimés à partir des 22 premiers jours Tempo Rouge de chaque saison.
+                                                  {result.breakdown.ejpPeakDaysCount < 22 && (
                                                     <span className="text-amber-600 dark:text-amber-400 font-semibold"> ⚠️ Seulement {result.breakdown.ejpPeakDaysCount} jours détectés (période incomplète).</span>
                                                   )}
                                                 </p>

@@ -28,12 +28,24 @@ export function cacheDayRange(readings: Iterable<{ date: string }>): CacheDayRan
   return first !== null && last !== null ? { first, last } : null
 }
 
-/** Énumère les années civiles de la plage de la plus récente à la plus ancienne, ou renvoie une liste vide sans plage. */
-export function availableSimulationYears(range: CacheDayRange | null): number[] {
+/**
+ * Énumère les années civiles de la plage de la plus récente à la plus ancienne, ou renvoie une liste vide sans plage.
+ * Avec `coveredDays` (jours réellement en cache), une année sans aucun relevé (trou de l'historique) est écartée.
+ */
+export function availableSimulationYears(range: CacheDayRange | null, coveredDays?: ReadonlySet<string>): number[] {
   if (!range) return []
+  const yearsWithData = coveredDays ? new Set(Array.from(coveredDays, day => Number(day.slice(0, 4)))) : null
   const years: number[] = []
-  for (let year = Number(range.last.slice(0, 4)); year >= Number(range.first.slice(0, 4)); year--) years.push(year)
+  for (let year = Number(range.last.slice(0, 4)); year >= Number(range.first.slice(0, 4)); year--) {
+    if (!yearsWithData || yearsWithData.has(year)) years.push(year)
+  }
   return years
+}
+
+/** Vrai si un jour couvert tombe dans la plage (bornes incluses). */
+function hasCoveredDay(start: string, end: string, coveredDays: ReadonlySet<string>): boolean {
+  for (const day of coveredDays) if (day >= start && day <= end) return true
+  return false
 }
 
 /**
@@ -54,14 +66,18 @@ export interface InitialPeriod {
 }
 
 /**
- * Conserve la préférence si le cache est absent ou si au moins un jour est commun, bornes incluses.
+ * Conserve la préférence si le cache est absent ou si au moins un jour est commun, bornes incluses
+ * (avec `coveredDays`, un jour réellement couvert : un trou de l'historique ne compte pas).
  * Sinon, active le repli et couvre les 365 jours se terminant à range.last, sans remonter avant range.first.
  */
 export function resolveInitialPeriod(
   preferred: { start: string; end: string },
   range: CacheDayRange | null,
+  coveredDays?: ReadonlySet<string>,
 ): InitialPeriod {
-  if (!range || (preferred.start <= range.last && preferred.end >= range.first)) {
+  const overlaps = range !== null && preferred.start <= range.last && preferred.end >= range.first &&
+    (!coveredDays || hasCoveredDay(preferred.start, preferred.end, coveredDays))
+  if (!range || overlaps) {
     return { start: preferred.start, end: preferred.end, fallback: false }
   }
   const start = dayFromIndex(Math.max(dayIndex(range.last) - 364, dayIndex(range.first)))

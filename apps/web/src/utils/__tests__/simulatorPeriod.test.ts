@@ -105,3 +105,22 @@ describe('Date minimale de simulation', () => {
     expect(simulationMinDate(null)).toBeUndefined()
   })
 })
+
+describe('Historique troué : jours réellement couverts (revue MED-264)', () => {
+  const range = { first: '2024-01-01', last: '2026-12-15' }
+  const covered = new Set(['2024-01-01', '2024-06-15', '2026-03-01', '2026-12-15'])
+
+  it('ne propose pas une année sans aucun relevé entre les deux bornes du cache', () => {
+    expect(availableSimulationYears(range, covered)).toEqual([2026, 2024])
+  })
+
+  it('replie la préférence qui tombe dans le trou sur les 12 derniers mois du cache', () => {
+    expect(resolveInitialPeriod({ start: '2025-01-01', end: '2025-12-31' }, range, covered))
+      .toEqual({ start: '2025-12-16', end: '2026-12-15', fallback: true })
+  })
+
+  it('garde la préférence qui contient au moins un jour couvert', () => {
+    expect(resolveInitialPeriod({ start: '2024-06-01', end: '2024-06-30' }, range, covered))
+      .toEqual({ start: '2024-06-01', end: '2024-06-30', fallback: false })
+  })
+})
