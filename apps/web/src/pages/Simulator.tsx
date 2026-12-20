@@ -26,6 +26,8 @@ import { useIsDemo } from '@/hooks/useIsDemo'
 import { useAppMode } from '@/hooks/useAppMode'
 import { syncApi } from '@/api/sync'
 import { shouldSyncOfferCatalog } from '@/utils/simulatorCatalog'
+import { findUncoloredDays, selectEjpPeakDays } from '@/utils/simulatorCalendar'
+import { partitionSimulationResults } from '@/utils/simulatorRanking'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
@@ -236,6 +238,8 @@ export default function Simulator() {
   // Simulation state
   const [isSimulating, setIsSimulating] = useState(false)
   const [simulationResult, setSimulationResult] = useState<any>(null)
+  // Offres Tempo ou EJP non chiffrables (jours sans couleur) : hors classement, liste à part (MED-264, #286)
+  const [unpriceableResults, setUnpriceableResults] = useState<any[]>([])
   // Couverture des données de la dernière simulation (MED-255, #279)
   const [simulationCoverage, setSimulationCoverage] = useState<SimulatorCoverage | null>(null)
   const [_fetchProgress, setFetchProgress] = useState<{current: number, total: number, phase: string}>({current: 0, total: 0, phase: ''})
@@ -495,6 +499,7 @@ export default function Simulator() {
   // Clear simulation result when PDL changes
   useEffect(() => {
     setSimulationResult(null)
+    setUnpriceableResults([])
     setSimulationCoverage(null)
     setSimulationError(null)
     setHasAutoLaunched(false)
@@ -701,7 +706,10 @@ export default function Simulator() {
       }
 
       // Calculer les simulations pour chaque offre
+      const computeStart = performance.now()
       const result = calculateSimulationsForAllOffers(allData, offersToSimulate, providersData || [], tempoColors, pdl, zenFlexCalendar)
+      // Temps de calcul (MED-264, #286), lisible avec le mode debug
+      logger.log(`[Simulator] Calcul : ${Math.round(performance.now() - computeStart)} ms pour ${allPoints.length} relevés et ${offersToSimulate.length} offres (${startDate} -> ${endDate})`)
 
       logger.log('Simulation result:', result)
 
@@ -709,8 +717,15 @@ export default function Simulator() {
         throw new Error('Aucun résultat de simulation généré')
       }
 
-      setSimulationResult(result)
+      // Une offre non chiffrable ne doit jamais être classée : ni meilleure offre, ni rang, ni PDF
+      const { ranked, unpriceable } = partitionSimulationResults(result)
+      setUnpriceableResults(unpriceable)
       setSimulationCoverage(coverage)
+      if (ranked.length === 0) {
+        setSimulationResult(null)
+        throw new Error('Aucune offre chiffrable : les couleurs Tempo de la période sont incomplètes')
+      }
+      setSimulationResult(ranked)
     } catch (error: any) {
       console.error('Simulation error:', error)
       const errorMessage = error.message || 'Erreur inconnue'
@@ -818,6 +833,17 @@ export default function Simulator() {
     // Heures creuses du PDL au jour du relevé (heures creuses saisonnières, #218). Les offres Tempo et
     // Zen Flex gardent leur propre grille et n'appellent pas isOffpeakHour.
     const offpeakConfigAt = offpeakConfigResolver(pdl?.offpeak_hours)
+
+    // Couleurs Tempo et jours EJP, calculés une fois pour toutes les offres (MED-264, #286) :
+    // un jour sans couleur rend l'offre Tempo (tout jour) ou EJP (jour de saison) non chiffrable,
+    // plus de repli en Bleu ; l'EJP prend 22 jours rouges par saison, et non 20 sur toute la plage.
+    const colorOf = (day: string) => tempoColorMap.get(day)
+    const tempoUncoloredDays = findUncoloredDays(uniqueDays, colorOf)
+    const ejpUncoloredDays = findUncoloredDays(uniqueDays, colorOf, { seasonOnly: true })
+    const ejpPeakDays = selectEjpPeakDays(uniqueDays, colorOf)
+    if (tempoUncoloredDays.length > 0) {
+      logger.warn(`[SIMULATOR] ${tempoUncoloredDays.length} jour(s) sans couleur Tempo : offres Tempo non chiffrables`, tempoUncoloredDays.slice(0, 5))
+    }
 
     // Simulate each offer
     const results = offers.map((offer) => {
@@ -1087,11 +1113,8 @@ export default function Simulator() {
             if (isHC) redHcKwh += kwh
             else redHpKwh += kwh
           } else {
+            // Jour sans couleur : l'offre est non chiffrable (uncoloredDays), aucun repli
             colorStats.UNKNOWN++
-            // Fallback: if color not found, distribute evenly
-            // (should not happen if TEMPO data is complete)
-            if (isHC) blueHcKwh += kwh / 3
-            else blueHpKwh += kwh / 3
           }
         })
 
@@ -1116,21 +1139,12 @@ export default function Simulator() {
           energyCost: energyCost.toFixed(2)
         })
       } else if (offer.offer_type === 'EJP' && offer.ejp_normal && offer.ejp_peak) {
-        // EJP calculation: 345 jours normaux + 20 jours de pointe mobile (par an)
-        // Approximation : les 20 premiers jours RED TEMPO servent de proxy pour les jours EJP
+        // EJP : 22 jours de pointe mobile par saison (1er novembre au 31 mars), approchés par
+        // les jours rouges Tempo (ejpPeakDays, calculé avant la boucle des offres)
         logger.log(`[SIMULATOR] EJP calculation for ${offer.name}`)
 
-        // Collecter les jours RED TEMPO de la période sélectionnée, triés chronologiquement, limités à 20
-        const redDays = new Set<string>()
-        allConsumptionFinal.forEach((item) => {
-          const color = tempoColorMap.get(item.dateOnly)
-          if (color === 'RED') redDays.add(item.dateOnly)
-        })
-        const sortedRedDays = Array.from(redDays).sort()
-        const ejpPeakDays = new Set(sortedRedDays.slice(0, 20))
-
         ejpPeakDaysCount = ejpPeakDays.size
-        logger.log(`[EJP] Found ${redDays.size} RED days in period, using first ${ejpPeakDaysCount} as EJP peak days`)
+        logger.log(`[EJP] ${ejpPeakDaysCount} jours de pointe (22 au plus par saison)`)
         logger.log(`[EJP] Peak days:`, Array.from(ejpPeakDays).sort())
 
         allConsumptionFinal.forEach((item) => {
@@ -1226,6 +1240,13 @@ export default function Simulator() {
         breakdown = { ejpNormalKwh, ejpPeakKwh, ejpPeakDaysCount }
       }
 
+      // Jours sans couleur qui empêchent de chiffrer l'offre (MED-264, #286)
+      const uncoloredDays = offer.offer_type === 'TEMPO'
+        ? tempoUncoloredDays.length
+        : offer.offer_type === 'EJP' && offer.ejp_normal && offer.ejp_peak
+          ? ejpUncoloredDays.length
+          : 0
+
       // Remove power (kVA) from offer name for cleaner display
       const offerNameWithoutPower = offer.name.replace(/\s*-?\s*\d+\s*kVA\s*/i, '').trim()
 
@@ -1242,6 +1263,7 @@ export default function Simulator() {
         totalKwh,
         breakdown,
         validFrom: offer.valid_from,
+        uncoloredDays,
         offer, // Include full offer object for detailed view
       }
     })
@@ -1357,6 +1379,14 @@ export default function Simulator() {
     // Find the result matching the selected offer ID (search in all results)
     return simulationResult.find((r) => r.offerId === currentPdl.selected_offer_id) || null
   }, [simulationResult, pdlsData, selectedPdl, isSharedPdl, referenceOffer])
+
+  // Offre actuelle (ou de référence) quand elle n'est pas chiffrable : signalée, jamais chiffrée
+  const currentOfferUnpriceable = useMemo(() => {
+    if (unpriceableResults.length === 0) return null
+    const currentPdl = Array.isArray(pdlsData) ? pdlsData.find((p) => p.usage_point_id === selectedPdl) : undefined
+    const offerId = isSharedPdl && referenceOffer ? referenceOffer.offerId : currentPdl?.selected_offer_id
+    return offerId ? unpriceableResults.find((r) => r.offerId === offerId) || null : null
+  }, [unpriceableResults, pdlsData, selectedPdl, isSharedPdl, referenceOffer])
 
   // Ensure current offer is always included at the end if not in top 80
   const displayResults = useMemo(() => {
@@ -1633,6 +1663,7 @@ export default function Simulator() {
 
       // Reset simulation state
       setSimulationResult(null)
+      setUnpriceableResults([])
       setSimulationError(null)
       setFetchProgress({current: 0, total: 0, phase: ''})
 
@@ -1745,6 +1776,11 @@ export default function Simulator() {
     infoY += 5
     pdf.text(`• Nombre d'offres comparées: ${simulationResult.length}`, margin + 3, infoY)
     infoY += 5
+    if (unpriceableResults.length > 0) {
+      // Offres non chiffrables (MED-264, #286) : signalées, jamais classées
+      pdf.text(`• Offres non chiffrables (jours sans couleur Tempo), hors classement: ${unpriceableResults.length}`, margin + 3, infoY)
+      infoY += 5
+    }
     pdf.text(`• Meilleure offre: ${bestOffer.providerName} - ${bestOffer.offerName}`, margin + 3, infoY)
     infoY += 5
     pdf.text(`  Coût ${periodWording(summaryPeriod)}: ${bestOffer.totalCost.toFixed(2)} €`, margin + 3, infoY)
@@ -2924,6 +2960,35 @@ export default function Simulator() {
               <span>Cliquez sur "Récupérer"</span>
               <ArrowRight className="w-4 h-4" />
               <span>Comparez les offres</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Offres non chiffrables (MED-264, #286) */}
+      {unpriceableResults.length > 0 && (
+        <div className="mb-6 p-4 rounded-lg border bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700" data-testid="simulator-unpriceable">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" size={20} />
+            <div className="text-sm text-amber-900 dark:text-amber-100">
+              <p className="font-semibold">
+                {unpriceableResults.length} offre{unpriceableResults.length > 1 ? 's' : ''} non chiffrable{unpriceableResults.length > 1 ? 's' : ''}, hors classement
+              </p>
+              <p className="mt-1">
+                La couleur Tempo de certains jours de la période est inconnue : le coût de ces offres ne peut pas être calculé.
+                Elles ne sont ni classées, ni retenues comme meilleure offre, ni reprises dans le PDF.
+                {currentOfferUnpriceable && ` Votre offre actuelle (${currentOfferUnpriceable.offerName}) en fait partie.`}
+              </p>
+              <ul className="mt-2 space-y-1">
+                {unpriceableResults.map((result) => (
+                  <li key={result.offerId} className="flex flex-wrap items-center gap-2">
+                    <span>{result.providerName} - {result.offerName}</span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-200 dark:bg-amber-800 text-amber-900 dark:text-amber-100">
+                      non chiffrable ({result.uncoloredDays} jour{result.uncoloredDays > 1 ? 's' : ''} sans couleur)
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         </div>
