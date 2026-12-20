@@ -1,3 +1,9 @@
+/**
+ * Classement du simulateur (MED-264, issue #286) : une offre Tempo ou EJP dont un jour
+ * n'a pas de couleur n'a pas de prix fiable. Elle sort du classement (liste à part), pour
+ * ne jamais devenir la meilleure offre de l'écran ou de la synthèse PDF.
+ */
+
 /** Coût simulé d'une offre et nombre éventuel de jours sans couleur. */
 export interface RankableResult {
   offerName: string
@@ -10,14 +16,24 @@ export interface RankableResult {
  * Dès un jour sans couleur, range l'offre à part, par nom selon l'ordre alphabétique français.
  */
 export function partitionSimulationResults<T extends RankableResult>(
-  _results: T[],
+  results: T[],
 ): { ranked: T[]; unpriceable: T[] } {
-  throw new Error('MED-264 : a implementer')
+  const ranked = results.filter(result => !isUnpriceable(result)).sort((a, b) => a.totalCost - b.totalCost)
+  const unpriceable = results.filter(isUnpriceable).sort((a, b) => a.offerName.localeCompare(b.offerName, 'fr'))
+  return { ranked, unpriceable }
+}
+
+/** Vrai dès un jour sans couleur : le coût de l'offre ne peut pas être calculé. */
+export function isUnpriceable(result: RankableResult): boolean {
+  return (result.uncoloredDays ?? 0) > 0
 }
 
 /** Renvoie la première et la dernière offre classées et la différence de leurs coûts, ou null si le classement est vide. */
 export function rankingSummary<T extends RankableResult>(
-  _ranked: T[],
+  ranked: T[],
 ): { best: T; worst: T; savings: number } | null {
-  throw new Error('MED-264 : a implementer')
+  if (ranked.length === 0) return null
+  const best = ranked[0]
+  const worst = ranked[ranked.length - 1]
+  return { best, worst, savings: worst.totalCost - best.totalCost }
 }
