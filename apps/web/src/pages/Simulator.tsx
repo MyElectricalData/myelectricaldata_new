@@ -27,7 +27,7 @@ import { useAppMode } from '@/hooks/useAppMode'
 import { syncApi } from '@/api/sync'
 import { shouldSyncOfferCatalog } from '@/utils/simulatorCatalog'
 import { findUncoloredDays, selectEjpPeakDays } from '@/utils/simulatorCalendar'
-import { partitionSimulationResults } from '@/utils/simulatorRanking'
+import { offerUncoloredDays, partitionSimulationResults } from '@/utils/simulatorRanking'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
@@ -1241,11 +1241,8 @@ export default function Simulator() {
       }
 
       // Jours sans couleur qui empêchent de chiffrer l'offre (MED-264, #286)
-      const uncoloredDays = offer.offer_type === 'TEMPO'
-        ? tempoUncoloredDays.length
-        : offer.offer_type === 'EJP' && offer.ejp_normal && offer.ejp_peak
-          ? ejpUncoloredDays.length
-          : 0
+      // (Tempo, EJP, offres saisonnières à prix de jour de pointe)
+      const uncoloredDays = offerUncoloredDays({ ...offer, offerType }, { tempo: tempoUncoloredDays.length, season: ejpUncoloredDays.length })
 
       // Remove power (kVA) from offer name for cleaner display
       const offerNameWithoutPower = offer.name.replace(/\s*-?\s*\d+\s*kVA\s*/i, '').trim()
@@ -2975,7 +2972,7 @@ export default function Simulator() {
                 {unpriceableResults.length} offre{unpriceableResults.length > 1 ? 's' : ''} non chiffrable{unpriceableResults.length > 1 ? 's' : ''}, hors classement
               </p>
               <p className="mt-1">
-                La couleur Tempo de certains jours de la période est inconnue : le coût de ces offres ne peut pas être calculé.
+                La couleur Tempo de certains jours de la période est inconnue : le coût de ces offres (Tempo, EJP, jours de pointe) ne peut pas être calculé.
                 Elles ne sont ni classées, ni retenues comme meilleure offre, ni reprises dans le PDF.
                 {currentOfferUnpriceable && ` Votre offre actuelle (${currentOfferUnpriceable.offerName}) en fait partie.`}
               </p>

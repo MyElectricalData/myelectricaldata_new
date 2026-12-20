@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { partitionSimulationResults, rankingSummary } from '../simulatorRanking'
+import { offerUncoloredDays, partitionSimulationResults, rankingSummary } from '../simulatorRanking'
 
 describe('Classement des offres chiffrables', () => {
   const tempo = { offerName: 'Tempo', totalCost: 50, uncoloredDays: 1 }
@@ -45,5 +45,33 @@ describe('Synthèse du classement', () => {
     const middle = { offerName: 'Tempo', totalCost: 135 }
     const worst = { offerName: 'Heures creuses', totalCost: 180.75 }
     expect(rankingSummary([best, middle, worst])).toEqual({ best, worst, savings: 55.5 })
+  })
+})
+
+describe('Jours sans couleur qui comptent pour une offre', () => {
+  const counts = { tempo: 7, season: 3 }
+
+  it('compte tous les jours sans couleur pour une offre Tempo', () => {
+    expect(offerUncoloredDays({ offerType: 'TEMPO' }, counts)).toBe(7)
+  })
+
+  it('compte les seuls jours de saison pour une offre EJP chiffrée', () => {
+    expect(offerUncoloredDays({ offerType: 'EJP', ejp_normal: 0.15, ejp_peak: 0.9 }, counts)).toBe(3)
+  })
+
+  it('compte les jours de saison pour une offre saisonnière à prix de jour de pointe (proxy rouge Tempo)', () => {
+    const flexiPointe = { offerType: 'SEASONAL', hc_price_winter: 0.2, hp_price_winter: 0.3, peak_day_price: 0.8 }
+    expect(offerUncoloredDays(flexiPointe, counts)).toBe(3)
+  })
+
+  it.each([
+    { offerType: 'SEASONAL', hc_price_winter: 0.2, hp_price_winter: 0.3, peak_day_price: 0 },
+    { offerType: 'SEASONAL', hc_price_winter: 0.2, hp_price_winter: 0.3, peak_day_price: null },
+    { offerType: 'ZEN_FLEX', hc_price_winter: 0.2, hp_price_winter: 0.3, peak_day_price: 0.8 },
+    { offerType: 'EJP', ejp_normal: 0.15, ejp_peak: null },
+    { offerType: 'BASE' },
+    { offerType: 'HC_HP' },
+  ])('ignore les couleurs pour une offre qui ne les lit pas ($offerType)', offer => {
+    expect(offerUncoloredDays(offer, counts)).toBe(0)
   })
 })

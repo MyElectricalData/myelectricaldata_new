@@ -37,3 +37,29 @@ export function rankingSummary<T extends RankableResult>(
   const worst = ranked[ranked.length - 1]
   return { best, worst, savings: worst.totalCost - best.totalCost }
 }
+
+/** Champs d'une offre qui disent si son prix dépend des couleurs Tempo. */
+export interface ColorDependentOffer {
+  /** Type effectif du simulateur (ZEN_FLEX pour les offres Option Flex) */
+  offerType: string
+  ejp_normal?: number | null
+  ejp_peak?: number | null
+  hc_price_winter?: number | null
+  hp_price_winter?: number | null
+  peak_day_price?: number | null
+}
+
+/**
+ * Jours sans couleur qui empêchent de chiffrer l'offre : tous pour Tempo ; les seuls jours
+ * de saison (1er novembre au 31 mars) pour l'EJP et les offres saisonnières à prix de jour
+ * de pointe, qui prennent les jours rouges Tempo comme proxy. 0 pour une offre qui ne lit
+ * pas les couleurs.
+ */
+export function offerUncoloredDays(offer: ColorDependentOffer, counts: { tempo: number; season: number }): number {
+  if (offer.offerType === 'TEMPO') return counts.tempo
+  if (offer.offerType === 'EJP') return offer.ejp_normal && offer.ejp_peak ? counts.season : 0
+  if (offer.offerType === 'SEASONAL' && offer.hc_price_winter && offer.hp_price_winter && (offer.peak_day_price ?? 0) > 0) {
+    return counts.season
+  }
+  return 0
+}
