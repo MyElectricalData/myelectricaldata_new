@@ -20,6 +20,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { adminApi } from '@/api/admin'
 import { energyApi } from '@/api/energy'
 import { infoApi } from '@/api/info'
+import { GATEWAY_DASHBOARD_URL } from '@/utils/gatewayUrls'
 
 export default function Layout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth()
@@ -111,7 +112,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     { to: '/dashboard', icon: Home, label: 'Tableau de bord' },
     { to: '/production', icon: Sun, label: 'Production' },
     { to: '/balance', icon: Scale, label: 'Bilan' },
-    { to: '/simulator', icon: Calculator, label: 'Simulateur', serverOnly: true },
+    { to: '/simulator', icon: Calculator, label: 'Simulateur' },
     { to: '/contribute', icon: Users, label: 'Contribuer', serverOnly: true, hasBadge: true },
     { to: '/tempo', icon: Calendar, label: 'Tempo' },
     { to: '/zen-flex', icon: CalendarDays, label: 'Zen Flex' },
@@ -562,10 +563,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               {!sidebarCollapsed && <span className="font-medium">Aide</span>}
             </Link>
 
-            {/* Lien vers la passerelle (simulateur, contributions, compte) - mode client */}
+            {/* Lien vers la passerelle (contributions, compte) - mode client */}
             {isClientMode && (
               <a
-                href="https://www.v2.myelectricaldata.fr/dashboard"
+                href={GATEWAY_DASHBOARD_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -949,10 +950,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <span className="font-medium">Aide</span>
             </Link>
 
-            {/* Lien vers la passerelle (simulateur, contributions, compte) - mode client */}
+            {/* Lien vers la passerelle (contributions, compte) - mode client */}
             {isClientMode && (
               <a
-                href="https://www.v2.myelectricaldata.fr/dashboard"
+                href={GATEWAY_DASHBOARD_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center gap-3 px-3 py-2.5 rounded-md transition-colors hover:bg-gray-100 dark:hover:bg-gray-700"

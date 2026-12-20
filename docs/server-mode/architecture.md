@@ -534,5 +534,5 @@ BACKEND_URL=https://api.myelectricaldata.fr
 | **Rate limiting** | 5 req/s + quotas | Géré par API distante |
 | **Exports** | Non | Home Assistant, MQTT, etc. |
 | **Page d'accueil** | Landing page | Redirection /dashboard |
-| **Simulateur** | Oui | Non |
+| **Simulateur** | Oui | Oui (calcul dans le navigateur, contribution sur la passerelle) |
 | **FAQ** | Oui | Non |
