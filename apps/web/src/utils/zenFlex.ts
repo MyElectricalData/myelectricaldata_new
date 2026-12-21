@@ -66,6 +66,10 @@ export function getZenFlexDayPrices(
   }
 }
 
+// Formateurs réutilisés : en construire un par relevé coûte cher sur deux ans de demi-heures (MED-269)
+const PARIS_DATE_FORMAT = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' })
+const PARIS_CLOCK_FORMAT = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+
 /**
  * Jour civil de Paris (YYYY-MM-DD) d'un relevé. Une chaîne sans fuseau (format des relevés Enedis) est déjà
  * en heure locale de Paris : sa date est gardée telle quelle. Un instant (Date, chaîne en Z ou avec décalage)
@@ -80,7 +84,7 @@ export function zenFlexDateKey(value: string | Date): string {
     return zenFlexDateKey(new Date(normalized))
   }
   // en-CA rend YYYY-MM-DD
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Paris', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value)
+  return PARIS_DATE_FORMAT.format(value)
 }
 
 /**
@@ -92,8 +96,7 @@ export function zenFlexClock(value: string): { hour: number; minute: number } {
   const naive = !/(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)
   const literal = normalized.match(/T(\d{2}):(\d{2})/)
   if (naive && literal) return { hour: parseInt(literal[1], 10), minute: parseInt(literal[2], 10) }
-  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Paris', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    .formatToParts(new Date(normalized))
+  const parts = PARIS_CLOCK_FORMAT.formatToParts(new Date(normalized))
   const get = (type: string) => parseInt(parts.find((p) => p.type === type)?.value ?? '0', 10)
   return { hour: get('hour'), minute: get('minute') }
 }
