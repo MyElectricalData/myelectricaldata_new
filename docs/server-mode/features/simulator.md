@@ -28,7 +28,7 @@ L'API Enedis limite les requêtes à **7 jours consécutifs maximum**. Pour réc
 2. **Chevauchement** : Les périodes se chevauchent d'**1 jour** pour éviter les pertes de données
    - Exemple : Période 1 (4-10 oct) → Période 2 (10-16 oct) → Période 3 (16-22 oct)
    - L'avancement est de **6 jours** au lieu de 7 pour créer le chevauchement
-3. **Détection des duplicats** : Les doublons sont automatiquement filtrés lors de l'agrégation
+3. **Détection des duplicats** : Les doublons sont automatiquement filtrés lors de l'agrégation, sauf l'heure répétée du passage à l'heure d'hiver, gardée deux fois (MED-268)
 
 **Raison du chevauchement** : L'API Enedis ne garantit pas toujours 7 jours complets par période (souvent seulement 6 jours retournés). Le chevauchement assure qu'aucun jour n'est manqué.
 
@@ -191,10 +191,10 @@ Si des duplicats sont détectés, un avertissement est affiché en console mais 
 
 Les périodes qui incluent un changement d'heure (passage heure d'été/hiver) peuvent avoir plus ou moins de 288 points (7 jours × 48 points/jour en PT30M) :
 
-- **Passage hiver** : +50 points (1 heure répétée)
-- **Passage été** : -50 points (1 heure sautée)
+- **Passage à l'heure d'hiver** (dernier dimanche d'octobre) : 50 points ce jour-là (+2), 02:00 et 02:30 répétées au même horodatage naïf (été puis hiver)
+- **Passage à l'heure d'été** (dernier dimanche de mars) : 46 points (-2), aucun 02:xx
 
-Ceci est géré automatiquement par le découpage en périodes.
+Les deux occurrences de l'heure répétée sont gardées : la déduplication porte sur (date, rang d'occurrence), pas sur la seule date (`dedupeReadings`, MED-268, cf. `docs/specs/pages/05-simulator.md`).
 
 ## Interface utilisateur
 

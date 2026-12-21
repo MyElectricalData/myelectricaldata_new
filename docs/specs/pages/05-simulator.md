@@ -141,6 +141,14 @@ Code : `apps/web/src/utils/simulatorPeriod.ts` (`cacheDayRange`, `resolveInitial
 - **Selecteur accessible avant le premier resultat** des que le cache a des donnees (historique court, erreur, aucune periode par defaut) ; choisir une periode relance le calcul, y compris pendant un calcul en cours (rejoue a la fin).
 - **Catalogue vide en mode client** : la page lance `POST sync/energy-offers/now` une seule fois par visite (bandeau d'attente), relance toutes les 3 s si une copie est deja en cours (`skipped`, 20 essais) en relisant le catalogue avant chaque relance. Jamais en mode serveur (la route `sync/*` n'y existe pas), jamais si la lecture du catalogue a echoue.
 
+## Changement d'heure et doublons (MED-268)
+
+Enedis horodate la courbe en heure locale sans décalage. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 arrivent deux fois (été puis hiver) : la journée compte **50 demi-heures**, et son énergie est la somme des 50. Le jour du passage à l'heure d'été, 46 demi-heures, rien à faire.
+
+- `dedupeReadings` (`utils/enedisMeasure.ts`) dédoublonne sur (date, rang d'occurrence) dans l'ordre d'arrivée, le premier gagne : une date une fois, sauf 02:xx le dernier dimanche d'octobre, deux fois. Utilisée par les deux chargements de la courbe (`useUnifiedDataFetch`, `useConsumptionFetch`) et par le simulateur.
+- `mergeMeasures` (réponse partielle ajoutée au cache) fusionne **par lot** : pour chaque horodatage, le lot qui en porte le plus gagne (à égalité, la réponse neuve). Jamais l'addition, qui compterait deux fois la même occurrence d'été.
+- `consumptionPointsFromMeasures` (`utils/simulatorReadings.ts`) convertit les relevés en Wh et applique cette déduplication avant les calculs. Avant MED-268, la déduplication sur la seule date jetait la 2e occurrence : jusqu'à ~1,7 kWh par an et par PDL.
+
 ## Alerte de couverture partielle (#279, MED-255)
 
 Code : `apps/web/src/utils/simulatorCoverage.ts` (`computeSimulatorCoverage`, `describeSimulatorCoverage`), bandeau `apps/web/src/pages/Simulator/components/CoverageWarning.tsx`.
