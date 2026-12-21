@@ -129,7 +129,7 @@ async def test_rejoue_le_petit_trou(db, horloge, svc, faux, jours):
 
     await svc.update_tempo_cache(db)
 
-    assert (minuit(jours[0]), minuit(jours[-1] + UN_JOUR)) in faux.appels
+    assert (minuit(jours[0] - UN_JOUR), minuit(jours[-1] + 2 * UN_JOUR)) in faux.appels
     await verifier_jours_bleus(db, jours)
 
 
@@ -197,7 +197,7 @@ async def test_rejoue_le_trou_de_dix_jours(db, horloge, svc, faux):
 
     await svc.update_tempo_cache(db)
 
-    assert faux.appels.count((minuit(date(2025, 3, 1)), minuit(date(2025, 3, 11)))) == 1
+    assert faux.appels.count((minuit(date(2025, 2, 28)), minuit(date(2025, 3, 12)))) == 1
     await verifier_jours_bleus(db, jours)
 
 
@@ -212,7 +212,7 @@ async def test_controle_tout_l_historique_depuis_le_premier_jour(db, horloge, sv
 
     await svc.update_tempo_cache(db)
 
-    assert (minuit(jour), minuit(jour + UN_JOUR)) in faux.appels
+    assert (minuit(jour - UN_JOUR), minuit(jour + 2 * UN_JOUR)) in faux.appels
     await verifier_jours_bleus(db, [jour])
 
 
@@ -261,3 +261,63 @@ async def test_un_refus_http_de_rte_ne_relance_pas_toutes_les_dix_minutes(db, ho
     horloge.instant += UN_JOUR
     await svc.update_tempo_cache(db)
     assert faux.nombre_appels_couvrant(DIMANCHE) == 2
+
+
+# Fenêtre élargie (ordre de la pilote MED-135) : jamais une demande d'un seul jour à RTE
+
+
+async def test_un_trou_d_un_jour_demande_au_moins_trois_jours_a_rte(db, horloge, svc, faux):
+    """Veille du jour manquant au surlendemain : même largeur que l'étape J-1..J+1 déjà éprouvée en prod."""
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.connus.add(DIMANCHE)
+
+    await svc.update_tempo_cache(db)
+
+    historiques = faux.appels[1:]
+    assert historiques == [(minuit(DIMANCHE - UN_JOUR), minuit(DIMANCHE + 2 * UN_JOUR))]
+    assert all((fin - debut).days >= 3 for debut, fin in historiques)
+    await verifier_jours_bleus(db, [DIMANCHE])
+
+
+async def test_la_garde_ne_porte_que_sur_le_jour_manquant(db, horloge, svc, faux):
+    """Les voisins déjà en base, réécrits par la fenêtre élargie, ne sont pas des jours « tentés »."""
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.connus.update({DIMANCHE - UN_JOUR, DIMANCHE, DIMANCHE + UN_JOUR})
+
+    await svc.update_tempo_cache(db)
+
+    assert set(svc._tempo_gap_attempts) == {DIMANCHE}
+
+
+async def test_le_voisin_deja_en_base_est_reecrit_a_l_identique(db, horloge, svc, faux):
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.connus.update({DIMANCHE - UN_JOUR, DIMANCHE, DIMANCHE + UN_JOUR})
+
+    await svc.update_tempo_cache(db)
+
+    await verifier_jours_bleus(db, [DIMANCHE - UN_JOUR, DIMANCHE, DIMANCHE + UN_JOUR])
+
+
+async def test_la_veille_ne_remonte_pas_avant_le_premier_jour_de_l_historique(db, horloge, svc, faux):
+    premier = rte.TEMPO_HISTORY_START
+    await peupler(db, horloge, exclus={premier})
+    faux.connus.add(premier)
+
+    await svc.update_tempo_cache(db)
+
+    assert (minuit(premier), minuit(premier + 2 * UN_JOUR)) in faux.appels
+    assert not any(debut < minuit(premier) for debut, _ in faux.appels[1:])
+
+
+async def test_une_grande_plage_reste_sous_la_limite_de_366_jours_de_rte(db, horloge, svc, faux):
+    """Chaque requête est élargie de deux jours : les lots de 364 jours tiennent dans les 366 jours de RTE."""
+    jours = [date(2023, 1, 1) + timedelta(days=i) for i in range(800)]
+    await peupler(db, horloge, exclus=jours)
+    faux.connus.update(jours)
+
+    await svc.update_tempo_cache(db)
+
+    historiques = faux.appels[1:]
+    assert len(historiques) == 3
+    assert max((fin - debut).days for debut, fin in historiques) <= 366
+    await verifier_jours_bleus(db, jours)

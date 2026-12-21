@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # Borne FIXE du contrôle des trous : une fenêtre glissante de N ans cessait de surveiller
 # le début de l'historique au fil des jours (MED-274).
 TEMPO_HISTORY_START = date(2015, 12, 11)
+# Jours manquants demandés par requête : 366 (limite RTE) moins la veille et le surlendemain ajoutés
+TEMPO_CHUNK_DAYS = 364
 
 
 class RTEService:
@@ -133,6 +135,21 @@ class RTEService:
         return missing
 
     @staticmethod
+    def _padded_tempo_window(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        """Fenêtre demandée à RTE pour un trou [start, end[ : de la veille au surlendemain du dernier jour.
+
+        Une demande d'un seul jour n'a jamais été éprouvée en prod (le filtre « > 2 jours » d'origine
+        parlait d'« artefacts de fuseau ») ; la fenêtre de 3 jours de l'étape J-1..J+1 l'est. Les jours
+        voisins déjà en base sont réécrits à l'identique par l'upsert. La veille ne remonte jamais avant
+        TEMPO_HISTORY_START (borne basse jamais demandée à RTE jusqu'ici).
+        """
+        paris_tz = ZoneInfo("Europe/Paris")
+        history_start = datetime.combine(TEMPO_HISTORY_START, datetime.min.time(), tzinfo=paris_tz)
+        padded_start = datetime.combine(start.date() - timedelta(days=1), datetime.min.time(), tzinfo=paris_tz)
+        padded_end = datetime.combine(end.date() + timedelta(days=1), datetime.min.time(), tzinfo=paris_tz)
+        return max(padded_start, history_start), padded_end
+
+    @staticmethod
     def _group_tempo_days(days: List[date]) -> List[tuple[datetime, datetime]]:
         """Regroupe des jours triés en fenêtres contiguës [minuit Paris, minuit Paris du lendemain du dernier[."""
         paris_tz = ZoneInfo("Europe/Paris")
@@ -220,11 +237,14 @@ class RTEService:
                         f"{range_start.date()} to {range_end.date()} ({days_count} days)"
                     )
 
-                    # Split large ranges into chunks of 366 days (RTE API limitation)
+                    # Split large ranges into chunks (RTE API: 366 days at most per request, and the
+                    # request is padded by one day on each side, see _padded_tempo_window)
                     chunk_start = range_start
                     while chunk_start < range_end:
                         chunk_end = min(
-                            datetime.combine(chunk_start.date() + timedelta(days=366), datetime.min.time(), tzinfo=paris_tz),
+                            datetime.combine(
+                                chunk_start.date() + timedelta(days=TEMPO_CHUNK_DAYS), datetime.min.time(), tzinfo=paris_tz
+                            ),
                             range_end,
                         )
 
@@ -235,7 +255,8 @@ class RTEService:
                             day += timedelta(days=1)
 
                         try:
-                            historical_values = await self.fetch_tempo_calendar(chunk_start, chunk_end)
+                            fetch_start, fetch_end = self._padded_tempo_window(chunk_start, chunk_end)
+                            historical_values = await self.fetch_tempo_calendar(fetch_start, fetch_end)
                         except httpx.HTTPStatusError:
                             # RTE a répondu (refus, fenêtre rejetée…) : pas de relance avant demain
                             self._mark_tempo_gap_attempts(requested, today_paris)
