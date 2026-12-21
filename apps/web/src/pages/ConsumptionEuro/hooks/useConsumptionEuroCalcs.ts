@@ -249,16 +249,18 @@ export function useConsumptionEuroCalcs({
   const tempoEndDate = new Date().toISOString().split('T')[0]
 
   // Fetch Tempo days if offer is TEMPO type
+  const tempoQueryEnabled = isTempo && !!tempoStartDate
   const tempoQuery = useQuery({
     queryKey: ['tempo-days', tempoStartDate, tempoEndDate],
     queryFn: () => tempoApi.getDays(tempoStartDate ?? undefined, tempoEndDate),
-    enabled: isTempo && !!tempoStartDate,
+    enabled: tempoQueryEnabled,
     staleTime: 24 * 60 * 60 * 1000, // 24 hours - tempo data doesn't change for past days
   })
   const tempoResponse = tempoQuery.data
   // Couleurs pas encore arrivées : aucun calcul, plutôt que des jours signalés à tort (une erreur ou une réponse
-  // sans couleur n'est pas une attente : ses jours sont signalés non chiffrables)
-  const tempoColorsPending = isTempo && tempoQuery.isPending
+  // sans couleur n'est pas une attente : ses jours sont signalés non chiffrables). Une requête désactivée reste
+  // isPending en React Query v5 : la garde porte sur la requête active seulement, jamais sur isPending seul
+  const tempoColorsPending = tempoQueryEnabled && tempoQuery.isPending
 
   // Create a map of date -> tempo color for quick lookup
   const tempoColorMap = useMemo(() => {

@@ -36,7 +36,11 @@ const readingsByDay = daysBetween('2023-01-16', '2025-01-15').map(day => ({
 const uncolored = new Set(['2024-06-10', '2024-06-11', '2024-06-12'])
 const originalPreset = useDatePreferencesStore.getState().preset
 
-function renderCalcs(readings: MeasureReading[] = readingsByDay) {
+const baseOffer: EnergyOffer = {
+  id: 'base', provider_id: 'p', name: 'Base', offer_type: 'BASE', subscription_price: 30, base_price: 0.2,
+}
+
+function renderCalcs(readings: MeasureReading[] = readingsByDay, offer: EnergyOffer = tempoOffer) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const measure = buildMeasure(readings, { grandeurMetier: 'CONS', unite: 'Wh', pas: 'PT30M' })
   const response: APIResponse<EnedisMeasure> = { success: true, data: measure, timestamp: TS }
@@ -45,7 +49,7 @@ function renderCalcs(readings: MeasureReading[] = readingsByDay) {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   )
   const hook = renderHook(() => useConsumptionEuroCalcs({
-    selectedPDL: PDL_ID, selectedPDLDetails: pdlDetails, selectedOffer: tempoOffer, hcHpCalculationTrigger: 0,
+    selectedPDL: PDL_ID, selectedPDLDetails: pdlDetails, selectedOffer: offer, hcHpCalculationTrigger: 0,
   }), { wrapper })
   return { ...hook, queryClient }
 }
@@ -126,6 +130,16 @@ describe('useConsumptionEuroCalcs : jours sans couleur Tempo', () => {
   it('ne demande aucune couleur en l’absence de relevés', async () => {
     renderCalcs([])
     await laisserPasserLesNotifications()
+    expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).not.toContain('tempo/days')
+  })
+
+  it('chiffre une offre Base sans demander de couleurs ni attendre la requête Tempo désactivée', async () => {
+    const { result } = renderCalcs(readingsByDay, baseOffer)
+    await waitFor(() => expect(result.current.yearlyCosts).toHaveLength(2))
+    const [current] = result.current.yearlyCosts
+    expect(current.totalKwh).toBe(3660)
+    expect(current.consumptionCost).toBeCloseTo(732)
+    expect(current.tempoUncoloredDays).toBeUndefined()
     expect(vi.mocked(apiClient.get).mock.calls.map(([path]) => path)).not.toContain('tempo/days')
   })
 

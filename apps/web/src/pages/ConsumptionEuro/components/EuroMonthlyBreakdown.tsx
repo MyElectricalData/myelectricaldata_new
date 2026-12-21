@@ -11,6 +11,7 @@ import {
 import { ChevronDown, ChevronUp, Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { SelectedOfferWithProvider, YearlyCost } from '../types/euro.types'
+import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { offerPriceMonth, sumTaxBreakdown } from '@/utils/electricityTaxes'
 import { EuroTaxBreakdown } from './EuroTaxBreakdown'
 
@@ -62,6 +63,8 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer }:
       hcKwh: year.hcKwh,
       hpKwh: year.hpKwh,
       taxes: sumTaxBreakdown(year.months, priceMonth),
+      // Tempo (MED-273) : jours sans couleur, exclus des totaux
+      ...tempoUncoloredExportFields(year),
       months: year.months.map(m => ({
         month: m.month,
         monthLabel: m.monthLabel,

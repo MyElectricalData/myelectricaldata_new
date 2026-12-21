@@ -1,6 +1,7 @@
 import { Euro, TrendingDown, TrendingUp, Zap, Moon, Sun, Calendar, Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { YearlyCost, SelectedOfferWithProvider } from '../types/euro.types'
+import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 
 interface EuroCostCardsProps {
   yearlyCosts: YearlyCost[]
@@ -30,22 +31,6 @@ const formatKwh = (value: number): string => {
 // seulement à partir d'un mois couvert (sous un mois, « (0 mois) » ou « (0,2 mois) » n'apprend rien)
 const MONTH_DAYS = 365.25 / 12
 
-// Jour YYYY-MM-DD en toutes lettres (« 10 juin 2024 »), lu en UTC pour ne pas glisser d'un jour selon le fuseau
-const formatDayLong = (day: string): string =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
-
-// Tempo (MED-273) : jours sans couleur d'une période, exclus du calcul
-const tempoUncoloredText = (period: YearlyCost, which: string): string | null => {
-  const count = period.tempoUncoloredDays ?? 0
-  if (count === 0) return null
-  const plural = count > 1
-  const first = period.tempoUncoloredFirstDay
-  const last = period.tempoUncoloredLastDay
-  const range = first && last
-    ? first === last ? ` le ${formatDayLong(first)}` : ` du ${formatDayLong(first)} au ${formatDayLong(last)}`
-    : ''
-  return `${which} : ${count} ${plural ? 'jours' : 'jour'} sans couleur Tempo${range}, ${plural ? 'exclus' : 'exclu'} des euros et des kWh.`
-}
 const formatCoverage = (days: number): string => {
   const label = `Sur ${days} ${days > 1 ? 'jours' : 'jour'}`
   if (days < MONTH_DAYS) return label
@@ -71,11 +56,7 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         hcKwh: year.hcKwh,
         hpKwh: year.hpKwh,
         // Tempo (MED-273) : jours sans couleur, exclus des totaux ci-dessus
-        ...(year.tempoUncoloredDays !== undefined ? {
-          tempoUncoloredDays: year.tempoUncoloredDays,
-          tempoUncoloredFirstDay: year.tempoUncoloredFirstDay,
-          tempoUncoloredLastDay: year.tempoUncoloredLastDay
-        } : {})
+        ...tempoUncoloredExportFields(year)
       }))
     }
     const jsonData = JSON.stringify(exportData, null, 2)
@@ -99,15 +80,14 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
 
   const currentYear = yearlyCosts[0]
   const previousYear = yearlyCosts[1]
-  const tempoUncoloredLines = [
-    tempoUncoloredText(currentYear, 'Période courante'),
-    previousYear ? tempoUncoloredText(previousYear, 'Période précédente') : null,
-  ].filter((line): line is string => line !== null)
+  // Comparaison seulement entre deux périodes qui ont chacune au moins un jour chiffré (MED-273) : une période Tempo
+  // entièrement sans couleur vaut 0 et donnerait une variation de -100 %, +Infinity ou NaN
+  const comparablePrevious = previousYear && previousYear.days > 0 && currentYear.days > 0 ? previousYear : null
 
   // Évolution face à la période précédente, au coût moyen par jour couvert (MED-38) : une période entamée
   // (Tempo, calendaire, date personnalisée) se compare à durée égale ; à jours égaux, même résultat qu'au total
-  const yoyChange = previousYear && previousYear.avgDailyCost > 0
-    ? ((currentYear.avgDailyCost - previousYear.avgDailyCost) / previousYear.avgDailyCost) * 100
+  const yoyChange = comparablePrevious && comparablePrevious.avgDailyCost > 0
+    ? ((currentYear.avgDailyCost - comparablePrevious.avgDailyCost) / comparablePrevious.avgDailyCost) * 100
     : null
 
   // Calculate HC percentage
@@ -135,16 +115,6 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
       {(currentYear.zenFlexUnknownDays ?? 0) > 0 && (
         <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-xs text-amber-800 dark:text-amber-200">
           {currentYear.zenFlexUnknownDays} {currentYear.zenFlexUnknownDays === 1 ? 'jour' : 'jours'} sans calendrier Zen Flex, {currentYear.zenFlexUnknownDays === 1 ? 'compté' : 'comptés'} en Éco (calendrier publié par EDF depuis le 1er novembre 2023).
-        </div>
-      )}
-
-      {/* Tempo (MED-273) : jours sans couleur, non chiffrables, exclus des euros ET des kWh de la page */}
-      {tempoUncoloredLines.length > 0 && (
-        <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-xs text-amber-800 dark:text-amber-200 space-y-1">
-          {tempoUncoloredLines.map(line => <p key={line}>{line}</p>)}
-          <p>
-            Sans couleur connue, leur prix ne peut pas être calculé : les kWh de cette page peuvent donc être inférieurs à ceux de la page Consommation kWh.
-          </p>
         </div>
       )}
 
@@ -246,21 +216,21 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
       </div>
 
       {/* Previous year comparison */}
-      {previousYear && (
+      {comparablePrevious && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4">
           <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-3 border-2 border-gray-300 dark:border-gray-600 shadow-sm">
-            <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">{previousYear.periodLabel}</div>
+            <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">{comparablePrevious.periodLabel}</div>
             <div className="text-lg font-semibold text-gray-900 dark:text-gray-100">
-              {formatCurrency(previousYear.totalCost)}
+              {formatCurrency(comparablePrevious.totalCost)}
             </div>
             <div className="text-xs text-gray-500 dark:text-gray-400">
-              {formatKwh(previousYear.totalKwh)}
+              {formatKwh(comparablePrevious.totalKwh)}
             </div>
           </div>
           <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-3 border-2 border-gray-300 dark:border-gray-600 shadow-sm">
             <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Économie/Surcoût</div>
-            <div className={`text-lg font-semibold ${currentYear.totalCost > previousYear.totalCost ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
-              {currentYear.totalCost > previousYear.totalCost ? '+' : ''}{formatCurrency(currentYear.totalCost - previousYear.totalCost)}
+            <div className={`text-lg font-semibold ${currentYear.totalCost > comparablePrevious.totalCost ? 'text-red-600 dark:text-red-400' : 'text-green-600 dark:text-green-400'}`}>
+              {currentYear.totalCost > comparablePrevious.totalCost ? '+' : ''}{formatCurrency(currentYear.totalCost - comparablePrevious.totalCost)}
             </div>
             <div className="text-xs text-gray-500 dark:text-gray-400">
               Par rapport à l'année précédente
@@ -268,11 +238,11 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
           </div>
           <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-3 border-2 border-gray-300 dark:border-gray-600 shadow-sm">
             <div className="text-xs text-gray-500 dark:text-gray-400 mb-1">Variation Consommation</div>
-            <div className={`text-lg font-semibold ${currentYear.totalKwh > previousYear.totalKwh ? 'text-amber-600 dark:text-amber-400' : 'text-green-600 dark:text-green-400'}`}>
-              {currentYear.totalKwh > previousYear.totalKwh ? '+' : ''}{((currentYear.totalKwh - previousYear.totalKwh) / previousYear.totalKwh * 100).toFixed(1)}%
+            <div className={`text-lg font-semibold ${currentYear.totalKwh > comparablePrevious.totalKwh ? 'text-amber-600 dark:text-amber-400' : 'text-green-600 dark:text-green-400'}`}>
+              {currentYear.totalKwh > comparablePrevious.totalKwh ? '+' : ''}{comparablePrevious.totalKwh > 0 ? `${((currentYear.totalKwh - comparablePrevious.totalKwh) / comparablePrevious.totalKwh * 100).toFixed(1)}%` : '—'}
             </div>
             <div className="text-xs text-gray-500 dark:text-gray-400">
-              {formatKwh(Math.abs(currentYear.totalKwh - previousYear.totalKwh))} {currentYear.totalKwh > previousYear.totalKwh ? 'de plus' : 'de moins'}
+              {formatKwh(Math.abs(currentYear.totalKwh - comparablePrevious.totalKwh))} {currentYear.totalKwh > comparablePrevious.totalKwh ? 'de plus' : 'de moins'}
             </div>
           </div>
         </div>

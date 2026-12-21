@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { render } from '@testing-library/react'
 import { EuroCostCards } from '../EuroCostCards'
+import { EuroYearlyChart } from '../EuroYearlyChart'
+import { TempoUncoloredNotice } from '../TempoUncoloredNotice'
 import type { SelectedOfferWithProvider, YearlyCost } from '../../types/euro.types'
 
 const offer: SelectedOfferWithProvider = {
@@ -17,10 +19,17 @@ const current: YearlyCost = {
 const previous = { ...current, year: '2024', periodLabel: '16 janv. 2023 - 15 janv. 2024' }
 
 function renderCards(...periods: YearlyCost[]) {
-  return render(<EuroCostCards yearlyCosts={periods} selectedOffer={offer} isLoading={false} />).container
+  return render(<TempoUncoloredNotice yearlyCosts={periods} />).container
 }
 
-describe('EuroCostCards : jours sans couleur Tempo', () => {
+// Période Tempo entièrement sans couleur (requête tempo/days en échec) : aucun jour chiffré, totaux à zéro
+const allUncolored: YearlyCost = {
+  ...previous, days: 0, totalKwh: 0, hpKwh: 0, totalCost: 0, consumptionCost: 0, subscriptionCost: 0, hpCost: 0,
+  avgDailyCost: 0, avgMonthlyCost: 0, avgMonthlyKwh: 0, tempoUncoloredDays: 365,
+  tempoUncoloredFirstDay: '2023-01-16', tempoUncoloredLastDay: '2024-01-15',
+}
+
+describe('TempoUncoloredNotice : jours sans couleur Tempo', () => {
   it('explique l’écart avec la page Consommation kWh et indique les dates exclues', () => {
     const { textContent } = renderCards({
       ...current, tempoUncoloredDays: 3, tempoUncoloredFirstDay: '2024-06-10', tempoUncoloredLastDay: '2024-06-12',
@@ -53,5 +62,28 @@ describe('EuroCostCards : jours sans couleur Tempo', () => {
     expect(renderCards({ ...current, tempoUncoloredDays: 0 }, { ...previous, tempoUncoloredDays: 0 }).textContent)
       .not.toMatch(/sans couleur Tempo/)
     expect(renderCards(current, previous).textContent).not.toMatch(/sans couleur Tempo/)
+  })
+})
+
+describe('Comparaison entre périodes : période sans aucun jour chiffré', () => {
+  it('EuroCostCards ne compare pas à une période précédente entièrement sans couleur', () => {
+    const { textContent } = render(
+      <EuroCostCards yearlyCosts={[current, allUncolored]} selectedOffer={offer} isLoading={false} />,
+    ).container
+    expect(textContent).not.toMatch(/Variation Consommation|Infinity|NaN|vs période précédente/)
+  })
+
+  it('EuroCostCards ne compare pas une période courante entièrement sans couleur', () => {
+    const { textContent } = render(
+      <EuroCostCards yearlyCosts={[{ ...allUncolored, year: '2025' }, previous]} selectedOffer={offer} isLoading={false} />,
+    ).container
+    expect(textContent).not.toMatch(/Variation Consommation|-100/)
+  })
+
+  it('EuroYearlyChart n’affiche pas d’écart de -100 % face à une période sans jour chiffré', () => {
+    const { textContent } = render(
+      <EuroYearlyChart yearlyCosts={[{ ...allUncolored, year: '2025' }, previous]} isDarkMode={false} />,
+    ).container
+    expect(textContent).not.toMatch(/-100|Infinity|NaN/)
   })
 })
