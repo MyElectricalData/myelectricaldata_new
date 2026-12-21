@@ -40,6 +40,15 @@ describe('Déduplication des relevés Enedis', () => {
     expect(dedupeReadings(points)).toEqual(attendus)
   })
 
+  it('garde la valeur fraîche d’un jour ordinaire servi deux fois dans un lot de la passerelle', () => {
+    // Ordre de /detail/batch : points frais d'Enedis puis cache, tri stable par horodatage (frais avant
+    // périmé). Depuis MED-268 la passerelle ne sert plus le doublon ; un serveur plus ancien, si.
+    const frais = journee('2025-11-05')
+    const perimes = frais.slice(0, 30).map((point) => ({ ...point, value: 1 }))
+    const lot = [...frais, ...perimes].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+    expect(dedupeReadings(lot)).toEqual(frais)
+  })
+
   it('conserve les 46 relevés du passage à l’heure d’été', () => {
     const attendus = journee('2025-03-30')
     const lectures = dedupeReadings([...attendus])
