@@ -161,14 +161,14 @@ Le simulateur calcule sur les seuls jours présents en cache. `handleSimulation`
 4. **HC_NUIT_WEEKEND** : 23h-6h + week-end
 5. **HC_WEEKEND** : Week-end + heures PDL
 6. **SEASONAL** : Hiver/Été avec jours de pointe
-7. **TEMPO** : 3 couleurs (Bleu/Blanc/Rouge)
+7. **TEMPO** : 3 couleurs (Bleu/Blanc/Rouge), sur la **journee Tempo de 6 h a 6 h** (heure de Paris, comme l'export Home Assistant) : un releve avant 06:00 (heure de debut de l'intervalle) prend la couleur de la veille, heures creuses fixes 22 h-6 h. Les couleurs sont demandees des la veille du premier jour de la plage (`tempoColorsFetchStart`), sinon la premiere nuit rendrait l'offre non chiffrable. Calcul pur dans `apps/web/src/utils/simulatorCalendar.ts` (`tempoDayOf`, `aggregateTempoConsumption`, `tempoEnergyCost`), sur la chaine de l'horodatage, sans fuseau du navigateur (MED-267). L'EJP et les offres saisonnieres a jour de pointe restent au jour civil
 8. **EJP** : 22 jours de pointe **par saison** (1er novembre au 31 mars, rattachee a l'annee de debut), plafond par saison, estimes a partir des jours Tempo Rouge de la saison ; une saison coupee par la plage compte les jours rouges presents (une annee glissante a cheval sur 2 saisons peut donc atteindre 44 jours)
 
 ### Offres non chiffrables (jours sans couleur, MED-264, #286)
 
 Code : `simulatorRanking.ts` (`partitionSimulationResults`, `offerUncoloredDays`), `simulatorCalendar.ts`.
 
-Un jour sans couleur Tempo ne se replie plus en Bleu (ancien kWh/3). Une offre **TEMPO** (au moins un jour de la plage sans couleur) ou **EJP** / **SEASONAL a jour de pointe** (au moins un jour de saison sans couleur) est **non chiffrable** : sortie du classement, listee a part avec le nombre de jours sans couleur (`simulator-unpriceable`), avertissement visible en tete, exclue de la meilleure offre, des rangs, de la synthese et du PDF (une ligne la mentionne). Si plus aucune offre n'est chiffrable : erreur « Aucune offre chiffrable... ». Hors perimetre : les heures creuses 0 h-6 h du jour Tempo restent rattachees au jour calendaire (MED-267).
+Un jour sans couleur Tempo ne se replie plus en Bleu (ancien kWh/3). Une offre **TEMPO** (au moins un jour Tempo 6 h-6 h de la plage sans couleur, veille du premier jour comprise) ou **EJP** / **SEASONAL a jour de pointe** (au moins un jour de saison sans couleur) est **non chiffrable** : sortie du classement, listee a part avec le nombre de jours sans couleur (`simulator-unpriceable`), avertissement visible en tete, exclue de la meilleure offre, des rangs, de la synthese et du PDF (une ligne la mentionne). Si plus aucune offre n'est chiffrable : erreur « Aucune offre chiffrable... ».
 
 ## Optimisations
 
