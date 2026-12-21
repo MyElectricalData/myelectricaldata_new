@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.63.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.0...2.63.1) (2026-12-21)
+
+### Bug Fixes
+
+* **api:** MED-268 / lot detaille : un jour partiel du cache redemande a Enedis n est plus servi deux fois ([956bca1](https://github.com/MyElectricalData/myelectricaldata_new/commit/956bca11208c47976b7060231198a08b8e3ad3ab))
+* **web:** MED-268 / heure repetee du passage a l heure d hiver gardee : dedoublonnage sur (date, rang) ([41463d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/41463d4ecc0c937710060433c852849f5f867338))
+
 ## [2.63.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.62.1...2.63.0) (2026-12-21)
 
 ### Features
