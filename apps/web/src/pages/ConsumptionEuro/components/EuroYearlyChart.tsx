@@ -11,6 +11,7 @@ import {
 import { Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { YearlyCost } from '../types/euro.types'
+import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 
 interface EuroYearlyChartProps {
   yearlyCosts: YearlyCost[]
@@ -52,6 +53,8 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
       totalKwh: year.totalKwh,
       consumptionCost: year.consumptionCost,
       subscriptionCost: year.subscriptionCost,
+      // Tempo (MED-273) : jours sans couleur, exclus des totaux
+      ...tempoUncoloredExportFields(year),
       months: year.months.map(m => ({
         month: m.month,
         monthLabel: m.monthLabel,
@@ -127,8 +130,9 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
     text: isDarkMode ? '#9ca3af' : '#6b7280'
   }
 
-  // Calculate year-over-year difference
-  const yoyDiff = yearlyCosts.length >= 2
+  // Calculate year-over-year difference, seulement si les deux périodes ont au moins un jour chiffré (MED-273 :
+  // une période Tempo entièrement sans couleur vaut 0 et donnerait une baisse de 100 %)
+  const yoyDiff = yearlyCosts.length >= 2 && yearlyCosts[0].days > 0 && yearlyCosts[1].days > 0
     ? {
         cost: yearlyCosts[0].totalCost - yearlyCosts[1].totalCost,
         kwh: yearlyCosts[0].totalKwh - yearlyCosts[1].totalKwh,

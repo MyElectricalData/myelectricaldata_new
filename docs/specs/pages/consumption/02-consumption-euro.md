@@ -193,9 +193,22 @@ navigateur (`zenFlexClock` et `zenFlexDateKey`, `utils/zenFlex.ts`). Le découpa
 Zen Flex) en dépend pour toutes les offres. En Tempo, la couleur est celle du **jour Tempo**, de 6 h à 6 h
 (`tempoDayOf`, `utils/simulatorCalendar.ts`, comme le simulateur et l'export Home Assistant) : un relevé de 0 h
 à 6 h prend la couleur de la veille, donc la nuit qui suit un jour Rouge est facturée au tarif HC Rouge.
-`tempo/days` est demandé dès la veille du premier jour de la fenêtre (`tempoColorsFetchStart`) pour colorer
-les relevés de 0 h à 6 h de ce premier jour. Avant MED-269, le jour retenu était le jour UTC du relevé
-(`toISOString`) et l'heure celle du navigateur.
+`tempo/days` est demandé dès la veille du premier jour de la plus ancienne période analysée à relevés
+(`tempoColorsFetchStart`, MED-273) pour colorer les relevés de 0 h à 6 h de ce premier jour, jusqu'à aujourd'hui.
+Avant MED-269, le jour retenu était le jour UTC du relevé (`toISOString`) et l'heure celle du navigateur ; avant
+MED-273, la fenêtre était fixe (aujourd'hui moins 2 ans), donc un cache arrêté tôt (dernier relevé en janvier
+2025) laissait des jours sans couleur, facturés en Bleu sans avertissement.
+
+Jours Tempo sans couleur (MED-273, comme le simulateur, MED-264) : un relevé dont le jour Tempo n'a pas de couleur
+(trou du serveur, requête `tempo/days` en échec ou `success: false`) n'est **plus facturé en Bleu**. Il est
+non chiffrable : exclu des euros, des kWh et des jours couverts (l'abonnement au prorata et les moyennes portent
+sur les seuls jours chiffrés). `YearlyCost.tempoUncoloredDays` (avec `tempoUncoloredFirstDay` et
+`tempoUncoloredLastDay`) les compte, et le bandeau ambre `TempoUncoloredNotice` (au-dessus des sections de la page)
+en donne le nombre et la plage, en précisant que ces jours sont aussi absents des kWh de la page (écart avec la
+page Consommation kWh). Tant que les couleurs ne sont pas arrivées, rien n'est calculé (état « Calcul des coûts
+en cours… », jamais de chiffres faux). Une période dont aucun jour n'est chiffré garde ses lignes à 0 et masque
+les comparaisons (cartes, variation annuelle, graphique annuel), sans division par zéro. Les offres non Tempo
+n'attendent pas `tempo/days` (requête inactive).
 
 ### Taxes incluses
 

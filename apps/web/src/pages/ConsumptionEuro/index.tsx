@@ -19,6 +19,7 @@ import { useConsumptionEuroCalcs } from './hooks/useConsumptionEuroCalcs'
 import { useConsumptionDetailCache } from './hooks/useConsumptionDetailCache'
 import { useEuroOffers } from './hooks/useEuroOffers'
 import { EuroCostCards } from './components/EuroCostCards'
+import { TempoUncoloredNotice } from './components/TempoUncoloredNotice'
 import { EuroYearlyChart } from './components/EuroYearlyChart'
 import { EuroMonthlyBreakdown } from './components/EuroMonthlyBreakdown'
 import { OfferPricingCard } from './components/OfferPricingCard'
@@ -284,6 +285,11 @@ export default function ConsumptionEuro() {
             />
           </div>
         </AnimatedSection>
+      )}
+
+      {/* Tempo (MED-273) : jours sans couleur exclus, signalés au-dessus des sections repliables, toutes concernées */}
+      {hasDataInCache && hasOffer && hasCostData && (
+        <TempoUncoloredNotice yearlyCosts={yearlyCosts} />
       )}
 
       {/* Statistics Section */}

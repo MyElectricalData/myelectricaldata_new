@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { apiClient } from '@/api/client'
 import type { EnergyOffer } from '@/api/energy'
 import type { APIResponse, EnedisMeasure, MeasureReading, PDL } from '@/types/api'
+import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { buildMeasure } from '@/utils/enedisMeasure'
 import { useConsumptionEuroCalcs } from '../useConsumptionEuroCalcs'
 
@@ -68,14 +69,23 @@ describe('useConsumptionEuroCalcs : journée Tempo', () => {
   })
 
   it('demande les couleurs dès la veille du début de la période', async () => {
+    const originalPreset = useDatePreferencesStore.getState().preset
     vi.useFakeTimers({ toFake: ['Date'] })
     try {
       vi.setSystemTime(new Date('2026-12-21T12:00:00Z'))
-      renderCalcs([])
+      useDatePreferencesStore.setState({ preset: 'rolling' })
+      renderCalcs([
+        { date: '2026-01-14T00:30:00', value: 4000 },
+        { date: '2026-01-14T05:00:00', value: 8000 },
+        { date: '2026-01-14T22:30:00', value: 1000 },
+        { date: '2026-01-15T03:00:00', value: 2000 },
+        { date: '2026-01-15T08:00:00', value: 16000 },
+      ])
       await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith('tempo/days', {
-        start_date: '2024-12-20', end_date: '2026-12-21',
+        start_date: '2025-01-15', end_date: '2026-12-21',
       }))
     } finally {
+      act(() => useDatePreferencesStore.setState({ preset: originalPreset }))
       vi.useRealTimers()
     }
   })
