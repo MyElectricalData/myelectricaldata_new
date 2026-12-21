@@ -164,13 +164,21 @@ def red_candidates(
 
 
 def red_tunnel_status(
-    target_date: date, certain_reds: int, candidates: list[date], published: bool = False
+    target_date: date,
+    certain_reds: int,
+    candidates: list[date],
+    published: bool = False,
+    reds_upper: int | None = None,
 ) -> dict[str, Any]:
     """État du tunnel mensuel des rouges pour un jour (MED-270).
 
-    ``certain_reds`` : rouges CERTAINS de la saison avant ce jour (comptés, publiés, forcés) ;
-    un rouge seulement prédit n'y entre jamais. ``candidates`` : candidats encore à tirer dans
-    le mois de ``target_date`` (jours incertains compris, jours déjà forcés retirés).
+    ``certain_reds`` : rouges CERTAINS de la saison jusqu'à la fin du mois de ``target_date``
+    hors candidats incertains du mois (comptés, publiés même plus loin dans le mois, forcés) ;
+    un rouge seulement prédit n'y entre jamais. ``reds_upper`` : borne haute du même cumul quand
+    des jours incertains du mois précédent sont dans l'horizon (défaut : ``certain_reds``) ; le
+    maximum se compare à la borne basse, le minimum à la borne haute. ``candidates`` : candidats
+    encore à tirer dans le mois de ``target_date`` (jours incertains compris, jours déjà forcés
+    retirés).
 
     États : ``None`` hors tunnel, ``published`` (couleur publiée, elle prime), ``not_candidate``
     (week-end, férié, 24/31 décembre), ``excluded`` (maximum du mois atteint), ``forced`` (il faut
@@ -187,7 +195,7 @@ def red_tunnel_status(
             "red_threshold_stock": None,
         }
     minimum, maximum = bounds
-    required = max(0, minimum - certain_reds)
+    required = max(0, minimum - (certain_reds if reds_upper is None else reds_upper))
     allowed = max(0, maximum - certain_reds)
     if published:
         state = "published"
@@ -988,9 +996,41 @@ class TempoForecastService:
 
         # Tunnel mensuel des rouges (MED-270) : cumul des rouges CERTAINS (comptés, publiés,
         # forcés plus tôt dans la boucle), candidats de chaque mois comptés après la référence.
-        certain_reds = red_used
         forced_days: set[date] = set()
         month_candidates: dict[tuple[int, int], list[date]] = {}
+        published_reds = [
+            date.fromisoformat(key)
+            for key, color in (published_colors or {}).items()
+            if color == "RED" and key > reference_date.isoformat()
+        ]
+
+        def candidates_of(year: int, month: int) -> list[date]:
+            if (year, month) not in month_candidates:
+                month_candidates[(year, month)] = red_candidates(
+                    year, month, after=reference_date, published=published_colors
+                )
+            return [d for d in month_candidates[(year, month)] if d not in forced_days]
+
+        def tunnel_reds(target: date) -> tuple[int, int]:
+            """Bornes basse et haute des rouges de la saison jusqu'à la fin du mois de ``target``,
+            hors candidats incertains de ce mois (revue Codex rv-ha43l3oi n° 2 et 3)."""
+            month_start = target.replace(day=1)
+            month_end = (month_start + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+            in_month = sum(month_start <= d <= month_end for d in published_reds)
+            in_month += sum(d >= month_start for d in forced_days)
+            # Rouges certains jusqu'à la fin du mois précédent : comptés, publiés, forcés
+            before = red_used + sum(d < month_start for d in published_reds)
+            before += sum(d < month_start for d in forced_days)
+            previous = (month_start - timedelta(days=1)).replace(day=1)
+            previous_bounds = RED_TUNNEL.get(previous.month) if previous >= RED_TUNNEL_START else None
+            if previous_bounds is None or reference_date >= month_start:
+                return before + in_month, before + in_month
+            # Jours incertains du mois précédent dans l'horizon : sa borne de fin de mois encadre
+            # le cumul au début de ce mois
+            uncertain = len(candidates_of(previous.year, previous.month))
+            lower = max(before, previous_bounds[0])
+            upper = max(lower, min(previous_bounds[1], before + uncertain))
+            return lower + in_month, upper + in_month
 
         for i in range(1, days_ahead + 1):
             target_date = reference_date + timedelta(days=i)
@@ -1005,28 +1045,30 @@ class TempoForecastService:
             published = (published_colors or {}).get(date_key)
             is_published = published in PUBLISHED_COLORS
             month_key = (target_date.year, target_date.month)
-            if month_key not in month_candidates:
-                month_candidates[month_key] = red_candidates(
-                    *month_key, after=reference_date, published=published_colors
-                )
-            candidates = [d for d in month_candidates[month_key] if d not in forced_days]
-            tunnel = red_tunnel_status(target_date, certain_reds, candidates, published=is_published)
+            candidates = candidates_of(*month_key)
+            reds_lower, reds_upper = tunnel_reds(target_date)
+            tunnel = red_tunnel_status(
+                target_date, reds_lower, candidates, published=is_published, reds_upper=reds_upper
+            )
             tunnel_state = tunnel["red_tunnel_state"]
+            # Stock rouge du jour. Exclu par le maximum du mois : plus de rouge possible
+            # (can_be_red False). Ouvert : le tunnel permet encore un rouge certain, un rouge
+            # seulement prédit plus tôt ne doit pas vider le stock (revue Codex n° 4).
+            if tunnel_state == "excluded":
+                red_stock_for_day = 0
+            elif tunnel_state == "open":
+                red_stock_for_day = max(red_remaining, 1)
+            else:
+                red_stock_for_day = red_remaining
             if tunnel_state is not None:
                 # Candidats restants de la saison : ceux du mois, puis ceux des mois suivants jusqu'à mars
                 season_candidates = len(candidates)
                 year, month = month_key
                 while month != 3:
                     year, month = (year + 1, 1) if month == 12 else (year, month + 1)
-                    if (year, month) not in month_candidates:
-                        month_candidates[(year, month)] = red_candidates(
-                            year, month, after=reference_date, published=published_colors
-                        )
-                    season_candidates += len(
-                        [d for d in month_candidates[(year, month)] if d not in forced_days]
-                    )
+                    season_candidates += len(candidates_of(year, month))
                 tunnel["red_threshold_stock"] = red_threshold_stock(
-                    red_remaining, tunnel["red_allowed_month"], len(candidates), season_candidates
+                    red_stock_for_day, tunnel["red_allowed_month"], len(candidates), season_candidates
                 )
 
             # Calcul des seuils. Dans le tunnel, le stock du seuil rouge est borné par ce que le
@@ -1039,8 +1081,6 @@ class TempoForecastService:
                 _, threshold_red = self.calculate_thresholds(
                     day_in_season, white_remaining, tunnel["red_threshold_stock"]
                 )
-            # Jour exclu par le maximum du mois : plus de rouge possible (can_be_red False)
-            red_stock_for_day = 0 if tunnel_state == "excluded" else red_remaining
 
             # Calcul de la consommation nette normalisée si données disponibles
             normalized_consumption = None
@@ -1136,9 +1176,8 @@ class TempoForecastService:
 
             forecasts.append(forecast)
 
-            # Rouges certains pour le tunnel : publiés ou forcés, jamais seulement prédits
-            if (is_published and published == "RED") or tunnel_state == "forced":
-                certain_reds += 1
+            # Rouges certains pour le tunnel : publiés (published_reds) ou forcés, jamais
+            # seulement prédits
             if tunnel_state == "forced":
                 forced_days.add(target_date)
 

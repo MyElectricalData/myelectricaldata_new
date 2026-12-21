@@ -305,3 +305,41 @@ async def test_publication_blanche_prime_sur_l_apurement(service):
 def test_version_du_modele_avec_tunnel():
     """Les prévisions avec tunnel doivent porter une nouvelle version."""
     assert tempo_forecast.MODEL_VERSION != "2026.12.13"
+
+
+# Revue croisée Codex rv-ha43l3oi (phase review)
+
+
+async def test_rouge_publie_plus_loin_dans_le_mois(service):
+    """N°2 : cinq rouges au 28/12 et le 30 publié rouge : le 29 est exclu (6 atteint), pas forcé."""
+    previsions = await prevoir(service, date(2026, 12, 28), 5, 3, {"2026-12-30": "RED"})
+    verifier_sans_rouge(previsions["2026-12-29"], "excluded")
+    assert previsions["2026-12-30"].factors["red_tunnel_state"] == "published"
+
+
+async def test_minimum_du_mois_precedent_dans_l_horizon(service):
+    """N°3 : 19 rouges au 24/02, au moins un des 25 et 26 sera rouge (minimum 20) : mars en autorise 2."""
+    previsions = await prevoir(service, date(2027, 2, 24), 19, 6)
+    lundi = previsions["2027-03-01"]
+    assert lundi.factors["red_tunnel_state"] == "open"
+    assert (lundi.factors["red_required_month"], lundi.factors["red_allowed_month"]) == (1, 2)
+
+
+async def test_decembre_exact_avant_janvier(service):
+    """N°3 : décembre finit à 6 rouges exactement, janvier en exige donc 7 et en autorise 13."""
+    previsions = await prevoir(service, date(2026, 12, 28), 5, 6)
+    nouvel_an = previsions["2027-01-01"]
+    assert nouvel_an.factors["red_tunnel_state"] == "not_candidate"
+    assert (nouvel_an.factors["red_required_month"], nouvel_an.factors["red_allowed_month"]) == (7, 13)
+
+
+async def test_rouge_predit_n_epuise_pas_le_tunnel(service, monkeypatch):
+    """N°4 : 21 rouges au 25/03, le 26 prédit rouge : les 30 et 31 restent possibles."""
+    simuler_consommation(service, monkeypatch, "2027-03-26", 90000, "D-1")
+    previsions = await prevoir(service, date(2027, 3, 25), 21, 6)
+    assert previsions["2027-03-26"].most_likely == "RED"
+    for jour in ("2027-03-30", "2027-03-31"):
+        prevision = previsions[jour]
+        assert prevision.factors["red_tunnel_state"] == "open"
+        assert prevision.factors["red_required_month"] == 1
+        assert prevision.probability_red > 0
