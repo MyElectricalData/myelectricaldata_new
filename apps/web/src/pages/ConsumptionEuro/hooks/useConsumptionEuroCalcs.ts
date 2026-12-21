@@ -177,8 +177,9 @@ export function useConsumptionEuroCalcs({
     const allReadings: Array<{
       date: Date
       dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
-      day: string // jour du relevé (YYYY-MM-DD de l'API, début de créneau) : bornes des périodes (MED-38)
-      parisDay: string // jour civil de Paris du relevé (MED-269) : mois et jours comptés du détail mensuel
+      // jour civil de Paris du relevé (YYYY-MM-DD, début de créneau) : bornes des périodes (MED-38), mois et jours du
+      // détail mensuel, plages creuses du jour (MED-269). Égal au jour de l'API pour un horodatage naïf de la passerelle
+      day: string
       zenFlexDay?: string // jour civil de Paris du relevé, pour le calendrier Zen Flex
       energyKwh: number
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
@@ -211,13 +212,12 @@ export function useConsumptionEuroCalcs({
         const parisDay = zenFlexDateKey(reading.date)
         // Jour Tempo (6 h-6 h) sur l'heure murale de Paris : un relevé avant 6 h prend la couleur de la veille
         const dateKey = tempoDayOf(`${parisDay}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`)
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
+        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(parisDay))
 
         allReadings.push({
           date: apiDateTime,
           dateKey,
-          day: dateTimeStr.slice(0, 10),
-          parisDay,
+          day: parisDay,
           ...(isZenFlex ? { zenFlexDay: parisDay } : {}),
           energyKwh,
           hcShare
@@ -275,8 +275,8 @@ export function useConsumptionEuroCalcs({
 
       periodReadings.forEach(reading => {
         // Mois et jour de Paris (MED-269), pas ceux du fuseau du navigateur
-        const monthKey = reading.parisDay.slice(0, 7)
-        const dayKey = reading.parisDay
+        const monthKey = reading.day.slice(0, 7)
+        const dayKey = reading.day
 
         if (!monthlyData[monthKey]) {
           monthlyData[monthKey] = {
