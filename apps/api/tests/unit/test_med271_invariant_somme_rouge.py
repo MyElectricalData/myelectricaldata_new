@@ -89,15 +89,18 @@ async def test_dernier_candidat_force_apres_un_blanc_publie(service):
 
 @pytest.mark.xfail(
     strict=False,
-    reason="Hors invariant strict, les candidats hors horizon ne justifient pas les 0,1 % observés le 21/12. "
+    reason="Hors invariant strict, les candidats hors horizon ne justifient pas les 0,1 % observés le 21/12 à 62 GW. "
            "La valeur exacte dépend de la branche A ou B de MED-271.",
 )
-async def test_rouge_du_23_non_nul_quand_la_suite_est_hors_horizon(service):
+async def test_rouge_du_23_non_nul_quand_la_suite_est_hors_horizon(service, monkeypatch):
     """Seul le 23 est visible parmi les quatre candidats au rouge restant.
 
-    Hors invariant strict, la masse à placer après J+6 ne justifie pas une probabilité
-    quasi nulle le 23 (0,1 % en production le 21/12). La branche A ou B de MED-271
-    déterminera la valeur exacte, seule la borne basse est vérifiée ici.
+    Conditions relevées en production le 21/12 : prévision D-2 du 23 à 62 420 MW en moyenne,
+    P(rouge) = 0,1 %. Hors invariant strict, la masse à placer après J+6 ne justifie pas une
+    probabilité quasi nulle le 23. La branche A ou B de MED-271 déterminera la valeur exacte,
+    seule la borne basse est vérifiée ici.
     """
+    simuler_consommation_jours(service, monkeypatch, ["2026-12-23"], 62420)
     previsions = await prevoir(service, date(2026, 12, 21), 4, 6, {"2026-12-22": "RED"})
+    assert previsions["2026-12-23"].factors["consumption_mw"] == 62420
     assert previsions["2026-12-23"].probability_red >= 1.0
