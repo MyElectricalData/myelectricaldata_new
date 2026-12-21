@@ -11,6 +11,7 @@ import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, 
 import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useConsumptionDetailCache } from './useConsumptionDetailCache'
+import { tempoColorsFetchStart, tempoDayOf } from '@/utils/simulatorCalendar'
 
 interface UseConsumptionEuroCalcsProps {
   selectedPDL: string | null
@@ -114,13 +115,14 @@ export function useConsumptionEuroCalcs({
   const detailResponses = useConsumptionDetailCache(selectedPDL)
   const { preset, customDate } = useDatePreferencesStore()
 
-  // Determine date range for Tempo data (last 2 years)
+  // Couleurs Tempo des deux dernières années, plus la veille du premier jour (MED-269) : les relevés de 0 h à 6 h
+  // de ce premier jour appartiennent au jour Tempo précédent
   const tempoDateRange = useMemo(() => {
     const endDate = new Date()
     const startDate = new Date()
     startDate.setFullYear(startDate.getFullYear() - 2)
     return {
-      startDate: startDate.toISOString().split('T')[0],
+      startDate: tempoColorsFetchStart(startDate.toISOString().split('T')[0]),
       endDate: endDate.toISOString().split('T')[0]
     }
   }, [])
@@ -174,7 +176,7 @@ export function useConsumptionEuroCalcs({
 
     const allReadings: Array<{
       date: Date
-      dateKey: string // YYYY-MM-DD for tempo lookup
+      dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
       day: string // jour du relevé (YYYY-MM-DD de l'API, début de créneau) : bornes des périodes (MED-38)
       zenFlexDay?: string // jour civil de Paris du relevé, pour le calendrier Zen Flex
       energyKwh: number
@@ -198,24 +200,23 @@ export function useConsumptionEuroCalcs({
           : reading.date.replace(' ', 'T')
         const apiDateTime = new Date(dateTimeStr)
 
-        // Get date key for tempo lookup (YYYY-MM-DD)
-        const dateKey = apiDateTime.toISOString().split('T')[0]
-
         // Énergie du relevé, au pas qui lui est propre (MED-24)
         const energyWh = readingEnergyWh(reading, unit, intervalLength)
         const energyKwh = energyWh / 1000
 
-        // Zen Flex : heure de Paris (grille EDF fixe), indépendante du fuseau du navigateur
-        const { hour, minute } = isZenFlex
-          ? zenFlexClock(reading.date)
-          : { hour: apiDateTime.getHours(), minute: apiDateTime.getMinutes() }
+        // Heure de Paris du relevé pour toutes les offres (MED-269) : les plages creuses du PDL, la grille Zen Flex
+        // et la journée Tempo sont à l'heure de Paris, pas à celle du navigateur
+        const { hour, minute } = zenFlexClock(reading.date)
+        const parisDay = zenFlexDateKey(reading.date)
+        // Jour Tempo (6 h-6 h) sur l'heure murale de Paris : un relevé avant 6 h prend la couleur de la veille
+        const dateKey = tempoDayOf(`${parisDay}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`)
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
         allReadings.push({
           date: apiDateTime,
           dateKey,
           day: dateTimeStr.slice(0, 10),
-          ...(isZenFlex ? { zenFlexDay: zenFlexDateKey(reading.date) } : {}),
+          ...(isZenFlex ? { zenFlexDay: parisDay } : {}),
           energyKwh,
           hcShare
         })

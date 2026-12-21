@@ -188,6 +188,15 @@ cost = sum(
 );
 ```
 
+Heure et jour de chaque relevé (MED-269) : tout est lu à l'**heure de Paris**, quel que soit le fuseau du
+navigateur (`zenFlexClock` et `zenFlexDateKey`, `utils/zenFlex.ts`). Le découpage HC/HP (plages du PDL, grille
+Zen Flex) en dépend pour toutes les offres. En Tempo, la couleur est celle du **jour Tempo**, de 6 h à 6 h
+(`tempoDayOf`, `utils/simulatorCalendar.ts`, comme le simulateur et l'export Home Assistant) : un relevé de 0 h
+à 6 h prend la couleur de la veille, donc la nuit qui suit un jour Rouge est facturée au tarif HC Rouge.
+`tempo/days` est demandé dès la veille du premier jour de la fenêtre (`tempoColorsFetchStart`) pour colorer
+les relevés de 0 h à 6 h de ce premier jour. Avant MED-269, le jour retenu était le jour UTC du relevé
+(`toISOString`) et l'heure celle du navigateur.
+
 ### Taxes incluses
 
 Les prix des offres sont en TTC et incluent :
