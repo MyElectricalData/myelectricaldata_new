@@ -1,0 +1,44 @@
+/**
+ * Relevés de consommation du simulateur, convertis en énergie par demi-heure (MED-268, extrait de Simulator.tsx).
+ */
+import type { EnedisMeasure } from '@/types/api'
+import { dedupeReadings, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
+
+export interface ConsumptionPoint {
+  /** Horodatage Enedis tel que reçu (heure locale naïve, début d'intervalle) */
+  date: string
+  /** Jour civil YYYY-MM-DD */
+  dateOnly: string
+  /** Énergie du relevé en Wh */
+  value: number
+  /** Heure locale 0-23 lue dans l'horodatage */
+  hour: number
+}
+
+/**
+ * Points de consommation (Wh) des mesures, dans l'ordre d'arrivée, doublons retirés : une date n'est gardée
+ * qu'une fois, sauf l'heure répétée du passage à l'heure d'hiver, gardée deux fois (50 demi-heures ce jour-là,
+ * l'ancienne déduplication sur la seule date jetait la 2e occurrence).
+ */
+export function consumptionPointsFromMeasures(measures: EnedisMeasure[]): ConsumptionPoint[] {
+  const points: ConsumptionPoint[] = []
+  for (const measure of measures) {
+    if (!hasReadings(measure)) continue
+    const unit = getUnit(measure) || 'W'
+    const intervalLength = getIntervalLength(measure)
+    for (const reading of getReadings(measure)) {
+      // Valeur numérique : 0 reste une lecture valide (la chaîne "0" l'était en v5)
+      if (Number.isNaN(reading.value) || !reading.date) continue
+      // « 2024-10-04T01:00:00 » ou « 2024-10-04 01:00:00 »
+      const [dateOnly, timePart] = reading.date.split(/[ T]/)
+      points.push({
+        date: reading.date,
+        dateOnly,
+        // Énergie du relevé (Wh) : puissance × SON pas, sinon celui de la mesure, sinon 30 min (MED-24)
+        value: readingEnergyWh(reading, unit, intervalLength),
+        hour: timePart ? parseInt(timePart.split(':')[0]) : 0,
+      })
+    }
+  }
+  return dedupeReadings(points)
+}

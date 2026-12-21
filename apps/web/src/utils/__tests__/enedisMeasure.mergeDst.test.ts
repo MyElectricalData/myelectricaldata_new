@@ -36,7 +36,7 @@ describe('Fusion par lot de l’heure répétée', () => {
     getReadings(mergeMeasures(buildMeasure(anciens, options), buildMeasure(neufs, options), {
       ...options, start: jour, end: jour,
     }))
-  const occurrences = (points: { date: string }[], heure: string) =>
+  const occurrences = <T extends { date: string }>(points: T[], heure: string) =>
     points.filter(point => point.date === `${jour} ${heure}:00`)
 
   it('cache à 48 points puis lecture à 50 : les deux 02:00 viennent de la lecture neuve', () => {

@@ -18,7 +18,8 @@ import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
-import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
+import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
+import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
@@ -785,67 +786,10 @@ export default function Simulator() {
     logger.log(`TEMPO colors loaded: ${tempoColorMap.size} days`)
     logger.log('Sample TEMPO dates:', Array.from(tempoColorMap.keys()).slice(0, 5))
 
-    // Extract all consumption values
-    const allConsumption: { date: string; dateOnly: string; value: number; hour?: number }[] = []
-
-    consumptionData.forEach((periodData: EnedisMeasure) => {
-      if (hasReadings(periodData)) {
-        const unit = getUnit(periodData) || 'W'
-        const intervalLength = getIntervalLength(periodData)
-        getReadings(periodData).forEach((reading) => {
-          // Valeur numérique : 0 reste une lecture valide (la chaîne "0" l'était en v5)
-          if (!Number.isNaN(reading.value) && reading.date) {
-            // Extract date part (YYYY-MM-DD) - handle both "2024-10-04T01:00:00" and "2024-10-04 01:00:00"
-            const dateOnly = reading.date.includes('T')
-              ? reading.date.split('T')[0]
-              : reading.date.split(' ')[0]
-
-            // Extract hour from date string (format can be "2024-10-04T01:00:00" or "2024-10-04 01:00:00")
-            const timePart = reading.date.includes('T')
-              ? reading.date.split('T')[1]
-              : reading.date.split(' ')[1]
-            const hour = timePart ? parseInt(timePart.split(':')[0]) : 0
-
-            // Énergie du relevé (Wh) : puissance × SON pas, sinon celui de la mesure, sinon 30 min (MED-24)
-            const valueWh = readingEnergyWh(reading, unit, intervalLength)
-
-            allConsumption.push({
-              date: reading.date,
-              dateOnly,
-              value: valueWh,
-              hour,
-            })
-          }
-        })
-      }
-    })
-
-    // Check for duplicates
-    const uniqueDates = new Set(allConsumption.map(item => item.date))
-    const hasDuplicates = uniqueDates.size !== allConsumption.length
-
-    logger.log('Total consumption points (before deduplication):', allConsumption.length)
-    logger.log('Unique dates:', uniqueDates.size)
-    logger.log('Has duplicates?', hasDuplicates)
-
-    if (hasDuplicates) {
-      logger.warn(`⚠️ DUPLICATE DETECTED: ${allConsumption.length - uniqueDates.size} duplicate points found! Filtering duplicates...`)
-    }
-
-    // Filter duplicates: keep only first occurrence of each date
-    const seenDates = new Set<string>()
-    const dedupedConsumption = allConsumption.filter(item => {
-      if (seenDates.has(item.date)) {
-        return false // Skip duplicate
-      }
-      seenDates.add(item.date)
-      return true // Keep first occurrence
-    })
-
-    logger.log('Total consumption points (after deduplication):', dedupedConsumption.length)
-
-    // Use deduplicated data for calculations
-    const allConsumptionFinal = dedupedConsumption
+    // Points de consommation (Wh), doublons retirés : l'heure répétée du passage à l'heure d'hiver est gardée
+    // deux fois (50 demi-heures ce jour-là, MED-268)
+    const allConsumptionFinal = consumptionPointsFromMeasures(consumptionData)
+    logger.log('Total consumption points (after deduplication):', allConsumptionFinal.length)
 
     // Calculate total kWh
     const totalKwh = allConsumptionFinal.reduce((sum, item) => sum + (item.value / 1000), 0) // Convert Wh to kWh

@@ -2,7 +2,7 @@ import { useCallback } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { enedisApi } from '@/api/enedis'
 import { logger } from '@/utils/logger'
-import { buildMeasure, getIntervalLength, getReadings, getUnit, mergeMeasures } from '@/utils/enedisMeasure'
+import { buildMeasure, dedupeReadings, getIntervalLength, getReadings, getUnit, mergeMeasures } from '@/utils/enedisMeasure'
 import { resolveProductionPdl } from '@/utils/productionPdl'
 import { toast } from '@/stores/notificationStore'
 import type { ErrorDetail, MeasureReading, PDL } from '@/types/api'
@@ -92,12 +92,6 @@ function periodText(readings: MeasureReading[]): string {
   const yearsText = years > 0 ? `${years} an${years > 1 ? 's' : ''}` : ''
   const daysText = remainingDays > 0 ? `${remainingDays} jour${remainingDays > 1 ? 's' : ''}` : ''
   return [yearsText, daysText].filter(Boolean).join(' et ') || '0 jour'
-}
-
-const dedupe = (readings: MeasureReading[]) => {
-  const byDate = new Map<string, MeasureReading>()
-  readings.forEach((point) => byDate.set(point.date, point))
-  return Array.from(byDate.values())
 }
 
 export function useUnifiedDataFetch({
@@ -262,7 +256,8 @@ export function useUnifiedDataFetch({
         return
       }
       const partial = isPartial(response)
-      const readings = dedupe(getReadings(response.data))
+      // Heure répétée du passage à l'heure d'hiver gardée deux fois (MED-268)
+      const readings = dedupeReadings(getReadings(response.data))
       const options = { ...measure, unite: getUnit(response.data) || 'W' }
       queryClient.setQueryData(key, {
         success: true,

@@ -3,9 +3,9 @@ import { useQueryClient } from '@tanstack/react-query'
 import { enedisApi } from '@/api/enedis'
 import { adminApi } from '@/api/admin'
 import { logger } from '@/utils/logger'
-import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
+import { buildMeasure, dedupeReadings, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
 import { toast } from '@/stores/notificationStore'
-import type { MeasureReading, PDL } from '@/types/api'
+import type { PDL } from '@/types/api'
 import type { DateRange, LoadingProgress } from '../types/consumption.types'
 
 export interface UseConsumptionFetchParams {
@@ -165,12 +165,8 @@ export function useConsumptionFetch({
         if (batchData?.success && hasReadings(batchData.data)) {
           const readings = getReadings(batchData.data)
 
-          // Deduplicate readings using a Map with timestamp as key
-          const uniqueReadingsMap = new Map<string, MeasureReading>()
-          readings.forEach((point) => {
-            uniqueReadingsMap.set(point.date, point)
-          })
-          const uniqueReadings = Array.from(uniqueReadingsMap.values())
+          // Doublons retirés, heure répétée du passage à l'heure d'hiver gardée deux fois (MED-268)
+          const uniqueReadings = dedupeReadings(readings)
 
           // Store ALL detail data in a SINGLE cache key (not per day!)
           // This avoids creating 730+ cache entries that overload IndexedDB
