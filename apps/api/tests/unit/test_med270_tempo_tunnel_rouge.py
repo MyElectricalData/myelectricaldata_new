@@ -218,27 +218,66 @@ async def test_faible_consommation_sans_plancher_uniforme(service, monkeypatch):
     assert 0 <= mercredi.probability_red < 25
 
 
-@pytest.mark.parametrize("consommation", [None, 40000, 72000])
-async def test_stock_du_seuil_rouge_borne_par_l_autorise_du_mois(service, monkeypatch, consommation):
-    """Le stock rouge du seuil RTE ne dépasse jamais ce que le tunnel autorise encore dans le mois.
+def test_stock_du_seuil_rouge_au_taux_du_mois_ramene_a_la_saison():
+    """Le stock autorisé du mois entre au taux du mois ramené à la saison, plafonné au stock de la saison.
 
-    Décision de la pilote MED-135 (fidélité) : au 23/12/2026 il reste 17 rouges dans la saison mais
-    un seul autorisé en décembre ; le seuil rouge se calcule avec ce stock borné, pas avec 17.
+    Décision B de la pilote MED-135 : un stock mensuel brut, comparé à l'horizon de la saison,
+    ferait paraître rare un mois qui ne l'est pas.
     """
+    assert tempo_forecast.red_threshold_stock(17, 1, 4, 66) == 16  # 1 x 66 / 4 = 16,5
+    assert tempo_forecast.red_threshold_stock(20, 4, 16, 78) == 20  # mois aussi fourni que la saison
+    assert tempo_forecast.red_threshold_stock(20, 1, 17, 99) == 6  # mois presque saturé
+    assert tempo_forecast.red_threshold_stock(5, 0, 10, 40) == 0
+
+
+def seuils_du_tunnel(service, prevision):
+    facteurs = prevision.factors
+    _, seuil_tunnel = service.calculate_thresholds(
+        prevision.day_in_season, facteurs["white_remaining"], facteurs["red_threshold_stock"],
+    )
+    _, seuil_saison = service.calculate_thresholds(
+        prevision.day_in_season, facteurs["white_remaining"], facteurs["red_remaining"],
+    )
+    return seuil_tunnel, seuil_saison
+
+
+@pytest.mark.parametrize("consommation", [None, 40000, 72000])
+async def test_stock_du_seuil_rouge_le_23_decembre(service, monkeypatch, consommation):
+    """Au 23/12/2026 : 1 rouge autorisé sur 4 candidats, 66 candidats et 17 rouges dans la saison."""
     if consommation is not None:
         simuler_consommation(service, monkeypatch, "2026-12-23", consommation, "D-2")
     mercredi = (await previsions_du_21_decembre(service))["2026-12-23"]
     facteurs = mercredi.factors
     assert facteurs["red_tunnel_state"] == "open"
-    assert facteurs["red_remaining"] == 17
-    assert facteurs["red_allowed_month"] == 1
-    stock = min(facteurs["red_remaining"], facteurs["red_allowed_month"])
-    _, seuil_rouge = service.calculate_thresholds(mercredi.day_in_season, facteurs["white_remaining"], stock)
-    assert mercredi.threshold_red == pytest.approx(round(seuil_rouge, 3))
-    _, seuil_saison = service.calculate_thresholds(
-        mercredi.day_in_season, facteurs["white_remaining"], facteurs["red_remaining"],
-    )
+    assert (facteurs["red_remaining"], facteurs["red_allowed_month"], facteurs["red_candidates_month"]) == (17, 1, 4)
+    saison = 4 + sum(len(tempo_forecast.red_candidates(2027, mois)) for mois in (1, 2, 3))
+    assert saison == 66
+    assert facteurs["red_threshold_stock"] == 16
+    seuil_tunnel, seuil_saison = seuils_du_tunnel(service, mercredi)
+    assert mercredi.threshold_red == pytest.approx(round(seuil_tunnel, 3))
     assert mercredi.threshold_red > seuil_saison
+
+
+async def test_stock_du_seuil_rouge_neutre_quand_le_mois_n_est_pas_plus_rare(service):
+    """Au 07/12/2026 : 4 autorisés sur 16 candidats, autant que la saison, seuil de la saison inchangé."""
+    lundi = (await prevoir(service, date(2026, 12, 6), 2, 1))["2026-12-07"]
+    facteurs = lundi.factors
+    assert (facteurs["red_allowed_month"], facteurs["red_candidates_month"]) == (4, 16)
+    assert facteurs["red_threshold_stock"] == facteurs["red_remaining"] == 20
+    seuil_tunnel, seuil_saison = seuils_du_tunnel(service, lundi)
+    assert lundi.threshold_red == pytest.approx(round(seuil_saison, 3))
+
+
+async def test_stock_du_seuil_rouge_quand_le_mois_mord(service):
+    """Novembre presque saturé (1 rouge autorisé sur 17 candidats) : le seuil rouge monte nettement."""
+    jeudi = (await prevoir(service, date(2026, 11, 4), 2, 1))["2026-11-05"]
+    facteurs = jeudi.factors
+    assert facteurs["red_tunnel_state"] == "open"
+    assert (facteurs["red_allowed_month"], facteurs["red_candidates_month"], facteurs["red_remaining"]) == (1, 17, 20)
+    assert facteurs["red_threshold_stock"] == 6
+    seuil_tunnel, seuil_saison = seuils_du_tunnel(service, jeudi)
+    assert jeudi.threshold_red == pytest.approx(round(seuil_tunnel, 3))
+    assert seuil_tunnel > seuil_saison
 
 
 @pytest.mark.parametrize("reference", [date(2025, 12, 21), date(2027, 4, 1)])

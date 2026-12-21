@@ -184,6 +184,7 @@ def red_tunnel_status(
             "red_allowed_month": None,
             "red_candidates_month": None,
             "red_last_candidate": None,
+            "red_threshold_stock": None,
         }
     minimum, maximum = bounds
     required = max(0, minimum - certain_reds)
@@ -204,7 +205,21 @@ def red_tunnel_status(
         "red_allowed_month": allowed,
         "red_candidates_month": len(candidates),
         "red_last_candidate": bool(candidates) and candidates[-1] == target_date,
+        "red_threshold_stock": None,
     }
+
+
+def red_threshold_stock(red_remaining: int, allowed_month: int, month_candidates: int, season_candidates: int) -> int:
+    """Stock rouge du seuil RTE dans le tunnel (MED-270, décision B de la pilote MED-135).
+
+    La formule de seuil rapporte le stock à l'horizon de la SAISON : le stock autorisé du mois y
+    entre au taux du mois ramené à la saison (autorisé x candidats de la saison / candidats du
+    mois), plafonné au stock de la saison. Le mois ne pèse donc que s'il est plus rare que la
+    saison ; un stock mensuel brut ferait paraître rare un mois qui ne l'est pas (rejeu 2026-2027 :
+    rouges réels des 07 et 08/12 nettement baissés).
+    """
+    equivalent = round(allowed_month * season_candidates / max(1, month_candidates))
+    return max(0, min(red_remaining, equivalent))
 
 
 def tempo_day_of(start: str, start_hour: int) -> str:
@@ -997,16 +1012,32 @@ class TempoForecastService:
             candidates = [d for d in month_candidates[month_key] if d not in forced_days]
             tunnel = red_tunnel_status(target_date, certain_reds, candidates, published=is_published)
             tunnel_state = tunnel["red_tunnel_state"]
+            if tunnel_state is not None:
+                # Candidats restants de la saison : ceux du mois, puis ceux des mois suivants jusqu'à mars
+                season_candidates = len(candidates)
+                year, month = month_key
+                while month != 3:
+                    year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+                    if (year, month) not in month_candidates:
+                        month_candidates[(year, month)] = red_candidates(
+                            year, month, after=reference_date, published=published_colors
+                        )
+                    season_candidates += len(
+                        [d for d in month_candidates[(year, month)] if d not in forced_days]
+                    )
+                tunnel["red_threshold_stock"] = red_threshold_stock(
+                    red_remaining, tunnel["red_allowed_month"], len(candidates), season_candidates
+                )
 
             # Calcul des seuils. Dans le tunnel, le stock du seuil rouge est borné par ce que le
-            # mois autorise encore (décision MED-135, fidélité à la règle CRE) ; le seuil
+            # mois autorise encore, au taux ramené à la saison (red_threshold_stock) ; le seuil
             # blanc+rouge garde le stock de la saison.
             threshold_white_red, threshold_red = self.calculate_thresholds(
                 day_in_season, white_remaining, red_remaining
             )
             if tunnel_state is not None:
                 _, threshold_red = self.calculate_thresholds(
-                    day_in_season, white_remaining, min(red_remaining, tunnel["red_allowed_month"])
+                    day_in_season, white_remaining, tunnel["red_threshold_stock"]
                 )
             # Jour exclu par le maximum du mois : plus de rouge possible (can_be_red False)
             red_stock_for_day = 0 if tunnel_state == "excluded" else red_remaining
