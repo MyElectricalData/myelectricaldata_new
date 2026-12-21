@@ -109,8 +109,9 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   (`red_threshold_stock` = autorisé x candidats de la saison / candidats du mois, plafonné au stock de la
   saison) : le mois ne pèse que s'il est plus rare que la saison. Facteurs ajoutés : `red_required_month`,
   `red_allowed_month`, `red_candidates_month`, `red_last_candidate`, `red_threshold_stock` (null hors
-  tunnel). Rejeu 2026-09-01..2026-12-21 : aucune violation du tunnel, métriques identiques au modèle
-  précédent (hiver J+1 0,882 / Brier 0,243, rappel rouge 0,5) ; la saison est trop courte pour calibrer.
+  tunnel). Rejeu 2026-09-01..2026-12-21 : aucune violation du tunnel, métriques de l'hiver J+1 identiques au
+  modèle précédent (0,882 / Brier 0,243, rappel rouge 0,5) ; 19 lignes sur 432 bougent de 2,7 points au plus
+  (novembre et décembre), la saison 2025-2026 est inchangée ; la saison est trop courte pour calibrer.
   La courbe guide (1/6/16/21/22) et les seuils RTE publiés restent à intégrer (lot 2)
 
 ### Historique et justesse mesurée (FAIT, MED-238)
