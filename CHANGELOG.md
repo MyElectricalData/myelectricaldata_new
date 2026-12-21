@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.63.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.2...2.63.3) (2026-12-21)
+
+### Bug Fixes
+
+* **web:** MED-273 / page Euro : bandeau des jours Tempo sans couleur exclus des euros et des kWh ([7eb25d5](https://github.com/MyElectricalData/myelectricaldata_new/commit/7eb25d56f2ea2271953dc57d8293424793b15c16))
+* **web:** MED-273 / page Euro : couleurs Tempo depuis la plus ancienne periode analysee, jour sans couleur non chiffre ([ac440f3](https://github.com/MyElectricalData/myelectricaldata_new/commit/ac440f38974a45f36887cda67bda56ef6acc5f04))
+* **web:** MED-273 / revue : bandeau Tempo hors des sections repliables, pas de comparaison face a une periode sans jour chiffre ([b09f1d7](https://github.com/MyElectricalData/myelectricaldata_new/commit/b09f1d7e8fa07533166e2e06909bb1fd7f08c382))
+
 ## [2.63.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.1...2.63.2) (2026-12-21)
 
 ### Bug Fixes
