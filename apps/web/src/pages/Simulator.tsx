@@ -26,7 +26,13 @@ import { useIsDemo } from '@/hooks/useIsDemo'
 import { useAppMode } from '@/hooks/useAppMode'
 import { syncApi } from '@/api/sync'
 import { shouldSyncOfferCatalog } from '@/utils/simulatorCatalog'
-import { findUncoloredDays, selectEjpPeakDays } from '@/utils/simulatorCalendar'
+import {
+  aggregateTempoConsumption,
+  findUncoloredDays,
+  selectEjpPeakDays,
+  tempoColorsFetchStart,
+  tempoEnergyCost,
+} from '@/utils/simulatorCalendar'
 import { offerUncoloredDays, partitionSimulationResults } from '@/utils/simulatorRanking'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
@@ -667,7 +673,9 @@ export default function Simulator() {
       // Fetch TEMPO colors for the period
       let tempoColors: TempoDay[] = []
       try {
-        const tempoResponse = await tempoApi.getDays(startDate, endDate)
+        // Dès la veille du premier jour : la première nuit (avant 06:00) appartient au jour Tempo
+        // précédent (journée Tempo 6 h-6 h, MED-267)
+        const tempoResponse = await tempoApi.getDays(tempoColorsFetchStart(startDate), endDate)
         logger.log('[TEMPO API] Response:', tempoResponse)
         if (tempoResponse.success && Array.isArray(tempoResponse.data)) {
           tempoColors = tempoResponse.data
@@ -866,8 +874,12 @@ export default function Simulator() {
     // Couleurs Tempo et jours EJP, calculés une fois pour toutes les offres (MED-264, #286) :
     // un jour sans couleur rend l'offre Tempo (tout jour) ou EJP (jour de saison) non chiffrable,
     // plus de repli en Bleu ; l'EJP prend 22 jours rouges par saison, et non 20 sur toute la plage.
+    // Les offres Tempo se chiffrent sur la journée Tempo 6 h-6 h (MED-267) : un relevé avant 06:00
+    // prend la couleur de la veille, et les jours sans couleur sont ces jours Tempo décalés. L'EJP et
+    // les offres saisonnières à jour de pointe restent au jour civil (uniqueDays).
     const colorOf = (day: string) => tempoColorMap.get(day)
-    const tempoUncoloredDays = findUncoloredDays(uniqueDays, colorOf)
+    const tempoAggregate = aggregateTempoConsumption(allConsumptionFinal, colorOf)
+    const tempoUncoloredDays = tempoAggregate.uncoloredDays
     const ejpUncoloredDays = findUncoloredDays(uniqueDays, colorOf, { seasonOnly: true })
     const ejpPeakDays = selectEjpPeakDays(uniqueDays, colorOf)
     if (tempoUncoloredDays.length > 0) {
@@ -1113,50 +1125,16 @@ export default function Simulator() {
           firstHoursSample: Array.from(hourSamples).sort((a, b) => a - b)
         })
       } else if (offer.offer_type === 'TEMPO') {
-        // TEMPO calculation with real colors from RTE
-        const colorStats = { BLUE: 0, WHITE: 0, RED: 0, UNKNOWN: 0 }
-
-        allConsumptionFinal.forEach((item, index) => {
-          const hour = item.hour || 0
-          const kwh = item.value / 1000
-          const color = tempoColorMap.get(item.dateOnly)
-
-          // Debug first 5 items
-          if (index < 5) {
-            logger.log(`[TEMPO] Item ${index}: dateOnly="${item.dateOnly}", color="${color}"`)
-          }
-
-          // Determine if HC or HP (22:00-06:00 = HC)
-          const isHC = hour >= 22 || hour < 6
-
-          if (color === 'BLUE') {
-            colorStats.BLUE++
-            if (isHC) blueHcKwh += kwh
-            else blueHpKwh += kwh
-          } else if (color === 'WHITE') {
-            colorStats.WHITE++
-            if (isHC) whiteHcKwh += kwh
-            else whiteHpKwh += kwh
-          } else if (color === 'RED') {
-            colorStats.RED++
-            if (isHC) redHcKwh += kwh
-            else redHpKwh += kwh
-          } else {
-            // Jour sans couleur : l'offre est non chiffrable (uncoloredDays), aucun repli
-            colorStats.UNKNOWN++
-          }
-        })
-
-        logger.log(`[TEMPO] Color distribution:`, colorStats)
-
-        energyCost = (
-          (blueHcKwh * (offer.tempo_blue_hc || 0)) +
-          (blueHpKwh * (offer.tempo_blue_hp || 0)) +
-          (whiteHcKwh * (offer.tempo_white_hc || 0)) +
-          (whiteHpKwh * (offer.tempo_white_hp || 0)) +
-          (redHcKwh * (offer.tempo_red_hc || 0)) +
-          (redHpKwh * (offer.tempo_red_hp || 0))
-        )
+        // TEMPO : couleurs RTE du jour Tempo 6 h-6 h, heures creuses fixes 22 h-6 h (MED-267).
+        // L'agrégat (tempoAggregate) ne dépend pas de l'offre : calculé une fois avant la boucle.
+        // Un jour Tempo sans couleur n'est compté nulle part : l'offre est non chiffrable (uncoloredDays).
+        blueHcKwh = tempoAggregate.blueHcKwh
+        blueHpKwh = tempoAggregate.blueHpKwh
+        whiteHcKwh = tempoAggregate.whiteHcKwh
+        whiteHpKwh = tempoAggregate.whiteHpKwh
+        redHcKwh = tempoAggregate.redHcKwh
+        redHpKwh = tempoAggregate.redHpKwh
+        energyCost = tempoEnergyCost(tempoAggregate, offer)
 
         logger.log(`TEMPO calculation for ${offer.name}:`, {
           blueHcKwh: blueHcKwh.toFixed(2),

@@ -138,8 +138,9 @@ for (const reading of allConsumption) {
   const hour = reading.hour;
   const kwh = reading.value / 1000;
 
-  // Récupérer la couleur TEMPO du jour
-  const tempoColor = tempoColorMap.get(dateOnly);
+  // Couleur du jour TEMPO (journée 6 h-6 h, heure de Paris, MED-267) : avant 06:00, c'est la veille
+  const tempoDay = hour < 6 ? previousDay(dateOnly) : dateOnly;
+  const tempoColor = tempoColorMap.get(tempoDay);
 
   // Déterminer la période (HC ou HP)
   let period: "HC" | "HP";
@@ -165,12 +166,14 @@ energyCost =
 
 **Source des couleurs TEMPO** : Récupérées depuis l'API `/tempo/days` qui synchronise quotidiennement les données RTE.
 
+La **journée Tempo va de 6 h à 6 h** (heure de Paris, comme l'export Home Assistant) : les relevés de 0 h à 6 h prennent la couleur de la **veille** (une nuit qui suit un jour Rouge est chiffrée au prix Rouge HC). Les relevés sont horodatés au début d'intervalle, en heure murale de Paris, et le rattachement se fait sur la chaîne (aucune conversion de fuseau). Le simulateur demande donc les couleurs à partir de la **veille** du premier jour de la période. Les bornes de `/tempo/days` sont **inclusives sur le jour civil** (`TempoDay.id`) : le portail stocke chaque jour à minuit heure de Paris, soit la veille en UTC, et filtrer sur l'instant excluait le premier jour demandé (offres Tempo « non chiffrables »).
+
 ### Gestion des erreurs et cas limites
 
 #### Données manquantes
 
 - **Dates sans données** : Ignorées dans les calculs (pas de valeur = 0 kWh)
-- **Couleur TEMPO manquante** : Point marqué comme "UNKNOWN", exclu du calcul TEMPO
+- **Couleur TEMPO manquante** : Point marqué comme "UNKNOWN", exclu du calcul TEMPO ; le jour Tempo (6 h-6 h) sans couleur rend l'offre Tempo non chiffrable
 - **interval_length manquant ou illisible** : pas de la mesure, sinon PT30M (30 minutes)
 
 #### Duplicats
