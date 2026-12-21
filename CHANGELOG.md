@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.62.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.62.0...2.62.1) (2026-12-21)
+
+### Bug Fixes
+
+* **api:** MED-267 / jours Tempo : bornes inclusives sur le jour civil, premier jour plus exclu au portail ([f8cf131](https://github.com/MyElectricalData/myelectricaldata_new/commit/f8cf131d0db3ef3972c3b2f4b33d065408be1781))
+* **web:** MED-267 / jour Tempo 6 h-6 h : tempoDayOf, agregation et cout Tempo en fonctions pures ([5fdb2a4](https://github.com/MyElectricalData/myelectricaldata_new/commit/5fdb2a4e5d7f0afb8cc634cae5f64e6e9669e3ce))
+* **web:** MED-267 / simulateur : offres Tempo chiffrees sur la journee Tempo 6 h-6 h ([ad9ea54](https://github.com/MyElectricalData/myelectricaldata_new/commit/ad9ea54f45fb491f517fec92d0c5dcebc12a3a96))
+
 ## [2.62.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.61.0...2.62.0) (2026-12-21)
 
 ### Features
