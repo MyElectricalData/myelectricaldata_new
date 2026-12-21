@@ -29,6 +29,23 @@ const formatKwh = (value: number): string => {
 // Jours couverts par la moyenne mensuelle (MED-127) : « 1 jour » au singulier, et l'équivalent en mois
 // seulement à partir d'un mois couvert (sous un mois, « (0 mois) » ou « (0,2 mois) » n'apprend rien)
 const MONTH_DAYS = 365.25 / 12
+
+// Jour YYYY-MM-DD en toutes lettres (« 10 juin 2024 »), lu en UTC pour ne pas glisser d'un jour selon le fuseau
+const formatDayLong = (day: string): string =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+
+// Tempo (MED-273) : jours sans couleur d'une période, exclus du calcul
+const tempoUncoloredText = (period: YearlyCost, which: string): string | null => {
+  const count = period.tempoUncoloredDays ?? 0
+  if (count === 0) return null
+  const plural = count > 1
+  const first = period.tempoUncoloredFirstDay
+  const last = period.tempoUncoloredLastDay
+  const range = first && last
+    ? first === last ? ` le ${formatDayLong(first)}` : ` du ${formatDayLong(first)} au ${formatDayLong(last)}`
+    : ''
+  return `${which} : ${count} ${plural ? 'jours' : 'jour'} sans couleur Tempo${range}, ${plural ? 'exclus' : 'exclu'} des euros et des kWh.`
+}
 const formatCoverage = (days: number): string => {
   const label = `Sur ${days} ${days > 1 ? 'jours' : 'jour'}`
   if (days < MONTH_DAYS) return label
@@ -52,7 +69,13 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         hpCost: year.hpCost,
         totalKwh: year.totalKwh,
         hcKwh: year.hcKwh,
-        hpKwh: year.hpKwh
+        hpKwh: year.hpKwh,
+        // Tempo (MED-273) : jours sans couleur, exclus des totaux ci-dessus
+        ...(year.tempoUncoloredDays !== undefined ? {
+          tempoUncoloredDays: year.tempoUncoloredDays,
+          tempoUncoloredFirstDay: year.tempoUncoloredFirstDay,
+          tempoUncoloredLastDay: year.tempoUncoloredLastDay
+        } : {})
       }))
     }
     const jsonData = JSON.stringify(exportData, null, 2)
@@ -76,6 +99,10 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
 
   const currentYear = yearlyCosts[0]
   const previousYear = yearlyCosts[1]
+  const tempoUncoloredLines = [
+    tempoUncoloredText(currentYear, 'Période courante'),
+    previousYear ? tempoUncoloredText(previousYear, 'Période précédente') : null,
+  ].filter((line): line is string => line !== null)
 
   // Évolution face à la période précédente, au coût moyen par jour couvert (MED-38) : une période entamée
   // (Tempo, calendaire, date personnalisée) se compare à durée égale ; à jours égaux, même résultat qu'au total
@@ -108,6 +135,16 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
       {(currentYear.zenFlexUnknownDays ?? 0) > 0 && (
         <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-xs text-amber-800 dark:text-amber-200">
           {currentYear.zenFlexUnknownDays} {currentYear.zenFlexUnknownDays === 1 ? 'jour' : 'jours'} sans calendrier Zen Flex, {currentYear.zenFlexUnknownDays === 1 ? 'compté' : 'comptés'} en Éco (calendrier publié par EDF depuis le 1er novembre 2023).
+        </div>
+      )}
+
+      {/* Tempo (MED-273) : jours sans couleur, non chiffrables, exclus des euros ET des kWh de la page */}
+      {tempoUncoloredLines.length > 0 && (
+        <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-xs text-amber-800 dark:text-amber-200 space-y-1">
+          {tempoUncoloredLines.map(line => <p key={line}>{line}</p>)}
+          <p>
+            Sans couleur connue, leur prix ne peut pas être calculé : les kWh de cette page peuvent donc être inférieurs à ceux de la page Consommation kWh.
+          </p>
         </div>
       )}
 

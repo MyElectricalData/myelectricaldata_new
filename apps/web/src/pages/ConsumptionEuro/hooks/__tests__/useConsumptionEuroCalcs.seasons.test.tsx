@@ -39,7 +39,10 @@ function renderCalcs(selectedOffer: EnergyOffer) {
 beforeEach(() => {
   vi.mocked(apiClient.get).mockReset().mockImplementation(async (path) => {
     if (path === 'zen-flex/days') return { success: true, data: [{ date: '2026-12-01', day_type: 'ECO' }], timestamp: TS }
-    if (path === 'tempo/days') return { success: true, data: [{ date: '2026-12-01', color: 'BLUE' }], timestamp: TS }
+    // Le relevé de 03:00 appartient au jour Tempo du 30/11 (6 h-6 h) : sans sa couleur, il serait exclu (MED-273)
+    if (path === 'tempo/days') {
+      return { success: true, data: [{ date: '2026-11-30', color: 'BLUE' }, { date: '2026-12-01', color: 'BLUE' }], timestamp: TS }
+    }
     throw new Error(`Chemin inattendu : ${path}`)
   })
 })
