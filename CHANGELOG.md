@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.63.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.3...2.63.4) (2026-12-21)
+
+### Bug Fixes
+
+* **api:** MED-274 / revue : historique Tempo controle depuis le 11/12/2015, garde posee apres commit ou refus HTTP de RTE, J-1 hors du rejeu ([a7b3039](https://github.com/MyElectricalData/myelectricaldata_new/commit/a7b3039bb8fcccc5cb80bdffd3affecb85318c71))
+* **api:** MED-274 / Tempo : rejouer aussi les trous d'un ou deux jours, une relance par jour manquant et par jour ([ebb815d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ebb815dc17df38a99894aeedb5b229c6758e10c6))
+* **api:** MED-274 / verify : trou Tempo demande a RTE de la veille au surlendemain (3 jours minimum) ([ea0ac6d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ea0ac6daf16e045dc1fe859e869acb7c2000c077))
+
 ## [2.63.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.2...2.63.3) (2026-12-21)
 
 ### Bug Fixes
