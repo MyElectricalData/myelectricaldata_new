@@ -68,7 +68,7 @@ const getOfferPrices = (offer: EnergyOffer | null): { hcPrice: number; hpPrice: 
         basePrice: 0
       }
     case 'TEMPO':
-      // Default to blue for fallback (when no tempo data available)
+      // Jamais appliqué à un relevé : un jour Tempo sans couleur est exclu du calcul (MED-273)
       return {
         hcPrice: parsePrice(offer.tempo_blue_hc),
         hpPrice: parsePrice(offer.tempo_blue_hp),
@@ -104,6 +104,15 @@ const getOfferPrices = (offer: EnergyOffer | null): { hcPrice: number; hpPrice: 
   }
 }
 
+// Jours Tempo sans couleur d'une période : nombre, premier et dernier jour (YYYY-MM-DD)
+const tempoUncoloredSummary = (days: Set<string>) => {
+  const sorted = Array.from(days).sort()
+  return {
+    tempoUncoloredDays: sorted.length,
+    ...(sorted.length > 0 ? { tempoUncoloredFirstDay: sorted[0], tempoUncoloredLastDay: sorted[sorted.length - 1] } : {})
+  }
+}
+
 export function useConsumptionEuroCalcs({
   selectedPDL,
   selectedPDLDetails,
@@ -114,26 +123,6 @@ export function useConsumptionEuroCalcs({
   // Relevés du cache suivis par abonnement (MED-181) : le calcul suit chaque lot d'un « Récupérer », même tardif
   const detailResponses = useConsumptionDetailCache(selectedPDL)
   const { preset, customDate } = useDatePreferencesStore()
-
-  // Couleurs Tempo des deux dernières années, plus la veille du premier jour (MED-269) : les relevés de 0 h à 6 h
-  // de ce premier jour appartiennent au jour Tempo précédent
-  const tempoDateRange = useMemo(() => {
-    const endDate = new Date()
-    const startDate = new Date()
-    startDate.setFullYear(startDate.getFullYear() - 2)
-    return {
-      startDate: tempoColorsFetchStart(startDate.toISOString().split('T')[0]),
-      endDate: endDate.toISOString().split('T')[0]
-    }
-  }, [])
-
-  // Fetch Tempo days if offer is TEMPO type
-  const { data: tempoResponse } = useQuery({
-    queryKey: ['tempo-days', tempoDateRange.startDate, tempoDateRange.endDate],
-    queryFn: () => tempoApi.getDays(tempoDateRange.startDate, tempoDateRange.endDate),
-    enabled: selectedOffer?.offer_type === 'TEMPO',
-    staleTime: 24 * 60 * 60 * 1000, // 24 hours - tempo data doesn't change for past days
-  })
 
   // Calendrier Zen Flex (MED-33) : offre typée ZEN_FLEX ou nommée « Option Flex » (les offres de prod sont SEASONAL)
   const isZenFlex = isZenFlexOffer(selectedOffer)
@@ -148,31 +137,18 @@ export function useConsumptionEuroCalcs({
     [zenFlexResponse]
   )
 
-  // Create a map of date -> tempo color for quick lookup
-  const tempoColorMap = useMemo(() => {
-    const map = new Map<string, 'BLUE' | 'WHITE' | 'RED'>()
-    if (tempoResponse?.success && Array.isArray(tempoResponse.data)) {
-      (tempoResponse.data as TempoDay[]).forEach(day => {
-        map.set(day.date, day.color)
-      })
-    }
-    return map
-  }, [tempoResponse])
+  const isTempo = selectedOffer?.offer_type === 'TEMPO'
 
-  // Calculate costs from detailed consumption data
-  const yearlyCosts = useMemo((): YearlyCost[] => {
-    if (!selectedPDL || !selectedOffer) {
-      return []
-    }
+  // Relevés dédoublonnés et périodes analysées, hors du calcul des coûts (MED-273) : la fenêtre des couleurs Tempo
+  // en dépend, et le calcul reprend exactement les mêmes périodes
+  const prepared = useMemo(() => {
+    if (!selectedPDL || !selectedOffer) return null
 
-    const isTempo = selectedOffer.offer_type === 'TEMPO'
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
     // Tempo : heures creuses fixes, les plages saisonnières ne s'appliquent pas
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
       : offpeakRangesResolver(selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
-    const defaultPrices = getOfferPrices(selectedOffer)
-    const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
 
     const allReadings: Array<{
       date: Date
@@ -225,7 +201,7 @@ export function useConsumptionEuroCalcs({
       })
     })
 
-    if (allReadings.length === 0) return []
+    if (allReadings.length === 0) return null
 
     // Remove duplicates
     const uniqueReadingsMap = new Map<string, (typeof allReadings)[number]>()
@@ -251,13 +227,67 @@ export function useConsumptionEuroCalcs({
       new Date(`${mostRecentDay}T00:00:00.000Z`),
       new Date(`${oldestDay}T00:00:00.000Z`)
     ).slice(0, 2).map(({ start, end, label }) => ({ start, end, label }))
+      // Une période sans relevé n'est ni calculée ni couverte par la fenêtre des couleurs Tempo
+      .map(period => ({ ...period, readings: uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end)) }))
+      .filter(period => period.readings.length > 0)
+
+    if (periods.length === 0) return null
+    return { periods }
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, detailResponses, preset, customDate])
+
+  // Couleurs Tempo depuis la veille du début de la plus ancienne période analysée (MED-273, MED-269 : les relevés
+  // de 0 h à 6 h de ce premier jour appartiennent au jour Tempo précédent) jusqu'à aujourd'hui. Une fenêtre fixe de
+  // deux ans laissait sans couleur, donc facturés en bleu, les jours d'un cache arrêté tôt
+  const tempoStartDate = useMemo(() => {
+    if (!prepared) return null
+    const oldestStart = prepared.periods.reduce(
+      (min, p) => (p.start.getTime() < min.getTime() ? p.start : min),
+      prepared.periods[0].start
+    )
+    return tempoColorsFetchStart(oldestStart.toISOString().slice(0, 10))
+  }, [prepared])
+  const tempoEndDate = new Date().toISOString().split('T')[0]
+
+  // Fetch Tempo days if offer is TEMPO type
+  const tempoQuery = useQuery({
+    queryKey: ['tempo-days', tempoStartDate, tempoEndDate],
+    queryFn: () => tempoApi.getDays(tempoStartDate ?? undefined, tempoEndDate),
+    enabled: isTempo && !!tempoStartDate,
+    staleTime: 24 * 60 * 60 * 1000, // 24 hours - tempo data doesn't change for past days
+  })
+  const tempoResponse = tempoQuery.data
+  // Couleurs pas encore arrivées : aucun calcul, plutôt que des jours signalés à tort (une erreur ou une réponse
+  // sans couleur n'est pas une attente : ses jours sont signalés non chiffrables)
+  const tempoColorsPending = isTempo && tempoQuery.isPending
+
+  // Create a map of date -> tempo color for quick lookup
+  const tempoColorMap = useMemo(() => {
+    const map = new Map<string, 'BLUE' | 'WHITE' | 'RED'>()
+    if (tempoResponse?.success && Array.isArray(tempoResponse.data)) {
+      (tempoResponse.data as TempoDay[]).forEach(day => {
+        map.set(day.date, day.color)
+      })
+    }
+    return map
+  }, [tempoResponse])
+
+  // Calculate costs from detailed consumption data
+  const yearlyCosts = useMemo((): YearlyCost[] => {
+    if (!selectedOffer || !prepared || tempoColorsPending) {
+      return []
+    }
+
+    const defaultPrices = getOfferPrices(selectedOffer)
+    const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
 
     const dayLabel = (date: Date) => date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
-    const result = periods.map(period => {
-      const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
+    const result = prepared.periods.map(period => {
+      const periodReadings = period.readings
       // Jours avec relevés absents du calendrier Zen Flex : facturés au prix Éco, comptés pour l'affichage
       const zenFlexUnknownDays = new Set<string>()
+      // Jours Tempo sans couleur (MED-273) : non chiffrables, exclus des euros, des kWh et des jours couverts
+      const tempoUncoloredDays = new Set<string>()
 
       // Group by month
       const monthlyData: Record<string, {
@@ -266,17 +296,28 @@ export function useConsumptionEuroCalcs({
         hcCost: number
         hpCost: number
         daysWithData: Set<string>
-        // For tempo statistics
-        blueKwh: number
-        whiteKwh: number
-        redKwh: number
-        unknownKwh: number
       }> = {}
 
       periodReadings.forEach(reading => {
         // Mois et jour de Paris (MED-269), pas ceux du fuseau du navigateur
         const monthKey = reading.day.slice(0, 7)
         const dayKey = reading.day
+
+        // Get the price for this reading
+        let hcPrice = defaultPrices.hcPrice
+        let hpPrice = defaultPrices.hpPrice
+        if (isTempo) {
+          const tempoColor = tempoColorMap.get(reading.dateKey)
+          if (!tempoColor) {
+            // Jour Tempo sans couleur (cache plus ancien que le calendrier, requête en échec) : non chiffrable,
+            // comme au simulateur (MED-264), plutôt que facturé en bleu sans le dire
+            tempoUncoloredDays.add(reading.dateKey)
+            return
+          }
+          const tempoPrices = getTempoPrices(selectedOffer, tempoColor)
+          hcPrice = tempoPrices.hcPrice
+          hpPrice = tempoPrices.hpPrice
+        }
 
         if (!monthlyData[monthKey]) {
           monthlyData[monthKey] = {
@@ -285,35 +326,6 @@ export function useConsumptionEuroCalcs({
             hcCost: 0,
             hpCost: 0,
             daysWithData: new Set(),
-            blueKwh: 0,
-            whiteKwh: 0,
-            redKwh: 0,
-            unknownKwh: 0
-          }
-        }
-
-        // Get the price for this reading
-        let hcPrice = defaultPrices.hcPrice
-        let hpPrice = defaultPrices.hpPrice
-
-        if (isTempo) {
-          const tempoColor = tempoColorMap.get(reading.dateKey)
-          if (tempoColor) {
-            const tempoPrices = getTempoPrices(selectedOffer, tempoColor)
-            hcPrice = tempoPrices.hcPrice
-            hpPrice = tempoPrices.hpPrice
-
-            // Track kWh by tempo color
-            if (tempoColor === 'BLUE') {
-              monthlyData[monthKey].blueKwh += reading.energyKwh
-            } else if (tempoColor === 'WHITE') {
-              monthlyData[monthKey].whiteKwh += reading.energyKwh
-            } else if (tempoColor === 'RED') {
-              monthlyData[monthKey].redKwh += reading.energyKwh
-            }
-          } else {
-            // No tempo data for this day, use blue as default
-            monthlyData[monthKey].unknownKwh += reading.energyKwh
           }
         }
 
@@ -395,12 +407,13 @@ export function useConsumptionEuroCalcs({
         avgDailyCost: days > 0 ? totalCost / days : 0,
         avgMonthlyCost: days > 0 ? (totalCost / days) * MONTH_DAYS : 0,
         avgMonthlyKwh: days > 0 ? (totalKwh / days) * MONTH_DAYS : 0,
-        ...(isZenFlex ? { zenFlexUnknownDays: zenFlexUnknownDays.size } : {})
+        ...(isZenFlex ? { zenFlexUnknownDays: zenFlexUnknownDays.size } : {}),
+        ...(isTempo ? tempoUncoloredSummary(tempoUncoloredDays) : {})
       }
-    }).filter(p => p.months.length >= 1) // Include periods with at least 1 month of data
+    }) // Période gardée même entièrement sans couleur Tempo : le bandeau dit pourquoi elle est à zéro
 
     return result
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, detailResponses, tempoColorMap, preset, customDate, isZenFlex, zenFlexCalendar])
+  }, [selectedOffer, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar])
 
   return {
     yearlyCosts
