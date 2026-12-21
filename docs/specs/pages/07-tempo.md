@@ -93,6 +93,26 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   par version (`/tempo/forecast/accuracy`) tranchera. La règle des 5 rouges d'affilée est sans objet (le
   week-end, jamais rouge, remet le compteur à zéro). Le rejeu ne peut pas mesurer le gain de la journée
   6 h-6 h à J+1 (heures 0-6 h de J+2 par persistance, pour éviter toute fuite du réalisé)
+- MED-270 (`MODEL_VERSION` 2026.12.21, #278) : tunnel mensuel des rouges de la délibération CRE 2026-189
+  (21/10/2026, figure 1 p. 6), à partir du 1er novembre 2026 (`RED_TUNNEL_START`). Cumul de rouges de la
+  saison à la fin de chaque mois, minimum et maximum (`RED_TUNNEL`) : novembre 0-3, décembre 6, janvier
+  13-19, février 20-22, mars 22. Candidats d'un mois (`red_candidates`) : jours ouvrés hors fériés et 24/31
+  décembre, après la date de référence, hors jours publiés. Le cumul ne compte que les rouges CERTAINS
+  (comptés, publiés même plus loin dans le mois, forcés plus tôt dans la prévision), jamais un rouge
+  seulement prédit. Quand l'horizon franchit une fin de mois, la borne de ce mois encadre le cumul du
+  suivant : le maximum se compare à la borne basse, le minimum à la borne haute. États par jour
+  (`factors.red_tunnel_state`) : `excluded` (maximum du mois atteint, 0 % de rouge), `forced` (il faut un
+  rouge sur chacun des candidats restants, 100 %, confiance haute ; c'est aussi l'apurement du dernier
+  candidat quand il est le seul restant), `open` (un rouge seulement prédit plus tôt ne vide pas le stock
+  du jour : au moins 1), `not_candidate`, `published` (la couleur publiée prime).
+  Dans le tunnel, le stock du seuil rouge RTE est le stock autorisé du mois au taux ramené à la saison
+  (`red_threshold_stock` = autorisé x candidats de la saison / candidats du mois, plafonné au stock de la
+  saison) : le mois ne pèse que s'il est plus rare que la saison. Facteurs ajoutés : `red_required_month`,
+  `red_allowed_month`, `red_candidates_month`, `red_last_candidate`, `red_threshold_stock` (null hors
+  tunnel). Rejeu 2026-09-01..2026-12-21 : aucune violation du tunnel, métriques de l'hiver J+1 identiques au
+  modèle précédent (0,882 / Brier 0,243, rappel rouge 0,5) ; 19 lignes sur 432 bougent de 2,7 points au plus
+  (novembre et décembre), la saison 2025-2026 est inchangée ; la saison est trop courte pour calibrer.
+  La courbe guide (1/6/16/21/22) et les seuils RTE publiés restent à intégrer (lot 2)
 
 ### Historique et justesse mesurée (FAIT, MED-238)
 - Mode serveur : chaque calcul de `/tempo/forecast` (route et scheduler) écrit ses prévisions dans

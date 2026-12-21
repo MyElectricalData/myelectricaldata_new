@@ -32,6 +32,13 @@ export interface TempoForecastDay {
     solar_mw?: number | null
     wind_mw?: number | null
     has_generation?: boolean
+    // MED-270 : tunnel mensuel des rouges (CRE 2026-189), null hors tunnel
+    red_tunnel_state?: 'published' | 'not_candidate' | 'excluded' | 'forced' | 'open' | null
+    red_required_month?: number | null
+    red_allowed_month?: number | null
+    red_candidates_month?: number | null
+    red_last_candidate?: boolean | null
+    red_threshold_stock?: number | null
   }
 }
 
