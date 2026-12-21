@@ -1,0 +1,197 @@
+"""MED-274, le filtre historique ignore les trous Tempo d'un ou deux jours.
+Le dimanche 17 août 2025 reste ainsi absent du cache malgré les mises à jour.
+Chaque jour manquant doit être redemandé une fois par jour civil à Paris et signalé si RTE l'omet.
+Une erreur réseau doit permettre une nouvelle tentative le même jour.
+"""
+
+import logging
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+import httpx
+import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from src.models import TempoColor, TempoDay
+from src.models.base import Base
+from src.services import rte
+
+PARIS = ZoneInfo("Europe/Paris")
+UN_JOUR = timedelta(days=1)
+DIMANCHE = date(2025, 8, 17)
+LOGGER = "src.services.rte"
+
+
+def minuit(jour: date) -> datetime:
+    return datetime.combine(jour, time.min, tzinfo=PARIS)
+
+
+def couvre(fenetre: tuple[datetime, datetime], jour: date) -> bool:
+    debut, fin = fenetre
+    return debut <= minuit(jour) < fin
+
+
+@pytest.fixture
+def horloge(monkeypatch):
+    class Horloge(datetime):
+        instant = datetime(2026, 12, 21, 12, tzinfo=PARIS)
+
+        @classmethod
+        def now(cls, tz=None):
+            if tz is None:
+                return cls.instant.astimezone().replace(tzinfo=None)
+            return cls.instant.astimezone(tz)
+
+    monkeypatch.setattr(rte, "datetime", Horloge)
+    return Horloge
+
+
+@pytest.fixture
+async def db():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+        yield session
+    await engine.dispose()
+
+
+async def peupler(db, horloge, exclus=(), fin=None):
+    aujourd_hui = horloge.now(PARIS).date()
+    debut = minuit(aujourd_hui) - timedelta(days=3660)
+    borne = minuit(fin or aujourd_hui)
+    while debut < borne:
+        if debut.date() not in exclus:
+            db.add(TempoDay(id=debut.date().isoformat(), date=debut, color=TempoColor.BLUE))
+        debut += UN_JOUR
+    await db.commit()
+
+
+class FauxRTE:
+    def __init__(self):
+        self.appels = []
+        self.connus = set()
+        self.echec_sur = None
+
+    async def fetch_tempo_calendar(self, start_date, end_date):
+        fenetre = (start_date, end_date)
+        self.appels.append(fenetre)
+        if self.echec_sur is not None and couvre(fenetre, self.echec_sur):
+            self.echec_sur = None
+            raise httpx.HTTPError("RTE indisponible")
+        return [
+            {
+                "start_date": minuit(jour).isoformat(),
+                "end_date": minuit(jour + UN_JOUR).isoformat(),
+                "value": "BLUE",
+                "updated_date": minuit(jour - UN_JOUR).replace(hour=10, minute=20).isoformat(),
+            }
+            for jour in sorted(self.connus)
+            if couvre(fenetre, jour)
+        ]
+
+    def nombre_appels_couvrant(self, jour):
+        return sum(couvre(fenetre, jour) for fenetre in self.appels)
+
+
+@pytest.fixture
+def faux():
+    return FauxRTE()
+
+
+@pytest.fixture
+def svc(monkeypatch, faux):
+    service = rte.RTEService()
+    monkeypatch.setattr(service, "fetch_tempo_calendar", faux.fetch_tempo_calendar)
+    return service
+
+
+async def verifier_jours_bleus(db, jours):
+    await db.commit()
+    for jour in jours:
+        ligne = await db.get(TempoDay, jour.isoformat())
+        assert ligne is not None, jour
+        assert ligne.color == TempoColor.BLUE
+
+
+@pytest.mark.parametrize(
+    "jours",
+    [(DIMANCHE,), (DIMANCHE, DIMANCHE + UN_JOUR), (date(2024, 1, 10),)],
+    ids=["ete-un-jour", "ete-deux-jours", "hiver-un-jour"],
+)
+async def test_rejoue_le_petit_trou(db, horloge, svc, faux, jours):
+    await peupler(db, horloge, exclus=jours)
+    faux.connus.update(jours)
+
+    await svc.update_tempo_cache(db)
+
+    assert (minuit(jours[0]), minuit(jours[-1] + UN_JOUR)) in faux.appels
+    await verifier_jours_bleus(db, jours)
+
+
+async def test_limite_la_relance_par_jour_civil(db, horloge, svc, faux):
+    await peupler(db, horloge, exclus={DIMANCHE}, fin=date(2026, 12, 22))
+
+    await svc.update_tempo_cache(db)
+    await svc.update_tempo_cache(db)
+    assert faux.nombre_appels_couvrant(DIMANCHE) == 1
+
+    horloge.instant += UN_JOUR
+    await svc.update_tempo_cache(db)
+    assert faux.nombre_appels_couvrant(DIMANCHE) == 2
+
+
+def avertissements_du_dimanche(caplog):
+    return [
+        record.getMessage() for record in caplog.records
+        if record.name == LOGGER and record.levelno == logging.WARNING and DIMANCHE.isoformat() in record.getMessage()
+    ]
+
+
+async def test_signale_le_jour_non_renvoye(db, horloge, svc, faux, caplog):
+    await peupler(db, horloge, exclus={DIMANCHE})
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        await svc.update_tempo_cache(db)
+
+    assert avertissements_du_dimanche(caplog)
+
+
+async def test_aucun_avertissement_pour_le_jour_connu(db, horloge, svc, faux, caplog):
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.connus.add(DIMANCHE)
+    with caplog.at_level(logging.WARNING, logger=LOGGER):
+        await svc.update_tempo_cache(db)
+
+    assert not avertissements_du_dimanche(caplog)
+
+
+async def test_relance_apres_une_erreur_reseau(db, horloge, svc, faux):
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.connus.add(DIMANCHE)
+    faux.echec_sur = DIMANCHE
+
+    await svc.update_tempo_cache(db)
+    await svc.update_tempo_cache(db)
+
+    assert faux.nombre_appels_couvrant(DIMANCHE) == 2
+    await verifier_jours_bleus(db, [DIMANCHE])
+
+
+async def test_exclut_aujourdhui_du_rejeu_historique(db, horloge, svc, faux):
+    await peupler(db, horloge)
+    aujourd_hui = minuit(horloge.now(PARIS).date())
+
+    await svc.update_tempo_cache(db)
+
+    assert faux.appels == [(aujourd_hui - UN_JOUR, aujourd_hui + 2 * UN_JOUR)]
+
+
+async def test_rejoue_le_trou_de_dix_jours(db, horloge, svc, faux):
+    jours = [date(2025, 3, jour) for jour in range(1, 11)]
+    await peupler(db, horloge, exclus=jours)
+    faux.connus.update(jours)
+
+    await svc.update_tempo_cache(db)
+
+    assert faux.appels.count((minuit(date(2025, 3, 1)), minuit(date(2025, 3, 11)))) == 1
+    await verifier_jours_bleus(db, jours)
