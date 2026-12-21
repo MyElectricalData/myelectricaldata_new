@@ -55,8 +55,9 @@ Composant `PeriodSelector` reutilisable permettant de choisir la plage de dates 
 | ---------------- | ------------------------------------------------------ | ------------------------------ |
 | **Mon profil**   | Plage calculee depuis `datePreferencesStore`            | Masque si profil = `rolling`   |
 | **Glissant**     | 365 derniers jours (J-1 a J-365)                       | Toujours visible               |
-| **2025**         | 1er janvier au 31 decembre (ou J-1 si annee en cours)  | Toujours visible               |
-| **2024**         | Annee complete 2024                                    | Toujours visible               |
+| **Annees**       | Une annee civile par annee presente dans le cache (`year:N`, 1er janvier au 31 decembre, ou dernier jour couvert si annee en cours) | Seulement les annees qui ont des jours couverts (un trou au milieu n'ajoute pas l'annee) |
+
+Les annees ne sont plus codees en dur (2024, 2025) : elles viennent de la plage reelle du cache (`apps/web/src/utils/simulatorPeriod.ts`, `availableSimulationYears`).
 
 Le raccourci "Mon profil" affiche le label du preset entre parentheses (ex: "Mon profil (Annee Tempo)").
 
@@ -131,6 +132,15 @@ Code : `apps/web/src/utils/simulatorSubscription.ts` (`billedMonthsFromDays`, `d
 - **Arrondi** : le coût est calculé sur les mois arrondis au centième, pour que « prix mensuel × N mois » affiché retombe exactement sur le montant.
 - **Libellés** : « × 12 mois » et « €/an » (écran et PDF) seulement quand la période vaut 12 mois ; sinon « × 1,35 mois », « € » et « sur la période (N jours) ». Le prix mensuel s'affiche avec 2 à 5 décimales (`subscription_price` est un `Numeric(10, 5)`), zéros inutiles retirés.
 
+### Periode initiale, bornes et premier acces (MED-264, #286)
+
+Code : `apps/web/src/utils/simulatorPeriod.ts` (`cacheDayRange`, `resolveInitialPeriod`, `simulationMinDate`), `simulatorCatalog.ts` (`shouldSyncOfferCatalog`).
+
+- **Source des bornes : le cache de consommation**, seule donnee que le calcul lit (en client local il part de la donnee locale la plus ancienne, via le statut de synchro). `minDate` du calendrier = premier jour du cache, replis `oldest_available_data_date` puis `activation_date`. `CoverageWarning` garde `oldest_available_data_date` (sa phrase « Enedis ne fournit pas de donnees avant... »).
+- **Periode initiale** : la preference de l'utilisateur si elle contient des jours couverts, sinon les 12 derniers mois finissant au dernier jour couvert, avec une mention visible (`simulator-period-fallback`).
+- **Selecteur accessible avant le premier resultat** des que le cache a des donnees (historique court, erreur, aucune periode par defaut) ; choisir une periode relance le calcul, y compris pendant un calcul en cours (rejoue a la fin).
+- **Catalogue vide en mode client** : la page lance `POST sync/energy-offers/now` une seule fois par visite (bandeau d'attente), relance toutes les 3 s si une copie est deja en cours (`skipped`, 20 essais) en relisant le catalogue avant chaque relance. Jamais en mode serveur (la route `sync/*` n'y existe pas), jamais si la lecture du catalogue a echoue.
+
 ## Alerte de couverture partielle (#279, MED-255)
 
 Code : `apps/web/src/utils/simulatorCoverage.ts` (`computeSimulatorCoverage`, `describeSimulatorCoverage`), bandeau `apps/web/src/pages/Simulator/components/CoverageWarning.tsx`.
@@ -152,7 +162,13 @@ Le simulateur calcule sur les seuls jours présents en cache. `handleSimulation`
 5. **HC_WEEKEND** : Week-end + heures PDL
 6. **SEASONAL** : Hiver/Été avec jours de pointe
 7. **TEMPO** : 3 couleurs (Bleu/Blanc/Rouge)
-8. **EJP** : 22 jours de pointe/an
+8. **EJP** : 22 jours de pointe **par saison** (1er novembre au 31 mars, rattachee a l'annee de debut), plafond par saison, estimes a partir des jours Tempo Rouge de la saison ; une saison coupee par la plage compte les jours rouges presents (une annee glissante a cheval sur 2 saisons peut donc atteindre 44 jours)
+
+### Offres non chiffrables (jours sans couleur, MED-264, #286)
+
+Code : `simulatorRanking.ts` (`partitionSimulationResults`, `offerUncoloredDays`), `simulatorCalendar.ts`.
+
+Un jour sans couleur Tempo ne se replie plus en Bleu (ancien kWh/3). Une offre **TEMPO** (au moins un jour de la plage sans couleur) ou **EJP** / **SEASONAL a jour de pointe** (au moins un jour de saison sans couleur) est **non chiffrable** : sortie du classement, listee a part avec le nombre de jours sans couleur (`simulator-unpriceable`), avertissement visible en tete, exclue de la meilleure offre, des rangs, de la synthese et du PDF (une ligne la mentionne). Si plus aucune offre n'est chiffrable : erreur « Aucune offre chiffrable... ». Hors perimetre : les heures creuses 0 h-6 h du jour Tempo restent rattachees au jour calendaire (MED-267).
 
 ## Optimisations
 

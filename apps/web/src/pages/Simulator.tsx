@@ -17,11 +17,17 @@ import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
+import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
 import { useIsDemo } from '@/hooks/useIsDemo'
+import { useAppMode } from '@/hooks/useAppMode'
+import { syncApi } from '@/api/sync'
+import { shouldSyncOfferCatalog } from '@/utils/simulatorCatalog'
+import { findUncoloredDays, selectEjpPeakDays } from '@/utils/simulatorCalendar'
+import { offerUncoloredDays, partitionSimulationResults } from '@/utils/simulatorRanking'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
 import { useDataFetchStore } from '@/stores/dataFetchStore'
@@ -112,7 +118,7 @@ export default function Simulator() {
   })
 
   // Fetch energy providers and offers
-  const { data: providersDataRaw, isLoading: providersLoading } = useQuery({
+  const { data: providersDataRaw, isLoading: providersLoading, isSuccess: providersLoaded } = useQuery({
     ...providersQueryOptions(),
     staleTime: 0,
   })
@@ -121,7 +127,7 @@ export default function Simulator() {
   const providersData = Array.isArray(providersDataRaw) ? providersDataRaw : []
 
   // Inclure l'historique pour pouvoir afficher l'offre utilisateur même si périmée
-  const { data: offersDataRaw, isLoading: offersLoading } = useQuery({
+  const { data: offersDataRaw, isLoading: offersLoading, isSuccess: offersLoaded } = useQuery({
     ...offersWithHistoryQueryOptions(),
     staleTime: 0, // Always refetch to ensure fresh data
   })
@@ -135,6 +141,51 @@ export default function Simulator() {
   const offersData = useMemo(() => {
     return allOffersIncludingExpired.filter((o) => !isOfferExpired(o))
   }, [allOffersIncludingExpired])
+
+  // Premier accès en mode client sans catalogue local (MED-264, #286) : copie du catalogue
+  // depuis la passerelle, une seule fois par visite, comme le Dashboard. La route sync/*
+  // n'existe pas en mode serveur.
+  const { isClientMode } = useAppMode()
+  const catalogSyncRequested = useRef(false)
+  const [catalogSync, setCatalogSync] = useState<'idle' | 'syncing' | 'error'>('idle')
+  useEffect(() => {
+    if (!shouldSyncOfferCatalog({
+      isClientMode,
+      offersCount: allOffersIncludingExpired.length,
+      providersCount: providersData.length,
+      // Une lecture en échec n'est pas un catalogue vide : attendre une lecture réussie
+      loading: offersLoading || providersLoading || !offersLoaded || !providersLoaded,
+      alreadyRequested: catalogSyncRequested.current,
+    })) return
+    catalogSyncRequested.current = true
+    setCatalogSync('syncing')
+    logger.log('[Simulator] Catalogue local vide : copie depuis la passerelle')
+    // Une copie déjà en cours (lancée par le Dashboard ou le planificateur) répond tout de suite
+    // `skipped` : redemander jusqu'à ce que la nôtre passe, sinon le catalogue resterait vide.
+    const syncCatalog = async () => {
+      for (let attempt = 0; attempt < 20; attempt++) {
+        const response = await syncApi.syncEnergyOffersNow()
+        const skipped = Boolean((response?.data as { skipped?: boolean } | undefined)?.skipped)
+        if (!skipped) return response
+        await new Promise((resolve) => setTimeout(resolve, 3000))
+        // La copie en cours a peut-être fini : ne pas en relancer une seconde si le catalogue est arrivé
+        const arrived = await queryClient.fetchQuery({ ...offersWithHistoryQueryOptions(), staleTime: 0 }).catch(() => [])
+        if (arrived.length > 0) return null
+      }
+      throw new Error('copie du catalogue toujours en cours après une minute')
+    }
+    syncCatalog()
+      .then((response) => {
+        if (response && response.success === false) throw new Error('copie refusée par le serveur')
+        setCatalogSync('idle')
+        queryClient.invalidateQueries({ queryKey: ['energy-providers'] })
+        queryClient.invalidateQueries({ queryKey: ['energy-offers'] })
+      })
+      .catch((error) => {
+        logger.warn('[Simulator] Copie du catalogue impossible :', error)
+        setCatalogSync('error')
+      })
+  }, [isClientMode, allOffersIncludingExpired.length, providersData.length, offersLoading, providersLoading, offersLoaded, providersLoaded, queryClient])
 
   // Selected PDL from global store + reference offer for shared PDLs
   const { selectedPdl, setSelectedPdl, impersonation, referenceOffers, setReferenceOffer } = usePdlStore()
@@ -202,6 +253,8 @@ export default function Simulator() {
   // Simulation state
   const [isSimulating, setIsSimulating] = useState(false)
   const [simulationResult, setSimulationResult] = useState<any>(null)
+  // Offres Tempo ou EJP non chiffrables (jours sans couleur) : hors classement, liste à part (MED-264, #286)
+  const [unpriceableResults, setUnpriceableResults] = useState<any[]>([])
   // Couverture des données de la dernière simulation (MED-255, #279)
   const [simulationCoverage, setSimulationCoverage] = useState<SimulatorCoverage | null>(null)
   const [_fetchProgress, setFetchProgress] = useState<{current: number, total: number, phase: string}>({current: 0, total: 0, phase: ''})
@@ -230,7 +283,8 @@ export default function Simulator() {
   const [refOfferFilterType, setRefOfferFilterType] = useState<string>('all')
 
   // Period selection state - initialise depuis les preferences utilisateur
-  type PeriodOption = 'rolling' | '2025' | '2024' | 'profile' | 'custom' | 'tempo-season' | 'tempo-year'
+  // Années civiles tirées de la plage du cache (`year:2023`), plus de 2024 et 2025 en dur (MED-264, #286)
+  type PeriodOption = 'rolling' | 'profile' | 'custom' | 'tempo-season' | 'tempo-year' | `year:${number}`
   const { preset: userPreset, customDate: userCustomDate } = useDatePreferencesStore()
   const profileRange = useMemo(() => getDateRangeFromPreset(userPreset, userCustomDate), [userPreset, userCustomDate])
   const profileLabel = DATE_PRESET_LABELS[userPreset]
@@ -238,9 +292,37 @@ export default function Simulator() {
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodOption>(userPreset === 'rolling' ? 'rolling' : 'profile')
   const [customStartDate, setCustomStartDate] = useState<string>('')
   const [customEndDate, setCustomEndDate] = useState<string>('')
+  // Vrai dès que l'utilisateur choisit une période : la période initiale cesse alors de suivre le cache
+  const [userPickedPeriod, setUserPickedPeriod] = useState(false)
+  const choosePeriod = useCallback((period: PeriodOption) => {
+    setUserPickedPeriod(true)
+    setSelectedPeriod(period)
+  }, [])
+
+  // Extract available dates from cached data (dates with consumption data)
+  const availableDates = useMemo(() => {
+    const dates = new Set<string>()
+    if (hasReadings(cachedConsumptionData?.data)) {
+      const readings = getReadings(cachedConsumptionData.data)
+      readings.forEach((point) => {
+        if (point.date) {
+          // Extract just the date part (YYYY-MM-DD)
+          const dateStr = point.date.split(' ')[0].split('T')[0]
+          dates.add(dateStr)
+        }
+      })
+    }
+    return dates
+  }, [cachedConsumptionData])
+
+  // Plage des relevés en cache : la seule donnée que le calcul lit (MED-264, #286)
+  const cacheRange = useMemo(
+    () => (hasReadings(cachedConsumptionData?.data) ? cacheDayRange(getReadings(cachedConsumptionData.data)) : null),
+    [cachedConsumptionData],
+  )
 
   // Calculate actual dates based on period selection
-  const { simulationStartDate, simulationEndDate, periodLabel } = useMemo(() => {
+  const { simulationStartDate, simulationEndDate, periodLabel, periodFallback } = useMemo(() => {
     const today = new Date()
     const yesterday = new Date(today)
     yesterday.setDate(yesterday.getDate() - 1)
@@ -250,11 +332,10 @@ export default function Simulator() {
     let endDate: string
     let label: string
 
-    // Helper to get year period (Jan 1 to Dec 31 or yesterday if current year)
-    const getYearPeriod = (year: number) => {
-      const yearStart = `${year}-01-01`
-      const yearEnd = year === today.getFullYear() ? yesterdayStr : `${year}-12-31`
-      return { start: yearStart, end: yearEnd }
+    if (selectedPeriod.startsWith('year:')) {
+      const year = Number(selectedPeriod.slice(5))
+      const period = yearPeriod(year, localToday(today))
+      return { simulationStartDate: period.start, simulationEndDate: period.end, periodLabel: `Année ${year}`, periodFallback: false }
     }
 
     switch (selectedPeriod) {
@@ -326,20 +407,6 @@ export default function Simulator() {
         label = `Saison Tempo ${seasonStartYear}-${seasonEndYear}`
         break
       }
-      case '2025': {
-        const period = getYearPeriod(2025)
-        startDate = period.start
-        endDate = period.end
-        label = 'Année 2025'
-        break
-      }
-      case '2024': {
-        const period = getYearPeriod(2024)
-        startDate = period.start
-        endDate = period.end
-        label = 'Année 2024'
-        break
-      }
       case 'profile': {
         // Plage complete : 12 mois a partir du debut du preset
         // Ex: Tempo 01/09/2024 → 31/08/2025, Calendaire 01/01/2024 → 31/12/2024
@@ -389,8 +456,26 @@ export default function Simulator() {
       }
     }
 
-    return { simulationStartDate: startDate, simulationEndDate: endDate, periodLabel: label }
-  }, [selectedPeriod, customStartDate, customEndDate, profileRange, profileLabel])
+    // Premier accès sur un historique sans donnée récente (MED-264, #286) : tant que
+    // l'utilisateur n'a rien choisi, une période par défaut sans aucun jour en cache
+    // devient les 12 derniers mois du cache, avec une mention visible.
+    if (!userPickedPeriod && (selectedPeriod === 'profile' || selectedPeriod === 'rolling')) {
+      const initial = resolveInitialPeriod({ start: startDate, end: endDate }, cacheRange, availableDates)
+      if (initial.fallback) {
+        return {
+          simulationStartDate: initial.start,
+          simulationEndDate: initial.end,
+          periodLabel: `12 derniers mois disponibles (jusqu'au ${formatCoverageDay(initial.end)})`,
+          periodFallback: true,
+        }
+      }
+    }
+
+    return { simulationStartDate: startDate, simulationEndDate: endDate, periodLabel: label, periodFallback: false }
+  }, [selectedPeriod, customStartDate, customEndDate, profileRange, profileLabel, userPickedPeriod, cacheRange, availableDates])
+
+  // Années proposées en raccourci : celles qui ont des relevés en cache
+  const simulationYears = useMemo(() => availableSimulationYears(cacheRange, availableDates), [cacheRange, availableDates])
 
   // Get PDL details for demo auto-fetch
   const allPDLs: PDL[] = Array.isArray(pdlsData) ? pdlsData : []
@@ -411,21 +496,6 @@ export default function Simulator() {
     return hasReadings(cachedData?.data)
   }, [selectedPdl, queryClient, cachedConsumptionData])
 
-  // Extract available dates from cached data (dates with consumption data)
-  const availableDates = useMemo(() => {
-    const dates = new Set<string>()
-    if (hasReadings(cachedConsumptionData?.data)) {
-      const readings = getReadings(cachedConsumptionData.data)
-      readings.forEach((point) => {
-        if (point.date) {
-          // Extract just the date part (YYYY-MM-DD)
-          const dateStr = point.date.split(' ')[0].split('T')[0]
-          dates.add(dateStr)
-        }
-      })
-    }
-    return dates
-  }, [cachedConsumptionData])
 
   // Set first active PDL as selected by default
   useEffect(() => {
@@ -445,6 +515,7 @@ export default function Simulator() {
   // Clear simulation result when PDL changes
   useEffect(() => {
     setSimulationResult(null)
+    setUnpriceableResults([])
     setSimulationCoverage(null)
     setSimulationError(null)
     setHasAutoLaunched(false)
@@ -456,13 +527,28 @@ export default function Simulator() {
     hasSimulationRun.current = false
   }, [selectedPdl])
 
-  // Auto-recalculate simulation when period changes (if simulation was already run)
+  // Recalcul quand la période change : après un résultat, après une erreur, ou dès que
+  // l'utilisateur a choisi une période (sélecteur accessible avant le premier résultat, même
+  // sur un historique trop court pour l'auto-lancement). Un changement pendant un calcul est
+  // rejoué à sa fin, sinon le résultat de l'ancienne période s'afficherait sous les nouvelles
+  // dates (MED-264, #286).
+  const pendingPeriodRerun = useRef(false)
   useEffect(() => {
-    if (simulationResult && hasSimulationRun.current && !isSimulating) {
-      logger.log('[Simulator] Period changed, re-running simulation...')
-      handleSimulation()
+    if (!((simulationResult && hasSimulationRun.current) || simulationError || userPickedPeriod)) return
+    if (isSimulating) {
+      pendingPeriodRerun.current = true
+      return
     }
+    logger.log('[Simulator] Period changed, re-running simulation...')
+    handleSimulation()
   }, [simulationStartDate, simulationEndDate]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (isSimulating || !pendingPeriodRerun.current) return
+    pendingPeriodRerun.current = false
+    logger.log('[Simulator] Period changed during the computation, re-running simulation...')
+    handleSimulation()
+  }, [isSimulating]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Mark simulation as having run when results are set
   useEffect(() => {
@@ -649,7 +735,10 @@ export default function Simulator() {
       }
 
       // Calculer les simulations pour chaque offre
+      const computeStart = performance.now()
       const result = calculateSimulationsForAllOffers(allData, offersToSimulate, providersData || [], tempoColors, pdl, zenFlexCalendar)
+      // Temps de calcul (MED-264, #286), lisible avec le mode debug
+      logger.log(`[Simulator] Calcul : ${Math.round(performance.now() - computeStart)} ms pour ${allPoints.length} relevés et ${offersToSimulate.length} offres (${startDate} -> ${endDate})`)
 
       logger.log('Simulation result:', result)
 
@@ -657,8 +746,15 @@ export default function Simulator() {
         throw new Error('Aucun résultat de simulation généré')
       }
 
-      setSimulationResult(result)
+      // Une offre non chiffrable ne doit jamais être classée : ni meilleure offre, ni rang, ni PDF
+      const { ranked, unpriceable } = partitionSimulationResults(result)
+      setUnpriceableResults(unpriceable)
       setSimulationCoverage(coverage)
+      if (ranked.length === 0) {
+        setSimulationResult(null)
+        throw new Error('Aucune offre chiffrable : les couleurs Tempo de la période sont incomplètes')
+      }
+      setSimulationResult(ranked)
     } catch (error: any) {
       console.error('Simulation error:', error)
       const errorMessage = error.message || 'Erreur inconnue'
@@ -766,6 +862,17 @@ export default function Simulator() {
     // Heures creuses du PDL au jour du relevé (heures creuses saisonnières, #218). Les offres Tempo et
     // Zen Flex gardent leur propre grille et n'appellent pas isOffpeakHour.
     const offpeakConfigAt = offpeakConfigResolver(pdl?.offpeak_hours)
+
+    // Couleurs Tempo et jours EJP, calculés une fois pour toutes les offres (MED-264, #286) :
+    // un jour sans couleur rend l'offre Tempo (tout jour) ou EJP (jour de saison) non chiffrable,
+    // plus de repli en Bleu ; l'EJP prend 22 jours rouges par saison, et non 20 sur toute la plage.
+    const colorOf = (day: string) => tempoColorMap.get(day)
+    const tempoUncoloredDays = findUncoloredDays(uniqueDays, colorOf)
+    const ejpUncoloredDays = findUncoloredDays(uniqueDays, colorOf, { seasonOnly: true })
+    const ejpPeakDays = selectEjpPeakDays(uniqueDays, colorOf)
+    if (tempoUncoloredDays.length > 0) {
+      logger.warn(`[SIMULATOR] ${tempoUncoloredDays.length} jour(s) sans couleur Tempo : offres Tempo non chiffrables`, tempoUncoloredDays.slice(0, 5))
+    }
 
     // Simulate each offer
     const results = offers.map((offer) => {
@@ -1035,11 +1142,8 @@ export default function Simulator() {
             if (isHC) redHcKwh += kwh
             else redHpKwh += kwh
           } else {
+            // Jour sans couleur : l'offre est non chiffrable (uncoloredDays), aucun repli
             colorStats.UNKNOWN++
-            // Fallback: if color not found, distribute evenly
-            // (should not happen if TEMPO data is complete)
-            if (isHC) blueHcKwh += kwh / 3
-            else blueHpKwh += kwh / 3
           }
         })
 
@@ -1064,21 +1168,12 @@ export default function Simulator() {
           energyCost: energyCost.toFixed(2)
         })
       } else if (offer.offer_type === 'EJP' && offer.ejp_normal && offer.ejp_peak) {
-        // EJP calculation: 345 jours normaux + 20 jours de pointe mobile (par an)
-        // Approximation : les 20 premiers jours RED TEMPO servent de proxy pour les jours EJP
+        // EJP : 22 jours de pointe mobile par saison (1er novembre au 31 mars), approchés par
+        // les jours rouges Tempo (ejpPeakDays, calculé avant la boucle des offres)
         logger.log(`[SIMULATOR] EJP calculation for ${offer.name}`)
 
-        // Collecter les jours RED TEMPO de la période sélectionnée, triés chronologiquement, limités à 20
-        const redDays = new Set<string>()
-        allConsumptionFinal.forEach((item) => {
-          const color = tempoColorMap.get(item.dateOnly)
-          if (color === 'RED') redDays.add(item.dateOnly)
-        })
-        const sortedRedDays = Array.from(redDays).sort()
-        const ejpPeakDays = new Set(sortedRedDays.slice(0, 20))
-
         ejpPeakDaysCount = ejpPeakDays.size
-        logger.log(`[EJP] Found ${redDays.size} RED days in period, using first ${ejpPeakDaysCount} as EJP peak days`)
+        logger.log(`[EJP] ${ejpPeakDaysCount} jours de pointe (22 au plus par saison)`)
         logger.log(`[EJP] Peak days:`, Array.from(ejpPeakDays).sort())
 
         allConsumptionFinal.forEach((item) => {
@@ -1174,6 +1269,10 @@ export default function Simulator() {
         breakdown = { ejpNormalKwh, ejpPeakKwh, ejpPeakDaysCount }
       }
 
+      // Jours sans couleur qui empêchent de chiffrer l'offre (MED-264, #286)
+      // (Tempo, EJP, offres saisonnières à prix de jour de pointe)
+      const uncoloredDays = offerUncoloredDays({ ...offer, offerType }, { tempo: tempoUncoloredDays.length, season: ejpUncoloredDays.length })
+
       // Remove power (kVA) from offer name for cleaner display
       const offerNameWithoutPower = offer.name.replace(/\s*-?\s*\d+\s*kVA\s*/i, '').trim()
 
@@ -1190,6 +1289,7 @@ export default function Simulator() {
         totalKwh,
         breakdown,
         validFrom: offer.valid_from,
+        uncoloredDays,
         offer, // Include full offer object for detailed view
       }
     })
@@ -1305,6 +1405,14 @@ export default function Simulator() {
     // Find the result matching the selected offer ID (search in all results)
     return simulationResult.find((r) => r.offerId === currentPdl.selected_offer_id) || null
   }, [simulationResult, pdlsData, selectedPdl, isSharedPdl, referenceOffer])
+
+  // Offre actuelle (ou de référence) quand elle n'est pas chiffrable : signalée, jamais chiffrée
+  const currentOfferUnpriceable = useMemo(() => {
+    if (unpriceableResults.length === 0) return null
+    const currentPdl = Array.isArray(pdlsData) ? pdlsData.find((p) => p.usage_point_id === selectedPdl) : undefined
+    const offerId = isSharedPdl && referenceOffer ? referenceOffer.offerId : currentPdl?.selected_offer_id
+    return offerId ? unpriceableResults.find((r) => r.offerId === offerId) || null : null
+  }, [unpriceableResults, pdlsData, selectedPdl, isSharedPdl, referenceOffer])
 
   // Ensure current offer is always included at the end if not in top 80
   const displayResults = useMemo(() => {
@@ -1581,6 +1689,7 @@ export default function Simulator() {
 
       // Reset simulation state
       setSimulationResult(null)
+      setUnpriceableResults([])
       setSimulationError(null)
       setFetchProgress({current: 0, total: 0, phase: ''})
 
@@ -1693,6 +1802,11 @@ export default function Simulator() {
     infoY += 5
     pdf.text(`• Nombre d'offres comparées: ${simulationResult.length}`, margin + 3, infoY)
     infoY += 5
+    if (unpriceableResults.length > 0) {
+      // Offres non chiffrables (MED-264, #286) : signalées, jamais classées
+      pdf.text(`• Offres non chiffrables (jours sans couleur Tempo), hors classement: ${unpriceableResults.length}`, margin + 3, infoY)
+      infoY += 5
+    }
     pdf.text(`• Meilleure offre: ${bestOffer.providerName} - ${bestOffer.offerName}`, margin + 3, infoY)
     infoY += 5
     pdf.text(`  Coût ${periodWording(summaryPeriod)}: ${bestOffer.totalCost.toFixed(2)} €`, margin + 3, infoY)
@@ -2402,7 +2516,7 @@ export default function Simulator() {
 
         currentPage = checkNewPage(30, currentPage)
 
-        pdf.text(`  🟢 JOURS NORMAUX (~345 jours/an):`, margin + 3, y)
+        pdf.text(`  🟢 JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
         y += 5
         const ejpNormalCost = result.breakdown.ejpNormalKwh * result.offer.ejp_normal
         pdf.text(`    -> ${result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_normal, 5)} €/kWh = ${ejpNormalCost.toFixed(2)} €`, margin + 3, y)
@@ -2607,6 +2721,51 @@ export default function Simulator() {
     )
   }
 
+  // Sélecteur de période : accessible dès que le cache a des relevés, avant le premier
+  // résultat et sur l'erreur « Aucune donnée en cache » (MED-264, #286)
+  const periodSelector = (
+    <>
+      <PeriodSelector
+        startDate={simulationStartDate}
+        endDate={simulationEndDate}
+        onRangeChange={(start, end) => {
+          choosePeriod('custom')
+          setCustomStartDate(start)
+          setCustomEndDate(end)
+        }}
+        minDate={simulationMinDate(cacheRange, selectedPDLDetails?.oldest_available_data_date, selectedPDLDetails?.activation_date)}
+        availableDates={availableDates}
+        shortcuts={[
+          {
+            label: `Mon profil (${profileLabel})`,
+            onClick: () => choosePeriod('profile'),
+            active: selectedPeriod === 'profile' && !periodFallback
+          },
+          ...(userPreset !== 'tempo' ? [{
+            label: 'Année Tempo',
+            onClick: () => choosePeriod('tempo-year'),
+            active: selectedPeriod === 'tempo-year'
+          }] : []),
+          ...(userPreset !== 'rolling' ? [{
+            label: 'Année glissante',
+            onClick: () => choosePeriod('rolling'),
+            active: selectedPeriod === 'rolling' && !periodFallback
+          }] : []),
+          ...simulationYears.map((year) => ({
+            label: String(year),
+            onClick: () => choosePeriod(`year:${year}`),
+            active: selectedPeriod === `year:${year}`
+          }))
+        ]}
+      />
+      {periodFallback && (
+        <p className="mt-2 text-xs text-amber-700 dark:text-amber-300" data-testid="simulator-period-fallback">
+          Aucune donnée en cache sur la période par défaut : la simulation porte sur les {periodLabel}.
+        </p>
+      )}
+    </>
+  )
+
   return (
     <div className="w-full">
       {/* Error Banner */}
@@ -2771,6 +2930,23 @@ export default function Simulator() {
         </div>
       )}
 
+      {/* Copie du catalogue en cours ou impossible (MED-264, #286) */}
+      {catalogSync !== 'idle' && (
+        <div
+          data-testid="simulator-catalog-sync"
+          className={`mb-6 p-3 rounded-lg flex items-center gap-2 border ${catalogSync === 'syncing'
+            ? 'bg-blue-50 dark:bg-blue-900/20 border-blue-200 dark:border-blue-800 text-blue-800 dark:text-blue-200'
+            : 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800 text-red-800 dark:text-red-200'}`}
+        >
+          {catalogSync === 'syncing' ? <Loader2 className="animate-spin flex-shrink-0" size={20} /> : <AlertCircle className="flex-shrink-0" size={20} />}
+          <p className="text-sm">
+            {catalogSync === 'syncing'
+              ? 'Copie du catalogue des offres depuis la passerelle, la simulation démarrera ensuite…'
+              : 'Le catalogue des offres n\'a pas pu être copié depuis la passerelle. Réessayez depuis le tableau de bord ou rechargez la page.'}
+          </p>
+        </div>
+      )}
+
       {/* Error message */}
       {simulationError && (
         <div className="mb-6 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-center gap-2">
@@ -2778,6 +2954,13 @@ export default function Simulator() {
           <p className="text-sm text-red-800 dark:text-red-200">
             {simulationError}
           </p>
+        </div>
+      )}
+
+      {/* Sélecteur de période avant le premier résultat (MED-264, #286) */}
+      {!(simulationResult && Array.isArray(simulationResult) && simulationResult.length > 0) && availableDates.size > 0 && (
+        <div className="mb-6 p-4 rounded-xl shadow-md border bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700" data-testid="simulator-period-early">
+          {periodSelector}
         </div>
       )}
 
@@ -2803,6 +2986,35 @@ export default function Simulator() {
               <span>Cliquez sur "Récupérer"</span>
               <ArrowRight className="w-4 h-4" />
               <span>Comparez les offres</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Offres non chiffrables (MED-264, #286) */}
+      {unpriceableResults.length > 0 && (
+        <div className="mb-6 p-4 rounded-lg border bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700" data-testid="simulator-unpriceable">
+          <div className="flex items-start gap-2">
+            <AlertCircle className="text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" size={20} />
+            <div className="text-sm text-amber-900 dark:text-amber-100">
+              <p className="font-semibold">
+                {unpriceableResults.length} offre{unpriceableResults.length > 1 ? 's' : ''} non chiffrable{unpriceableResults.length > 1 ? 's' : ''}, hors classement
+              </p>
+              <p className="mt-1">
+                La couleur Tempo de certains jours de la période est inconnue : le coût de ces offres (Tempo, EJP, jours de pointe) ne peut pas être calculé.
+                Elles ne sont ni classées, ni retenues comme meilleure offre, ni reprises dans le PDF.
+                {currentOfferUnpriceable && ` Votre offre actuelle (${currentOfferUnpriceable.offerName}) en fait partie.`}
+              </p>
+              <ul className="mt-2 space-y-1">
+                {unpriceableResults.map((result) => (
+                  <li key={result.offerId} className="flex flex-wrap items-center gap-2">
+                    <span>{result.providerName} - {result.offerName}</span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-200 dark:bg-amber-800 text-amber-900 dark:text-amber-100">
+                      non chiffrable ({result.uncoloredDays} jour{result.uncoloredDays > 1 ? 's' : ''} sans couleur)
+                    </span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         </div>
@@ -2849,44 +3061,7 @@ export default function Simulator() {
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">
-              <PeriodSelector
-                startDate={simulationStartDate}
-                endDate={simulationEndDate}
-                onRangeChange={(start, end) => {
-                  setSelectedPeriod('custom')
-                  setCustomStartDate(start)
-                  setCustomEndDate(end)
-                }}
-                minDate={selectedPDLDetails?.oldest_available_data_date || selectedPDLDetails?.activation_date}
-                availableDates={availableDates}
-                shortcuts={[
-                  {
-                    label: `Mon profil (${profileLabel})`,
-                    onClick: () => setSelectedPeriod('profile'),
-                    active: selectedPeriod === 'profile'
-                  },
-                  ...(userPreset !== 'tempo' ? [{
-                    label: 'Année Tempo',
-                    onClick: () => setSelectedPeriod('tempo-year'),
-                    active: selectedPeriod === 'tempo-year'
-                  }] : []),
-                  ...(userPreset !== 'rolling' ? [{
-                    label: 'Année glissante',
-                    onClick: () => setSelectedPeriod('rolling'),
-                    active: selectedPeriod === 'rolling'
-                  }] : []),
-                  {
-                    label: '2025',
-                    onClick: () => setSelectedPeriod('2025'),
-                    active: selectedPeriod === '2025'
-                  },
-                  {
-                    label: '2024',
-                    onClick: () => setSelectedPeriod('2024'),
-                    active: selectedPeriod === '2024'
-                  }
-                ]}
-              />
+              {periodSelector}
             </div>
 
             {/* Filters */}
@@ -3459,12 +3634,12 @@ export default function Simulator() {
                                         <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
                                           <span className="flex-shrink-0 text-base">⚠️</span>
                                           <div>
-                                            <strong>Estimation des jours de pointe :</strong> Les 20 jours EJP sont estimés à partir des 20 premiers jours Tempo Rouge.
-                                            {result.breakdown.ejpPeakDaysCount < 20 && (
-                                              <> Seulement <strong>{result.breakdown.ejpPeakDaysCount} jours détectés</strong> sur votre période (saison Tempo incomplète). Le tarif EJP utilise 20 jours de pointe par an (novembre à mars).</>
+                                            <strong>Estimation des jours de pointe :</strong> Les 22 jours EJP de chaque saison (1er novembre au 31 mars) sont estimés à partir des 22 premiers jours Tempo Rouge de la saison.
+                                            {result.breakdown.ejpPeakDaysCount < 22 && (
+                                              <> Seulement <strong>{result.breakdown.ejpPeakDaysCount} jours détectés</strong> sur votre période (saison incomplète ou hors saison).</>
                                             )}
-                                            {result.breakdown.ejpPeakDaysCount >= 20 && (
-                                              <> {result.breakdown.ejpPeakDaysCount} jours retenus sur la période.</>
+                                            {result.breakdown.ejpPeakDaysCount >= 22 && (
+                                              <> {result.breakdown.ejpPeakDaysCount} jours retenus sur la période (22 au plus par saison).</>
                                             )}
                                             {' '}Les jours EJP réels sont signalés par EDF et peuvent différer.
                                           </div>
@@ -3871,8 +4046,8 @@ export default function Simulator() {
                                             {result.offerType === 'EJP' && (
                                               <div className="space-y-2">
                                                 <p className="text-xs text-gray-600 dark:text-gray-400 italic">
-                                                  L'option EJP applique un tarif normal 345 jours/an et un tarif de pointe mobile 20 jours/an. Les jours de pointe sont estimés à partir des 20 premiers jours Tempo Rouge.
-                                                  {result.breakdown.ejpPeakDaysCount < 20 && (
+                                                  L'option EJP applique un tarif de pointe mobile 22 jours par saison (1er novembre au 31 mars) et un tarif normal les autres jours. Les jours de pointe sont estimés à partir des 22 premiers jours Tempo Rouge de chaque saison.
+                                                  {result.breakdown.ejpPeakDaysCount < 22 && (
                                                     <span className="text-amber-600 dark:text-amber-400 font-semibold"> ⚠️ Seulement {result.breakdown.ejpPeakDaysCount} jours détectés (période incomplète).</span>
                                                   )}
                                                 </p>
