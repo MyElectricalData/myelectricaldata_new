@@ -168,6 +168,9 @@ export default function Simulator() {
         const skipped = Boolean((response?.data as { skipped?: boolean } | undefined)?.skipped)
         if (!skipped) return response
         await new Promise((resolve) => setTimeout(resolve, 3000))
+        // La copie en cours a peut-être fini : ne pas en relancer une seconde si le catalogue est arrivé
+        const arrived = await queryClient.fetchQuery({ ...offersWithHistoryQueryOptions(), staleTime: 0 }).catch(() => [])
+        if (arrived.length > 0) return null
       }
       throw new Error('copie du catalogue toujours en cours après une minute')
     }
