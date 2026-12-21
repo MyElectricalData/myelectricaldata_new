@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.63.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.62.1...2.63.0) (2026-12-21)
+
+### Features
+
+* **api:** MED-270 / prévision Tempo : tunnel mensuel des jours rouges de la CRE ([ef68ecb](https://github.com/MyElectricalData/myelectricaldata_new/commit/ef68ecbd2e47fb7d90fd4dfff7bc2c24deb8d9bb))
+* **api:** MED-270 / stock du seuil rouge au taux du mois ramené à la saison ([b5dcf38](https://github.com/MyElectricalData/myelectricaldata_new/commit/b5dcf38eda219628c1a2f20ad6a8a4501270d578))
+
+### Bug Fixes
+
+* **api:** MED-270 / tunnel rouge : rouge publié plus loin, borne du mois précédent, stock ouvert ([207c617](https://github.com/MyElectricalData/myelectricaldata_new/commit/207c617df51abdc2272c2934646217ee405f2164))
+
 ## [2.62.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.62.0...2.62.1) (2026-12-21)
 
 ### Bug Fixes
