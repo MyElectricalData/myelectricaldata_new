@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.63.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.1...2.63.2) (2026-12-21)
+
+### Bug Fixes
+
+* **web:** MED-269 / page Euro : couleur Tempo du jour Tempo 6 h-6 h et HC/HP a l heure de Paris ([4c5ce2d](https://github.com/MyElectricalData/myelectricaldata_new/commit/4c5ce2d818900356985d8493ec99f70ba360990a))
+* **web:** MED-269 / page Euro : mois et jours du detail mensuel au jour de Paris, libelle de mois sans decalage de fuseau ([95761fd](https://github.com/MyElectricalData/myelectricaldata_new/commit/95761fd64c8d3698f9d42c8dda40d9b3e801d985))
+* **web:** MED-269 / revue Codex : jour de Paris pour les periodes et les plages creuses, formateurs Intl reutilises ([4b23b42](https://github.com/MyElectricalData/myelectricaldata_new/commit/4b23b42231750c88961f30876509fdde12a2650c))
+
 ## [2.63.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.0...2.63.1) (2026-12-21)
 
 ### Bug Fixes
