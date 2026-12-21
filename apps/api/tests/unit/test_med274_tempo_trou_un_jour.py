@@ -58,7 +58,7 @@ async def db():
 
 async def peupler(db, horloge, exclus=(), fin=None):
     aujourd_hui = horloge.now(PARIS).date()
-    debut = minuit(aujourd_hui) - timedelta(days=3660)
+    debut = minuit(rte.TEMPO_HISTORY_START)
     borne = minuit(fin or aujourd_hui)
     while debut < borne:
         if debut.date() not in exclus:
@@ -72,13 +72,17 @@ class FauxRTE:
         self.appels = []
         self.connus = set()
         self.echec_sur = None
+        self.refus_sur = None
 
     async def fetch_tempo_calendar(self, start_date, end_date):
         fenetre = (start_date, end_date)
         self.appels.append(fenetre)
         if self.echec_sur is not None and couvre(fenetre, self.echec_sur):
             self.echec_sur = None
-            raise httpx.HTTPError("RTE indisponible")
+            raise httpx.ConnectError("RTE injoignable")
+        if self.refus_sur is not None and couvre(fenetre, self.refus_sur):
+            requete = httpx.Request("GET", "https://rte.invalid/tempo")
+            raise httpx.HTTPStatusError("400", request=requete, response=httpx.Response(400, request=requete))
         return [
             {
                 "start_date": minuit(jour).isoformat(),
@@ -195,3 +199,65 @@ async def test_rejoue_le_trou_de_dix_jours(db, horloge, svc, faux):
 
     assert faux.appels.count((minuit(date(2025, 3, 1)), minuit(date(2025, 3, 11)))) == 1
     await verifier_jours_bleus(db, jours)
+
+
+# Revue MED-274 (Codex rv-dgjyzknc et risque « fenêtre d'un jour »)
+
+
+async def test_controle_tout_l_historique_depuis_le_premier_jour(db, horloge, svc, faux):
+    """Une fenêtre glissante de 10 ans ne voyait plus le 01/01/2016 au 21/12/2026."""
+    jour = date(2016, 1, 1)
+    await peupler(db, horloge, exclus={jour})
+    faux.connus.add(jour)
+
+    await svc.update_tempo_cache(db)
+
+    assert (minuit(jour), minuit(jour + UN_JOUR)) in faux.appels
+    await verifier_jours_bleus(db, [jour])
+
+
+async def test_la_veille_n_est_demandee_qu_une_fois_par_passage(db, horloge, svc, faux):
+    """J-1 est déjà couvert par l'étape « J-1..J+1 » : le rejeu historique ne le redemande pas."""
+    veille = horloge.now(PARIS).date() - UN_JOUR
+    await peupler(db, horloge, exclus={veille})
+
+    await svc.update_tempo_cache(db)
+
+    assert faux.nombre_appels_couvrant(veille) == 1
+
+
+async def test_relance_apres_un_commit_rate(db, horloge, svc, faux, monkeypatch):
+    """RTE a renvoyé le jour mais l'écriture a échoué : le jour reste retentable le jour même."""
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.connus.add(DIMANCHE)
+    vrai_commit = db.commit
+    echecs = {"restant": 1}
+
+    async def commit_fragile():
+        if echecs["restant"]:
+            echecs["restant"] -= 1
+            await db.rollback()
+            raise RuntimeError("base indisponible")
+        await vrai_commit()
+
+    monkeypatch.setattr(db, "commit", commit_fragile)
+
+    await svc.update_tempo_cache(db)
+    await svc.update_tempo_cache(db)
+
+    assert faux.nombre_appels_couvrant(DIMANCHE) == 2
+    await verifier_jours_bleus(db, [DIMANCHE])
+
+
+async def test_un_refus_http_de_rte_ne_relance_pas_toutes_les_dix_minutes(db, horloge, svc, faux):
+    """RTE répond 400 (fenêtre d'un jour refusée, par exemple) : une demande par jour au plus."""
+    await peupler(db, horloge, exclus={DIMANCHE})
+    faux.refus_sur = DIMANCHE
+
+    await svc.update_tempo_cache(db)
+    await svc.update_tempo_cache(db)
+    assert faux.nombre_appels_couvrant(DIMANCHE) == 1
+
+    horloge.instant += UN_JOUR
+    await svc.update_tempo_cache(db)
+    assert faux.nombre_appels_couvrant(DIMANCHE) == 2

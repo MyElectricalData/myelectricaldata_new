@@ -18,6 +18,11 @@ from .consumption_france_cache import invalidate_consumption_france_cache
 
 logger = logging.getLogger(__name__)
 
+# Premier jour de l'historique Tempo servi par la passerelle (cache prod complet depuis ce jour).
+# Borne FIXE du contrôle des trous : une fenêtre glissante de N ans cessait de surveiller
+# le début de l'historique au fil des jours (MED-274).
+TEMPO_HISTORY_START = date(2015, 12, 11)
+
 
 class RTEService:
     """Service to fetch and cache Tempo Calendar and EcoWatt data from RTE API"""
@@ -183,14 +188,14 @@ class RTEService:
         tempo_values = await self.fetch_tempo_calendar(start_date, end_date)
         updated_count += await self._process_tempo_values(db, tempo_values)
 
-        # 2. Historique (10 ans, J exclu : couvert par l'étape 1) : rejouer TOUS les jours manquants,
-        #    même un trou d'un jour (MED-274 : le filtre « > 2 jours » laissait le 17/08/2025 vide
-        #    pour toujours). Garde anti-boucle : un jour manquant n'est redemandé qu'une fois par
-        #    jour civil Paris, et seulement après une réponse de RTE (une erreur réseau se retente).
-        logger.info("[RTE] Checking historical data (last 10 years)...")
-        years_to_check = 10
-        historical_end = today_paris
-        historical_start = historical_end - timedelta(days=366 * years_to_check)
+        # 2. Historique (depuis TEMPO_HISTORY_START, J-1 et au-delà exclus : couverts par l'étape 1) :
+        #    rejouer TOUS les jours manquants, même un trou d'un jour (MED-274 : le filtre « > 2 jours »
+        #    laissait le 17/08/2025 vide pour toujours). Garde anti-boucle : un jour manquant n'est
+        #    redemandé qu'une fois par jour civil Paris, dès que RTE a répondu (couleurs écrites en base,
+        #    ou réponse d'erreur HTTP) ; seules une panne réseau ou une écriture ratée se retentent.
+        logger.info(f"[RTE] Checking historical data since {TEMPO_HISTORY_START}...")
+        historical_end = today_paris - timedelta(days=1)
+        historical_start = TEMPO_HISTORY_START
 
         missing_days = await self._get_missing_tempo_days(db, historical_start, historical_end)
         # Oublier les tentatives d'un autre jour (mémoire bornée aux trous du jour)
@@ -223,20 +228,25 @@ class RTEService:
                             range_end,
                         )
 
-                        historical_values = await self.fetch_tempo_calendar(chunk_start, chunk_end)
-                        logger.info(f"[RTE] Received {len(historical_values)} values for chunk")
-
-                        # Garde posée APRÈS la réponse de RTE : une erreur réseau laisse le jour retentable
                         requested = []
                         day = chunk_start.date()
                         while day < chunk_end.date():
                             requested.append(day)
-                            self._tempo_gap_attempts[day] = today_paris
                             day += timedelta(days=1)
+
+                        try:
+                            historical_values = await self.fetch_tempo_calendar(chunk_start, chunk_end)
+                        except httpx.HTTPStatusError:
+                            # RTE a répondu (refus, fenêtre rejetée…) : pas de relance avant demain
+                            self._mark_tempo_gap_attempts(requested, today_paris)
+                            raise
+                        logger.info(f"[RTE] Received {len(historical_values)} values for chunk")
 
                         count = await self._process_tempo_values(db, historical_values)
                         await db.commit()  # Commit after each chunk to avoid losing data
                         updated_count += count
+                        # Garde posée APRÈS le commit : un commit raté laisse le jour retentable
+                        self._mark_tempo_gap_attempts(requested, today_paris)
 
                         returned = {self._tempo_value_day_id(value) for value in historical_values}
                         absent = [d.isoformat() for d in requested if d.isoformat() not in returned]
@@ -258,6 +268,11 @@ class RTEService:
 
         logger.info(f"[RTE] Total updated: {updated_count} days")
         return updated_count
+
+    def _mark_tempo_gap_attempts(self, days: List[date], today_paris: date) -> None:
+        """Retient que ces jours manquants ont été demandés à RTE aujourd'hui (garde anti-boucle)."""
+        for day in days:
+            self._tempo_gap_attempts[day] = today_paris
 
     @staticmethod
     def _tempo_value_day_id(value: Dict[str, Any]) -> str | None:
