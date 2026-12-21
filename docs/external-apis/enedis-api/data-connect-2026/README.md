@@ -43,6 +43,7 @@ Paramètres des mesures : `pointId`, `dateDebut`, `dateFin` (fin exclue). La pui
 - `grandeurMetier` : `CONS` ou `PROD`. Unités : `Wh` (quotidien), `W` (courbe de charge), `VA` (puissance max).
 - Valeurs `v` en chaîne, comme en v5. Pas `p` porté par chaque point de courbe ; `pas` global pour le quotidien (`P1D`).
 - Courbe de charge : `d` horodate la **fin** de l'intervalle, comme en v5 (mesuré le 04/10/2026 : mêmes 96 points, mêmes valeurs, mêmes horodatages en v5 et en 2026 sur deux PRM). La passerelle recule chaque point de son pas pour l'horodater au début de l'intervalle.
+- Courbe de charge : `d` est en heure locale **sans décalage** (`2025-10-26 02:30:00`, en v5 comme en 2026). Le jour du passage à l'heure d'hiver (dernier dimanche d'octobre), la réponse porte **50 points** au pas de 30 min : 02:00 et 02:30 (début d'intervalle) apparaissent deux fois, la 1re occurrence en heure d'été, la 2e en heure d'hiver. Le jour du passage à l'heure d'été, 46 points, aucun 02:xx. Au pas de 15 min, 100 et 92 points (02:00 à 02:45 répétées). Un horodatage répété n'est donc pas forcément un doublon : le front dédoublonne sur (date, rang d'occurrence) avec `dedupeReadings` (`apps/web/src/utils/enedisMeasure.ts`, MED-268).
 - Erreur « période antérieure à la mise en service » : toujours `{"error": "ADAM-ERR0123", "error_description": ...}` en 400.
 
 ## Contrat

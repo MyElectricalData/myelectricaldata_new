@@ -3,6 +3,12 @@
 ## Date
 2025-11-22
 
+> **Mise à jour MED-268 (2026-12-21)** : la déduplication « première occurrence de chaque date » décrite ici
+> jetait la 2e occurrence de l'heure répétée du passage à l'heure d'hiver (02:00 et 02:30 reçues deux fois,
+> été puis hiver). Elle passe désormais par `dedupeReadings` (`apps/web/src/utils/enedisMeasure.ts`), sur
+> (date, rang d'occurrence), et le simulateur par `consumptionPointsFromMeasures`
+> (`apps/web/src/utils/simulatorReadings.ts`). Voir `docs/specs/pages/05-simulator.md`.
+
 ## Problème identifié
 
 ### Symptômes

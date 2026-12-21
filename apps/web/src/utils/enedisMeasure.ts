@@ -51,6 +51,50 @@ export function getReadings(data: unknown): MeasureReading[] {
 
 export const hasReadings = (data: unknown): boolean => getReadings(data).length > 0
 
+// Date-heure locale naïve « YYYY-MM-DD HH:MM[:SS] » (ou « T »), sans fuseau : seule forme où un horodatage se répète
+const NAIVE_DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):\d{2}(?::\d{2}(?:\.\d+)?)?$/
+
+/**
+ * Nombre d'occurrences légitimes d'un horodatage Enedis. La courbe est datée en heure locale SANS décalage :
+ * le jour du passage à l'heure d'hiver (dernier dimanche d'octobre), l'heure 02:xx est vécue deux fois et la
+ * réponse porte deux relevés au même horodatage (1re occurrence = heure d'été, 2e = heure d'hiver, MED-268).
+ * Partout ailleurs, un horodatage répété est un doublon (deux lots qui se recouvrent).
+ */
+export function maxOccurrences(date: string): number {
+  const match = NAIVE_DATE_TIME.exec(date ?? '')
+  if (!match || match[2] !== '10' || match[4] !== '02') return 1
+  const year = Number(match[1])
+  // Dernier dimanche d'octobre, calculé en UTC pour ne pas dépendre du fuseau du navigateur
+  const lastSunday = 31 - new Date(Date.UTC(year, 9, 31)).getUTCDay()
+  return Number(match[3]) === lastSunday ? 2 : 1
+}
+
+/**
+ * Relevés dédoublonnés sur (date, rang d'occurrence), dans l'ordre d'arrivée, le premier gagne : une date
+ * n'est gardée qu'une fois, sauf l'heure répétée du passage à l'heure d'hiver, gardée deux fois (50 demi-heures
+ * ce jour-là). Ne s'applique qu'à UN lot : deux lots se fusionnent par `mergeMeasures`.
+ */
+export function dedupeReadings<T extends { date: string }>(readings: T[]): T[] {
+  const seen = new Map<string, number>()
+  return readings.filter((reading) => {
+    const count = seen.get(reading.date) ?? 0
+    if (count >= maxOccurrences(reading.date)) return false
+    seen.set(reading.date, count + 1)
+    return true
+  })
+}
+
+// Relevés d'un lot groupés par date, dans l'ordre d'arrivée
+const groupByDate = (readings: MeasureReading[]): Map<string, MeasureReading[]> => {
+  const groups = new Map<string, MeasureReading[]>()
+  for (const reading of dedupeReadings(readings)) {
+    const group = groups.get(reading.date)
+    if (group) group.push(reading)
+    else groups.set(reading.date, [reading])
+  }
+  return groups
+}
+
 /** Unité de la mesure (W, Wh, VA…) */
 export function getUnit(data: unknown): string | undefined {
   const grandeur = firstGrandeur(data)
@@ -180,7 +224,8 @@ export function buildMeasure(
 }
 
 /**
- * Ajoute les relevés de `next` à ceux de `previous` (même instant : `next` gagne), triés par date.
+ * Ajoute les relevés de `next` à ceux de `previous` (même instant : `next` gagne, sauf heure répétée du passage
+ * à l'heure d'hiver où le lot qui en a le plus gagne), triés par date.
  * Sert à une réponse PARTIELLE (MED-137) : elle ne doit pas réduire une série plus longue déjà en cache.
  * La période couvre l'union de celle de `previous` et de [start, end].
  */
@@ -199,11 +244,19 @@ export function mergeMeasures(
       ? readings.map((reading) => (reading.interval_length ? reading : { ...reading, interval_length: pas }))
       : readings
 
-  const byDate = new Map<string, MeasureReading>()
-  for (const reading of [...stamp(getReadings(previous), previousPas), ...stamp(getReadings(next), nextPas)]) {
-    byDate.set(reading.date, reading)
+  // Fusion PAR LOT (MED-268) : pour chaque horodatage, le lot qui en porte le plus d'occurrences gagne (à
+  // égalité, `next`). Jamais l'addition des deux : l'ancienne 02:00 d'été et la 02:00 d'été reçue de nouveau
+  // compteraient la même demi-heure deux fois. Hors heure répétée, les deux lots en ont une : `next` gagne.
+  const previousGroups = groupByDate(stamp(getReadings(previous), previousPas))
+  const nextGroups = groupByDate(stamp(getReadings(next), nextPas))
+  const merged: MeasureReading[] = []
+  for (const date of new Set([...previousGroups.keys(), ...nextGroups.keys()])) {
+    const older = previousGroups.get(date) ?? []
+    const newer = nextGroups.get(date) ?? []
+    merged.push(...(older.length > newer.length ? older : newer))
   }
-  const readings = Array.from(byDate.values()).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
+  // Tri stable : deux relevés au même horodatage gardent leur ordre (été puis hiver)
+  const readings = merged.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0))
 
   const grandeur = firstGrandeur(next) ?? firstGrandeur(previous)
   const previousPeriod = asRecord(previous)?.periode as { dateDebut?: string; dateFin?: string } | undefined

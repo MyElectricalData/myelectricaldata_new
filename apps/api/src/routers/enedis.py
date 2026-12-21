@@ -1022,6 +1022,18 @@ def _load_curve(usage_point_id: str, start: str, end: str, points: list[dict], g
     )
 
 
+def _fresh_then_cached(fresh: list[dict], cached: list[dict]) -> list[dict]:
+    """Points frais d'Enedis, puis ceux du cache à un horodatage que la réponse fraîche n'a pas (MED-268).
+
+    Un jour partiel du cache est relu ET redemandé : sans ce filtre, ses points en cache suivaient les
+    frais au même horodatage (valeur périmée servie en double). Le jour du passage à l'heure d'hiver,
+    02:xx est légitimement vécu deux fois : le front ne distingue plus alors « 02:00 d'été en double »
+    de « 02:00 d'été puis d'hiver ». La passerelle, qui connaît encore la source, tranche ici.
+    """
+    fresh_dates = {point.get("d") for point in fresh}
+    return [*fresh, *(point for point in cached if point.get("d") not in fresh_dates)]
+
+
 def _normalize_cached(endpoint: str, data: Any) -> Any:
     """Réponse mise en cache par l'ancien code (JSON v5, TTL 24 h) convertie au format 2026.
 
@@ -1945,8 +1957,8 @@ async def get_consumption_detail_batch(
             error_encountered = True
             # Continue with next chunk
 
-    # Combine cached readings with newly fetched readings
-    all_readings.extend(cached_readings)
+    # Points frais, puis ceux du cache qu'Enedis n'a pas rendus de nouveau (jour partiel redemandé, MED-268)
+    all_readings = _fresh_then_cached(all_readings, cached_readings)
 
     # Sort by timestamp
     all_readings.sort(key=lambda x: x.get("d", ""))
@@ -2729,8 +2741,8 @@ async def get_production_detail_batch(
             error_encountered = True
             # Continue with next chunk
 
-    # Combine cached readings with newly fetched readings
-    all_readings.extend(cached_readings)
+    # Points frais, puis ceux du cache qu'Enedis n'a pas rendus de nouveau (jour partiel redemandé, MED-268)
+    all_readings = _fresh_then_cached(all_readings, cached_readings)
 
     # Sort by timestamp
     all_readings.sort(key=lambda x: x.get("d", ""))
