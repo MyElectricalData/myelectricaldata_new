@@ -86,7 +86,7 @@ CHRISTMAS_RED_EXCLUSION_START = date(2026, 11, 1)
 # (table tempo_forecast_records) pour mesurer la justesse réelle version par version.
 # À INCRÉMENTER à chaque changement de constante (normalisation, seuils, calibrations,
 # règles de calendrier) : sinon les mesures de deux modèles différents se mélangent.
-MODEL_VERSION = "2026.12.13"
+MODEL_VERSION = "2026.12.21"
 
 # Couleurs publiées par RTE (MED-235) : ordre des probabilités bleu, blanc, rouge
 PUBLISHED_COLORS = ("BLUE", "WHITE", "RED")
@@ -130,6 +130,81 @@ def is_red_excluded_day(day: date) -> bool:
     if day in holidays:
         return True
     return day >= CHRISTMAS_RED_EXCLUSION_START and day.month == 12 and day.day in (24, 31)
+
+
+# Tunnel mensuel des jours rouges (MED-270, #278) : délibération CRE 2026-189 du 21/10/2026,
+# figure 1 p. 6. Cumul de rouges de la saison à la FIN de chaque mois : (minimum, maximum).
+# La courbe guide (1/6/16/21/22) n'est pas encore utilisée (lot 2).
+RED_TUNNEL: dict[int, tuple[int, int]] = {11: (0, 3), 12: (6, 6), 1: (13, 19), 2: (20, 22), 3: (22, 22)}
+RED_TUNNEL_START = date(2026, 11, 1)
+
+
+def red_candidates(
+    year: int, month: int, after: date | None = None, published: dict[str, str] | None = None
+) -> list[date]:
+    """Jours du mois où un rouge peut encore tomber, dans l'ordre chronologique (MED-270).
+
+    Jours ouvrés (lundi-vendredi) hors fériés et 24/31 décembre ; avec ``after``, seulement les
+    jours strictement postérieurs ; un jour dont la couleur est publiée (``published``,
+    YYYY-MM-DD -> couleur) n'est plus à tirer.
+    """
+    published = published or {}
+    day = date(year, month, 1)
+    days: list[date] = []
+    while day.month == month:
+        if (
+            day.weekday() < 5
+            and not is_red_excluded_day(day)
+            and (after is None or day > after)
+            and day.isoformat() not in published
+        ):
+            days.append(day)
+        day += timedelta(days=1)
+    return days
+
+
+def red_tunnel_status(
+    target_date: date, certain_reds: int, candidates: list[date], published: bool = False
+) -> dict[str, Any]:
+    """État du tunnel mensuel des rouges pour un jour (MED-270).
+
+    ``certain_reds`` : rouges CERTAINS de la saison avant ce jour (comptés, publiés, forcés) ;
+    un rouge seulement prédit n'y entre jamais. ``candidates`` : candidats encore à tirer dans
+    le mois de ``target_date`` (jours incertains compris, jours déjà forcés retirés).
+
+    États : ``None`` hors tunnel, ``published`` (couleur publiée, elle prime), ``not_candidate``
+    (week-end, férié, 24/31 décembre), ``excluded`` (maximum du mois atteint), ``forced`` (il faut
+    un rouge sur chacun des candidats restants), ``open`` sinon.
+    """
+    bounds = RED_TUNNEL.get(target_date.month) if target_date >= RED_TUNNEL_START else None
+    if bounds is None:
+        return {
+            "red_tunnel_state": None,
+            "red_required_month": None,
+            "red_allowed_month": None,
+            "red_candidates_month": None,
+            "red_last_candidate": None,
+        }
+    minimum, maximum = bounds
+    required = max(0, minimum - certain_reds)
+    allowed = max(0, maximum - certain_reds)
+    if published:
+        state = "published"
+    elif target_date not in candidates:
+        state = "not_candidate"
+    elif allowed <= 0:
+        state = "excluded"
+    elif len(candidates) <= required:
+        state = "forced"
+    else:
+        state = "open"
+    return {
+        "red_tunnel_state": state,
+        "red_required_month": required,
+        "red_allowed_month": allowed,
+        "red_candidates_month": len(candidates),
+        "red_last_candidate": bool(candidates) and candidates[-1] == target_date,
+    }
 
 
 def tempo_day_of(start: str, start_hour: int) -> str:
@@ -896,6 +971,12 @@ class TempoForecastService:
 
         forecasts = []
 
+        # Tunnel mensuel des rouges (MED-270) : cumul des rouges CERTAINS (comptés, publiés,
+        # forcés plus tôt dans la boucle), candidats de chaque mois comptés après la référence.
+        certain_reds = red_used
+        forced_days: set[date] = set()
+        month_candidates: dict[tuple[int, int], list[date]] = {}
+
         for i in range(1, days_ahead + 1):
             target_date = reference_date + timedelta(days=i)
             date_key = target_date.isoformat()
@@ -906,10 +987,29 @@ class TempoForecastService:
             is_weekend = target_date.weekday() >= 5
             is_sunday = target_date.weekday() == 6  # Dimanche = weekday 6
 
-            # Calcul des seuils
+            published = (published_colors or {}).get(date_key)
+            is_published = published in PUBLISHED_COLORS
+            month_key = (target_date.year, target_date.month)
+            if month_key not in month_candidates:
+                month_candidates[month_key] = red_candidates(
+                    *month_key, after=reference_date, published=published_colors
+                )
+            candidates = [d for d in month_candidates[month_key] if d not in forced_days]
+            tunnel = red_tunnel_status(target_date, certain_reds, candidates, published=is_published)
+            tunnel_state = tunnel["red_tunnel_state"]
+
+            # Calcul des seuils. Dans le tunnel, le stock du seuil rouge est borné par ce que le
+            # mois autorise encore (décision MED-135, fidélité à la règle CRE) ; le seuil
+            # blanc+rouge garde le stock de la saison.
             threshold_white_red, threshold_red = self.calculate_thresholds(
                 day_in_season, white_remaining, red_remaining
             )
+            if tunnel_state is not None:
+                _, threshold_red = self.calculate_thresholds(
+                    day_in_season, white_remaining, min(red_remaining, tunnel["red_allowed_month"])
+                )
+            # Jour exclu par le maximum du mois : plus de rouge possible (can_be_red False)
+            red_stock_for_day = 0 if tunnel_state == "excluded" else red_remaining
 
             # Calcul de la consommation nette normalisée si données disponibles
             normalized_consumption = None
@@ -927,16 +1027,20 @@ class TempoForecastService:
                     f"normalisée={normalized_consumption:.2f}"
                 )
 
-            published = (published_colors or {}).get(date_key)
-            if published in PUBLISHED_COLORS:
+            if is_published:
                 # Couleur publiée par RTE : elle prime sur toute prévision et toute règle
                 # de calendrier (MED-235, #278).
                 prob_blue, prob_white, prob_red = (
                     100.0 if published == color else 0.0 for color in PUBLISHED_COLORS
                 )
-                most_likely = published
+                most_likely = str(published)
                 confidence = "high"
                 forecast_type = PUBLISHED_FORECAST_TYPE
+            elif tunnel_state == "forced":
+                # Il faut un rouge sur chacun des candidats restants du mois : rouge certain
+                prob_blue, prob_white, prob_red = 0.0, 0.0, 100.0
+                most_likely = "RED"
+                confidence = "high"
             else:
                 # Calcul des probabilités
                 prob_blue, prob_white, prob_red = self.calculate_probabilities(
@@ -948,7 +1052,7 @@ class TempoForecastService:
                     is_weekend,
                     blue_remaining,
                     white_remaining,
-                    red_remaining,
+                    red_stock_for_day,
                     is_sunday,
                     target_date=target_date,
                     has_generation=date_key in generation_data,
@@ -979,6 +1083,7 @@ class TempoForecastService:
                 "solar_mw": round(generation_day["solar"], 1) if generation_day is not None else None,
                 "wind_mw": round(generation_day["wind"], 1) if generation_day is not None else None,
                 "has_generation": generation_day is not None,
+                **tunnel,
             }
 
             forecast = TempoDayForecast(
@@ -999,6 +1104,12 @@ class TempoForecastService:
             )
 
             forecasts.append(forecast)
+
+            # Rouges certains pour le tunnel : publiés ou forcés, jamais seulement prédits
+            if (is_published and published == "RED") or tunnel_state == "forced":
+                certain_reds += 1
+            if tunnel_state == "forced":
+                forced_days.add(target_date)
 
             # Mise à jour des quotas pour le jour suivant
             if most_likely == "BLUE":
