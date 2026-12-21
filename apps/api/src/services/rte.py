@@ -18,6 +18,13 @@ from .consumption_france_cache import invalidate_consumption_france_cache
 
 logger = logging.getLogger(__name__)
 
+# Premier jour de l'historique Tempo servi par la passerelle (cache prod complet depuis ce jour).
+# Borne FIXE du contrôle des trous : une fenêtre glissante de N ans cessait de surveiller
+# le début de l'historique au fil des jours (MED-274).
+TEMPO_HISTORY_START = date(2015, 12, 11)
+# Jours manquants demandés par requête : 366 (limite RTE) moins la veille et le surlendemain ajoutés
+TEMPO_CHUNK_DAYS = 364
+
 
 class RTEService:
     """Service to fetch and cache Tempo Calendar and EcoWatt data from RTE API"""
@@ -33,6 +40,8 @@ class RTEService:
         self.generation_forecast_url = f"{self.base_url}/open_api/generation_forecast/v3/forecasts"
         self._access_token: str | None = None
         self._token_expires_at: datetime | None = None
+        # MED-274 : jour Tempo manquant -> jour civil Paris de la dernière demande à RTE (une relance par jour)
+        self._tempo_gap_attempts: dict[date, date] = {}
         self._last_ecowatt_fetch: datetime | None = None
         self._ecowatt_fetch_min_interval = timedelta(minutes=15)  # Min 15 minutes between API calls
 
@@ -106,71 +115,66 @@ class RTEService:
             logger.info(f"[RTE API] Received {len(data.get('tempo_like_calendars', {}).get('values', []))} TEMPO days")
             return cast(list[dict[str, Any]], data.get("tempo_like_calendars", {}).get("values", []))
 
-    async def _get_missing_tempo_ranges(self, db: AsyncSession, start_date: datetime, end_date: datetime) -> List[tuple[datetime, datetime]]:
-        """
-        Identify missing date ranges in TEMPO cache
+    async def _get_missing_tempo_days(self, db: AsyncSession, start_day: date, end_day: date) -> List[date]:
+        """Jours civils (Paris) de [start_day, end_day[ absents du cache Tempo.
 
-        Args:
-            db: Database session
-            start_date: Start date to check (timezone aware)
-            end_date: End date to check (timezone aware)
-
-        Returns:
-            List of (start, end) tuples representing missing ranges
+        La présence se lit sur ``TempoDay.id`` (YYYY-MM-DD, jour Paris), jamais sur l'instant
+        ``TempoDay.date`` : minuit Paris en base est la veille en UTC (MED-267), et c'est ce
+        piège qui faisait passer les petits trous pour des « artefacts de fuseau » (MED-274).
         """
-        # Get all existing dates in range (dates are stored as datetime with timezone)
         result = await db.execute(
-            select(TempoDay.date)
-            .where(TempoDay.date >= start_date, TempoDay.date < end_date)
-            .order_by(TempoDay.date)
+            select(TempoDay.id).where(TempoDay.id >= start_day.isoformat(), TempoDay.id < end_day.isoformat())
         )
-
-        # Normalize existing dates to midnight UTC for comparison
-        # Database stores dates like "2015-11-25 23:00:00+00:00" (Paris time converted to UTC)
-        # We need to extract just the date part and normalize to UTC midnight
-        existing_dates = set()
-        for row in result.all():
-            db_date = row[0]
-            # Convert to Paris timezone to get the actual day, then back to UTC midnight
-            paris_tz = ZoneInfo("Europe/Paris")
-            paris_date = db_date.astimezone(paris_tz)
-            normalized_date = paris_date.replace(hour=0, minute=0, second=0, microsecond=0)
-            # Store as date string for comparison (date-only, no time)
-            existing_dates.add(normalized_date.date())
-
-        # Generate all expected dates (date-only)
-        current = start_date.replace(hour=0, minute=0, second=0, microsecond=0)
-        end_normalized = end_date.replace(hour=0, minute=0, second=0, microsecond=0)
-        all_dates = []
-        while current < end_normalized:
-            all_dates.append(current.date())
+        existing = {str(row[0]) for row in result.all()}
+        missing: List[date] = []
+        current = start_day
+        while current < end_day:
+            if current.isoformat() not in existing:
+                missing.append(current)
             current += timedelta(days=1)
+        return missing
 
-        # Find missing ranges
-        missing_ranges = []
-        range_start = None
+    @staticmethod
+    def _padded_tempo_window(start: datetime, end: datetime) -> tuple[datetime, datetime]:
+        """Fenêtre demandée à RTE pour un trou [start, end[ : de la veille au surlendemain du dernier jour.
 
-        for date_only in all_dates:
-            if date_only not in existing_dates:
-                if range_start is None:
-                    range_start = date_only
-            else:
-                if range_start is not None:
-                    # Convert date back to datetime with Paris timezone
-                    paris_tz = ZoneInfo("Europe/Paris")
-                    range_start_dt = datetime.combine(range_start, datetime.min.time()).replace(tzinfo=paris_tz)
-                    range_end_dt = datetime.combine(date_only, datetime.min.time()).replace(tzinfo=paris_tz)
-                    missing_ranges.append((range_start_dt, range_end_dt))
-                    range_start = None
+        Une demande d'un seul jour n'a jamais été éprouvée en prod (le filtre « > 2 jours » d'origine
+        parlait d'« artefacts de fuseau ») ; la fenêtre de 3 jours de l'étape J-1..J+1 l'est. Les jours
+        voisins déjà en base sont réécrits à l'identique par l'upsert. La veille ne remonte jamais avant
+        TEMPO_HISTORY_START (borne basse jamais demandée à RTE jusqu'ici).
+        """
+        paris_tz = ZoneInfo("Europe/Paris")
+        history_start = datetime.combine(TEMPO_HISTORY_START, datetime.min.time(), tzinfo=paris_tz)
+        padded_start = datetime.combine(start.date() - timedelta(days=1), datetime.min.time(), tzinfo=paris_tz)
+        padded_end = datetime.combine(end.date() + timedelta(days=1), datetime.min.time(), tzinfo=paris_tz)
+        return max(padded_start, history_start), padded_end
 
-        # Close last range if needed
-        if range_start is not None:
-            paris_tz = ZoneInfo("Europe/Paris")
-            range_start_dt = datetime.combine(range_start, datetime.min.time()).replace(tzinfo=paris_tz)
-            range_end_dt = datetime.combine(end_normalized.date(), datetime.min.time()).replace(tzinfo=paris_tz)
-            missing_ranges.append((range_start_dt, range_end_dt))
-
-        return missing_ranges
+    @staticmethod
+    def _group_tempo_days(days: List[date]) -> List[tuple[datetime, datetime]]:
+        """Regroupe des jours triés en fenêtres contiguës [minuit Paris, minuit Paris du lendemain du dernier[."""
+        paris_tz = ZoneInfo("Europe/Paris")
+        ranges: List[tuple[datetime, datetime]] = []
+        run_start: date | None = None
+        previous: date | None = None
+        for day in days:
+            if run_start is None or previous is None or day != previous + timedelta(days=1):
+                if run_start is not None and previous is not None:
+                    ranges.append(
+                        (
+                            datetime.combine(run_start, datetime.min.time(), tzinfo=paris_tz),
+                            datetime.combine(previous + timedelta(days=1), datetime.min.time(), tzinfo=paris_tz),
+                        )
+                    )
+                run_start = day
+            previous = day
+        if run_start is not None and previous is not None:
+            ranges.append(
+                (
+                    datetime.combine(run_start, datetime.min.time(), tzinfo=paris_tz),
+                    datetime.combine(previous + timedelta(days=1), datetime.min.time(), tzinfo=paris_tz),
+                )
+            )
+        return ranges
 
     async def update_tempo_cache(self, db: AsyncSession, days: int = 7) -> int:
         """
@@ -186,6 +190,7 @@ class RTEService:
         # Fetch data from RTE API - use Paris timezone
         paris_tz = ZoneInfo("Europe/Paris")
         now_paris = datetime.now(paris_tz)
+        today_paris = now_paris.date()
 
         updated_count = 0
 
@@ -200,52 +205,82 @@ class RTEService:
         tempo_values = await self.fetch_tempo_calendar(start_date, end_date)
         updated_count += await self._process_tempo_values(db, tempo_values)
 
-        # 2. Check historical data (last 10 years) and only fetch missing ranges
-        logger.info("[RTE] Checking historical data (last 10 years)...")
-        years_to_check = 10
+        # 2. Historique (depuis TEMPO_HISTORY_START, J-1 et au-delà exclus : couverts par l'étape 1) :
+        #    rejouer TOUS les jours manquants, même un trou d'un jour (MED-274 : le filtre « > 2 jours »
+        #    laissait le 17/08/2025 vide pour toujours). Garde anti-boucle : un jour manquant n'est
+        #    redemandé qu'une fois par jour civil Paris, dès que RTE a répondu (couleurs écrites en base,
+        #    ou réponse d'erreur HTTP) ; seules une panne réseau ou une écriture ratée se retentent.
+        logger.info(f"[RTE] Checking historical data since {TEMPO_HISTORY_START}...")
+        historical_end = today_paris - timedelta(days=1)
+        historical_start = TEMPO_HISTORY_START
 
-        # Define full historical range
-        historical_end = now_paris.replace(hour=0, minute=0, second=0, microsecond=0)
-        historical_start = historical_end - timedelta(days=366 * years_to_check)
+        missing_days = await self._get_missing_tempo_days(db, historical_start, historical_end)
+        # Oublier les tentatives d'un autre jour (mémoire bornée aux trous du jour)
+        self._tempo_gap_attempts = {d: t for d, t in self._tempo_gap_attempts.items() if t == today_paris}
+        to_fetch = [d for d in missing_days if d not in self._tempo_gap_attempts]
+        skipped = len(missing_days) - len(to_fetch)
+        missing_ranges = self._group_tempo_days(to_fetch)
 
-        # Identify missing ranges
-        missing_ranges = await self._get_missing_tempo_ranges(db, historical_start, historical_end)
-
-        # Filter out very small ranges (1-2 days) that might be timezone artifacts or future dates
-        significant_missing = [
-            (start, end) for start, end in missing_ranges
-            if (end - start).days > 2
-        ]
-
-        if not significant_missing:
-            logger.info("[RTE] All historical TEMPO data already in cache, skipping API calls")
-            if missing_ranges and len(missing_ranges) != len(significant_missing):
-                logger.debug(f"[RTE] Ignored {len(missing_ranges)} minor gaps (≤2 days) likely due to timezone or future dates")
+        if not missing_ranges:
+            if skipped:
+                logger.debug(f"[RTE] {skipped} missing TEMPO day(s) already requested today, next retry tomorrow")
+            else:
+                logger.info("[RTE] All historical TEMPO data already in cache, skipping API calls")
         else:
-            logger.info(f"[RTE] Found {len(significant_missing)} significant missing date ranges to fetch")
+            logger.info(f"[RTE] Found {len(missing_ranges)} missing date ranges to fetch ({len(to_fetch)} days)")
 
-            for idx, (range_start, range_end) in enumerate(significant_missing, 1):
+            for idx, (range_start, range_end) in enumerate(missing_ranges, 1):
                 try:
-                    days_count = (range_end - range_start).days
+                    days_count = (range_end.date() - range_start.date()).days
                     logger.info(
-                        f"[RTE] Fetching missing range {idx}/{len(significant_missing)}: "
+                        f"[RTE] Fetching missing range {idx}/{len(missing_ranges)}: "
                         f"{range_start.date()} to {range_end.date()} ({days_count} days)"
                     )
 
-                    # Split large ranges into chunks of 366 days (RTE API limitation)
+                    # Split large ranges into chunks (RTE API: 366 days at most per request, and the
+                    # request is padded by one day on each side, see _padded_tempo_window)
                     chunk_start = range_start
                     while chunk_start < range_end:
-                        chunk_end = min(chunk_start + timedelta(days=366), range_end)
+                        chunk_end = min(
+                            datetime.combine(
+                                chunk_start.date() + timedelta(days=TEMPO_CHUNK_DAYS), datetime.min.time(), tzinfo=paris_tz
+                            ),
+                            range_end,
+                        )
 
-                        historical_values = await self.fetch_tempo_calendar(chunk_start, chunk_end)
+                        requested = []
+                        day = chunk_start.date()
+                        while day < chunk_end.date():
+                            requested.append(day)
+                            day += timedelta(days=1)
+
+                        try:
+                            fetch_start, fetch_end = self._padded_tempo_window(chunk_start, chunk_end)
+                            historical_values = await self.fetch_tempo_calendar(fetch_start, fetch_end)
+                        except httpx.HTTPStatusError:
+                            # RTE a répondu (refus, fenêtre rejetée…) : pas de relance avant demain
+                            self._mark_tempo_gap_attempts(requested, today_paris)
+                            raise
                         logger.info(f"[RTE] Received {len(historical_values)} values for chunk")
+
                         count = await self._process_tempo_values(db, historical_values)
                         await db.commit()  # Commit after each chunk to avoid losing data
                         updated_count += count
+                        # Garde posée APRÈS le commit : un commit raté laisse le jour retentable
+                        self._mark_tempo_gap_attempts(requested, today_paris)
+
+                        returned = {self._tempo_value_day_id(value) for value in historical_values}
+                        absent = [d.isoformat() for d in requested if d.isoformat() not in returned]
+                        if absent:
+                            shown = ", ".join(absent[:20]) + (f" (+{len(absent) - 20})" if len(absent) > 20 else "")
+                            logger.warning(
+                                f"[RTE] RTE did not return {len(absent)} missing TEMPO day(s): {shown}; "
+                                "left without color, next retry tomorrow"
+                            )
 
                         chunk_start = chunk_end
 
-                    logger.info(f"[RTE] Missing range {idx}/{len(significant_missing)}: completed")
+                    logger.info(f"[RTE] Missing range {idx}/{len(missing_ranges)}: completed")
 
                 except Exception as e:
                     logger.warning(f"[RTE] Warning: Could not fetch missing range {idx}: {e}")
@@ -254,6 +289,19 @@ class RTEService:
 
         logger.info(f"[RTE] Total updated: {updated_count} days")
         return updated_count
+
+    def _mark_tempo_gap_attempts(self, days: List[date], today_paris: date) -> None:
+        """Retient que ces jours manquants ont été demandés à RTE aujourd'hui (garde anti-boucle)."""
+        for day in days:
+            self._tempo_gap_attempts[day] = today_paris
+
+    @staticmethod
+    def _tempo_value_day_id(value: Dict[str, Any]) -> str | None:
+        """Jour (YYYY-MM-DD) d'une valeur RTE, même calcul que _process_tempo_values."""
+        try:
+            return datetime.fromisoformat(value["start_date"]).strftime("%Y-%m-%d")
+        except (KeyError, TypeError, ValueError):
+            return None
 
     async def _process_tempo_values(self, db: AsyncSession, tempo_values: List[Dict[str, Any]]) -> int:
         """Process and store tempo values in database"""

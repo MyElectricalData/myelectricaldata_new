@@ -97,6 +97,19 @@ Les données RTE sont intégrées dans MyElectricalData pour :
 
 Voir [tempo-integration-example.md](./tempo-integration-example.md) pour les détails d'implémentation.
 
+### Synchronisation et rejeu des jours manquants (MED-274)
+
+`rte_service.update_tempo_cache()` (planificateur du leader, toutes les 10 minutes) fait deux choses :
+
+1. **Rafraîchit toujours** la veille, le jour et le lendemain (à partir de 7 h) : les couleurs publiées peuvent bouger dans la journée.
+2. **Rejoue les jours manquants** du cache, depuis le 11/12/2015 (`TEMPO_HISTORY_START`) jusqu'à J-2 (J-1 et au-delà sont couverts par l'étape 1). La présence se lit sur `TempoDay.id` (`YYYY-MM-DD`, jour de Paris), jamais sur l'instant `TempoDay.date` (minuit de Paris = la veille en UTC). Un trou d'un seul jour est rejoué comme un grand : avant MED-274, un filtre « plus de 2 jours » le laissait vide pour toujours (cas du 17/08/2025).
+
+Garde-fous du rejeu :
+
+- **Fenêtre demandée à RTE** : de la veille du premier jour manquant au surlendemain du dernier, donc 3 jours au minimum (jamais une demande d'un seul jour, non éprouvée). Les jours voisins déjà en base sont réécrits à l'identique. Lots de 364 jours au plus (limite RTE de 366 jours, marge de deux jours comprise).
+- **Une relance par jour manquant et par jour civil de Paris** (mémoire du processus, posée après la réponse de RTE et le commit) : un jour que RTE ne renvoie pas n'est pas redemandé toutes les 10 minutes. Une panne réseau ou une écriture ratée se retente au passage suivant ; un refus HTTP de RTE attend le lendemain.
+- **Warning** `RTE did not return N missing TEMPO day(s): …` : liste les jours que RTE n'a pas renvoyés. Ils restent sans couleur (« non chiffrés » dans le simulateur et sur la page Euro, MED-273) ; aucun INSERT à la main.
+
 ## Roadmap
 
 APIs RTE à documenter prochainement :
