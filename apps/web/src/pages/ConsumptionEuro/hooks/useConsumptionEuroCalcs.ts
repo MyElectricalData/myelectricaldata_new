@@ -178,6 +178,7 @@ export function useConsumptionEuroCalcs({
       date: Date
       dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
       day: string // jour du relevé (YYYY-MM-DD de l'API, début de créneau) : bornes des périodes (MED-38)
+      parisDay: string // jour civil de Paris du relevé (MED-269) : mois et jours comptés du détail mensuel
       zenFlexDay?: string // jour civil de Paris du relevé, pour le calendrier Zen Flex
       energyKwh: number
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
@@ -216,6 +217,7 @@ export function useConsumptionEuroCalcs({
           date: apiDateTime,
           dateKey,
           day: dateTimeStr.slice(0, 10),
+          parisDay,
           ...(isZenFlex ? { zenFlexDay: parisDay } : {}),
           energyKwh,
           hcShare
@@ -272,8 +274,9 @@ export function useConsumptionEuroCalcs({
       }> = {}
 
       periodReadings.forEach(reading => {
-        const monthKey = `${reading.date.getFullYear()}-${String(reading.date.getMonth() + 1).padStart(2, '0')}`
-        const dayKey = reading.date.toDateString()
+        // Mois et jour de Paris (MED-269), pas ceux du fuseau du navigateur
+        const monthKey = reading.parisDay.slice(0, 7)
+        const dayKey = reading.parisDay
 
         if (!monthlyData[monthKey]) {
           monthlyData[monthKey] = {
@@ -349,7 +352,7 @@ export function useConsumptionEuroCalcs({
 
         return {
           month: monthKey,
-          monthLabel: new Date(monthKey + '-01').toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' }),
+          monthLabel: new Date(monthKey + '-01').toLocaleDateString('fr-FR', { month: 'short', year: 'numeric', timeZone: 'UTC' }),
           totalKwh,
           hcKwh: data.hcKwh,
           hpKwh: data.hpKwh,
