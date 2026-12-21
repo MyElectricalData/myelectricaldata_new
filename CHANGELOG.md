@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.62.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.61.0...2.62.0) (2026-12-21)
+
+### Features
+
+* **web:** MED-264 / periodes tirees du cache, EJP par saison, offres non chiffrables, copie du catalogue (fonctions pures) ([e5e646b](https://github.com/MyElectricalData/myelectricaldata_new/commit/e5e646b9abe39136a586f88f766166fe0ef30d09))
+* **web:** MED-264 / simulateur : annees tirees du cache, periode initiale sur la donnee locale, selecteur avant le premier resultat ([ae61b64](https://github.com/MyElectricalData/myelectricaldata_new/commit/ae61b642e98f06efc8d63db30070c10de0e85a14))
+* **web:** MED-264 / simulateur : copie du catalogue des offres au premier acces en mode client ([cf89145](https://github.com/MyElectricalData/myelectricaldata_new/commit/cf89145d6a810fe40f7f563da153b13f8476f96a))
+* **web:** MED-264 / simulateur : EJP a 22 jours par saison, offres Tempo et EJP sans couleur hors classement ([75fe872](https://github.com/MyElectricalData/myelectricaldata_new/commit/75fe8725b1ce18f32e4f2e3e5ecd1f9bd3971daa))
+* **web:** MED-264 / simulateur : offres saisonnieres a jour de pointe non chiffrables sans couleur Tempo ([6fe3d34](https://github.com/MyElectricalData/myelectricaldata_new/commit/6fe3d3464b7070c0d85664121773f3ac15f8b19f))
+
+### Bug Fixes
+
+* **web:** MED-264 / copie du catalogue : ne pas relancer une copie si le catalogue est arrive pendant l'attente ([ee84471](https://github.com/MyElectricalData/myelectricaldata_new/commit/ee84471a9b7fa36dea6e06bf090768885f0eb3b1))
+* **web:** MED-264 / revue : relance sur choix de periode, copie du catalogue deja en cours, historique troue, textes EJP ([94fe31a](https://github.com/MyElectricalData/myelectricaldata_new/commit/94fe31ad807c92dee5113d3ac46280a429e996c8))
+
 ## [2.61.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.60.3...2.61.0) (2026-12-20)
 
 ### Features
