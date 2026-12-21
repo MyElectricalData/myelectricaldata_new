@@ -184,7 +184,7 @@ Filtrés avant le calcul par `consumptionPointsFromMeasures` (`apps/web/src/util
 
 Les périodes qui incluent un changement d'heure (passage heure d'été/hiver) peuvent avoir plus ou moins de 288 points (7 jours × 48 points/jour en PT30M) :
 
-- **Passage à l'heure d'hiver** (dernier dimanche d'octobre) : 50 points ce jour-là (+2), 02:00 et 02:30 répétées au même horodatage naïf (été puis hiver)
+- **Passage à l'heure d'hiver** (dernier dimanche d'octobre) : 50 points ce jour-là (+2 au pas de 30 min), 02:00 et 02:30 répétées au même horodatage naïf (été puis hiver)
 - **Passage à l'heure d'été** (dernier dimanche de mars) : 46 points (-2), aucun 02:xx
 
 Les deux occurrences de l'heure répétée sont gardées : la déduplication porte sur (date, rang d'occurrence), pas sur la seule date (`dedupeReadings`, MED-268, cf. `docs/specs/pages/05-simulator.md`).

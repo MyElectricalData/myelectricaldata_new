@@ -185,8 +185,9 @@ bases :
   courbes porte `interval_start` en `HH:MM` (`String(5)`). Le dernier dimanche d'octobre, Enedis rend 02:00 et
   02:30 deux fois (été puis hiver) ; à la synchronisation, l'upsert fusionne les deux occurrences en une ligne.
   Les exports Home Assistant, MQTT et VictoriaMetrics/InfluxDB perdent donc une demi-heure par horodatage
-  répété, ~1,7 kWh par an et par PDL au pire, et l'interface du client, qui lit la base locale, voit 48 points
-  ce jour-là. Le front de la passerelle (mode serveur), lui, garde les 50 points. Corriger
+  répété, soit l'énergie de ces demi-heures (1,7 kWh au plus mesuré le 26/10/2025 sur deux PDL, davantage
+  sous une plus forte puissance), et l'interface du client, qui lit la base locale, voit 48 points
+  ce jour-là (au pas de 30 min). Le front de la passerelle (mode serveur), lui, garde les 50 points. Corriger
   exigerait une migration de la clé unique sur les deux bases : jugé disproportionné (P3) ;
 - **dates** : le type `TZDateTime` rend en SQLite des dates avec fuseau (UTC), comme PostgreSQL ;
 - **connexion** (`config/sqlite.py`) : journal WAL, `busy_timeout` de 30 s, clés étrangères actives.

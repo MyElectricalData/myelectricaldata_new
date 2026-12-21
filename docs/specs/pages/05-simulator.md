@@ -143,11 +143,12 @@ Code : `apps/web/src/utils/simulatorPeriod.ts` (`cacheDayRange`, `resolveInitial
 
 ## Changement d'heure et doublons (MED-268)
 
-Enedis horodate la courbe en heure locale sans décalage. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 arrivent deux fois (été puis hiver) : la journée compte **50 demi-heures**, et son énergie est la somme des 50. Le jour du passage à l'heure d'été, 46 demi-heures, rien à faire.
+Enedis horodate la courbe en heure locale sans décalage. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 arrivent deux fois (été puis hiver) : la journée compte **50 demi-heures**, et son énergie est la somme des 50. Le jour du passage à l'heure d'été, 46 demi-heures, rien à faire. Au pas de 15 min, 100 et 92 points (quatre horodatages répétés) : la règle porte sur l'heure 02:xx, pas sur le nombre de points.
 
 - `dedupeReadings` (`utils/enedisMeasure.ts`) dédoublonne sur (date, rang d'occurrence) dans l'ordre d'arrivée, le premier gagne : une date une fois, sauf 02:xx le dernier dimanche d'octobre, deux fois. Utilisée par les deux chargements de la courbe (`useUnifiedDataFetch`, `useConsumptionFetch`) et par le simulateur.
 - `mergeMeasures` (réponse partielle ajoutée au cache) fusionne **par lot** : pour chaque horodatage, le lot qui en porte le plus gagne (à égalité, la réponse neuve). Jamais l'addition, qui compterait deux fois la même occurrence d'été.
-- `consumptionPointsFromMeasures` (`utils/simulatorReadings.ts`) convertit les relevés en Wh et applique cette déduplication avant les calculs. Avant MED-268, la déduplication sur la seule date jetait la 2e occurrence : jusqu'à ~1,7 kWh par an et par PDL.
+- `consumptionPointsFromMeasures` (`utils/simulatorReadings.ts`) convertit les relevés en Wh et applique cette déduplication avant les calculs. Avant MED-268, la déduplication sur la seule date jetait la 2e occurrence : l'énergie de ces demi-heures (1,7 kWh au plus mesuré le 26/10/2025 sur deux PDL).
+- Passerelle (`/consumption/detail/batch`, `/production/detail/batch`) : un jour partiel du cache est relu ET redemandé à Enedis. `_fresh_then_cached` (`apps/api/src/routers/enedis.py`) sert les points frais et ne garde du cache que les horodatages que la réponse fraîche n'a pas : sans ce filtre, la valeur périmée suivait la fraîche au même horodatage, et le jour du passage à l'heure d'hiver une 02:00 d'été en double passait pour la 02:00 d'hiver.
 
 ## Alerte de couverture partielle (#279, MED-255)
 
