@@ -302,6 +302,13 @@ class RTEService:
 
         return updated_count
 
+    @staticmethod
+    def _paris_day_id(bound: datetime) -> str:
+        """Jour civil (heure de Paris, YYYY-MM-DD) d'une borne ; une borne naïve est de l'UTC."""
+        if bound.tzinfo is None:
+            bound = bound.replace(tzinfo=UTC)
+        return bound.astimezone(ZoneInfo("Europe/Paris")).strftime("%Y-%m-%d")
+
     async def get_tempo_days(
         self, db: AsyncSession, start_date: datetime | None = None, end_date: datetime | None = None
     ) -> List[TempoDay]:
@@ -318,10 +325,14 @@ class RTEService:
         """
         query = select(TempoDay).order_by(TempoDay.date)
 
+        # Bornes INCLUSIVES sur le jour civil (id YYYY-MM-DD), jamais sur l'instant (MED-267) :
+        # TempoDay.date vaut minuit heure de Paris au portail (start_date de RTE, la veille en UTC)
+        # et minuit UTC en mode client ; une borne « 2025-01-15 » lue à 00:00 UTC excluait le 15
+        # du portail. Le jour d'une borne est son jour civil à Paris (00:00 UTC comme 00:00 Paris).
         if start_date:
-            query = query.where(TempoDay.date >= start_date)
+            query = query.where(TempoDay.id >= self._paris_day_id(start_date))
         if end_date:
-            query = query.where(TempoDay.date <= end_date)
+            query = query.where(TempoDay.id <= self._paris_day_id(end_date))
 
         result = await db.execute(query)
         return list(result.scalars().all())
