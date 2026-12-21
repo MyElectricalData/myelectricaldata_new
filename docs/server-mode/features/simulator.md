@@ -178,14 +178,7 @@ La **journée Tempo va de 6 h à 6 h** (heure de Paris, comme l'export Home Assi
 
 #### Duplicats
 
-Détection automatique basée sur la date complète (`YYYY-MM-DD HH:MM:SS`) :
-
-```typescript
-const uniqueDates = new Set(allConsumption.map((item) => item.date));
-const hasDuplicates = uniqueDates.size !== allConsumption.length;
-```
-
-Si des duplicats sont détectés, un avertissement est affiché en console mais n'empêche pas le calcul.
+Filtrés avant le calcul par `consumptionPointsFromMeasures` (`apps/web/src/utils/simulatorReadings.ts`), qui applique `dedupeReadings` sur la date complète (`YYYY-MM-DD HH:MM:SS`) et le rang d'occurrence : premier arrivé gardé, une occurrence par date, deux pour 02:xx le jour du passage à l'heure d'hiver (MED-268).
 
 #### Changements d'heure
 

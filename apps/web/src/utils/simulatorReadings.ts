@@ -19,6 +19,11 @@ export interface ConsumptionPoint {
  * Points de consommation (Wh) des mesures, dans l'ordre d'arrivée, doublons retirés : une date n'est gardée
  * qu'une fois, sauf l'heure répétée du passage à l'heure d'hiver, gardée deux fois (50 demi-heures ce jour-là,
  * l'ancienne déduplication sur la seule date jetait la 2e occurrence).
+ *
+ * Attend des mesures DÉJÀ fusionnées en un seul lot (le simulateur passe la seule mesure du cache) : la
+ * déduplication porte sur leur concaténation. Deux lots qui se recouvrent se fusionnent d'abord par
+ * `mergeMeasures` (le lot qui porte le plus d'occurrences gagne), sinon l'occurrence d'été de l'un et
+ * celle de l'autre compteraient comme été + hiver.
  */
 export function consumptionPointsFromMeasures(measures: EnedisMeasure[]): ConsumptionPoint[] {
   const points: ConsumptionPoint[] = []
