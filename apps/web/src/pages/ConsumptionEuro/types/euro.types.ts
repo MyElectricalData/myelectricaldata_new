@@ -70,6 +70,9 @@ export interface YearlyCost {
   avgMonthlyKwh: number
   // Zen Flex (MED-33) : jours avec relevés absents du calendrier EDF, facturés au prix Éco
   zenFlexUnknownDays?: number
+  tempoUncoloredDays?: number
+  tempoUncoloredFirstDay?: string
+  tempoUncoloredLastDay?: string
 }
 
 // Chart data point for cost visualization
