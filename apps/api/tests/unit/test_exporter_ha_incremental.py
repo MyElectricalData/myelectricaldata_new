@@ -50,10 +50,12 @@ def result_of(rows: list[Any]) -> MagicMock:
     return result
 
 
-def fake_db(*queries: list[Any]) -> MagicMock:
-    """execute() rend les lignes de chaque requête, dans l'ordre où le builder les pose"""
+def fake_db(detailed: list[Any], *queries: list[Any], daily: list[Any] | None = None) -> MagicMock:
+    """execute() rend les lignes de chaque requête, dans l'ordre où le builder les pose : courbe,
+    quotidiens (toujours lus depuis MED-277, pour les jours sans courbe complète), puis les suivantes
+    (calendrier Tempo)"""
     db = MagicMock()
-    db.execute = AsyncMock(side_effect=[result_of(rows) for rows in queries])
+    db.execute = AsyncMock(side_effect=[result_of(rows) for rows in (detailed, daily or [], *queries)])
     return db
 
 
