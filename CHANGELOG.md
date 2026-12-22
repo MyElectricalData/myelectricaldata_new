@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.63.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.4...2.63.5) (2026-12-22)
+
+### Bug Fixes
+
+* **api:** MED-277 / export HA : quotidien sur 25 heures en octobre, courbe partielle au-dessus du quotidien loggée ([d26c4f1](https://github.com/MyElectricalData/myelectricaldata_new/commit/d26c4f11dcb070af0e8b3102de7247dc9a06a277))
+* **api:** MED-277 / export HA : repli sur le relevé quotidien jour par jour quand la courbe s'arrête avant ([22451df](https://github.com/MyElectricalData/myelectricaldata_new/commit/22451df5f323510a0ff8e2be3bff8c8b6af67c42))
+* **api:** MED-277 / export HA : reste du quotidien sur les heures sans courbe, heures locales du jour ([58bf969](https://github.com/MyElectricalData/myelectricaldata_new/commit/58bf9691643bbc0f298785693ed8947e6585a501))
+
 ## [2.63.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.3...2.63.4) (2026-12-21)
 
 ### Bug Fixes
