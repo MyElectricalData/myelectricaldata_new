@@ -52,10 +52,14 @@ def verifier_force(prevision):
 def verifier_somme_pour_un_rouge(previsions, candidats):
     probabilites = {jour: previsions[jour].probability_red for jour in candidats}
     somme = sum(probabilites.values())
-    assert somme == pytest.approx(100.0, abs=1.0), f"Somme de {somme:.1f} %, détail par jour (%) : {probabilites}"
+    # Exactement 100,0 % : les dixièmes sont répartis au plus fort reste (revue Codex rv-ylyjkm5b,
+    # 33,4 + 33,3 + 33,2 = 99,9 % à 80 GW avant)
+    assert round(somme, 1) == 100.0, f"Somme de {somme:.1f} %, détail par jour (%) : {probabilites}"
 
 
-@pytest.mark.parametrize("consommation", [None, 50000, 58000, 65000], ids=["sans_conso", "50GW", "58GW", "65GW"])
+@pytest.mark.parametrize(
+    "consommation", [None, 50000, 58000, 65000, 80000], ids=["sans_conso", "50GW", "58GW", "65GW", "80GW"]
+)
 async def test_somme_des_rouges_egale_les_rouges_requis(service, monkeypatch, consommation):
     """Les trois derniers candidats de décembre se partagent exactement un rouge."""
     candidats = ["2026-12-28", "2026-12-29", "2026-12-30"]
@@ -202,3 +206,41 @@ def test_cle_de_cache_change_avec_model_version(monkeypatch):
     # Date et horizon restent distincts à version égale
     assert precedente != tempo_forecast.forecast_cache_key(jour, 3)
     assert precedente != tempo_forecast.forecast_cache_key(date(2026, 12, 24), 6)
+
+
+async def test_reequilibrage_garde_le_blanc_d_avant_arrondi(service, monkeypatch):
+    """Revue Codex rv-ylyjkm5b : à 85 GW, la part blanche avant normalisation est minuscule mais
+    non nulle ; arrondie à 0,0 avant le rééquilibrage, elle disparaissait (0 % de blanc servi)."""
+    candidats = ["2026-12-28", "2026-12-29", "2026-12-30"]
+    simuler_consommation_jours(service, monkeypatch, candidats, 85000)
+    previsions = await prevoir(service, date(2026, 12, 27), 5, 3)
+    verifier_somme_pour_un_rouge(previsions, candidats)
+    for jour in candidats:
+        prevision = previsions[jour]
+        assert prevision.factors.get("red_month_normalized") is True
+        assert prevision.probability_white > 0.0, (jour, prevision.probability_blue, prevision.probability_white)
+        total = prevision.probability_blue + prevision.probability_white + prevision.probability_red
+        assert round(total, 1) == 100.0
+
+
+def test_arrondi_au_dixieme_garde_la_somme():
+    """Plus forts restes : 100/3 trois fois donne 100,0 et non 99,9."""
+    jours = [date(2026, 12, 28), date(2026, 12, 29), date(2026, 12, 30)]
+    arrondis = tempo_forecast.round_tenths_keeping_sum({jour: 100.0 / 3 for jour in jours})
+    assert round(sum(arrondis.values()), 1) == 100.0
+    assert sorted(arrondis.values()) == [33.3, 33.3, 33.4]
+    bruts = {jours[0]: 50.04, jours[1]: 25.03, jours[2]: 24.93}
+    inegaux = tempo_forecast.round_tenths_keeping_sum(bruts)
+    assert round(sum(inegaux.values()), 1) == 100.0
+    assert all(abs(inegaux[jour] - bruts[jour]) < 0.1 for jour in jours), inegaux
+
+
+@pytest.mark.parametrize("jours", [1, 2, 3, 6])
+async def test_probabilite_d_un_jour_ne_depend_pas_du_nombre_de_jours_demandes(service, jours):
+    """Revue Codex rv-ylyjkm5b : réf. 27/12, cinq rouges tirés, sans conso. Le 28 sortait à 18,5 %
+    pour days=1 et à 33,4 % pour days=3 (seule la seconde voyait le dernier candidat du mois)."""
+    comptes = {"BLUE": 100, "WHITE": 10, "RED": 5}
+    reference = await tempo_forecast.build_forecast_payload(comptes, {}, date(2026, 12, 27), 6)
+    reponse = await tempo_forecast.build_forecast_payload(comptes, {}, date(2026, 12, 27), jours)
+    assert len(reponse["forecasts"]) == jours
+    assert reponse["forecasts"] == reference["forecasts"][:jours]

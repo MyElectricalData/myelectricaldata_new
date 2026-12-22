@@ -173,18 +173,19 @@ async def test_prevision_d_une_version_precedente_du_modele_n_est_pas_servie(cli
     monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", "ancienne")
     perimee = await client.get("/api/tempo/forecast", params={"days": 3, "force_refresh": "true"})
     donnees = perimee.json()["data"]
-    donnees["forecasts"][1].update(probability_blue=0.0, probability_white=0.0, probability_red=100.0,
-                                    most_likely="RED", forecast_type="D-2")
+    # Marqueur propre à la réponse périmée : le recalcul peut sortir rouge lui aussi (ex. le 27/12,
+    # tunnel qui force le 29), seule la provenance compte (revue Codex rv-ylyjkm5b)
+    donnees["cached_at"] = "reponse-de-l-ancienne-version"
     ancienne_cle = tempo_forecast.forecast_cache_key(date.today(), 3)
     await environnement.valkey.setex(ancienne_cle, 14400, json.dumps(donnees))
     # Témoin : à version égale, la prévision trafiquée est servie depuis le cache
     temoin = (await client.get("/api/tempo/forecast", params={"days": 3})).json()["data"]
-    assert temoin["forecasts"][1]["most_likely"] == "RED"
+    assert temoin["cached_at"] == "reponse-de-l-ancienne-version"
 
     monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", actuelle)
     assert tempo_forecast.forecast_cache_key(date.today(), 3) != ancienne_cle
     servie = (await client.get("/api/tempo/forecast", params={"days": 3})).json()["data"]
-    assert servie["forecasts"][1]["most_likely"] != "RED"
+    assert servie["cached_at"] != "reponse-de-l-ancienne-version"
     assert await environnement.valkey.get(tempo_forecast.forecast_cache_key(date.today(), 3))
 
 

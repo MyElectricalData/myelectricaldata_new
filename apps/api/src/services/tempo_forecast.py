@@ -18,6 +18,7 @@ https://www.services-rte.com/files/live/sites/services-rte/files/pdf/20160106_Me
 """
 
 import logging
+import math
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -257,6 +258,21 @@ def distribute_reds(weights: dict[date, float], required: int) -> dict[date, flo
     return result
 
 
+def round_tenths_keeping_sum(values: dict[date, float]) -> dict[date, float]:
+    """Arrondit au dixième en gardant la somme arrondie (plus forts restes, MED-271).
+
+    Arrondir chaque jour seul donne 33,4 + 33,3 + 33,2 = 99,9 au lieu de 100,0 (revue Codex
+    rv-ylyjkm5b) : les dixièmes manquants vont aux jours dont la partie coupée est la plus grande.
+    """
+    tenths = {day: value * 10.0 for day, value in values.items()}
+    floors = {day: math.floor(value + 1e-9) for day, value in tenths.items()}
+    missing = round(sum(tenths.values())) - sum(floors.values())
+    by_remainder = sorted(tenths, key=lambda day: (floors[day] - tenths[day], day))
+    for day in by_remainder[: max(0, missing)]:
+        floors[day] += 1
+    return {day: floors[day] / 10.0 for day in values}
+
+
 def rebalance_red(prob_blue: float, prob_white: float, prob_red: float) -> tuple[float, float, float]:
     """Impose P(rouge) à un jour et répartit le reste entre bleu et blanc au prorata (MED-271)."""
     prob_red = max(0.0, min(100.0, prob_red))
@@ -295,7 +311,7 @@ def red_sum_overrides(forecasts: list[Any], raw_red_by_day: dict[date, float]) -
         if not (fixed and required > 0 and all_in_horizon):
             continue
         weights = {date.fromisoformat(f.date): raw_red_by_day.get(date.fromisoformat(f.date), 0.0) for f in open_days}
-        overrides.update(distribute_reds(weights, required))
+        overrides.update(round_tenths_keeping_sum(distribute_reds(weights, required)))
     return overrides
 
 
@@ -729,8 +745,8 @@ class TempoForecastService:
         calibrée sur les couleurs publiées (MED-235, voir CALIBRATION_NON_BLUE) ; sans
         consommation, d'une estimation par les quotas restants.
 
-        ``raw_red`` (MED-271) : avec une consommation prévue, rend en troisième position la part
-        rouge NON arrondie (les deux premières valeurs sont alors sans objet).
+        ``raw_red`` (MED-271) : avec une consommation prévue, rend les trois parts NON arrondies
+        (poids de la répartition des rouges du mois, et rapport bleu/blanc du rééquilibrage).
 
         Returns:
             Tuple (prob_blue, prob_white, prob_red) en pourcentages
@@ -895,9 +911,10 @@ class TempoForecastService:
                 p_non_blue = 0.0
 
         if raw_red:
-            # Part rouge NON arrondie (MED-271) : poids de la répartition des rouges requis du mois,
-            # une part arrondie à 0,0 sur tous les candidats n'aurait plus rien à répartir
-            return 0.0, 0.0, 100.0 * p_non_blue * red_share
+            # Parts NON arrondies (MED-271) : une part rouge arrondie à 0,0 sur tous les candidats
+            # n'aurait plus rien à répartir, et une part blanche arrondie à 0,0 perdrait son
+            # rapport au bleu lors du rééquilibrage (revue Codex rv-ylyjkm5b)
+            return 100.0 * (1.0 - p_non_blue), 100.0 * p_non_blue * (1.0 - red_share), 100.0 * p_non_blue * red_share
         prob_red = round(100.0 * p_non_blue * red_share, 1)
         prob_white = round(100.0 * p_non_blue * (1.0 - red_share), 1)
         prob_blue = round(100.0 - prob_white - prob_red, 1)
@@ -1219,13 +1236,14 @@ class TempoForecastService:
                         *probability_args, target_date=target_date, has_generation=has_generation
                     )
                     if tunnel_state == "open":
-                        raw_red_by_day[target_date] = self.calculate_probabilities(
+                        raw_blue, raw_white, raw_red_by_day[target_date] = self.calculate_probabilities(
                             *probability_args, target_date=target_date, has_generation=has_generation, raw_red=True
-                        )[2]
-                    if tunnel_state == "open" and target_date in red_overrides:
-                        prob_blue, prob_white, prob_red = rebalance_red(
-                            prob_blue, prob_white, red_overrides[target_date]
                         )
+                        if target_date in red_overrides:
+                            # Rapport bleu/blanc pris avant arrondi (revue Codex rv-ylyjkm5b)
+                            prob_blue, prob_white, prob_red = rebalance_red(
+                                raw_blue, raw_white, red_overrides[target_date]
+                            )
 
                     # Couleur la plus probable
                     probs = {"BLUE": prob_blue, "WHITE": prob_white, "RED": prob_red}
@@ -1366,8 +1384,12 @@ async def build_forecast_payload(
 ) -> dict[str, Any]:
     """Calcule la réponse /tempo/forecast (mode serveur), commune à la route et au scheduler."""
     season_start = tempo_forecast_service.get_season_start(current_date)
+    # Toujours l'horizon complet, puis les `days` premiers jours : l'invariant de somme du tunnel
+    # dépend des candidats présents dans l'horizon, un même jour aurait sinon une probabilité qui
+    # change avec `days`, et l'historique (clé jour, date de calcul, version) garderait la
+    # dernière écrite (MED-271, revue Codex rv-ylyjkm5b)
     forecasts = await tempo_forecast_service.get_forecasts(
-        days_ahead=days,
+        days_ahead=max(days, FORECAST_MAX_DAYS),
         blue_used=counts["BLUE"],
         white_used=counts["WHITE"],
         red_used=counts["RED"],
@@ -1384,7 +1406,7 @@ async def build_forecast_payload(
             "red_used": counts["RED"],
             "red_remaining": QUOTA_ROUGE - counts["RED"],
         },
-        "forecasts": [serialize_forecast(f) for f in forecasts],
+        "forecasts": [serialize_forecast(f) for f in forecasts[:days]],
         "algorithm_info": {
             "description": "Algorithme basé sur les seuils RTE officiels",
             "params_blanc_rouge": dict(PARAMS_BLANC_ROUGE),
