@@ -41,7 +41,7 @@ Les deux modes sont indépendants : le **panneau Énergie seul** ne demande aucu
 MQTT Discovery seul ne demande ni URL ni token.
 
 :::tip Home Assistant OS sans Docker
-Le mode client tourne d'ordinaire dans Docker, à côté de Home Assistant. Sur Home Assistant OS, l'[add-on communautaire et non officiel de Marlboro62](https://github.com/Marlboro62/hassio-addons) l'installe depuis la boutique des add-ons, après ajout de son dépôt. Il est maintenu par son auteur, pas par le projet.
+Le mode client tourne d'ordinaire dans Docker, à côté de Home Assistant. Sur Home Assistant OS, l'[add-on communautaire et non officiel d'alexbelgium](https://github.com/alexbelgium/hassio-addons/tree/master/enedisgateway2mqtt) (« MyElectricalData ») l'installe depuis la boutique des add-ons, après ajout du dépôt `https://github.com/alexbelgium/hassio-addons`. Il est maintenu par son auteur, pas par le projet.
 :::
 
 ### Créer un token d'accès
