@@ -162,9 +162,31 @@ async def test_publication_corrige_une_prevision_bleue_en_cache(client, environn
     donnees = initiale.json()["data"]
     donnees["forecasts"][0].update(probability_blue=95.0, probability_white=3.25,
                                     probability_red=1.75, most_likely="BLUE", forecast_type="D-1")
-    cle = f"tempo:forecast:{date.today().isoformat()}:3"
+    cle = tempo_forecast.forecast_cache_key(date.today(), 3)
     await environnement.valkey.setex(cle, 14400, json.dumps(donnees))
     verifier_blanc_publie(await client.get("/api/tempo/forecast", params={"days": 3}))
+
+
+async def test_prevision_d_une_version_precedente_du_modele_n_est_pas_servie(client, environnement, monkeypatch):
+    """MED-271 : une prévision mise en cache par l'ancien MODEL_VERSION n'est plus lue après la montée."""
+    actuelle = tempo_forecast.MODEL_VERSION
+    monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", "ancienne")
+    perimee = await client.get("/api/tempo/forecast", params={"days": 3, "force_refresh": "true"})
+    donnees = perimee.json()["data"]
+    # Marqueur propre à la réponse périmée : le recalcul peut sortir rouge lui aussi (ex. le 27/12,
+    # tunnel qui force le 29), seule la provenance compte (revue Codex rv-ylyjkm5b)
+    donnees["cached_at"] = "reponse-de-l-ancienne-version"
+    ancienne_cle = tempo_forecast.forecast_cache_key(date.today(), 3)
+    await environnement.valkey.setex(ancienne_cle, 14400, json.dumps(donnees))
+    # Témoin : à version égale, la prévision trafiquée est servie depuis le cache
+    temoin = (await client.get("/api/tempo/forecast", params={"days": 3})).json()["data"]
+    assert temoin["cached_at"] == "reponse-de-l-ancienne-version"
+
+    monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", actuelle)
+    assert tempo_forecast.forecast_cache_key(date.today(), 3) != ancienne_cle
+    servie = (await client.get("/api/tempo/forecast", params={"days": 3})).json()["data"]
+    assert servie["cached_at"] != "reponse-de-l-ancienne-version"
+    assert await environnement.valkey.get(tempo_forecast.forecast_cache_key(date.today(), 3))
 
 
 def reponse_passerelle(demain, apres_demain_rouge, publie):
@@ -202,7 +224,7 @@ async def test_client_relit_la_passerelle_apres_une_publication(client, environn
     est relue, sinon J+2 garde un stock d'avant publication."""
     demain = date.today() + timedelta(days=1)
     # Réponse mise en cache par une version précédente, avant la publication de J+1
-    cle = f"tempo:forecast:{date.today().isoformat()}:2"
+    cle = tempo_forecast.forecast_cache_key(date.today(), 2)
     await environnement.valkey.setex(cle, 14400, json.dumps(reponse_passerelle(demain, 30.0, publie=False)))
     passerelle.reponse = reponse_passerelle(demain, 0.0, publie=True)
 
@@ -230,7 +252,7 @@ async def test_client_ne_boucle_pas_sur_une_passerelle_qui_ignore_la_publication
 async def test_client_garde_le_cache_si_la_passerelle_tombe(client, environnement, passerelle):
     """Relecture ratée après une publication : l'ancienne réponse recouverte plutôt qu'une erreur."""
     demain = date.today() + timedelta(days=1)
-    cle = f"tempo:forecast:{date.today().isoformat()}:2"
+    cle = tempo_forecast.forecast_cache_key(date.today(), 2)
     await environnement.valkey.setex(cle, 14400, json.dumps(reponse_passerelle(demain, 30.0, publie=False)))
     passerelle.reponse = None  # passerelle en échec (success sans data)
 

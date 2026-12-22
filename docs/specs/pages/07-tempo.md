@@ -69,7 +69,8 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   barème écrit à la main ni de plafond fictif à 95 %
 - Confiance : `high` = jour publié ou dimanche ; `medium` si la probabilité la plus forte atteint 80 % (J+1)
   ou 90 % (J+2 à J+6) ; sinon `low` (toujours `low` sans donnée de consommation)
-- Cache Valkey 4 h, clé `tempo:forecast:<date>:<n>`, contrôlé à la lecture : une prévision calculée avant
+- Cache Valkey 4 h, clé `tempo:forecast:<MODEL_VERSION>:<date>:<n>` (une montée de version du modèle
+  invalide le cache sans purge), contrôlé à la lecture : une prévision calculée avant
   une publication est recalculée. Mode client : la prévision vient de la passerelle, la couleur réelle déjà
   synchronisée la recouvre côté API et côté page
 - La page affiche un avertissement « prévision indicative » (justesse mesurée) et une légende
@@ -113,6 +114,18 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   modèle précédent (0,882 / Brier 0,243, rappel rouge 0,5) ; 19 lignes sur 432 bougent de 2,7 points au plus
   (novembre et décembre), la saison 2025-2026 est inchangée ; la saison est trop courte pour calibrer.
   La courbe guide (1/6/16/21/22) et les seuils RTE publiés restent à intégrer (lot 2)
+- MED-271 (`MODEL_VERSION` 2026.12.21.2, #278 suite) : invariant de somme des P(rouge) en fin de mois.
+  Quand le cumul de fin de mois est fixé (rouges requis = rouges autorisés > 0, ex. décembre = 6) et que
+  TOUS les candidats restants du mois sont des jours `open` de l'horizon, la somme de leurs P(rouge) vaut
+  exactement 100 x rouges requis, quelle que soit la consommation (`red_sum_overrides`). Répartition au
+  prorata de la part rouge NON arrondie du modèle (`distribute_reds`, uniforme si elle est nulle, plafond
+  100 % avec report), le reste allant au bleu et au blanc au prorata (`rebalance_red`) ; arrondi au
+  dixième au plus fort reste (`round_tenths_keeping_sum`), donc 100,0 % pile. Le classement relatif des
+  jours reste celui du modèle : à basse consommation le partage est presque uniforme (ex. 31,2 / 33,3 /
+  35,5 % pour les 28, 29 et 30/12 à 50 GW). Mois précédent incertain (requis différent d'autorisés) ou
+  candidat hors horizon : rien n'est imposé (le 23/12 vu du 21/12 ne bouge pas). Le calcul porte toujours
+  sur l'horizon complet (`FORECAST_MAX_DAYS` = 6) : la probabilité d'un jour ne dépend pas du paramètre
+  `days`. Le 24/12, J+6 = 30/12 : les 28, 29 et 30 entrent dans l'horizon et l'invariant s'applique
 
 ### Historique et justesse mesurée (FAIT, MED-238)
 - Mode serveur : chaque calcul de `/tempo/forecast` (route et scheduler) écrit ses prévisions dans
