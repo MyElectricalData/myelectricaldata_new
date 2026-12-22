@@ -188,3 +188,17 @@ async def test_p_rouge_du_28_croit_avec_sa_consommation_apres_invariant(service,
         verifier_somme_pour_un_rouge(previsions, jours)
         courbe.append((consommation, previsions["2026-12-28"].probability_red))
     verifier_non_decroissante(courbe)
+
+
+def test_cle_de_cache_change_avec_model_version(monkeypatch):
+    """Une montée de MODEL_VERSION invalide le cache tempo:forecast sans purge de Valkey."""
+    jour = date(2026, 12, 23)
+    actuelle = tempo_forecast.forecast_cache_key(jour, 6)
+    assert tempo_forecast.MODEL_VERSION in actuelle
+
+    monkeypatch.setattr(tempo_forecast, "MODEL_VERSION", "2026.12.21.1")
+    precedente = tempo_forecast.forecast_cache_key(jour, 6)
+    assert precedente != actuelle
+    # Date et horizon restent distincts à version égale
+    assert precedente != tempo_forecast.forecast_cache_key(jour, 3)
+    assert precedente != tempo_forecast.forecast_cache_key(date(2026, 12, 24), 6)

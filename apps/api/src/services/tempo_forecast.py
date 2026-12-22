@@ -1317,8 +1317,14 @@ PUBLISHED_AT_FETCH_KEY = "_published_at_fetch"
 
 
 def forecast_cache_key(current_date: date, days: int) -> str:
-    """Clé de cache d'une réponse /tempo/forecast (partagée par la route et le scheduler)."""
-    return f"tempo:forecast:{current_date.isoformat()}:{days}"
+    """Clé de cache d'une réponse /tempo/forecast (partagée par la route et le scheduler).
+
+    MODEL_VERSION y figure (MED-271) : une montée de version du modèle invalide d'elle-même
+    les prévisions déjà en cache, sans purge de Valkey ; les clés de l'ancienne version
+    expirent avec leur TTL (FORECAST_CACHE_TTL_SECONDS). Pendant un déploiement progressif,
+    chaque version de pod lit et écrit sa propre clé.
+    """
+    return f"tempo:forecast:{MODEL_VERSION}:{current_date.isoformat()}:{days}"
 
 
 async def load_season_days(db: Any, current_date: date, days: int) -> tuple[dict[str, int], dict[str, str]]:

@@ -69,7 +69,8 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
   barème écrit à la main ni de plafond fictif à 95 %
 - Confiance : `high` = jour publié ou dimanche ; `medium` si la probabilité la plus forte atteint 80 % (J+1)
   ou 90 % (J+2 à J+6) ; sinon `low` (toujours `low` sans donnée de consommation)
-- Cache Valkey 4 h, clé `tempo:forecast:<date>:<n>`, contrôlé à la lecture : une prévision calculée avant
+- Cache Valkey 4 h, clé `tempo:forecast:<MODEL_VERSION>:<date>:<n>` (une montée de version du modèle
+  invalide le cache sans purge), contrôlé à la lecture : une prévision calculée avant
   une publication est recalculée. Mode client : la prévision vient de la passerelle, la couleur réelle déjà
   synchronisée la recouvre côté API et côté page
 - La page affiche un avertissement « prévision indicative » (justesse mesurée) et une légende
