@@ -10,7 +10,7 @@
 > - ⚙️ [Configuration](https://myelectricaldata.github.io/myelectricaldata_new/local-client/configuration)
 > - 🏠 [Home Assistant, MQTT, VictoriaMetrics et InfluxDB](https://myelectricaldata.github.io/myelectricaldata_new/local-client/exporters)
 > - 🔁 [Migrer depuis la V1](https://myelectricaldata.github.io/myelectricaldata_new/local-client/migration-v1) ou [depuis deux conteneurs](https://myelectricaldata.github.io/myelectricaldata_new/local-client/installation/docker#passer-de-deux-conteneurs-à-un-seul)
-> - ☸️ [Autres méthodes (Kubernetes, Proxmox)](https://myelectricaldata.github.io/myelectricaldata_new/local-client/installation/)
+> - ☸️ [Autres méthodes (Kubernetes, add-on Home Assistant)](https://myelectricaldata.github.io/myelectricaldata_new/local-client/installation/)
 
 Une passerelle API permettant aux particuliers d'accéder à leurs données Linky via les API professionnelles Enedis.
 

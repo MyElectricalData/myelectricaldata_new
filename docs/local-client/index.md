@@ -74,7 +74,7 @@ docker compose -f docker-compose.client.yml up -d
 
 **Accès** : http://localhost:8100
 
-Autres méthodes (Kubernetes, Proxmox, installations en deux conteneurs) : [Installation](./installation/).
+Autres méthodes (Kubernetes, add-on Home Assistant, installations en deux conteneurs) : [Installation](./installation/).
 
 ---
 
