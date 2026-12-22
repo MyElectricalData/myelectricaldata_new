@@ -36,6 +36,7 @@ import logging
 import re
 import ssl
 from collections import defaultdict
+from collections.abc import Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -2380,8 +2381,72 @@ class HomeAssistantExporter(BaseExporter):
             .where(ConsumptionData.granularity == DataGranularity.DETAILED)
             .where(ConsumptionData.date == day)
         )
-        covered = {start: interval_minutes(raw_data) for start, raw_data in result.all() if start}
+        return self._is_full_detailed_day(result.all())
+
+    @staticmethod
+    def _is_full_detailed_day(rows: Iterable[tuple[str | None, dict | None]]) -> bool:
+        """Vrai si les relevés DETAILED d'un jour, (interval_start, raw_data), couvrent 23 heures au moins
+
+        Créneaux dédupliqués par heure de début : les 50 demi-heures du jour de 25 heures (heure d'hiver)
+        sont stockées sur 48 créneaux distincts. Minutes selon le pas de chaque relevé (MED-189).
+        """
+        covered = {start: interval_minutes(raw_data) for start, raw_data in rows if start}
         return sum(covered.values()) >= 23 * 60
+
+    @classmethod
+    def _select_records_by_day(
+        cls, detailed: Sequence[Any], daily: Sequence[Any]
+    ) -> tuple[list[tuple[Any, bool]], int, int, int]:
+        """Relevés retenus pour l'export, jour par jour (MED-277)
+
+        - courbe couvrant la journée (23 h au moins, règle de _has_full_detailed_day) : la courbe seule,
+          le quotidien du même jour est ignoré (sinon compté deux fois) ;
+        - courbe partielle (quota, courbe non publiée) ou absente, avec un quotidien : le quotidien seul,
+          réparti sur 24 heures ; les heures partielles de courbe sont écartées ;
+        - courbe partielle sans quotidien : la courbe est gardée (jamais de données jetées sans
+          remplacement).
+
+        Avant MED-277, une seule ligne de courbe dans la fenêtre faisait ignorer tous les quotidiens :
+        les jours sans courbe (courbe arrêtée à J-5, relevé quotidien jusqu'à J-1) n'étaient pas exportés.
+
+        Returns:
+            ((relevé, détaillé ?) retenus triés par date, nb de relevés détaillés retenus, nb de quotidiens
+            retenus, nb de jours à courbe partielle remplacée par le quotidien). La granularité vient de la
+            requête qui a lu le relevé : un quotidien ne passe jamais par interval_wh (MED-189)
+        """
+        detailed_by_day: dict[Any, list[Any]] = {}
+        for record in detailed:
+            detailed_by_day.setdefault(record.date, []).append(record)
+        daily_by_day: dict[Any, list[Any]] = {}
+        for record in daily:
+            daily_by_day.setdefault(record.date, []).append(record)
+
+        selected: list[tuple[Any, bool]] = []
+        n_detailed = n_daily = partial_replaced = 0
+        for day in sorted(detailed_by_day.keys() | daily_by_day.keys()):
+            curve = detailed_by_day.get(day, [])
+            day_daily = daily_by_day.get(day, [])
+            if curve and (not day_daily or cls._is_full_detailed_day((r.interval_start, r.raw_data) for r in curve)):
+                selected.extend((record, True) for record in curve)
+                n_detailed += len(curve)
+            else:
+                if curve:
+                    partial_replaced += 1
+                selected.extend((record, False) for record in day_daily)
+                n_daily += len(day_daily)
+        return selected, n_detailed, n_daily, partial_replaced
+
+    @staticmethod
+    def _record_wh(record: Any, detailed: bool) -> float:
+        """Énergie du relevé en Wh, selon sa granularité (MED-189, #251)
+
+        Journalier : valeur déjà en Wh, prise telle quelle. Son raw_data ({"v", "d"} au format 2026)
+        ne déclare pas de pas : y appliquer le défaut PT30M la divisait par 2.
+        Détaillé : puissance moyenne (W) sur le pas déclaré (p ou interval_length, PT30M par défaut).
+        """
+        if not detailed:
+            return float(record.value)
+        return interval_wh(record.value, record.raw_data)
 
     async def _yesterday_tempo_cost(
         self, db: AsyncSession, pdl: str, prices: dict[str, float], yesterday: date
@@ -5018,8 +5083,8 @@ class HomeAssistantExporter(BaseExporter):
             f"[HA-WS] PDL {pdl}: tariff={profile}, offpeak_ranges={contract_ranges}, since_date={since_date}"
         )
 
-        # 2. Try to get detailed data (30-min) first, fallback to daily
-        # Apply since_date filter if provided (for incremental import)
+        # 2. Courbe (30 min) et relevés quotidiens, choisis jour par jour (MED-277) : courbe quand elle
+        # couvre la journée, sinon quotidien réparti sur 24 h. Filtre since_date en import incrémental
         detailed_query = (
             select(ConsumptionData)
             .where(ConsumptionData.usage_point_id == pdl)
@@ -5032,25 +5097,27 @@ class HomeAssistantExporter(BaseExporter):
         detailed_result = await db.execute(detailed_query)
         detailed_records = detailed_result.scalars().all()
 
-        if detailed_records:
-            records = detailed_records
-            use_detailed = True
-            logger.info(f"[HA-WS] Using {len(records)} detailed records for {pdl}" + (f" (since {since_date.date()})" if since_date else ""))
-        else:
-            # Fallback to daily
-            daily_query = (
-                select(ConsumptionData)
-                .where(ConsumptionData.usage_point_id == pdl)
-                .where(ConsumptionData.granularity == DataGranularity.DAILY)
-            )
-            if since_date:
-                daily_query = daily_query.where(ConsumptionData.date >= since_date.date())
-            daily_query = daily_query.order_by(ConsumptionData.date)
+        daily_query = (
+            select(ConsumptionData)
+            .where(ConsumptionData.usage_point_id == pdl)
+            .where(ConsumptionData.granularity == DataGranularity.DAILY)
+        )
+        if since_date:
+            daily_query = daily_query.where(ConsumptionData.date >= since_date.date())
+        daily_query = daily_query.order_by(ConsumptionData.date)
 
-            daily_result = await db.execute(daily_query)
-            records = daily_result.scalars().all()
-            use_detailed = False
-            logger.info(f"[HA-WS] Using {len(records)} daily records for {pdl}" + (f" (since {since_date.date()})" if since_date else ""))
+        daily_result = await db.execute(daily_query)
+        daily_records = daily_result.scalars().all()
+
+        records, n_detailed, n_daily, partial_replaced = self._select_records_by_day(detailed_records, daily_records)
+        since_suffix = f" (since {since_date.date()})" if since_date else ""
+        if n_detailed:
+            logger.info(f"[HA-WS] Using {n_detailed} detailed records for {pdl}" + since_suffix)
+        if n_daily:
+            logger.info(
+                f"[HA-WS] Using {n_daily} daily records for {pdl}" + since_suffix
+                + (f", {partial_replaced} days with a partial curve" if partial_replaced else "")
+            )
 
         if not records:
             logger.info(f"[HA-WS] No records found for {pdl}")
@@ -5110,26 +5177,15 @@ class HomeAssistantExporter(BaseExporter):
         # (elle serait perdue)
         unknown_color_from: tuple[Any, int] | None = None
 
-        # 6. Énergie de chaque relevé (Wh)
-        def record_wh(value: int, raw_data: dict | None) -> float:
-            """Énergie du relevé en Wh, selon sa granularité (MED-189, #251)
-
-            Journalier : valeur déjà en Wh, prise telle quelle. Son raw_data ({"v", "d"} au format 2026)
-            ne déclare pas de pas : y appliquer le défaut PT30M la divisait par 2.
-            Détaillé : puissance moyenne (W) sur le pas déclaré (p ou interval_length, PT30M par défaut).
-            """
-            if not use_detailed:
-                return float(value)
-            return interval_wh(value, raw_data)
-
         # 7. Process each record
         # Home Assistant requires hourly data (timestamps at XX:00:00)
         # For detailed (30-min) data, we aggregate by hour
         # Key: (tariff_tag, date, hour) -> value_kwh
         hourly_aggregation: dict[tuple[str, Any, int], float] = {}
 
-        for record in records:
-            value_wh = record_wh(record.value, record.raw_data) if record.value else 0
+        # Granularité propre à chaque relevé : courbe et quotidien se côtoient dans la même fenêtre (MED-277)
+        for record, use_detailed in records:
+            value_wh = self._record_wh(record, use_detailed) if record.value else 0
             value_kwh = value_wh / 1000
 
             # Parse time
@@ -5432,7 +5488,8 @@ class HomeAssistantExporter(BaseExporter):
         """Get production statistics for Energy Dashboard
 
         Returns statistics in the format expected by recorder/import_statistics.
-        Uses detailed (30-min) data if available, otherwise falls back to daily.
+        Day by day (MED-277): the curve when it covers the day, otherwise the daily reading
+        spread over 24 hours (see _select_records_by_day).
 
         Args:
             db: Database session
@@ -5450,7 +5507,7 @@ class HomeAssistantExporter(BaseExporter):
 
         tz_paris = ZoneInfo("Europe/Paris")
 
-        # Try detailed data first
+        # Courbe et quotidien, choisis jour par jour comme pour la consommation (MED-277)
         try:
             detailed_query = (
                 select(ProductionData)
@@ -5464,42 +5521,32 @@ class HomeAssistantExporter(BaseExporter):
             detailed_result = await db.execute(detailed_query)
             detailed_records = detailed_result.scalars().all()
 
-            if detailed_records:
-                records = detailed_records
-                use_detailed = True
-                logger.debug(f"[HA-WS] Using {len(records)} detailed production records for {pdl}" + (f" (since {since_date.date()})" if since_date else ""))
-            else:
-                # Fallback to daily
-                daily_query = (
-                    select(ProductionData)
-                    .where(ProductionData.usage_point_id == pdl)
-                    .where(ProductionData.granularity == DataGranularity.DAILY)
-                )
-                if since_date:
-                    daily_query = daily_query.where(ProductionData.date >= since_date.date())
-                daily_query = daily_query.order_by(ProductionData.date)
+            daily_query = (
+                select(ProductionData)
+                .where(ProductionData.usage_point_id == pdl)
+                .where(ProductionData.granularity == DataGranularity.DAILY)
+            )
+            if since_date:
+                daily_query = daily_query.where(ProductionData.date >= since_date.date())
+            daily_query = daily_query.order_by(ProductionData.date)
 
-                daily_result = await db.execute(daily_query)
-                records = daily_result.scalars().all()
-                use_detailed = False
-                logger.debug(f"[HA-WS] Using {len(records)} daily production records for {pdl}" + (f" (since {since_date.date()})" if since_date else ""))
+            daily_result = await db.execute(daily_query)
+            daily_records = daily_result.scalars().all()
         except Exception:
             return []
 
+        records, n_detailed, n_daily, partial_replaced = self._select_records_by_day(detailed_records, daily_records)
+        since_suffix = f" (since {since_date.date()})" if since_date else ""
+        if n_detailed:
+            logger.debug(f"[HA-WS] Using {n_detailed} detailed production records for {pdl}" + since_suffix)
+        if n_daily:
+            logger.debug(
+                f"[HA-WS] Using {n_daily} daily production records for {pdl}" + since_suffix
+                + (f", {partial_replaced} days with a partial curve" if partial_replaced else "")
+            )
+
         if not records:
             return []
-
-        # Énergie de chaque relevé (Wh)
-        def record_wh(value: int, raw_data: dict | None) -> float:
-            """Énergie du relevé en Wh, selon sa granularité (MED-189, #251)
-
-            Journalier : valeur déjà en Wh, prise telle quelle. Son raw_data ({"v", "d"} au format 2026)
-            ne déclare pas de pas : y appliquer le défaut PT30M la divisait par 2.
-            Détaillé : puissance moyenne (W) sur le pas déclaré (p ou interval_length, PT30M par défaut).
-            """
-            if not use_detailed:
-                return float(value)
-            return interval_wh(value, raw_data)
 
         # Build statistics with cumulative sum
         # Home Assistant requires hourly data (timestamps at XX:00:00)
@@ -5507,8 +5554,8 @@ class HomeAssistantExporter(BaseExporter):
         # Key: (date, hour) -> value_kwh
         hourly_aggregation: dict[tuple[Any, int], float] = {}
 
-        for record in records:
-            value_wh = record_wh(record.value, record.raw_data) if record.value else 0
+        for record, use_detailed in records:
+            value_wh = self._record_wh(record, use_detailed) if record.value else 0
             value_kwh = value_wh / 1000
 
             if use_detailed and record.interval_start:

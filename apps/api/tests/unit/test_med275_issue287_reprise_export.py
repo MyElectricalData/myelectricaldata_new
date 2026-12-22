@@ -200,10 +200,6 @@ async def test_cas_287_page_consommation_puis_reprise_exporte_15_au_18(sessions,
             assert serie[0]["sum"] == pytest.approx(INITIAL_SUMS[tarif] + serie[0]["state"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="MED-277 : pas de repli par jour dans l'exporteur HA, courbe presente => quotidien ignore",
-)
 @MODES
 async def test_courbe_jusqu_au_14_et_quotidien_jusqu_au_18_sans_page(db, complet):
     """Sans ouvrir la page, les 7 200 Wh quotidiens doivent alimenter les heures sans courbe."""
