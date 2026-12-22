@@ -407,13 +407,17 @@ Le coût utilise l'offre sélectionnée sur le PDL :
 Chaque jour exporté (consommation et production) vient de la courbe de charge quand elle couvre la
 journée (23 heures au moins, pour le jour court du passage à l'heure d'été ; le pas de chaque relevé,
 30 min, 15 min…, est pris en compte). Sinon, le relevé quotidien d'Enedis du même jour est réparti à
-parts égales sur les heures de la journée (23 le jour du passage à l'heure d'été), et classé heure par
-heure en HC/HP ou en couleur Tempo comme la courbe.
+parts égales sur les heures de la journée (23 le jour du passage à l'heure d'été, 25 le jour du
+passage à l'heure d'hiver, 02:00 comptant deux fois), et classé heure par heure en HC/HP ou en couleur
+Tempo comme la courbe.
 
 Une courbe incomplète (trous, publication partielle) garde ses heures mesurées : seul le **reste** du
 relevé quotidien (quotidien moins courbe) est réparti sur les heures sans courbe, de sorte que le total
 du jour vaut le relevé quotidien, en import Complet comme en différentiel. Sans relevé quotidien, la
-courbe incomplète est exportée telle quelle, sans rien perdre.
+courbe incomplète est exportée telle quelle, sans rien perdre. Si la courbe incomplète atteint ou
+dépasse déjà le relevé quotidien (arrondis, relevé corrigé après coup), elle est exportée seule : aucune
+valeur négative n'est envoyée, le cumul de Home Assistant ne recule jamais, et le journal du client le
+signale (`partial curve at or above the daily reading`).
 
 Cela couvre le client dont la courbe s'arrête quelques jours avant le relevé quotidien (quota Enedis,
 courbe pas encore publiée ou non souscrite) : ces jours sont exportés par le quotidien au lieu d'être

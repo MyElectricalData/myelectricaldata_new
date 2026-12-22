@@ -119,8 +119,10 @@ def total(serie: Serie) -> float:
     return sum(point["state"] for point in serie)
 
 
-def verifier_jour(serie: Serie, jour: date, heures: Iterable[int], kwh_par_heure: float | dict[int, float]) -> None:
-    """Vérifie chaque heure locale, son énergie (unique ou par heure) et l'absence de doublon dans la série."""
+def verifier_jour(
+    serie: Serie, jour: date, heures: Iterable[int], kwh_par_heure: float | dict[int, float] | list[float]
+) -> None:
+    """Vérifie chaque heure locale, son énergie (unique, par heure ou par point) et l'absence de doublon dans la série."""
     points = []
     for point in serie:
         debut = datetime.fromisoformat(point["start"]).astimezone(PARIS)
@@ -128,7 +130,12 @@ def verifier_jour(serie: Serie, jour: date, heures: Iterable[int], kwh_par_heure
             points.append((debut.time(), point["state"]))
     heures = list(heures)
     assert [horaire for horaire, _ in points] == [time(heure) for heure in heures], f"Heures exportées le {jour}"
-    attendu = [kwh_par_heure[h] for h in heures] if isinstance(kwh_par_heure, dict) else [kwh_par_heure] * len(heures)
+    if isinstance(kwh_par_heure, list):
+        attendu = kwh_par_heure
+    elif isinstance(kwh_par_heure, dict):
+        attendu = [kwh_par_heure[h] for h in heures]
+    else:
+        attendu = [kwh_par_heure] * len(heures)
     assert [valeur for _, valeur in points] == pytest.approx(attendu)
     instants = [datetime.fromisoformat(point["start"]) for point in serie]
     assert len(set(instants)) == len(instants), "Deux statistiques au même instant"
@@ -353,3 +360,112 @@ async def test_import_complet_avec_historique_quotidien(db: AsyncSession) -> Non
     for j in range(1, 19):
         verifier_jour(serie, decembre(j), JOURNEE, 0.3 if j < 15 else 0.1)
     assert total(serie) == pytest.approx(110.4)
+
+
+# Verify MED-277, cas limites demandés par la pilote MED-135 : (a) reste nul ou négatif, (b) jour de 25 heures
+
+
+def verifier_sans_recul(serie: Serie, initial: float = 0.0) -> None:
+    """Aucune énergie négative, cumul jamais en recul (ni sous la somme de reprise HA)."""
+    assert all(point["state"] >= 0 for point in serie)
+    sommes = [initial, *(point["sum"] for point in serie)]
+    assert sommes == sorted(sommes), "Le cumul HA recule"
+
+
+def messages_reste_negatif(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        r.getMessage() for r in caplog.records
+        if r.name == home_assistant.logger.name and "partial curve at or above the daily reading" in r.getMessage()
+    ]
+
+
+@pytest.mark.parametrize("modele", [ConsumptionData, ProductionData], ids=["consommation", "production"])
+@pytest.mark.parametrize("wh", ["1000", "1200"], ids=["courbe-au-dessus", "courbe-egale"])
+async def test_reste_nul_ou_negatif_journalise(
+    db: AsyncSession, modele: Modele, wh: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """(a) Courbe partielle du 11 (1,2 kWh) au-dessus ou à égalité de son quotidien : la courbe seule, reste 0, loggé."""
+    ajouter_courbe(db, decembre(11), range(12), modele)
+    await ajouter_quotidiens(db, [decembre(11)], modele, wh=wh)
+    await ajouter_quotidiens(db, [decembre(12)], modele)
+
+    with caplog.at_level(logging.INFO, logger=home_assistant.logger.name):
+        serie = await serie_base(db, modele)
+
+    verifier_jour(serie, decembre(11), range(12), 0.1)
+    verifier_jour(serie, decembre(12), JOURNEE, 0.3)
+    verifier_sans_recul(serie)
+    verifier_cumul(serie)
+    assert total(serie) == pytest.approx(1.2 + 7.2)
+    messages = messages_reste_negatif(caplog)
+    assert len(messages) == 1 and "2026-12-11" in messages[0]
+
+
+async def test_reste_negatif_en_reprise_ne_recule_pas(db: AsyncSession, caplog: pytest.LogCaptureFixture) -> None:
+    """(a) Le matin du 11 (1,2 kWh) est déjà dans HA, le quotidien corrigé arrive à 1 kWh : rien de retiré."""
+    ajouter_courbe(db, decembre(11), range(12))
+    await ajouter_quotidiens(db, [decembre(11)], wh="1000")
+    await ajouter_quotidiens(db, [decembre(12)])
+    reprise = datetime(2026, 12, 11, 11, tzinfo=PARIS)
+
+    with caplog.at_level(logging.INFO, logger=home_assistant.logger.name):
+        serie = (await exporter_for()._get_consumption_statistics_by_tariff(
+            db, PDL, since_date=datetime(2026, 12, 11, tzinfo=PARIS),
+            initial_sums={"base": 500.0}, last_dates_by_tariff={"base": reprise},
+        ))["base"]
+
+    assert all(datetime.fromisoformat(point["start"]) > reprise for point in serie)
+    verifier_jour(serie, decembre(11), [], 0.0)
+    verifier_jour(serie, decembre(12), JOURNEE, 0.3)
+    verifier_sans_recul(serie, 500.0)
+    verifier_cumul(serie, 500.0)
+    assert serie[-1]["sum"] == pytest.approx(507.2)
+    assert len(messages_reste_negatif(caplog)) == 1
+
+
+HEURES_25 = [0, 1, 2, 2, *range(3, 24)]
+
+
+def verifier_heures_utc_continues(serie: Serie, jour: date, n: int) -> None:
+    """Les n heures du jour local se suivent en UTC, sans trou ni doublon."""
+    debuts = sorted(
+        datetime.fromisoformat(p["start"]).astimezone(ZoneInfo("UTC")) for p in serie
+        if datetime.fromisoformat(p["start"]).astimezone(PARIS).date() == jour
+    )
+    assert len(debuts) == n
+    assert all(b - a == timedelta(hours=1) for a, b in zip(debuts, debuts[1:], strict=False)), "Trou dans les heures UTC"
+
+
+@pytest.mark.parametrize("horloge", [date(2026, 10, 27)], indirect=True)
+@pytest.mark.parametrize("modele", [ConsumptionData, ProductionData], ids=["consommation", "production"])
+async def test_quotidien_seul_le_jour_de_25_heures(db: AsyncSession, modele: Modele) -> None:
+    """(b) Le quotidien du 25 octobre 2026 couvre ses 25 heures, 02:00 CEST puis 02:00 CET, sans doublon ni trou."""
+    jour, lendemain = date(2026, 10, 25), date(2026, 10, 26)
+    ajouter_courbe(db, lendemain, modele=modele)
+    await ajouter_quotidiens(db, [jour], modele)
+
+    serie = await serie_base(db, modele)
+    assert len(serie) == 49
+    verifier_jour(serie, jour, HEURES_25, round(7.2 / 25, 3))
+    verifier_heures_utc_continues(serie, jour, 25)
+    assert [p["start"][-6:] for p in serie[2:4]] == ["+02:00", "+01:00"]
+    verifier_jour(serie, lendemain, JOURNEE, 0.1)
+    verifier_sans_recul(serie)
+    assert serie[24]["sum"] == pytest.approx(7.2)
+    assert serie[-1]["sum"] == pytest.approx(7.2 + 2.4)
+
+
+@pytest.mark.parametrize("horloge", [date(2026, 10, 27)], indirect=True)
+async def test_courbe_partielle_le_jour_de_25_heures(db: AsyncSession) -> None:
+    """(b) Courbe stockée de 0 h à 12 h (l'heure 2 une seule fois) : le reste va sur 02:00 CET et l'après-midi."""
+    jour = date(2026, 10, 25)
+    ajouter_courbe(db, jour, range(12))
+    await ajouter_quotidiens(db, [jour])
+
+    serie = await serie_base(db)
+    assert len(serie) == 25
+    reste = round((7.2 - 1.2) / 13, 3)
+    verifier_jour(serie, jour, HEURES_25, [0.1] * 3 + [reste] + [0.1] * 9 + [reste] * 12)
+    verifier_heures_utc_continues(serie, jour, 25)
+    verifier_sans_recul(serie)
+    assert serie[-1]["sum"] == pytest.approx(7.2)

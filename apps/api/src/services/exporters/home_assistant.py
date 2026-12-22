@@ -366,12 +366,13 @@ class _ExportRecord(NamedTuple):
 
     Courbe (detailed) : un créneau, énergie selon son pas, posé à l'heure de interval_start.
     Quotidien : énergie `wh` (le quotidien, ou son reste après une courbe partielle) répartie à parts
-    égales sur les heures locales `hours` du jour.
+    égales sur les heures locales `hours` du jour, (heure, fold) : le jour de 25 heures porte (2, 0),
+    02:00 CEST, puis (2, 1), 02:00 CET.
     """
 
     record: Any
     detailed: bool
-    hours: tuple[int, ...] = ()
+    hours: tuple[tuple[int, int], ...] = ()
     wh: float = 0.0
 
 
@@ -2408,24 +2409,27 @@ class HomeAssistantExporter(BaseExporter):
         return sum(covered.values()) >= 23 * 60
 
     @staticmethod
-    def _local_hours(day: date) -> tuple[int, ...]:
-        """Heures locales (Paris) qui existent ce jour-là : 23 au passage à l'heure d'été
+    def _local_hours(day: date) -> tuple[tuple[int, int], ...]:
+        """Heures locales (Paris) qui existent ce jour-là, (heure, fold) : 23 en mars, 25 en octobre
 
         L'heure 2 du dernier dimanche de mars n'existe pas : 02:00 et 03:00 y donneraient le même instant
-        UTC, deux statistiques HA au même `start`. Le jour de 25 heures garde ses 24 heures d'horloge.
+        UTC, deux statistiques HA au même `start`. Celle du dernier dimanche d'octobre existe deux fois :
+        (2, 0) = 02:00 CEST et (2, 1) = 02:00 CET, sans quoi 01:00 UTC resterait sans statistique.
         """
         tz = ZoneInfo("Europe/Paris")
         hours = []
         for hour in range(24):
             start = datetime.combine(day, time(hour), tzinfo=tz)
             if start.astimezone(UTC).astimezone(tz).hour == hour:
-                hours.append(hour)
+                hours.append((hour, 0))
+                if start.replace(fold=1).utcoffset() != start.utcoffset():
+                    hours.append((hour, 1))
         return tuple(hours)
 
     @classmethod
     def _select_records_by_day(
         cls, detailed: Sequence[Any], daily: Sequence[Any]
-    ) -> tuple[list[_ExportRecord], int, int, int]:
+    ) -> tuple[list[_ExportRecord], int, int, int, list[Any]]:
         """Relevés retenus pour l'export, jour par jour (MED-277)
 
         - courbe couvrant la journée (23 h au moins, règle de _has_full_detailed_day) : la courbe seule,
@@ -2435,7 +2439,8 @@ class HomeAssistantExporter(BaseExporter):
           heures, le RESTE du quotidien (quotidien - courbe) est réparti sur les heures sans courbe. Le
           total du jour vaut le quotidien quel que soit le moment de l'export : une courbe partielle déjà
           exportée puis complétée en incrémental donne le même cumul qu'un import Complet. Reste nul ou
-          négatif (courbe >= quotidien) : la courbe seule ;
+          négatif (courbe >= quotidien : arrondis Enedis, quotidien corrigé après coup) : la courbe seule,
+          jamais d'énergie négative, jour rendu pour être loggé ;
         - courbe partielle sans quotidien : la courbe seule (jamais de données jetées).
 
         Avant MED-277, une seule ligne de courbe dans la fenêtre faisait ignorer tous les quotidiens :
@@ -2443,8 +2448,9 @@ class HomeAssistantExporter(BaseExporter):
 
         Returns:
             (relevés retenus triés par date, nb de relevés détaillés retenus, nb de quotidiens retenus, nb
-            de jours à courbe partielle complétée par le quotidien). La granularité vient de la requête qui
-            a lu le relevé : un quotidien ne passe jamais par interval_wh (MED-189)
+            de jours à courbe partielle complétée par le quotidien, jours à courbe partielle >= quotidien).
+            La granularité vient de la requête qui a lu le relevé : un quotidien ne passe jamais par
+            interval_wh (MED-189)
         """
         detailed_by_day: dict[Any, list[Any]] = {}
         for record in detailed:
@@ -2455,6 +2461,7 @@ class HomeAssistantExporter(BaseExporter):
 
         selected: list[_ExportRecord] = []
         n_detailed = n_daily = partial_completed = 0
+        curve_over_daily: list[Any] = []
         for day in sorted(detailed_by_day.keys() | daily_by_day.keys()):
             curve = detailed_by_day.get(day, [])
             day_daily = daily_by_day.get(day, [])
@@ -2465,20 +2472,23 @@ class HomeAssistantExporter(BaseExporter):
             if curve and (not day_daily or full_curve or daily_wh <= curve_wh):
                 selected.extend(_ExportRecord(record, True) for record in curve)
                 n_detailed += len(curve)
+                if day_daily and not full_curve:
+                    curve_over_daily.append(day)
                 continue
             if curve:
                 selected.extend(_ExportRecord(record, True) for record in curve)
                 n_detailed += len(curve)
                 partial_completed += 1
-                covered = {int(r.interval_start[:2]) for r in curve if r.interval_start}
+                covered = {(int(r.interval_start[:2]), 0) for r in curve if r.interval_start}
                 # Courbe présente à toutes les heures sans en couvrir 23 (pas de 15 min épars) : le reste
-                # va sur toute la journée plutôt que d'être perdu
+                # va sur toute la journée plutôt que d'être perdu. La courbe, stockée par heure d'horloge,
+                # tombe sur 02:00 CEST le jour de 25 heures : 02:00 CET reçoit sa part du reste
                 hours = tuple(h for h in local_hours if h not in covered) or local_hours
             else:
                 hours = local_hours
             selected.append(_ExportRecord(day_daily[0], False, hours, daily_wh - curve_wh))
             n_daily += len(day_daily)
-        return selected, n_detailed, n_daily, partial_completed
+        return selected, n_detailed, n_daily, partial_completed, curve_over_daily
 
     @staticmethod
     def _record_wh(record: Any, detailed: bool) -> float:
@@ -2491,6 +2501,16 @@ class HomeAssistantExporter(BaseExporter):
         if not detailed:
             return float(record.value)
         return interval_wh(record.value, record.raw_data)
+
+    @staticmethod
+    def _log_curve_over_daily(pdl: str, days: Sequence[Any], kind: str) -> None:
+        """Jours à courbe partielle >= quotidien (MED-277) : la courbe seule, reste ramené à 0, loggé"""
+        if days:
+            shown = ", ".join(str(day) for day in days[:5]) + ("…" if len(days) > 5 else "")
+            logger.warning(
+                f"[HA-WS] {pdl}: {len(days)} days with a {kind} partial curve at or above the daily reading "
+                f"({shown}): curve kept alone, no remainder exported"
+            )
 
     async def _yesterday_tempo_cost(
         self, db: AsyncSession, pdl: str, prices: dict[str, float], yesterday: date
@@ -5154,7 +5174,9 @@ class HomeAssistantExporter(BaseExporter):
         daily_result = await db.execute(daily_query)
         daily_records = daily_result.scalars().all()
 
-        records, n_detailed, n_daily, partial_completed = self._select_records_by_day(detailed_records, daily_records)
+        records, n_detailed, n_daily, partial_completed, curve_over_daily = self._select_records_by_day(
+            detailed_records, daily_records
+        )
         since_suffix = f" (since {since_date.date()})" if since_date else ""
         if n_detailed:
             logger.info(f"[HA-WS] Using {n_detailed} detailed records for {pdl}" + since_suffix)
@@ -5163,6 +5185,7 @@ class HomeAssistantExporter(BaseExporter):
                 f"[HA-WS] Using {n_daily} daily records for {pdl}" + since_suffix
                 + (f", {partial_completed} days with a partial curve" if partial_completed else "")
             )
+        self._log_curve_over_daily(pdl, curve_over_daily, "consumption")
 
         if not records:
             logger.info(f"[HA-WS] No records found for {pdl}")
@@ -5225,8 +5248,8 @@ class HomeAssistantExporter(BaseExporter):
         # 7. Process each record
         # Home Assistant requires hourly data (timestamps at XX:00:00)
         # For detailed (30-min) data, we aggregate by hour
-        # Key: (tariff_tag, date, hour) -> value_kwh
-        hourly_aggregation: dict[tuple[str, Any, int], float] = {}
+        # Key: (tariff_tag, date, hour, fold) -> value_kwh ; fold 1 = 02:00 CET du jour de 25 heures
+        hourly_aggregation: dict[tuple[str, Any, int, int], float] = {}
 
         # Granularité propre à chaque relevé : courbe et quotidien se côtoient dans la même fenêtre (MED-277)
         for record, use_detailed, spread_hours, spread_wh in records:
@@ -5276,7 +5299,7 @@ class HomeAssistantExporter(BaseExporter):
                     fraction = offpeak_fraction(record.date, hour * 60 + minute, minutes, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days)
                     for part_tag, part in (("hc", fraction), ("hp", 1 - fraction)):
                         if part > 0:
-                            key = (part_tag, record.date, hour)
+                            key = (part_tag, record.date, hour, 0)
                             hourly_aggregation[key] = hourly_aggregation.get(key, 0) + value_kwh * part
                     continue
                 tariff_tag = "hc" if is_offpeak(record.date, hour, minute, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days) else "hp"
@@ -5287,14 +5310,14 @@ class HomeAssistantExporter(BaseExporter):
             # Aggregate by hour
             if use_detailed:
                 # Aggregate 30-min slots into hourly
-                key = (tariff_tag, record.date, hour)
+                key = (tariff_tag, record.date, hour, 0)
                 hourly_aggregation[key] = hourly_aggregation.get(key, 0) + value_kwh
             else:
                 # Daily data: equal hourly entries over the local hours to fill (23 on the spring-forward
-                # day, only the hours without curve after a partial curve: MED-277)
+                # day, 25 on the fall-back day, only the hours without curve after a partial curve: MED-277)
                 # This provides granularity for tariff-based separation
                 hourly_value = value_kwh / len(spread_hours)
-                for h in spread_hours:
+                for h, fold in spread_hours:
                     # Re-determine tariff for each hour
                     if profile.family == "TEMPO":
                         if 6 <= h < 22:
@@ -5318,12 +5341,12 @@ class HomeAssistantExporter(BaseExporter):
                     else:
                         h_tariff_tag = "base"
 
-                    key = (h_tariff_tag, record.date, h)
+                    key = (h_tariff_tag, record.date, h, fold)
                     hourly_aggregation[key] = hourly_aggregation.get(key, 0) + hourly_value
 
         # 7. Build final statistics from hourly aggregation
         # Sort by (date, hour) to maintain chronological order
-        sorted_keys = sorted(hourly_aggregation.keys(), key=lambda k: (k[1], k[2]))
+        sorted_keys = sorted(hourly_aggregation.keys(), key=lambda k: (k[1], k[2], k[3]))
         if tempo_holes:
             holes = sorted(tempo_holes)
             self._warn(
@@ -5337,12 +5360,12 @@ class HomeAssistantExporter(BaseExporter):
             )
             sorted_keys = [k for k in sorted_keys if (k[1], k[2]) < unknown_color_from]
 
-        for tariff_tag, record_date, hour in sorted_keys:
-            value_kwh = hourly_aggregation[(tariff_tag, record_date, hour)]
+        for tariff_tag, record_date, hour, fold in sorted_keys:
+            value_kwh = hourly_aggregation[(tariff_tag, record_date, hour, fold)]
 
-            # Build datetime at the start of the hour
+            # Build datetime at the start of the hour (fold 1: second 02:00 of the fall-back day, UTC+1)
             start_dt = datetime.combine(record_date, datetime.min.time().replace(hour=hour, minute=0, second=0))
-            start_dt = start_dt.replace(tzinfo=tz_paris)
+            start_dt = start_dt.replace(tzinfo=tz_paris, fold=fold)
 
             # Ensure bucket exists (safety)
             if tariff_tag not in stats_by_tariff:
@@ -5585,7 +5608,9 @@ class HomeAssistantExporter(BaseExporter):
         except Exception:
             return []
 
-        records, n_detailed, n_daily, partial_completed = self._select_records_by_day(detailed_records, daily_records)
+        records, n_detailed, n_daily, partial_completed, curve_over_daily = self._select_records_by_day(
+            detailed_records, daily_records
+        )
         since_suffix = f" (since {since_date.date()})" if since_date else ""
         if n_detailed:
             logger.debug(f"[HA-WS] Using {n_detailed} detailed production records for {pdl}" + since_suffix)
@@ -5594,6 +5619,7 @@ class HomeAssistantExporter(BaseExporter):
                 f"[HA-WS] Using {n_daily} daily production records for {pdl}" + since_suffix
                 + (f", {partial_completed} days with a partial curve" if partial_completed else "")
             )
+        self._log_curve_over_daily(pdl, curve_over_daily, "production")
 
         if not records:
             return []
@@ -5601,33 +5627,33 @@ class HomeAssistantExporter(BaseExporter):
         # Build statistics with cumulative sum
         # Home Assistant requires hourly data (timestamps at XX:00:00)
         # For detailed (30-min) data, aggregate by hour
-        # Key: (date, hour) -> value_kwh
-        hourly_aggregation: dict[tuple[Any, int], float] = {}
+        # Key: (date, hour, fold) -> value_kwh ; fold 1 = 02:00 CET du jour de 25 heures
+        hourly_aggregation: dict[tuple[Any, int, int], float] = {}
 
         for record, use_detailed, spread_hours, spread_wh in records:
             if use_detailed:
                 value_kwh = (self._record_wh(record, True) if record.value else 0) / 1000
                 hour = int(record.interval_start.split(":")[0]) if record.interval_start else 0
-                key = (record.date, hour)
+                key = (record.date, hour, 0)
                 hourly_aggregation[key] = hourly_aggregation.get(key, 0) + value_kwh
             else:
                 # Daily data: equal hourly entries over the local hours to fill (MED-277)
                 hourly_value = spread_wh / 1000 / len(spread_hours)
-                for h in spread_hours:
-                    key = (record.date, h)
+                for h, fold in spread_hours:
+                    key = (record.date, h, fold)
                     hourly_aggregation[key] = hourly_aggregation.get(key, 0) + hourly_value
 
         # Build final statistics sorted by time
         stats = []
         cumulative_kwh = 0.0
-        sorted_keys = sorted(hourly_aggregation.keys(), key=lambda k: (k[0], k[1]))
+        sorted_keys = sorted(hourly_aggregation.keys())
 
-        for record_date, hour in sorted_keys:
-            # Build datetime at the start of the hour
+        for record_date, hour, fold in sorted_keys:
+            # Build datetime at the start of the hour (fold 1: second 02:00 of the fall-back day, UTC+1)
             start_dt = datetime.combine(record_date, datetime.min.time().replace(hour=hour, minute=0, second=0))
-            start_dt = start_dt.replace(tzinfo=tz_paris)
+            start_dt = start_dt.replace(tzinfo=tz_paris, fold=fold)
 
-            value_kwh = hourly_aggregation[(record_date, hour)]
+            value_kwh = hourly_aggregation[(record_date, hour, fold)]
             cumulative_kwh += value_kwh
 
             stats.append({
