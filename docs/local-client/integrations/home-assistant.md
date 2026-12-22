@@ -402,6 +402,22 @@ Le coût utilise l'offre sélectionnée sur le PDL :
   sans coût plutôt qu'avec un coût faux ;
 - autres offres : prix unique de la série.
 
+### Courbe de charge ou relevé quotidien, jour par jour
+
+Chaque jour exporté (consommation et production) vient de la courbe de charge quand elle couvre la
+journée (23 heures au moins, pour le jour court du passage à l'heure d'été ; le pas de chaque relevé,
+30 min, 15 min…, est pris en compte). Sinon, le relevé quotidien d'Enedis du même jour est réparti sur
+24 heures, et classé heure par heure en HC/HP ou en couleur Tempo comme la courbe. Une courbe
+incomplète sans relevé quotidien est exportée telle quelle, sans rien perdre.
+
+Cela couvre le client dont la courbe s'arrête quelques jours avant le relevé quotidien (quota Enedis,
+courbe pas encore publiée ou non souscrite) : ces jours sont exportés par le quotidien au lieu d'être
+absents de l'Energy Dashboard. Sur un jour issu du quotidien, le découpage HC/HP ou Tempo est
+approché (consommation supposée constante dans la journée), le total du jour est exact.
+
+Un import **Complet** exporte donc aussi l'historique quotidien antérieur au premier jour de courbe
+de charge, qui était ignoré jusqu'ici dès qu'une courbe existait.
+
 ### Mode d'import
 
 - **Complet (réinitialise)** : supprime les statistiques du préfixe, puis réimporte tout l'historique
@@ -434,6 +450,9 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Seul un import
   Complet reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques
   du préfixe ;
+- un jour exporté depuis le relevé quotidien (courbe pas encore disponible) n'est pas réécrit quand
+  sa courbe arrive plus tard : le cumul reste juste, seul le découpage HC/HP ou Tempo de ce jour reste
+  approché ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale
   depuis sa dernière heure à chaque import, ce qui ralentit l'import sans fausser les sommes.
 
