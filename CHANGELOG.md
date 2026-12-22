@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.64.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.5...2.64.0) (2026-12-22)
+
+### Features
+
+* **api:** MED-271 / prévision Tempo : les P(rouge) des derniers candidats du mois se partagent les rouges requis ([497e35b](https://github.com/MyElectricalData/myelectricaldata_new/commit/497e35b06535af6c5d800a52025c2c87a7f76169))
+
+### Bug Fixes
+
+* **api:** MED-271 / cle de cache tempo:forecast versionnee par MODEL_VERSION ([3e85424](https://github.com/MyElectricalData/myelectricaldata_new/commit/3e854245691538b009241e26e9a5f37c9e6d77e4))
+* **api:** MED-271 / invariant de somme : horizon complet, somme a 100,0 % et blanc avant arrondi ([45fe3c5](https://github.com/MyElectricalData/myelectricaldata_new/commit/45fe3c51f7f1a9979cfb28f21e1264b3e0686348))
+
 ## [2.63.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.4...2.63.5) (2026-12-22)
 
 ### Bug Fixes
