@@ -104,3 +104,87 @@ async def test_rouge_du_23_non_nul_quand_la_suite_est_hors_horizon(service, monk
     previsions = await prevoir(service, date(2026, 12, 21), 4, 6, {"2026-12-22": "RED"})
     assert previsions["2026-12-23"].factors["consumption_mw"] == 62420
     assert previsions["2026-12-23"].probability_red >= 1.0
+
+
+# --- Monotonie de P(rouge) en consommation (MED-271, étape 6) -----------------------------------
+#
+# Test de CARACTÉRISATION : il fige un comportement mesuré le 22/12 (rien n'est corrigé ici, aucune
+# constante ne change). Le 23/12, vu du 21/12, P(rouge) croît strictement avec la consommation D-2 :
+# 0,0 / 0,0 / 0,0 / 0,1 / 1,1 / 13,4 / 63,5 / 93,2 / 98,3 % de 50 à 82 GW par pas de 4 GW.
+# Le « 14 % sans conso contre 0,9 % à 65 GW » compare l'a priori par les stocks (sans consommation)
+# au modèle calibré (avec consommation) : ce n'est pas une rupture de monotonie, donc pas testé ici.
+
+GRILLE_CONSOMMATION_MW = list(range(50_000, 82_001, 4_000))
+TOLERANCE_MONOTONIE = 0.05  # points de pourcentage : bruit d'arrondi de P(rouge), arrondie à 0,1 près
+
+
+def simuler_production_jours(service, monkeypatch, jours, solaire, eolien):
+    """Fournit une production horaire constante (24 h civiles) pour chaque jour demandé."""
+    async def production(*args, **kwargs):
+        def serie(type_production, valeur):
+            return {
+                "production_type": type_production,
+                "values": [
+                    {"start_date": f"{jour}T{heure:02d}:00:00+01:00", "value": valeur}
+                    for jour in jours
+                    for heure in range(24)
+                ],
+            }
+
+        return [serie("SOLAR", solaire), serie("WIND_ONSHORE", eolien)]
+
+    monkeypatch.setattr(service, "fetch_generation_forecast", production)
+
+
+def verifier_non_decroissante(courbe):
+    """``courbe`` : liste (consommation en MW, P(rouge) en %) triée par consommation croissante."""
+    for (mw_bas, rouge_bas), (mw_haut, rouge_haut) in zip(courbe, courbe[1:]):
+        assert rouge_haut >= rouge_bas - TOLERANCE_MONOTONIE, (
+            f"P(rouge) recule de {rouge_bas:.2f} % à {mw_bas} MW vers {rouge_haut:.2f} % à {mw_haut} MW, "
+            f"courbe complète : {courbe}"
+        )
+
+
+@pytest.mark.parametrize("production", [None, (3000, 8000)], ids=["sans_production", "avec_production"])
+async def test_p_rouge_du_23_croit_avec_la_consommation(service, monkeypatch, production):
+    """Jour OPEN : le 23/12 vu du 21/12 (un rouge requis, quatre candidats), conso D-2 croissante."""
+    courbe = []
+    for consommation in GRILLE_CONSOMMATION_MW:
+        simuler_consommation_jours(service, monkeypatch, ["2026-12-23"], consommation)
+        if production is not None:
+            simuler_production_jours(service, monkeypatch, ["2026-12-23"], *production)
+        previsions = await prevoir(service, date(2026, 12, 21), 4, 6, {"2026-12-22": "RED"})
+        prevision = previsions["2026-12-23"]
+        assert prevision.factors["red_tunnel_state"] == "open"
+        assert prevision.factors["consumption_mw"] == consommation
+        courbe.append((consommation, prevision.probability_red))
+    verifier_non_decroissante(courbe)
+    # Garde-fou de sensibilité : la grille traverse bien la zone où le modèle réagit
+    assert courbe[0][1] < 1.0 < 50.0 < courbe[-1][1], courbe
+
+
+@pytest.mark.parametrize("production", [None, (3000, 8000)], ids=["sans_production", "avec_production"])
+async def test_p_rouge_du_28_croit_avec_sa_consommation_apres_invariant(service, monkeypatch, production):
+    """Invariant actif (réf. 27/12, un rouge réparti sur 28, 29, 30) : seule la conso du 28 varie.
+
+    La somme reste égale à 100 %, mais la part du 28 ne peut pas reculer quand son propre
+    ciel se charge (les 29 et 30 restent à 58 GW).
+    """
+    jours = ["2026-12-28", "2026-12-29", "2026-12-30"]
+    courbe = []
+    for consommation in GRILLE_CONSOMMATION_MW:
+        async def consommation_par_jour(*args, _mw=consommation, **kwargs):
+            heures = [
+                {"start_date": f"{jour}T{heure:02d}:00:00+01:00", "value": _mw if jour == "2026-12-28" else 58_000}
+                for jour in jours
+                for heure in range(6, 18)
+            ]
+            return [{"type": "D-2", "values": heures}]
+
+        monkeypatch.setattr(service, "fetch_consumption_forecast", consommation_par_jour)
+        if production is not None:
+            simuler_production_jours(service, monkeypatch, jours, *production)
+        previsions = await prevoir(service, date(2026, 12, 27), 5, 3)
+        verifier_somme_pour_un_rouge(previsions, jours)
+        courbe.append((consommation, previsions["2026-12-28"].probability_red))
+    verifier_non_decroissante(courbe)
