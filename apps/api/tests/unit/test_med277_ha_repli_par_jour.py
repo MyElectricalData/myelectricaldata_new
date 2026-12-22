@@ -64,14 +64,14 @@ async def db(tmp_path: Path) -> AsyncIterator[AsyncSession]:
         await engine.dispose()
 
 
-def daily_records(db: AsyncSession, jours: list[date], modele: Modele) -> list[dict[str, Any]]:
+def daily_records(db: AsyncSession, jours: list[date], modele: Modele, wh: str = "7200") -> list[dict[str, Any]]:
     response = {
         "meter_reading": {
             "usage_point_id": PDL,
             "start": min(jours).isoformat(),
             "end": (max(jours) + timedelta(days=1)).isoformat(),
             "reading_type": {"unit": "Wh"},
-            "interval_reading": [{"value": "7200", "date": jour.isoformat()} for jour in jours],
+            "interval_reading": [{"value": wh, "date": jour.isoformat()} for jour in jours],
         }
     }
     grandeur = "PROD" if modele is ProductionData else "CONS"
@@ -94,8 +94,10 @@ def ajouter_courbe(
             ))
 
 
-async def ajouter_quotidiens(db: AsyncSession, jours: list[date], modele: Modele = ConsumptionData) -> None:
-    db.add_all([modele(**record) for record in daily_records(db, jours, modele)])
+async def ajouter_quotidiens(
+    db: AsyncSession, jours: list[date], modele: Modele = ConsumptionData, wh: str = "7200"
+) -> None:
+    db.add_all([modele(**record) for record in daily_records(db, jours, modele, wh)])
     await db.commit()
 
 
@@ -117,16 +119,19 @@ def total(serie: Serie) -> float:
     return sum(point["state"] for point in serie)
 
 
-def verifier_jour(serie: Serie, jour: date, heures: Iterable[int], kwh_par_heure: float) -> None:
-    """Vérifie chaque heure locale, son énergie et l'absence de doublon dans la série."""
+def verifier_jour(serie: Serie, jour: date, heures: Iterable[int], kwh_par_heure: float | dict[int, float]) -> None:
+    """Vérifie chaque heure locale, son énergie (unique ou par heure) et l'absence de doublon dans la série."""
     points = []
     for point in serie:
         debut = datetime.fromisoformat(point["start"]).astimezone(PARIS)
         if debut.date() == jour:
             points.append((debut.time(), point["state"]))
-    horaires = [time(heure) for heure in heures]
-    assert [horaire for horaire, _ in points] == horaires, f"Heures exportées le {jour}"
-    assert [valeur for _, valeur in points] == pytest.approx([kwh_par_heure] * len(horaires))
+    heures = list(heures)
+    assert [horaire for horaire, _ in points] == [time(heure) for heure in heures], f"Heures exportées le {jour}"
+    attendu = [kwh_par_heure[h] for h in heures] if isinstance(kwh_par_heure, dict) else [kwh_par_heure] * len(heures)
+    assert [valeur for _, valeur in points] == pytest.approx(attendu)
+    instants = [datetime.fromisoformat(point["start"]) for point in serie]
+    assert len(set(instants)) == len(instants), "Deux statistiques au même instant"
 
 
 def verifier_cumul(serie: Serie, initial: float = 0.0) -> None:
@@ -158,18 +163,53 @@ async def test_jours_sans_courbe(db: AsyncSession, modele: Modele, caplog: pytes
         assert any(f"Using 2 daily records for {PDL}" in message for message in infos)
 
 
-async def test_courbe_partielle_avec_quotidien(db: AsyncSession) -> None:
-    """Le quotidien du 11 remplace ses 24 demi-heures sur toute la journée."""
-    ajouter_courbe(db, decembre(10))
-    ajouter_courbe(db, decembre(11), range(12))
-    await ajouter_quotidiens(db, [decembre(j) for j in (10, 11, 12)])
+def matin_mesure_apres_midi_complete(kwh_apres_midi: float) -> dict[int, float]:
+    return {h: 0.1 if h < 12 else kwh_apres_midi for h in JOURNEE}
 
-    serie = await serie_base(db)
+
+@pytest.mark.parametrize("modele", [ConsumptionData, ProductionData], ids=["consommation", "production"])
+async def test_courbe_partielle_avec_quotidien(db: AsyncSession, modele: Modele) -> None:
+    """Le 11 garde ses douze heures de courbe, le reste du quotidien (7,2 - 1,2 kWh) couvre l'après-midi."""
+    ajouter_courbe(db, decembre(10), modele=modele)
+    ajouter_courbe(db, decembre(11), range(12), modele)
+    await ajouter_quotidiens(db, [decembre(j) for j in (10, 11, 12)], modele)
+
+    serie = await serie_base(db, modele)
     assert len(serie) == 72
     verifier_jour(serie, decembre(10), JOURNEE, 0.1)
-    for jour in (11, 12):
-        verifier_jour(serie, decembre(jour), JOURNEE, 0.3)
+    verifier_jour(serie, decembre(11), JOURNEE, matin_mesure_apres_midi_complete(0.5))
+    verifier_jour(serie, decembre(12), JOURNEE, 0.3)
     assert total(serie) == pytest.approx(16.8)
+    verifier_cumul(serie)
+
+
+async def test_courbe_partielle_deja_exportee_puis_quotidien(db: AsyncSession) -> None:
+    """Revue Codex : le matin du 11 est déjà dans HA ; le quotidien arrivé ensuite complète la journée à 7,2 kWh.
+
+    Avec le quotidien réparti sur 24 h à la place de la courbe, la reprise après 11 h n'ajoutait que
+    12 x 0,3 = 3,6 kWh : la journée valait 4,8 kWh en différentiel contre 7,2 kWh en import Complet.
+    """
+    ajouter_courbe(db, decembre(11), range(12))
+    await ajouter_quotidiens(db, [decembre(11)])
+    reprise = datetime(2026, 12, 11, 11, tzinfo=PARIS)
+
+    serie = (await exporter_for()._get_consumption_statistics_by_tariff(
+        db, PDL, since_date=datetime(2026, 12, 11, tzinfo=PARIS),
+        initial_sums={"base": 500.0}, last_dates_by_tariff={"base": reprise},
+    ))["base"]
+    verifier_jour(serie, decembre(11), range(12, 24), 0.5)
+    verifier_cumul(serie, 500.0)
+    assert 1.2 + total(serie) == pytest.approx(7.2)
+
+
+async def test_courbe_partielle_superieure_au_quotidien(db: AsyncSession) -> None:
+    """Courbe du 11 (1,2 kWh) au-dessus de son quotidien (1 kWh) : la courbe seule, aucun reste négatif."""
+    ajouter_courbe(db, decembre(11), range(12))
+    await ajouter_quotidiens(db, [decembre(11)], wh="1000")
+
+    serie = await serie_base(db)
+    verifier_jour(serie, decembre(11), range(12), 0.1)
+    assert total(serie) == pytest.approx(1.2)
 
 
 @pytest.mark.parametrize("modele", [ConsumptionData, ProductionData], ids=["consommation", "production"])
@@ -188,15 +228,16 @@ async def test_courbe_partielle_sans_quotidien(db: AsyncSession, modele: Modele)
 
 
 async def test_couverture_selon_le_pas_de_chaque_releve(db: AsyncSession) -> None:
-    """48 relevés couvrant 18 h déclenchent le repli, le jour suivant sans données reste vide."""
+    """48 relevés couvrant 18 h déclenchent le complément quotidien, le jour suivant sans données reste vide."""
     ajouter_courbe(db, decembre(10), range(12), pas=30)
     ajouter_courbe(db, decembre(10), range(12, 18), pas=15)
     await ajouter_quotidiens(db, [decembre(10), decembre(12)])
 
     serie = await serie_base(db)
     assert len(serie) == 48
-    verifier_jour(serie, decembre(10), JOURNEE, 0.3)
+    verifier_jour(serie, decembre(10), JOURNEE, {h: 0.1 if h < 18 else 0.9 for h in JOURNEE})
     verifier_jour(serie, decembre(12), JOURNEE, 0.3)
+    assert total(serie) == pytest.approx(14.4)
 
 
 @pytest.mark.parametrize("horloge", [date(2027, 3, 30)], indirect=True)
@@ -213,6 +254,24 @@ async def test_jour_de_23_heures(db: AsyncSession) -> None:
     verifier_jour(serie, jour, heures, 0.1)
     verifier_jour(serie, lendemain, JOURNEE, 0.3)
     assert total(serie) == pytest.approx(2.3 + 7.2)
+
+
+@pytest.mark.parametrize("horloge", [date(2027, 3, 30)], indirect=True)
+@pytest.mark.parametrize("modele", [ConsumptionData, ProductionData], ids=["consommation", "production"])
+async def test_quotidien_seul_le_jour_de_23_heures(db: AsyncSession, modele: Modele) -> None:
+    """Revue Codex : le quotidien du 28 mars 2027 couvre ses 23 heures locales, sans deux points à 01:00 UTC."""
+    jour, lendemain = date(2027, 3, 28), date(2027, 3, 29)
+    heures = [h for h in JOURNEE if h != 2]
+    ajouter_courbe(db, lendemain, modele=modele)
+    await ajouter_quotidiens(db, [jour], modele)
+
+    serie = await serie_base(db, modele)
+    assert len(serie) == 47
+    verifier_jour(serie, jour, heures, round(7.2 / 23, 3))
+    verifier_jour(serie, lendemain, JOURNEE, 0.1)
+    assert total(serie) == pytest.approx(7.2 + 2.4, abs=0.01)
+    assert serie[22]["sum"] == pytest.approx(7.2)
+    assert serie[-1]["sum"] == pytest.approx(7.2 + 2.4)
 
 
 @pytest.mark.parametrize("horloge", [date(2026, 10, 27)], indirect=True)

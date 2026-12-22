@@ -406,9 +406,14 @@ Le coût utilise l'offre sélectionnée sur le PDL :
 
 Chaque jour exporté (consommation et production) vient de la courbe de charge quand elle couvre la
 journée (23 heures au moins, pour le jour court du passage à l'heure d'été ; le pas de chaque relevé,
-30 min, 15 min…, est pris en compte). Sinon, le relevé quotidien d'Enedis du même jour est réparti sur
-24 heures, et classé heure par heure en HC/HP ou en couleur Tempo comme la courbe. Une courbe
-incomplète sans relevé quotidien est exportée telle quelle, sans rien perdre.
+30 min, 15 min…, est pris en compte). Sinon, le relevé quotidien d'Enedis du même jour est réparti à
+parts égales sur les heures de la journée (23 le jour du passage à l'heure d'été), et classé heure par
+heure en HC/HP ou en couleur Tempo comme la courbe.
+
+Une courbe incomplète (trous, publication partielle) garde ses heures mesurées : seul le **reste** du
+relevé quotidien (quotidien moins courbe) est réparti sur les heures sans courbe, de sorte que le total
+du jour vaut le relevé quotidien, en import Complet comme en différentiel. Sans relevé quotidien, la
+courbe incomplète est exportée telle quelle, sans rien perdre.
 
 Cela couvre le client dont la courbe s'arrête quelques jours avant le relevé quotidien (quota Enedis,
 courbe pas encore publiée ou non souscrite) : ces jours sont exportés par le quotidien au lieu d'être
