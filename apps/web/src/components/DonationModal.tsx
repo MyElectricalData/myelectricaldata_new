@@ -38,7 +38,7 @@ export default function DonationModal({ isOpen, onClose }: DonationModalProps) {
         <div className="p-6 space-y-6">
           {/* Option PayPal */}
           <a
-            href="https://www.paypal.com/donate/?business=FY25JLXDYLXAJ&no_recurring=0&currency_code=EUR"
+            href="https://paypal.me/m4dm4rtig4n"
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-4 p-4 bg-blue-50 dark:bg-blue-900/20 border-2 border-blue-200 dark:border-blue-700 rounded-xl hover:border-blue-400 dark:hover:border-blue-500 transition-all duration-300 group"
