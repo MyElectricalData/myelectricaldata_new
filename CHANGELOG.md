@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.64.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.0...2.64.1) (2026-12-23)
+
+### Bug Fixes
+
+* **web:** MED-279 / le don PayPal passe par paypal.me ([cb3fc3e](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb3fc3eccaa66719d435945dcd9155f0392db410))
+* **web:** MED-279 / le QR code PayPal devient un QR standard, lisible par plus de lecteurs ([8792153](https://github.com/MyElectricalData/myelectricaldata_new/commit/879215314bcb235ca734db0eeda55fbd3b46cfc3))
+
 ## [2.64.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.63.5...2.64.0) (2026-12-22)
 
 ### Features
