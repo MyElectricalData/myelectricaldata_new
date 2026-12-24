@@ -271,7 +271,9 @@ async def test_quotidien_refuse_en_trois_lectures(valkey, enedis):
     assert len(valkey.lectures) <= 3, valkey.lectures
 
 
-@pytest.mark.parametrize("route", [router.get_consumption_detail, router.get_consumption_daily])
+@pytest.mark.parametrize(
+    "route", [router.get_consumption_detail, router.get_consumption_daily, router.get_production_detail]
+)
 async def test_refus_local_sans_ligne_d_alerte(valkey, enedis, caplog, route):
     """Un refus de la passerelle est compté dans [ENEDIS STATS] : une alerte par requête noie les vraies erreurs."""
     with caplog.at_level(logging.DEBUG):
@@ -280,7 +282,9 @@ async def test_refus_local_sans_ligne_d_alerte(valkey, enedis, caplog, route):
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
-@pytest.mark.parametrize("route", [router.get_consumption_detail, router.get_consumption_daily])
+@pytest.mark.parametrize(
+    "route", [router.get_consumption_detail, router.get_consumption_daily, router.get_production_detail]
+)
 async def test_refus_d_enedis_reste_journalise(valkey, enedis, caplog, route):
     enedis.erreur = enedis_http_error(403, as_value_error=False)
     with caplog.at_level(logging.DEBUG):

@@ -434,6 +434,17 @@ def enedis_refusal_reason(error: BaseException) -> str | None:
     return None
 
 
+def log_fetch_failure(level: str, pdl: str, message: str, error: BaseException) -> None:
+    """Journalise l'échec d'un appel Enedis, sauf un refus de la passerelle elle-même (MED-280).
+
+    Un refus local (plafond, budget, file pleine, pause) n'a pas atteint Enedis, est rendu au client avec sa raison
+    et compté dans `[ENEDIS STATS]`. Une ligne par requête coûtait 10 % du CPU d'un refus, la moitié des requêtes
+    d'une rafale, et chassait les vraies erreurs de la liste bornée de la page d'administration.
+    """
+    if enedis_refusal_reason(error) is None:
+        log_with_pdl(level, pdl, message)
+
+
 def enedis_refusal_error(
     status: int, cached_count: int = 0, retry_at: datetime | None = None, reason: str | None = None
 ) -> ErrorDetail:
@@ -491,14 +502,24 @@ def rejected_day_key(key_prefix: str, usage_point_id: str, day: str) -> str:
     return f"{key_prefix}:{usage_point_id}:rejected:{day}"
 
 
+async def cached_days(
+    key_prefix: str, usage_point_id: str, days: list[str], encryption_key: str
+) -> list[tuple[str, Any]]:
+    """Couples (jour, valeur en cache ou None) de `{key_prefix}:{pdl}:{jour}`, lus ensemble (MED-280)."""
+    values = await cache_service.get_many([f"{key_prefix}:{usage_point_id}:{day}" for day in days], encryption_key)
+    return list(zip(days, values, strict=True))
+
+
 async def skip_rejected_days(
     key_prefix: str, usage_point_id: str, missing_dates: list[str], encryption_key: str
 ) -> tuple[list[str], list[str]]:
     """Retire des jours à demander ceux encore marqués refusés. Renvoie (jours à demander, erreurs par plage)."""
     still_missing: list[str] = []
     rejected: dict[str, str] = {}
-    for day in missing_dates:
-        cached = await cache_service.get(rejected_day_key(key_prefix, usage_point_id, day), encryption_key)
+    markers = await cache_service.get_many(
+        [rejected_day_key(key_prefix, usage_point_id, day) for day in missing_dates], encryption_key
+    )
+    for day, cached in zip(missing_dates, markers, strict=True):
         if isinstance(cached, dict) and cached.get("error"):
             rejected[day] = str(cached["error"])
         else:
@@ -574,8 +595,7 @@ async def cached_daily_points(
     """
     points: list[dict[str, Any]] = []
     missing_dates = []
-    for date_str in requested_dates:
-        cached_point = await cache_service.get(f"{key_prefix}:{usage_point_id}:{date_str}", encryption_key)
+    for date_str, cached_point in await cached_days(key_prefix, usage_point_id, requested_dates, encryption_key):
         if cached_point == EMPTY_DAY:
             continue
         if cached_point:
@@ -608,14 +628,18 @@ async def cached_daily_points(
             # au client, qui redemanderait le trou à chaque synchro : ses jours anciens sont marqués plus bas
             log_with_pdl("info", usage_point_id, f"[NO DATA] {key_prefix} {api_start} to {api_end}: Enedis 404")
         elif failure is not None:
-            log_with_pdl("warning", usage_point_id, f"[API ERROR] {key_prefix} {api_start} to {api_end}: {failure}")
+            log_fetch_failure(
+                "warning", usage_point_id, f"[API ERROR] {key_prefix} {api_start} to {api_end}: {failure}", failure
+            )
             if enedis_http_400(failure) and (gaps := split_grouped_range(api_start, api_end, missing)):
                 queue[0:0] = gaps[::-1]  # plage regroupée refusée : chaque trou est redemandé seul, comme avant MED-131
                 continue
             api_errors.append(f"Failed to fetch {api_start} to {api_end}: {failure}")
             if enedis_refusal_status(failure) is not None:
                 refusal = failure
-                log_with_pdl("warning", usage_point_id, f"[STOP] {key_prefix}: Enedis refused, no further call")
+                log_fetch_failure(
+                    "warning", usage_point_id, f"[STOP] {key_prefix}: Enedis refused, no further call", failure
+                )
                 break
             if enedis_rejected_range(failure, api_end, today):
                 await remember_rejected_range(
@@ -1250,7 +1274,7 @@ async def get_consumption_daily(
 
             except Exception as e:
                 error_msg = f"Failed to fetch {api_start} to {api_end}: {str(e)}"
-                log_with_pdl("warning", usage_point_id, f"[API ERROR] {error_msg}")
+                log_fetch_failure("warning", usage_point_id, f"[API ERROR] {error_msg}", e)
                 if enedis_http_400(e) and (gaps := split_grouped_range(api_start, api_end, missing)):
                     queue[0:0] = gaps[::-1]  # plage regroupée refusée : chaque trou est redemandé seul (MED-131)
                     continue
@@ -1365,8 +1389,9 @@ async def get_consumption_detail(
     partial_days: dict[str, list[dict[str, Any]]] = {}  # jours récents incomplets, servis si Enedis échoue
 
     if use_cache:
-        for date_str in date_list:
-            cached_day = await cache_service.get(f"consumption:detail:daily:{usage_point_id}:{date_str}", encryption_key)
+        for date_str, cached_day in await cached_days(
+            "consumption:detail:daily", usage_point_id, date_list, encryption_key
+        ):
             if isinstance(cached_day, dict) and cached_day.get("readings"):
                 readings = [as_point(r) for r in cached_day["readings"]]
                 if curve_day_complete(len(readings), cached_day.get("expected_count", 48), date_str, today):
@@ -1475,7 +1500,7 @@ async def get_consumption_detail(
                         all_readings.extend(partial_days.get(date_str, []))
 
             except Exception as e:
-                log_with_pdl("error", usage_point_id, f"[ERROR] Failed to fetch {range_start}-{range_end}: {e}")
+                log_fetch_failure("error", usage_point_id, f"[ERROR] Failed to fetch {range_start}-{range_end}: {e}", e)
                 api_errors.append(f"Failed to fetch {range_start} to {range_end}: {e}")
                 if use_cache and enedis_rejected_range(e, range_end, today):
                     await remember_rejected_range(
@@ -1647,11 +1672,10 @@ async def get_consumption_detail_batch(
     cache_partial_count = 0
 
     if use_cache:
-        for date_str in all_dates:
-            # Try NEW per-day cache format first (fast: 1 query per day)
-            daily_cache_key = f"consumption:detail:daily:{usage_point_id}:{date_str}"
-            daily_cached = await cache_service.get(daily_cache_key, encryption_key)
-
+        # NEW per-day cache format, all days read together (MED-280)
+        for date_str, daily_cached in await cached_days(
+            "consumption:detail:daily", usage_point_id, all_dates, encryption_key
+        ):
             if daily_cached and isinstance(daily_cached, dict) and "readings" in daily_cached:
                 day_readings = [as_point(r) for r in daily_cached["readings"]]
                 expected_count = daily_cached.get("expected_count", 48)
@@ -2221,8 +2245,9 @@ async def get_production_detail(
     points: list[dict[str, Any]] = []
     missing_dates = []
     partial_days: dict[str, list[dict[str, Any]]] = {}  # jours récents incomplets, servis si Enedis échoue
-    for date_str in requested_dates:
-        cached_day = await cache_service.get(f"production:detail:daily:{usage_point_id}:{date_str}", encryption_key)
+    for date_str, cached_day in await cached_days(
+        "production:detail:daily", usage_point_id, requested_dates, encryption_key
+    ):
         if cached_day == EMPTY_DAY:
             continue
         if isinstance(cached_day, dict) and cached_day.get("readings"):
@@ -2265,7 +2290,10 @@ async def get_production_detail(
                         encryption_key,
                     )
         if error:
-            log_with_pdl("warning", usage_point_id, f"[API ERROR] Production detail {api_start} to {api_end}: {error}")
+            if refusal is None or enedis_refusal_reason(refusal) is None:  # refus local : voir log_fetch_failure
+                log_with_pdl(
+                    "warning", usage_point_id, f"[API ERROR] Production detail {api_start} to {api_end}: {error}"
+                )
             api_errors.append(f"Failed to fetch {api_start} to {api_end}: {error}")
             for date_str in days_between(api_start, api_end):
                 points.extend(partial_days.get(date_str, []))
@@ -2432,11 +2460,10 @@ async def get_production_detail_batch(
     cache_partial_count = 0
 
     if use_cache:
-        for date_str in all_dates:
-            # Try NEW per-day cache format first (fast: 1 query per day)
-            daily_cache_key = f"production:detail:daily:{usage_point_id}:{date_str}"
-            daily_cached = await cache_service.get(daily_cache_key, encryption_key)
-
+        # NEW per-day cache format, all days read together (MED-280)
+        for date_str, daily_cached in await cached_days(
+            "production:detail:daily", usage_point_id, all_dates, encryption_key
+        ):
             if daily_cached == EMPTY_DAY:
                 # Jour ancien sans mesure, marqué par /production/detail : rien à redemander
                 cache_hit_count += 1
