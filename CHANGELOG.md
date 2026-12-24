@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.64.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.1...2.64.2) (2026-12-24)
+
+### Bug Fixes
+
+* **api:** MED-258 / revue : réservation Valkey alignée sur l'instant de la capture ([60612b4](https://github.com/MyElectricalData/myelectricaldata_new/commit/60612b4ec62f3b9dd94ca3ba76c99f7b8a66a0c9))
+* **api:** MED-258 / versions client dédoublonnées dans Valkey, un écrivain par worker, commit avant purge de cache ([d3656b3](https://github.com/MyElectricalData/myelectricaldata_new/commit/d3656b32d18825146306b0d9ba0ae994b0c12452))
+
 ## [2.64.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.0...2.64.1) (2026-12-23)
 
 ### Bug Fixes
