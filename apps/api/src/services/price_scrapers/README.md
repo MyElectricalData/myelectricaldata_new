@@ -65,9 +65,14 @@ preview = await service.preview_provider_update("EDF")
 print(f"Would create: {len(preview['offers_to_create'])} offers")
 print(f"Would update: {len(preview['offers_to_update'])} offers")
 
-# Apply changes
-result = await service.update_provider("EDF")
-print(f"Created: {result['offers_created']}, Updated: {result['offers_updated']}")
+# Apply the previewed plan (refused without its fingerprint, or if anything changed since)
+result = await service.update_provider(
+    "EDF",
+    fingerprint=preview["fingerprint"],
+    create=[],  # keys from offers_to_create, nothing is created otherwise
+    close=[],  # ids from offers_to_deactivate, nothing is closed otherwise
+)
+print(result)  # offers_created, offers_updated, offers_closed, or success=False with a code
 ```
 
 ### Direct Scraper Usage
@@ -88,8 +93,10 @@ for offer in offers:
 # Preview (DRY RUN)
 curl http://localhost:8081/admin/offers/preview?provider=EDF
 
-# Apply changes
-curl -X POST http://localhost:8081/admin/offers/refresh?provider=EDF
+# Apply the previewed changes (fingerprint, keys and ids come from the preview)
+curl -X POST "http://localhost:8081/admin/offers/refresh?provider=EDF" \
+  -H "Content-Type: application/json" \
+  -d '{"fingerprint": "...", "create": [], "close": []}'
 ```
 
 ## Adding a New Scraper
@@ -179,6 +186,11 @@ async def fetch_offers(self):
         # Use fallback
         return self._get_fallback_offers()
 ```
+
+**Every hardcoded price must be flagged**: fallback prices are shown in the preview but never applied. Set
+`used_fallback` and `fallback_reason`, or call `self.flag_hardcoded_prices(reason)` when only part of a reading is
+completed with constants. Do it in the main process: a flag set inside `run_sync_in_process` is lost. When a price is
+missing in a parser that runs there, raise instead of using a constant.
 
 ## Testing
 

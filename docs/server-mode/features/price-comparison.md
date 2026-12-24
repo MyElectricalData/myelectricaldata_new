@@ -97,24 +97,22 @@ Cette commande crée les 8 fournisseurs dans la base de données avec leurs URLs
 
 #### Via l'API
 
-**Mettre à jour tous les fournisseurs :**
+Les tarifs se mettent à jour un fournisseur à la fois, en deux temps (MED-282) :
 
 ```bash
-POST /api/admin/offers/refresh
-```
+# 1. Aperçu, sans écriture : rend l'empreinte (fingerprint), les clés et les identifiants
+GET /api/admin/offers/preview?provider=EDF
 
-**Mettre à jour un fournisseur spécifique :**
-
-```bash
+# 2. Application de cet aperçu
 POST /api/admin/offers/refresh?provider=EDF
-POST /api/admin/offers/refresh?provider=Enercoop
-POST /api/admin/offers/refresh?provider=TotalEnergies
-POST /api/admin/offers/refresh?provider=Priméo Énergie
-POST /api/admin/offers/refresh?provider=Engie
-POST /api/admin/offers/refresh?provider=ALPIQ
-POST /api/admin/offers/refresh?provider=Alterna
-POST /api/admin/offers/refresh?provider=Ekwateur
+{ "fingerprint": "...", "create": [], "close": [] }
 ```
+
+- Sans choix, seules les mises à jour de prix annoncées sont écrites.
+- Une nouvelle offre n'est créée que si sa clé est dans `create`.
+- Une offre absente du site n'est fermée que si son identifiant est dans `close`.
+- Les prix de secours (`used_fallback`) sont montrés mais refusés à l'application.
+- Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
 
 **Réponse :**
 
@@ -122,29 +120,16 @@ POST /api/admin/offers/refresh?provider=Ekwateur
 {
   "success": true,
   "data": {
-    "message": "Updated 8 providers (0 failed)",
-    "providers_updated": 8,
-    "providers_failed": 0,
-    "total_offers_created": 236,
-    "total_offers_updated": 0,
-    "results": {
-      "EDF": {
-        "success": true,
-        "provider": "EDF",
-        "offers_created": 49,
-        "offers_updated": 0,
-        "total_offers": 49,
-        "updated_at": "2025-11-22T10:00:00Z"
-      },
-      "Ekwateur": {
-        "success": true,
-        "provider": "Ekwateur",
-        "offers_created": 18,
-        "offers_updated": 0,
-        "total_offers": 18,
-        "updated_at": "2025-11-22T10:05:00Z"
-      }
-    }
+    "message": "Successfully updated EDF (from cache)",
+    "result": {
+      "success": true,
+      "provider": "EDF",
+      "offers_created": 25,
+      "offers_updated": 0,
+      "offers_closed": 25,
+      "updated_at": "2026-12-24T10:00:00Z"
+    },
+    "used_cache": true
   }
 }
 ```
@@ -153,7 +138,7 @@ POST /api/admin/offers/refresh?provider=Ekwateur
 
 La page `/admin/offers` permet de :
 - Prévisualiser les changements avant application (bouton "Prévisualiser")
-- Rafraîchir les tarifs d'un fournisseur (bouton "Rafraîchir")
+- Appliquer l'aperçu, en cochant les offres à créer ou à fermer
 - Modifier les URLs des scrapers si nécessaire
 - Voir les dates des tarifs dans chaque tuile fournisseur
 

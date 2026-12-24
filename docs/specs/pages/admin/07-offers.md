@@ -43,11 +43,12 @@ Section avec carte par fournisseur :
 
 ### Modal de previsualisation (FAIT)
 
-3 onglets avec compteurs :
+4 onglets avec compteurs (MED-282) :
 
-- **Nouvelles offres** (fond vert) : Offres a creer
-- **Mises a jour** (fond bleu) : Offres modifiees avec diff des prix
-- **Desactivations** (fond rouge) : Offres a desactiver
+- **Mises a jour** (fond bleu) : grilles ouvertes dont un prix change, avec diff des prix et date de debut. Seul onglet applique sans choix
+- **Nouvelles offres** (fond vert) : noms lus sans grille ouverte, une case **decochee** par offre
+- **Absentes du site** : offres ouvertes que la lecture ne contient pas, une case **decochee** par offre ; elles restent ouvertes sauf si cochees
+- **Conflits** (fond ambre) : motif en francais, jamais appliques
 
 Affichage :
 
@@ -62,7 +63,28 @@ Barre de progression :
 Actions :
 
 - Bouton "Annuler"
-- Bouton "Appliquer les changements"
+- Bouton "Appliquer les changements", desactive si le total vaut 0 ou si les prix sont des prix de secours
+
+Le total compte les mises a jour et les seules offres cochees. Les choix sont remis a zero a chaque apercu.
+
+### Regles de synchronisation (MED-282)
+
+Apercu et application partagent le meme plan (`apps/api/src/services/offer_sync_plan.py`), limite aux grilles **ouvertes** (`is_active`, sans `valid_to`) :
+
+| Cas (meme nom, type et puissance)                    | Effet                                                                  |
+| ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| Memes prix, quelle que soit la date lue              | Rien n'est ecrit                                                       |
+| Prix differents, meme jour de Paris                  | Correction en place, id garde                                          |
+| Prix differents, date lue posterieure                | Cloture la veille a 23:59:59 Paris, nouvelle grille a minuit           |
+| Prix differents, date lue anterieure                 | Conflit `older_date`                                                   |
+| Prix en base absent de la lecture, un autre change   | Conflit `missing_price`                                                |
+| Plusieurs prix lus, ou plusieurs grilles ouvertes    | Conflit `duplicate_scraped` ou `duplicate_open`                        |
+| Aucune grille ouverte de ce nom                      | Creee seulement si cochee                                              |
+| Offre ouverte absente de la lecture                  | Close a la fin du jour seulement si cochee                             |
+
+- Aucun PDL n'est deplace : un PDL garde la grille qu'il a choisie, meme close
+- EDF publie Tempo sous « Tarif Bleu » : le nom du catalogue « Tempo » est repris si aucune offre TEMPO ouverte ne s'appelle « Tarif Bleu »
+- Un prix code en dur dans un scraper (`used_fallback`) est montre mais jamais applicable
 
 ### Liste des offres (FAIT)
 
@@ -116,12 +138,21 @@ Modal avec formulaire :
 | Endpoint                | Methode | Description                    |
 | ----------------------- | ------- | ------------------------------ |
 | `/admin/offers/preview` | GET     | Previsualisation (DRY RUN)     |
-| `/admin/offers/refresh` | POST    | Application des changements    |
+| `/admin/offers/refresh` | POST    | Application de l'apercu, un fournisseur a la fois |
 | `/admin/offers/purge`   | DELETE  | Suppression offres fournisseur |
 | `/energy/providers`     | GET     | Liste fournisseurs             |
 | `/energy/offers`        | GET     | Liste offres                   |
 | `/energy/offers/{id}`   | PUT     | Mise a jour offre              |
 | `/energy/offers/{id}`   | DELETE  | Suppression offre              |
+
+Corps de `POST /admin/offers/refresh?provider=X` : `{ "fingerprint": "...", "create": ["cle"], "close": ["id"] }`, valeurs prises dans l'apercu. Refus sans aucune ecriture (`success: false`) :
+
+| Code               | Cas                                                           |
+| ------------------ | ------------------------------------------------------------- |
+| `PREVIEW_REQUIRED` | Pas d'empreinte d'apercu, ou pas de fournisseur               |
+| `PREVIEW_STALE`    | Catalogue ou prix lus changes depuis l'apercu                 |
+| `FALLBACK_PRICES`  | Prix de secours                                               |
+| `INVALID_CHOICE`   | Cle ou identifiant absent de l'apercu                         |
 
 ## Notes
 
