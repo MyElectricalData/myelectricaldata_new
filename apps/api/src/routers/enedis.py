@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, UTC, timedelta
 from typing import Any, cast, Optional
 import httpx
@@ -25,6 +25,7 @@ from ..adapters.enedis_format import (
 )
 from ..services import cache_service, rate_limiter
 from ..services import enedis_admission
+from ..services.cache import MGET_BATCH
 from ..services.enedis_quota import EnedisRateLimited
 import logging
 
@@ -504,10 +505,17 @@ def rejected_day_key(key_prefix: str, usage_point_id: str, day: str) -> str:
 
 async def cached_days(
     key_prefix: str, usage_point_id: str, days: list[str], encryption_key: str
-) -> list[tuple[str, Any]]:
-    """Couples (jour, valeur en cache ou None) de `{key_prefix}:{pdl}:{jour}`, lus ensemble (MED-280)."""
-    values = await cache_service.get_many([f"{key_prefix}:{usage_point_id}:{day}" for day in days], encryption_key)
-    return list(zip(days, values, strict=True))
+) -> AsyncIterator[tuple[str, Any]]:
+    """Couples (jour, valeur en cache ou None) de `{key_prefix}:{pdl}:{jour}`, lus par paquets (MED-280).
+
+    Un paquet est rendu à l'appelant avant la lecture du suivant : deux ans de courbes ne restent pas en mémoire d'un
+    bloc, et leur conversion rend la main à la boucle entre deux paquets.
+    """
+    for offset in range(0, len(days), MGET_BATCH):
+        batch = days[offset : offset + MGET_BATCH]
+        values = await cache_service.get_many([f"{key_prefix}:{usage_point_id}:{day}" for day in batch], encryption_key)
+        for pair in zip(batch, values, strict=True):
+            yield pair
 
 
 async def skip_rejected_days(
@@ -595,7 +603,7 @@ async def cached_daily_points(
     """
     points: list[dict[str, Any]] = []
     missing_dates = []
-    for date_str, cached_point in await cached_days(key_prefix, usage_point_id, requested_dates, encryption_key):
+    async for date_str, cached_point in cached_days(key_prefix, usage_point_id, requested_dates, encryption_key):
         if cached_point == EMPTY_DAY:
             continue
         if cached_point:
@@ -1393,7 +1401,7 @@ async def get_consumption_detail(
     partial_days: dict[str, list[dict[str, Any]]] = {}  # jours récents incomplets, servis si Enedis échoue
 
     if use_cache:
-        for date_str, cached_day in await cached_days(
+        async for date_str, cached_day in cached_days(
             "consumption:detail:daily", usage_point_id, date_list, encryption_key
         ):
             if isinstance(cached_day, dict) and cached_day.get("readings"):
@@ -1676,8 +1684,8 @@ async def get_consumption_detail_batch(
     cache_partial_count = 0
 
     if use_cache:
-        # NEW per-day cache format, all days read together (MED-280)
-        for date_str, daily_cached in await cached_days(
+        # NEW per-day cache format, read by batches of days (MED-280)
+        async for date_str, daily_cached in cached_days(
             "consumption:detail:daily", usage_point_id, all_dates, encryption_key
         ):
             if daily_cached and isinstance(daily_cached, dict) and "readings" in daily_cached:
@@ -1877,7 +1885,7 @@ async def get_consumption_detail_batch(
 
                 except Exception as e:
                     error_msg = str(e)
-                    log_with_pdl("error", usage_point_id, f"[BATCH ERROR] Failed to fetch {current_start_str} to {fetch_end}: {e}")
+                    log_fetch_failure("error", usage_point_id, f"[BATCH ERROR] Failed to fetch {current_start_str} to {fetch_end}: {e}", e)
 
                     # Refus d'accès ou de quota (MED-115) : il vaut pour toutes les semaines restantes,
                     # sans rapport avec la date demandée, donc ni compteur d'échec ni blacklist.
@@ -1916,12 +1924,13 @@ async def get_consumption_detail_batch(
                     retry_count += 1
 
             if enedis_refusal is not None:
-                log_with_pdl(
-                    "warning",
-                    usage_point_id,
-                    f"[BATCH STOP] Enedis refused (HTTP {enedis_refusal}): batch stopped, "
-                    f"{len(week_chunks) - chunk_idx - 1} remaining chunk(s) not requested",
-                )
+                if enedis_reason is None:  # refus local : voir log_fetch_failure
+                    log_with_pdl(
+                        "warning",
+                        usage_point_id,
+                        f"[BATCH STOP] Enedis refused (HTTP {enedis_refusal}): batch stopped, "
+                        f"{len(week_chunks) - chunk_idx - 1} remaining chunk(s) not requested",
+                    )
                 error_encountered = True
                 break
 
@@ -2249,7 +2258,7 @@ async def get_production_detail(
     points: list[dict[str, Any]] = []
     missing_dates = []
     partial_days: dict[str, list[dict[str, Any]]] = {}  # jours récents incomplets, servis si Enedis échoue
-    for date_str, cached_day in await cached_days(
+    async for date_str, cached_day in cached_days(
         "production:detail:daily", usage_point_id, requested_dates, encryption_key
     ):
         if cached_day == EMPTY_DAY:
@@ -2464,8 +2473,8 @@ async def get_production_detail_batch(
     cache_partial_count = 0
 
     if use_cache:
-        # NEW per-day cache format, all days read together (MED-280)
-        for date_str, daily_cached in await cached_days(
+        # NEW per-day cache format, read by batches of days (MED-280)
+        async for date_str, daily_cached in cached_days(
             "production:detail:daily", usage_point_id, all_dates, encryption_key
         ):
             if daily_cached == EMPTY_DAY:
@@ -2663,7 +2672,7 @@ async def get_production_detail_batch(
 
                 except Exception as e:
                     error_msg = str(e)
-                    log_with_pdl("error", usage_point_id, f"[BATCH PRODUCTION ERROR] Failed to fetch {current_start_str} to {fetch_end}: {e}")
+                    log_fetch_failure("error", usage_point_id, f"[BATCH PRODUCTION ERROR] Failed to fetch {current_start_str} to {fetch_end}: {e}", e)
 
                     # Refus d'accès ou de quota (MED-115) : il vaut pour toutes les semaines restantes,
                     # sans rapport avec la date demandée, donc ni compteur d'échec ni blacklist.
@@ -2702,12 +2711,13 @@ async def get_production_detail_batch(
                     retry_count += 1
 
             if enedis_refusal is not None:
-                log_with_pdl(
-                    "warning",
-                    usage_point_id,
-                    f"[BATCH STOP] Enedis refused (HTTP {enedis_refusal}): batch stopped, "
-                    f"{len(week_chunks) - chunk_idx - 1} remaining chunk(s) not requested",
-                )
+                if enedis_reason is None:  # refus local : voir log_fetch_failure
+                    log_with_pdl(
+                        "warning",
+                        usage_point_id,
+                        f"[BATCH STOP] Enedis refused (HTTP {enedis_refusal}): batch stopped, "
+                        f"{len(week_chunks) - chunk_idx - 1} remaining chunk(s) not requested",
+                    )
                 error_encountered = True
                 break
 

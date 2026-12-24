@@ -256,6 +256,14 @@ async def test_propriete_du_pdl_sur_une_vraie_base(tmp_path):
 
 # --- coût d'un refus --------------------------------------------------------------------------------
 
+ROUTES = [
+    router.get_consumption_detail,
+    router.get_consumption_daily,
+    router.get_production_detail,
+    router.get_consumption_detail_batch,
+    router.get_production_detail_batch,
+]
+
 
 @COURBES
 async def test_courbe_refusee_en_trois_lectures(valkey, enedis, route, prefixe):
@@ -271,9 +279,7 @@ async def test_quotidien_refuse_en_trois_lectures(valkey, enedis):
     assert len(valkey.lectures) <= 3, valkey.lectures
 
 
-@pytest.mark.parametrize(
-    "route", [router.get_consumption_detail, router.get_consumption_daily, router.get_production_detail]
-)
+@pytest.mark.parametrize("route", ROUTES)
 async def test_refus_local_sans_ligne_d_alerte(valkey, enedis, caplog, route):
     """Un refus de la passerelle est compté dans [ENEDIS STATS] : une alerte par requête noie les vraies erreurs."""
     with caplog.at_level(logging.DEBUG):
@@ -282,15 +288,23 @@ async def test_refus_local_sans_ligne_d_alerte(valkey, enedis, caplog, route):
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
-@pytest.mark.parametrize(
-    "route", [router.get_consumption_detail, router.get_consumption_daily, router.get_production_detail]
-)
+@pytest.mark.parametrize("route", ROUTES)
 async def test_refus_d_enedis_reste_journalise(valkey, enedis, caplog, route):
     enedis.erreur = enedis_http_error(403, as_value_error=False)
     with caplog.at_level(logging.DEBUG):
         await raw_call(route, j(27), j(20), use_cache=True)
 
     assert any(r.levelno >= logging.WARNING for r in caplog.records)
+
+
+async def test_longue_plage_traitee_paquet_par_paquet(valkey):
+    """Le consommateur reçoit un paquet avant la lecture du suivant : deux ans de courbes ne restent pas en mémoire
+    d'un bloc, et leur conversion rend la main à la boucle entre deux paquets."""
+    lus_au_passage = [len(valkey.lectures) async for _ in router.cached_days("x", PRM, days(j(100), j(0)), CLE)]
+
+    assert len(lus_au_passage) == 100
+    assert lus_au_passage[0] == 1 and lus_au_passage[-1] == 4
+    assert [n for _, n in valkey.lectures] == [32, 32, 32, 4]
 
 
 # --- cache_service.get_many -------------------------------------------------------------------------
