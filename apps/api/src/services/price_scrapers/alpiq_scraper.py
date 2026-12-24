@@ -200,43 +200,38 @@ class AlpiqScraper(BasePriceScraper):
                 for page in pdf.pages[2:4]:
                     reference_text += page.extract_text() or ""
 
-            # === Électricité Stable -8% ===
-            stable_valid_from = self._extract_validity_date(stable_text) or datetime(2025, 11, 26, tzinfo=UTC)
-            stable_prices = self._extract_prices_from_text(stable_text)
-
-            stable_base = self._read_price(stable_prices, "base_alpiq")
-            stable_hp = self._read_price(stable_prices, "hp_alpiq")
-            stable_hc = self._read_price(stable_prices, "hc_alpiq")
-
-            self.logger.info(f"Stable -8% prices - Base: {stable_base}, HP: {stable_hp}, HC: {stable_hc}")
-
-            offers.extend(self._generate_offers(
-                offer_name="Électricité Stable -8%",
-                description_suffix="prix fixe jusqu'au 31/12/2026, -8% sur kWh HT vs TRV",
-                base_price=stable_base,
-                hp_price=stable_hp,
-                hc_price=stable_hc,
-                valid_from=stable_valid_from,
-            ))
-
-            # === Électricité Référence -4% ===
-            ref_valid_from = self._extract_validity_date(reference_text) or datetime(2025, 8, 1, tzinfo=UTC)
-            ref_prices = self._extract_prices_from_text(reference_text)
-
-            ref_base = self._read_price(ref_prices, "base_alpiq")
-            ref_hp = self._read_price(ref_prices, "hp_alpiq")
-            ref_hc = self._read_price(ref_prices, "hc_alpiq")
-
-            self.logger.info(f"Référence -4% prices - Base: {ref_base}, HP: {ref_hp}, HC: {ref_hc}")
-
-            offers.extend(self._generate_offers(
-                offer_name="Électricité Référence -4%",
-                description_suffix="prix indexé sur TRV, -4% sur kWh HT vs TRV",
-                base_price=ref_base,
-                hp_price=ref_hp,
-                hc_price=ref_hc,
-                valid_from=ref_valid_from,
-            ))
+            # Each offer stands on its own: an unreadable one is skipped, the other is kept
+            for offer_name, description_suffix, text, default_valid_from in (
+                (
+                    "Électricité Stable -8%",
+                    "prix fixe jusqu'au 31/12/2026, -8% sur kWh HT vs TRV",
+                    stable_text,
+                    datetime(2025, 11, 26, tzinfo=UTC),
+                ),
+                (
+                    "Électricité Référence -4%",
+                    "prix indexé sur TRV, -4% sur kWh HT vs TRV",
+                    reference_text,
+                    datetime(2025, 8, 1, tzinfo=UTC),
+                ),
+            ):
+                prices = self._extract_prices_from_text(text)
+                try:
+                    base_price, hp_price, hc_price = (
+                        self._read_price(prices, name) for name in ("base_alpiq", "hp_alpiq", "hc_alpiq")
+                    )
+                except ValueError as e:
+                    self.logger.warning(f"{offer_name} skipped: {e}")
+                    continue
+                self.logger.info(f"{offer_name} prices - Base: {base_price}, HP: {hp_price}, HC: {hc_price}")
+                offers.extend(self._generate_offers(
+                    offer_name=offer_name,
+                    description_suffix=description_suffix,
+                    base_price=base_price,
+                    hp_price=hp_price,
+                    hc_price=hc_price,
+                    valid_from=self._extract_validity_date(text) or default_valid_from,
+                ))
 
             return offers
 

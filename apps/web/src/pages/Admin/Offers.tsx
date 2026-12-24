@@ -2246,7 +2246,7 @@ export default function Offers() {
                   {previewData.absent_offers && previewData.absent_offers.length > 0 ? (
                     <div className="space-y-3">
                       <p className="text-sm text-gray-600 dark:text-gray-400">
-                        Ces offres restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit.
+                        Ces offres restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit. Une offre peut aussi manquer parce qu’un document du fournisseur n’a pas pu être lu : vérifiez avant de fermer.
                       </p>
                       {previewData.absent_offers.map(currentOffer => {
                         const closing = offersToClose.has(currentOffer.id)

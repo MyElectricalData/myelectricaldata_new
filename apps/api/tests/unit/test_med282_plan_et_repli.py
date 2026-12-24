@@ -1,12 +1,13 @@
 """MED-282 : alias Tempo face au vrai catalogue EDF, et prix codés en dur signalés par chaque scraper."""
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 import pytest
 
 from src.models import EnergyOffer
 from src.services.offer_sync_plan import build_plan
-from src.services.price_scrapers import AlpiqScraper, PrimeoEnergiePriceScraper, VattenfallScraper
+from src.services.price_scrapers import AlpiqScraper, PrimeoEnergiePriceScraper, VattenfallScraper, alpiq_scraper
 from tests.unit.med282_support import DECEMBRE, FEVRIER, lue
 
 
@@ -76,3 +77,22 @@ def test_alpiq_refuse_un_prix_absent_du_pdf():
     assert AlpiqScraper._read_price({"hp_alpiq": 0.2}, "hp_alpiq") == 0.2
     with pytest.raises(ValueError):
         AlpiqScraper._read_price({"hp_alpiq": 0.2}, "hc_alpiq")
+
+
+def test_alpiq_garde_l_offre_lisible_du_pdf_commun(monkeypatch):
+    class Pdf:
+        pages = [SimpleNamespace(extract_text=lambda texte=texte: texte) for texte in ("stable", "", "reference", "")]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            pass
+
+    lus = {"stable": {"base_alpiq": 0.18, "hp_alpiq": 0.19, "hc_alpiq": 0.15}, "reference": {"hp_alpiq": 0.2}}
+    scraper = AlpiqScraper()
+    monkeypatch.setattr(alpiq_scraper.pdfplumber, "open", lambda *_: Pdf())
+    monkeypatch.setattr(scraper, "_extract_prices_from_text", lus.get)
+    offres = scraper._parse_general_pdf(b"")
+    assert {o.name for o in offres} == {"Électricité Stable -8%"}, "Une offre illisible ne fait pas perdre l'autre"
+    assert {o.base_price for o in offres if o.offer_type == "BASE"} == {0.18}
