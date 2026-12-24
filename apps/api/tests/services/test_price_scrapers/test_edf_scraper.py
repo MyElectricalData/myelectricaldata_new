@@ -162,10 +162,12 @@ async def test_ancienne_grille(grilles_edf):
 
 @pytest.mark.parametrize(("originale", "fautive"), [
     ("36 53,88 21,42 15,89", "36 53,88"),
+    ("36 53,88 21,42 15,89", "36 53,88 21,42"),
+    ("36 53,88 21,42 15,89", "42 53,88 21,42 15,89"),
     ("36 53,88 21,42 15,89", "36 53,88 21,42 15,89 1"),
     ("36 53,88 21,42 15,89", "36 53,88 21,42 15,89 1 2"),
     ("36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "36 53,76 13,56 16,54 15,36 19,21 16,15"),
-], ids=["base-hc-2", "base-hc-5", "base-hc-6", "tempo-7"])
+], ids=["base-hc-2", "hc-amputee-vue-comme-base", "puissance-inconnue", "base-hc-5", "base-hc-6", "tempo-7"])
 async def test_rejette_ligne_inattendue(grilles_edf, originale, fautive, caplog):
     url = EDFPriceScraper.TARIFF_BLEU_URL
     assert originale in grilles_edf[url].splitlines()
