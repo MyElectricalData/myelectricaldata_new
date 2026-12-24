@@ -166,6 +166,16 @@ class BasePriceScraper(ABC):
         self.used_fallback = False
         self.fallback_reason: str | None = None
 
+    def flag_hardcoded_prices(self, reason: str) -> None:
+        """
+        Flag a reading completed with hardcoded prices: such prices are shown but never applied (MED-282).
+
+        Must run in the main process: a flag set inside run_sync_in_process is lost with the child's copy.
+        """
+        self.logger.warning(f"Hardcoded prices used for {self.provider_name}: {reason}")
+        self.used_fallback = True
+        self.fallback_reason = f"{self.fallback_reason} | {reason}" if self.fallback_reason else reason
+
     @abstractmethod
     async def fetch_offers(self) -> List[OfferData]:
         """

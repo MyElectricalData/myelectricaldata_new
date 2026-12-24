@@ -119,6 +119,14 @@ class AlpiqScraper(BasePriceScraper):
 
         raise Exception("Échec du scraping AlpIQ - raison inconnue")
 
+    @staticmethod
+    def _read_price(prices: dict, name: str) -> float:
+        """Price read in the PDF; a missing one fails the parsing instead of being replaced by a hardcoded price"""
+        price = prices.get(name)
+        if not price:
+            raise ValueError(f"Price {name} not found in the PDF")
+        return float(price)
+
     def _parse_stable_21_pdf(self, pdf_content: bytes) -> List[OfferData]:
         """
         Parse Alpiq "Électricité Stable -21,5%" PDF (PRIX_STABLE_18.pdf)
@@ -144,9 +152,9 @@ class AlpiqScraper(BasePriceScraper):
             prices = self._extract_prices_from_text(text)
 
             # Find the Stable -21,5% prices (lowest Alpiq prices)
-            base_price = prices.get("base_alpiq") or self.FALLBACK_PRICES["STABLE_21_BASE"]
-            hp_price = prices.get("hp_alpiq") or self.FALLBACK_PRICES["STABLE_21_HP"]
-            hc_price = prices.get("hc_alpiq") or self.FALLBACK_PRICES["STABLE_21_HC"]
+            base_price = self._read_price(prices, "base_alpiq")
+            hp_price = self._read_price(prices, "hp_alpiq")
+            hc_price = self._read_price(prices, "hc_alpiq")
 
             self.logger.info(f"Stable -21,5% prices - Base: {base_price}, HP: {hp_price}, HC: {hc_price}")
 
@@ -196,9 +204,9 @@ class AlpiqScraper(BasePriceScraper):
             stable_valid_from = self._extract_validity_date(stable_text) or datetime(2025, 11, 26, tzinfo=UTC)
             stable_prices = self._extract_prices_from_text(stable_text)
 
-            stable_base = stable_prices.get("base_alpiq") or self.FALLBACK_PRICES["STABLE_8_BASE"]
-            stable_hp = stable_prices.get("hp_alpiq") or self.FALLBACK_PRICES["STABLE_8_HP"]
-            stable_hc = stable_prices.get("hc_alpiq") or self.FALLBACK_PRICES["STABLE_8_HC"]
+            stable_base = self._read_price(stable_prices, "base_alpiq")
+            stable_hp = self._read_price(stable_prices, "hp_alpiq")
+            stable_hc = self._read_price(stable_prices, "hc_alpiq")
 
             self.logger.info(f"Stable -8% prices - Base: {stable_base}, HP: {stable_hp}, HC: {stable_hc}")
 
@@ -215,9 +223,9 @@ class AlpiqScraper(BasePriceScraper):
             ref_valid_from = self._extract_validity_date(reference_text) or datetime(2025, 8, 1, tzinfo=UTC)
             ref_prices = self._extract_prices_from_text(reference_text)
 
-            ref_base = ref_prices.get("base_alpiq") or self.FALLBACK_PRICES["REFERENCE_BASE"]
-            ref_hp = ref_prices.get("hp_alpiq") or self.FALLBACK_PRICES["REFERENCE_HP"]
-            ref_hc = ref_prices.get("hc_alpiq") or self.FALLBACK_PRICES["REFERENCE_HC"]
+            ref_base = self._read_price(ref_prices, "base_alpiq")
+            ref_hp = self._read_price(ref_prices, "hp_alpiq")
+            ref_hc = self._read_price(ref_prices, "hc_alpiq")
 
             self.logger.info(f"Référence -4% prices - Base: {ref_base}, HP: {ref_hp}, HC: {ref_hc}")
 

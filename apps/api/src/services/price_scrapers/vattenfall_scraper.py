@@ -156,6 +156,14 @@ class VattenfallScraper(BasePriceScraper):
                     )
                 self.logger.info(f"Extracted {len(hc_hp_prices)} HC/HP offers from Vattenfall PDF")
 
+            # The prices above are constants, not values read in the PDF: they only stand if the PDF shows them all
+            shown = {f"{o.subscription_price:.2f}" for o in offers} | {
+                f"{price * 100:.2f}" for o in offers for price in (o.base_price, o.hp_price, o.hc_price) if price
+            }
+            missing = sorted(value for value in shown if not re.search(value.replace(".", "[,.]"), text))
+            if missing:
+                self.flag_hardcoded_prices(f"valeurs absentes du PDF : {', '.join(missing)}")
+
             return offers
 
         except Exception as e:
