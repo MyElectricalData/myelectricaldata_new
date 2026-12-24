@@ -1,6 +1,10 @@
 """Inscription et connexion sur le routeur des comptes."""
 
+import os
+import subprocess
+import sys
 from http.cookies import SimpleCookie
+from pathlib import Path
 from unittest.mock import ANY, AsyncMock
 
 import pytest
@@ -85,3 +89,29 @@ async def test_login_invalid_credentials(contexte, existant):
     assert reponse.json()["success"] is False
     assert reponse.json()["error"]["code"] == "INVALID_CREDENTIALS"
     assert "set-cookie" not in reponse.headers
+
+
+SONDE_SERVEUR = """
+import asyncio
+from httpx import ASGITransport, AsyncClient
+from src.main import app
+
+async def sonde():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        for chemin in ("/accounts/signup", "/accounts/login"):
+            print("STATUT", chemin, (await client.post(chemin, json={})).status_code)
+
+asyncio.run(sonde())
+"""
+
+
+@pytest.mark.parametrize(("serveur", "statut"), [("true", 400), ("false", 404)], ids=["serveur", "client"])
+def test_routes_montees_en_mode_serveur_seulement(serveur, statut):
+    """`src.main` choisit ses routeurs à l'import : sous-processus. Un corps vide est refusé si la route existe."""
+    termine = subprocess.run(
+        [sys.executable, "-c", SONDE_SERVEUR], cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "SERVER_MODE": serveur, "DEBUG": "true"}, capture_output=True, text=True, timeout=120,
+    )
+    assert termine.returncode == 0, termine.stderr[-2000:]
+    lignes = [ligne for ligne in termine.stdout.splitlines() if ligne.startswith("STATUT")]
+    assert lignes == [f"STATUT /accounts/{route} {statut}" for route in ("signup", "login")]
