@@ -208,8 +208,8 @@ export default function Offers() {
         }
       } else {
         // Extract error message from backend response
-        const errorMsg = response.error?.message || response.error || 'Impossible de charger la prévisualisation'
-        toast.error(`Erreur de scraping : ${errorMsg}`)
+        // Le motif reste affiché jusqu'à ce que l'admin le ferme
+        toast.error(response.error?.message || 'Impossible de charger la prévisualisation', { duration: 0 })
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Erreur lors de la prévisualisation'
@@ -1934,8 +1934,8 @@ export default function Offers() {
                         ⚠️ Données de secours utilisées
                       </h4>
                       <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                        Le téléchargement des tarifs a échoué. Les données affichées proviennent d'une sauvegarde manuelle
-                        et peuvent être obsolètes : elles ne peuvent pas être appliquées.
+                        Les tarifs du site n'ont pas pu être lus en entier. Des prix affichés proviennent d'une sauvegarde
+                        manuelle et peuvent être obsolètes : ils ne peuvent pas être appliqués.
                       </p>
                       {previewData.fallback_reason && (
                         <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-mono bg-amber-100 dark:bg-amber-900/50 p-2 rounded">
@@ -2246,7 +2246,7 @@ export default function Offers() {
                   {previewData.absent_offers && previewData.absent_offers.length > 0 ? (
                     <div className="space-y-3">
                       <p className="text-sm text-gray-600 dark:text-gray-400">
-                        Ces offres restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit. Une offre peut aussi manquer parce qu’un document du fournisseur n’a pas pu être lu : vérifiez avant de fermer.
+                        Ces offres restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit, ou à la fin de leur premier jour si elles commencent plus tard. Une offre peut aussi manquer parce qu’un document du fournisseur n’a pas pu être lu : vérifiez avant de fermer.
                       </p>
                       {previewData.absent_offers.map(currentOffer => {
                         const closing = offersToClose.has(currentOffer.id)
@@ -2262,13 +2262,13 @@ export default function Offers() {
                           >
                             <div className="flex items-start justify-between gap-3 mb-3">
                               <input
-                              type="checkbox"
-                              checked={closing}
-                              onChange={() => setOffersToClose(selection => toggled(selection, currentOffer.id))}
-                              disabled={previewData.used_fallback}
-                              aria-label={`Fermer ${currentOffer.name}${currentOffer.power_kva ? ` ${currentOffer.power_kva} kVA` : ''}`}
-                              className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
-                            />
+                                type="checkbox"
+                                checked={closing}
+                                onChange={() => setOffersToClose(selection => toggled(selection, currentOffer.id))}
+                                disabled={previewData.used_fallback}
+                                aria-label={`Fermer ${currentOffer.name}${currentOffer.power_kva ? ` ${currentOffer.power_kva} kVA` : ''}`}
+                                className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
+                              />
                               <div className="flex-1">
                                 <h3 className="font-semibold text-gray-900 dark:text-white">
                                   {currentOffer.name}
@@ -2428,8 +2428,8 @@ export default function Offers() {
                 previewData.conflicts.length > 0 ? (
                   <div className="space-y-3">
                     <p className="text-sm text-gray-600 dark:text-gray-400">
-                        Rien ne sera écrit pour ces offres : elles sont à corriger à la main dans la liste des offres.
-                      </p>
+                      Rien ne sera écrit pour ces offres : elles sont à corriger à la main dans la liste des offres.
+                    </p>
                     {previewData.conflicts.map((conflict, index) => (
                       <div
                         key={index}

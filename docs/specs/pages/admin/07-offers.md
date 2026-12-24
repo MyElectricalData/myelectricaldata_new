@@ -83,8 +83,9 @@ Apercu et application partagent le meme plan (`apps/api/src/services/offer_sync_
 | Offre ouverte absente de la lecture                  | Close a la fin du jour seulement si cochee                             |
 
 - Aucun PDL n'est deplace : un PDL garde la grille qu'il a choisie, meme close
-- EDF publie Tempo sous « Tarif Bleu » : le nom du catalogue « Tempo » est repris si aucune offre TEMPO ouverte ne s'appelle « Tarif Bleu »
-- Un prix code en dur dans un scraper (`used_fallback`) est montre mais jamais applicable
+- EDF publie Tempo sous « Tarif Bleu » : le nom du catalogue « Tempo » est repris si la puissance y est ouverte sous ce nom, ou si aucune offre TEMPO ouverte ne s'appelle « Tarif Bleu »
+- Un prix code en dur dans un scraper (`used_fallback`) est montre mais jamais applicable. ALPIQ (abonnements) et Vattenfall (tous les prix) le sont toujours : leur synchronisation est refusee tant que leur scraper ne lit pas ces prix
+- Une lecture impossible dit pourquoi (adresse introuvable, document illisible, grille refusee) ; le detail technique reste dans le journal du serveur
 
 ### Liste des offres (FAIT)
 
@@ -138,20 +139,21 @@ Modal avec formulaire :
 | Endpoint                | Methode | Description                    |
 | ----------------------- | ------- | ------------------------------ |
 | `/admin/offers/preview` | GET     | Previsualisation (DRY RUN)     |
-| `/admin/offers/refresh` | POST    | Application de l'apercu, un fournisseur a la fois |
+| `/admin/offers/apply` | POST    | Application de l'apercu, un fournisseur a la fois |
 | `/admin/offers/purge`   | DELETE  | Suppression offres fournisseur |
 | `/energy/providers`     | GET     | Liste fournisseurs             |
 | `/energy/offers`        | GET     | Liste offres                   |
 | `/energy/offers/{id}`   | PUT     | Mise a jour offre              |
 | `/energy/offers/{id}`   | DELETE  | Suppression offre              |
 
-Corps de `POST /admin/offers/refresh?provider=X` : `{ "fingerprint": "...", "create": ["cle"], "close": ["id"] }`, valeurs prises dans l'apercu. Refus sans aucune ecriture (`success: false`) :
+Corps de `POST /admin/offers/apply?provider=X` : `{ "fingerprint": "...", "create": ["cle"], "close": ["id"] }`, valeurs prises dans l'apercu. Refus sans aucune ecriture (`success: false`) :
 
 | Code               | Cas                                                           |
 | ------------------ | ------------------------------------------------------------- |
 | `PREVIEW_REQUIRED` | Pas d'empreinte d'apercu, ou pas de fournisseur               |
 | `PREVIEW_STALE`    | Catalogue ou prix lus changes depuis l'apercu                 |
-| `FALLBACK_PRICES`  | Prix de secours                                               |
+| `READ_FAILED`      | Aucun tarif lu, le message en donne la cause                  |
+| `FALLBACK_PRICES`  | Prix de secours, le message en donne la cause                 |
 | `INVALID_CHOICE`   | Cle ou identifiant absent de l'apercu                         |
 
 ## Notes

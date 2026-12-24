@@ -8,6 +8,7 @@ import pytest
 from src.models import EnergyOffer
 from src.services.offer_sync_plan import build_plan
 from src.services.price_scrapers import AlpiqScraper, PrimeoEnergiePriceScraper, VattenfallScraper, alpiq_scraper
+from src.services.price_scrapers.base import admin_reason
 from tests.unit.med282_support import DECEMBRE, FEVRIER, lue
 
 
@@ -59,40 +60,92 @@ def test_primeo_signale_les_prix_absents_du_pdf():
     assert "abonnement" in scraper.fallback_reason and "kWh" in scraper.fallback_reason
 
 
-@pytest.mark.parametrize("change", [False, True], ids=["pdf_connu", "prix_change"])
-def test_vattenfall_constantes_valables_seulement_si_le_pdf_les_montre(change):
+def test_vattenfall_toujours_signale_car_aucun_prix_n_est_lu():
+    """Même un PDF qui montre toutes les constantes ne prouve rien : elles peuvent venir d'une autre colonne."""
     scraper = VattenfallScraper()
     offres = scraper._get_fallback_offers()
     prix = [f"{o.subscription_price:.2f}" for o in offres]
     prix += [f"{p * 100:.2f}" for o in offres for p in (o.base_price, o.hp_price, o.hc_price) if p]
-    texte = " ".join(prix).replace(".", ",")
-    if change:
-        texte = texte.replace("18,72", "19,05")
-    assert scraper._parse_pdf(texte)
-    assert scraper.used_fallback is change
-    assert (scraper.fallback_reason or "").endswith("18.72" if change else "")
+    assert scraper._parse_pdf(" ".join(prix).replace(".", ","))
+    assert scraper.used_fallback is True and scraper.fallback_reason
 
 
-def test_alpiq_refuse_un_prix_absent_du_pdf():
-    assert AlpiqScraper._read_price({"hp_alpiq": 0.2}, "hp_alpiq") == 0.2
-    with pytest.raises(ValueError):
-        AlpiqScraper._read_price({"hp_alpiq": 0.2}, "hc_alpiq")
-
-
-def test_alpiq_garde_l_offre_lisible_du_pdf_commun(monkeypatch):
-    class Pdf:
-        pages = [SimpleNamespace(extract_text=lambda texte=texte: texte) for texte in ("stable", "", "reference", "")]
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *exc):
-            pass
-
-    lus = {"stable": {"base_alpiq": 0.18, "hp_alpiq": 0.19, "hc_alpiq": 0.15}, "reference": {"hp_alpiq": 0.2}}
+async def test_alpiq_toujours_signale_car_les_abonnements_sont_en_dur(monkeypatch):
     scraper = AlpiqScraper()
-    monkeypatch.setattr(alpiq_scraper.pdfplumber, "open", lambda *_: Pdf())
-    monkeypatch.setattr(scraper, "_extract_prices_from_text", lus.get)
-    offres = scraper._parse_general_pdf(b"")
-    assert {o.name for o in offres} == {"Électricité Stable -8%"}, "Une offre illisible ne fait pas perdre l'autre"
-    assert {o.base_price for o in offres if o.offer_type == "BASE"} == {0.18}
+
+    async def telecharger(self, url):
+        return SimpleNamespace(status_code=200, content=b"")
+
+    async def lire(analyse, contenu):
+        return [lue()]
+
+    monkeypatch.setattr(alpiq_scraper.httpx.AsyncClient, "get", telecharger)
+    monkeypatch.setattr(alpiq_scraper, "run_sync_in_thread", lire)
+    assert await scraper.fetch_offers()
+    assert scraper.used_fallback is True and "abonnement" in scraper.fallback_reason
+
+
+def test_alias_tempo_decide_puissance_par_puissance():
+    """Une puissance nommée « Tarif Bleu » n'empêche pas de reconnaître celles nommées « Tempo »."""
+    tempo = {"offer_type": "TEMPO", "base_price": None, "tempo_blue_hc": 0.13}
+    ouvertes = [grille("bleu-6", **tempo), grille("tempo-9", name="Tempo", power_kva=9, **tempo)]
+    plan = build_plan("EDF", ouvertes, [lue(**tempo), lue(power_kva=9, **tempo)])
+    assert (plan.unchanged, plan.creations, plan.absent) == (2, [], [])
+
+
+@pytest.mark.parametrize("champ", ["offer_url", "description", "hc_schedules"])
+def test_l_empreinte_couvre_tout_ce_qui_sera_ecrit(champ):
+    valeurs = {"offer_url": "https://b.example/x.pdf", "description": "Autre", "hc_schedules": {"lundi": "22-6"}}
+    empreintes = {build_plan("EDF", [], [lue(**c)]).fingerprint for c in ({}, {champ: valeurs[champ]})}
+    assert len(empreintes) == 2
+
+
+class GrilleInconnueError(Exception):
+    """Exception définie par un scraper : son message est rédigé pour l'admin."""
+
+
+GrilleInconnueError.__module__ = "src.services.price_scrapers.edf_scraper"
+
+
+@pytest.mark.parametrize(
+    ("erreur", "attendu", "interdit"),
+    [
+        (GrilleInconnueError("Ligne inattendue : « 6 15,86 »"), "Ligne inattendue : « 6 15,86 »", "Error"),
+        (
+            Exception(
+                "Échec complet du scraping EDF : Échec du téléchargement du PDF Tarif Bleu (HTTP 404)"
+                " | Erreur lors du scraping de Zen Week-End : [Errno 8] nodename nor servname provided"
+            ),
+            "Échec du téléchargement du PDF Tarif Bleu (adresse introuvable, HTTP 404)"
+            " | Erreur lors de la lecture de Zen Week-End : site injoignable ou document illisible",
+            "Errno",
+        ),
+        (KeyError("secret_interne"), "erreur inattendue", "secret_interne"),
+    ],
+    ids=["grille_refusee", "echecs_par_document", "exception_imprevue"],
+)
+async def test_un_echec_de_lecture_garde_un_motif_lisible(monkeypatch, erreur, attendu, interdit):
+    scraper = AlpiqScraper()
+
+    async def echouer():
+        raise erreur
+
+    monkeypatch.setattr(scraper, "fetch_offers", echouer)
+    assert await scraper.scrape() == []
+    assert attendu in scraper.failure_reason and interdit not in scraper.failure_reason
+
+
+async def test_lecture_vide_ou_incoherente_donne_son_motif(monkeypatch):
+    for offres in ([], [lue(base_price=None)]):
+        scraper = AlpiqScraper()
+
+        async def lire(offres=offres):
+            return offres
+
+        monkeypatch.setattr(scraper, "fetch_offers", lire)
+        assert await scraper.scrape() == [] and scraper.failure_reason
+
+
+def test_motif_sans_identifiants_d_url():
+    motif = admin_reason("Échec du téléchargement de https://moi:mdp@octopus.example/eco?jeton=abc (HTTP 503)")
+    assert motif == "Échec du téléchargement de octopus.example/eco (HTTP 503)"

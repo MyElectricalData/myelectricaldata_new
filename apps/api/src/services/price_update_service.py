@@ -12,12 +12,15 @@ from ..models import EnergyProvider, EnergyOffer
 from .offer_grids import PRICE_FIELDS, end_of_day, paris_day, start_of_day
 from .offer_sync_plan import Change, Creation, OfferKey, SyncPlan, build_plan, stored_price
 from .price_scrapers import EDFPriceScraper, EnercoopPriceScraper, TotalEnergiesPriceScraper, PrimeoEnergiePriceScraper, EngieScraper, AlpiqScraper, AlternaScraper, EkwateurScraper, OctopusScraper, VattenfallScraper, MintEnergieScraper
-from .price_scrapers.base import OfferData
+from .price_scrapers.base import OfferData, admin_reason
 
 logger = logging.getLogger(__name__)
 
 # Paramètres d'OfferData : les autres clés de to_dict (is_active, price_updated_at) ne se relisent pas
 OFFER_DATA_FIELDS = frozenset(inspect.signature(OfferData).parameters)
+
+# Une exception imprévue peut citer du SQL ou des données : l'écran ne reçoit que ce message
+INTERNAL_ERROR = "Erreur interne pendant la synchronisation : le détail est dans le journal du serveur."
 
 
 @dataclass
@@ -27,6 +30,7 @@ class Reading:
     offers: List[OfferData]
     used_fallback: bool = False
     fallback_reason: str | None = None
+    failure_reason: str | None = None  # Lecture vide, jamais mise en cache
 
     def to_cache(self) -> Dict[str, Any]:
         return {
@@ -109,11 +113,15 @@ class PriceUpdateService:
             query = query.with_for_update().execution_options(populate_existing=True)
         return (await self.db.execute(query)).scalar_one_or_none()
 
-    async def _open_offers(self, provider: EnergyProvider | None) -> List[EnergyOffer]:
-        """Grilles ouvertes du fournisseur : les grilles closes (historique) ne sont jamais comparées ni modifiées."""
+    async def _open_offers(self, provider: EnergyProvider | None, lock: bool = False) -> List[EnergyOffer]:
+        """
+        Grilles ouvertes du fournisseur : les grilles closes (historique) ne sont jamais comparées ni modifiées.
+
+        `lock` les verrouille aussi : une édition manuelle ne passe pas par le verrou du fournisseur.
+        """
         if provider is None:
             return []
-        result = await self.db.execute(
+        query = (
             select(EnergyOffer)
             .where(
                 EnergyOffer.provider_id == provider.id,
@@ -123,13 +131,20 @@ class PriceUpdateService:
             .order_by(EnergyOffer.name, EnergyOffer.offer_type, EnergyOffer.power_kva, EnergyOffer.id)
             .execution_options(populate_existing=True)
         )
+        result = await self.db.execute(query.with_for_update() if lock else query)
         return list(result.scalars().all())
 
     async def _read_prices(self, provider_name: str, provider: EnergyProvider | None) -> Reading:
         """Lit les prix du fournisseur aux URL enregistrées en base (URL par défaut du scraper sinon)."""
         scraper = self.SCRAPERS[provider_name](scraper_urls=provider.scraper_urls if provider else None)  # type: ignore
         offers = await scraper.scrape()
-        return Reading(offers, scraper.used_fallback, scraper.fallback_reason)
+        fallback_reason = admin_reason(scraper.fallback_reason) if scraper.fallback_reason else None
+        return Reading(offers, scraper.used_fallback, fallback_reason, scraper.failure_reason)
+
+    @staticmethod
+    def _unreadable(provider_name: str, reason: str | None) -> str:
+        """Message d'écran d'une lecture sans aucun tarif exploitable."""
+        return f"Les tarifs de {provider_name} n'ont pas pu être lus : {reason or 'raison inconnue'}."
 
     async def update_provider(
         self,
@@ -170,7 +185,7 @@ class PriceUpdateService:
         except Exception as e:
             await self.db.rollback()
             logger.error(f"Error updating {provider_name}: {str(e)}", exc_info=True)
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": INTERNAL_ERROR}
 
         logger.info(
             f"Successfully updated {provider_name}: {result['offers_created']} created, "
@@ -191,16 +206,17 @@ class PriceUpdateService:
         else:
             reading = await self._read_prices(provider_name, await self._find_provider(provider_name))
         if not reading.offers:
-            raise ValueError("No offers found")
+            raise SyncRefused("READ_FAILED", self._unreadable(provider_name, reading.failure_reason))
         if reading.used_fallback:
             raise SyncRefused(
                 "FALLBACK_PRICES",
-                "Les tarifs du site n'ont pas pu être lus : les prix de secours ne peuvent pas être appliqués.",
+                f"{self._unreadable(provider_name, reading.fallback_reason)} "
+                "Les prix de secours ne peuvent pas être appliqués.",
             )
 
         # Verrou AVANT de lire les grilles : une synchro concurrente voit le catalogue validé par la première
         provider = await self._find_provider(provider_name, lock=True)
-        plan = build_plan(provider_name, await self._open_offers(provider), reading.offers)
+        plan = build_plan(provider_name, await self._open_offers(provider, lock=True), reading.offers)
         if plan.fingerprint != fingerprint:
             raise SyncRefused(
                 "PREVIEW_STALE",
@@ -348,7 +364,7 @@ class PriceUpdateService:
             provider = await self._find_provider(provider_name)
             reading = await self._read_prices(provider_name, provider)
             if not reading.offers:
-                return {"success": False, "error": "No offers found from scraper", **empty}
+                return {"success": False, "error": self._unreadable(provider_name, reading.failure_reason), **empty}
 
             current_offers = await self._open_offers(provider)
             plan = build_plan(provider_name, current_offers, reading.offers)
@@ -367,7 +383,7 @@ class PriceUpdateService:
 
         except Exception as e:
             logger.error(f"Error previewing {provider_name}: {str(e)}", exc_info=True)
-            return {"success": False, "error": str(e), **empty}
+            return {"success": False, "error": INTERNAL_ERROR, **empty}
 
     def _describe(self, plan: SyncPlan) -> Dict[str, Any]:
         """Plan en données d'API ; `valid_from` est toujours le début de la grille qui en résulterait."""

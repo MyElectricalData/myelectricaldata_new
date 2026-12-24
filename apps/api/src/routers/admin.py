@@ -15,7 +15,7 @@ from ..schemas import APIResponse, ErrorDetail
 from ..services import rate_limiter, cache_service
 from ..services.auth_cache import invalidate_user_auth
 from ..services.cache import SCAN_COUNT
-from ..services.price_update_service import PriceUpdateService
+from ..services.price_update_service import INTERNAL_ERROR, PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..config import settings
 from ..config.version import APP_VERSION
@@ -1147,15 +1147,15 @@ async def preview_offers_update(
                 success=False,
                 error=ErrorDetail(
                     code="PREVIEW_ERROR",
-                    message=str(e)
+                    message=INTERNAL_ERROR
                 )
             )
         finally:
             _scraper_status = {"running": False, "provider": None, "started_at": None, "current_step": None, "steps": [], "progress": 0}
 
 
-@router.post("/offers/refresh", response_model=APIResponse)
-async def refresh_offers(
+@router.post("/offers/apply", response_model=APIResponse)
+async def apply_offers_preview(
     provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). Required: providers are updated one at a time."),
     request: Optional[OffersRefreshRequest] = Body(None),
     current_user: User = Depends(require_permission('offers')),
@@ -1167,7 +1167,11 @@ async def refresh_offers(
     Only the plan shown by `GET /admin/offers/preview` is applied: price changes, plus the new offers
     and the closures the admin selected. Refused without any write, with an error code:
     PREVIEW_REQUIRED (no fingerprint or no provider), PREVIEW_STALE (catalog or prices changed since
-    the preview), FALLBACK_PRICES (hardcoded prices), INVALID_CHOICE (choice outside the preview).
+    the preview), READ_FAILED (nothing could be read), FALLBACK_PRICES (hardcoded prices),
+    INVALID_CHOICE (choice outside the preview).
+
+    Not named /offers/refresh on purpose: that former route closed every offer and ignored the body, so
+    a pod still running it (rollout, rollback) must answer 404 to the current screen.
     Requires 'offers' permission.
 
     Args:
@@ -1268,7 +1272,7 @@ async def refresh_offers(
                 success=False,
                 error=ErrorDetail(
                     code="REFRESH_ERROR",
-                    message=str(e)
+                    message=INTERNAL_ERROR
                 )
             )
         finally:

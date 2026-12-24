@@ -254,5 +254,5 @@ GET /api/energy-providers
 
 ```bash
 GET /api/admin/offers/preview?provider=EDF    # DRY RUN, rend l'empreinte
-POST /api/admin/offers/refresh?provider=EDF   # corps : fingerprint, create, close
+POST /api/admin/offers/apply?provider=EDF   # corps : fingerprint, create, close
 ```

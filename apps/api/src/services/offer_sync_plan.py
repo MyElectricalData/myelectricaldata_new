@@ -18,7 +18,8 @@ from .price_scrapers.base import OfferData
 # Précision des colonnes de prix (Numeric(10, 5))
 PRICE_STEP = Decimal("0.00001")
 
-# (fournisseur, type, nom lu) -> nom au catalogue, si aucune offre ouverte de ce type ne porte le nom lu.
+# (fournisseur, type, nom lu) -> nom au catalogue, si la puissance lue y est ouverte sous ce nom
+# ou si aucune offre ouverte de ce type ne porte le nom lu.
 # EDF publie Tempo comme une option du Tarif Bleu ; le catalogue en fait une offre « Tempo ».
 NAME_ALIASES: dict[tuple[str, str, str], str] = {("EDF", "TEMPO", "Tarif Bleu"): "Tempo"}
 
@@ -91,7 +92,7 @@ def _offer_key(offer: EnergyOffer) -> OfferKey:
 
 
 def _fingerprint(open_offers: Sequence[EnergyOffer], readings: dict[OfferKey, list[tuple[OfferData, date]]]) -> str:
-    """Empreinte de ce que l'admin a vu : grilles ouvertes et prix lus, sans horodatage ni ordre."""
+    """Empreinte de ce que l'admin a vu : grilles ouvertes et tout ce qui serait écrit, sans horodatage ni ordre."""
 
     def prices(source: EnergyOffer | OfferData) -> dict[str, str]:
         return {name: str(price) for name, price in _prices(source).items()}
@@ -102,7 +103,10 @@ def _fingerprint(open_offers: Sequence[EnergyOffer], readings: dict[OfferKey, li
             for o in open_offers
         ),
         sorted(
-            json.dumps([key, day.isoformat(), prices(scraped)])
+            json.dumps(
+                [key, day.isoformat(), prices(scraped), scraped.offer_url, scraped.description, scraped.hc_schedules],
+                sort_keys=True,
+            )
             for key, group in readings.items()
             for scraped, day in group
         ),
@@ -129,11 +133,14 @@ def build_plan(
 
     readings: dict[OfferKey, list[tuple[OfferData, date]]] = defaultdict(list)
     for scraped in scraped_offers:
-        name = scraped.name
-        if (name, scraped.offer_type) not in open_names:
-            name = NAME_ALIASES.get((provider_name, scraped.offer_type, name), name)
+        key = OfferKey(scraped.name, scraped.offer_type, scraped.power_kva)
+        alias = NAME_ALIASES.get((provider_name, key.offer_type, key.name))
+        if alias and key not in open_by_key:
+            renamed = key._replace(name=alias)
+            if renamed in open_by_key or (key.name, key.offer_type) not in open_names:
+                key = renamed
         day = paris_day(scraped.valid_from) if scraped.valid_from else today
-        readings[OfferKey(name, scraped.offer_type, scraped.power_kva)].append((scraped, day))
+        readings[key].append((scraped, day))
 
     plan = SyncPlan(fingerprint=_fingerprint(open_offers, readings))
     for key, group in readings.items():

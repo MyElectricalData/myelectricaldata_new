@@ -13,5 +13,5 @@ it('encode le fournisseur dans l’URL et envoie les choix dans le corps du POST
   await refreshOffers('Priméo Énergie', choix)
 
   expect(post).toHaveBeenCalledTimes(1)
-  expect(post).toHaveBeenCalledWith('admin/offers/refresh?provider=Prim%C3%A9o%20%C3%89nergie', choix)
+  expect(post).toHaveBeenCalledWith('admin/offers/apply?provider=Prim%C3%A9o%20%C3%89nergie', choix)
 })

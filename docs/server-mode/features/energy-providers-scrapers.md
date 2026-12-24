@@ -298,7 +298,7 @@ Tous les scrapers implémentent un système de fallback robuste:
 
 ### Admin
 - `GET /admin/offers/preview?provider={name}` - Prévisualisation des changements
-- `POST /admin/offers/refresh?provider={name}` - Application de l'aperçu (corps `fingerprint`, `create`, `close`)
+- `POST /admin/offers/apply?provider={name}` - Application de l'aperçu (corps `fingerprint`, `create`, `close`)
 
 ## Interface Admin
 

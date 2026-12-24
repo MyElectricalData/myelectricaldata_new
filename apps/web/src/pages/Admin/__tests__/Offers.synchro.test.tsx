@@ -207,6 +207,14 @@ describe('Synchronisation des offres du fournisseur', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it('affiche le motif du serveur, jusqu’à fermeture, lorsque la lecture échoue', async () => {
+    const message = 'Les tarifs du Val n’ont pas pu être lus : adresse introuvable, HTTP 404.'
+    energyApi.previewRefresh.mockResolvedValue({ success: false, error: { code: 'PREVIEW_FAILED', message } })
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Prévisualiser' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message, { duration: 0 }))
+  })
+
   it('efface les choix de création et de fermeture à la réouverture', async () => {
     await ouvrirApercu()
     cliquer(nouvelles)

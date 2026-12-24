@@ -66,7 +66,7 @@ class Banc:
         self.monkeypatch = monkeypatch
         self.urls_lues = []
 
-    def simuler(self, offres, repli=False, fournisseur=None):
+    def simuler(self, offres, repli=False, fournisseur=None, echec=None):
         """Enregistre les URL à la lecture effective, même si le service construit plusieurs scrapers."""
 
         class Scraper:
@@ -74,6 +74,7 @@ class Banc:
                 instance.scraper_urls = scraper_urls
                 instance.used_fallback = repli
                 instance.fallback_reason = "HTTP 503" if repli else None
+                instance.failure_reason = echec
 
             async def scrape(instance):
                 self.urls_lues.append(instance.scraper_urls)
@@ -126,7 +127,7 @@ class Banc:
 
     async def appliquer(self, corps, tous=False):
         params = {} if tous else {"provider": self.fournisseur.name}
-        rep = await self.client.post("/admin/offers/refresh", params=params, json=corps)
+        rep = await self.client.post("/admin/offers/apply", params=params, json=corps)
         assert rep.status_code == 200, rep.text
         return rep.json()
 

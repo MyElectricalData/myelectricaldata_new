@@ -89,7 +89,7 @@ Les tarifs se mettent à jour un fournisseur à la fois, en deux temps (MED-282)
 GET /api/admin/offers/preview?provider=EDF
 
 # 2. Application de cet aperçu
-POST /api/admin/offers/refresh?provider=EDF
+POST /api/admin/offers/apply?provider=EDF
 { "fingerprint": "...", "create": [], "close": [] }
 ```
 

@@ -5,7 +5,9 @@
 import asyncio
 
 import pytest
+from sqlalchemy import update
 
+from src.models import EnergyOffer
 from src.routers import admin
 from tests.unit.med282_support import DECEMBRE, lue, ouvertes, ouvrir_banc, refus, totaux, verifier_remplacement
 from tests.unit.postgres_reel import postgres_url as postgres_url
@@ -56,3 +58,21 @@ async def test_deux_applications_simultanees_une_seule_validee(monkeypatch, post
         refus(echecs[0], "PREVIEW_STALE")
         verifier_remplacement(photo, ancienne, DECEMBRE, 0.25)
         totaux(succes[0], creees=1, closes=1)
+
+
+async def test_edition_manuelle_concurrente_jamais_ecrasee(monkeypatch, postgres_url):
+    """Une édition en cours fait attendre la synchro, qui refuse ensuite l'aperçu devenu périmé."""
+    async with ouvrir_banc(monkeypatch, "Mint Énergie", postgres_url) as banc:
+        offre = await banc.offre(valid_from=DECEMBRE)
+        banc.simuler([lue(base_price=0.25)])
+        plan = await banc.apercu()
+        async with banc.sessions() as edition:
+            await edition.execute(update(EnergyOffer).where(EnergyOffer.id == offre).values(base_price=0.31))
+            synchro = asyncio.create_task(
+                banc.appliquer({"fingerprint": plan["fingerprint"], "create": [], "close": []})
+            )
+            await asyncio.wait({synchro}, timeout=1)
+            assert not synchro.done(), "La synchro doit attendre la fin de l'édition"
+            await edition.commit()
+        refus(await asyncio.wait_for(synchro, timeout=10), "PREVIEW_STALE")
+        assert float((await banc.photo())[offre]["base_price"]) == 0.31

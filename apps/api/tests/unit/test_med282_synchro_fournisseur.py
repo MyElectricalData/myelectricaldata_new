@@ -392,3 +392,26 @@ async def test_panne_au_commit_annule_tout(banc):
         event.remove(Session, "before_commit", panne)
     assert await banc.photo() == avant, "Aucune modification partielle après le rollback"
     assert tentatives and rep.get("success") is False, rep
+    assert "simulé" not in rep["error"]["message"], "Le détail technique reste dans le journal du serveur"
+
+
+async def test_lecture_impossible_dit_pourquoi(banc):
+    """L'admin voit la cause, à l'aperçu comme à l'application quand le cache a expiré."""
+    await banc.offre()
+    banc.simuler([lue(base_price=0.3)])
+    plan = await banc.apercu()
+    avant = await banc.photo()
+    banc.cache.clear()
+    motif = "Échec du téléchargement du PDF Tarif Bleu (adresse introuvable, HTTP 404)"
+    banc.simuler([], echec=motif)
+    apercu = (await banc.client.get("/admin/offers/preview", params={"provider": "EDF"})).json()
+    refus(apercu, "PREVIEW_FAILED")
+    rep = await banc.appliquer({"fingerprint": plan["fingerprint"], "create": [], "close": []})
+    refus(rep, "READ_FAILED")
+    assert motif in apercu["error"]["message"] and motif in rep["error"]["message"]
+    assert await banc.photo() == avant
+
+
+async def test_ancienne_route_retiree(banc):
+    """L'écran neuf ne doit jamais atteindre l'ancien service, qui ferme tout sans lire le corps."""
+    assert (await banc.client.post("/admin/offers/refresh", params={"provider": "EDF"})).status_code == 404

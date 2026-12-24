@@ -381,7 +381,7 @@ export const energyApi = {
 
   refreshOffers: async (provider: string, choices: RefreshChoices) => {
     // Provider is passed as query parameter, choices in the body
-    return apiClient.post(`admin/offers/refresh?provider=${encodeURIComponent(provider)}`, choices)
+    return apiClient.post(`admin/offers/apply?provider=${encodeURIComponent(provider)}`, choices)
   },
 
   purgeProviderOffers: async (provider: string) => {

@@ -94,7 +94,7 @@ for offer in offers:
 curl http://localhost:8081/admin/offers/preview?provider=EDF
 
 # Apply the previewed changes (fingerprint, keys and ids come from the preview)
-curl -X POST "http://localhost:8081/admin/offers/refresh?provider=EDF" \
+curl -X POST "http://localhost:8081/admin/offers/apply?provider=EDF" \
   -H "Content-Type: application/json" \
   -d '{"fingerprint": "...", "create": [], "close": []}'
 ```
@@ -191,6 +191,10 @@ async def fetch_offers(self):
 `used_fallback` and `fallback_reason`, or call `self.flag_hardcoded_prices(reason)` when only part of a reading is
 completed with constants. Do it in the main process: a flag set inside `run_sync_in_process` is lost. When a price is
 missing in a parser that runs there, raise instead of using a constant.
+
+**Every failure must be readable**: `scrape()` returns `[]` and keeps the cause in `failure_reason`, shown to the admin.
+Only exceptions defined in this package, or whose message starts with « Échec », are quoted; the text of any other
+exception stays in the server log.
 
 ## Testing
 

@@ -6,6 +6,8 @@ from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
 import asyncio
 import logging
+import re
+from urllib.parse import urlsplit
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,22 @@ async def run_sync_in_process(func: Callable[..., T], *args: Any) -> T:
 
 # Alias for backward compatibility
 run_sync_in_thread = run_sync_in_process
+
+
+def admin_reason(reason: str) -> str:
+    """
+    Rewrite the scrapers' error messages for the admin screen (MED-282)
+
+    The text of a caught exception, URL credentials and query strings stay in the server log.
+    """
+    reason = re.sub(r"^Échec complet du scraping [^:]*: ", "", reason)
+    reason = re.sub(r"https?://[^\s|]*[^\s|:]", lambda url: f"{urlsplit(url[0]).hostname}{urlsplit(url[0]).path}", reason)
+    parts = [
+        re.sub(r"^(Erreur.*?) ?: .*", r"\1 : site injoignable ou document illisible", part, flags=re.DOTALL)
+        for part in reason.split(" | ")
+    ]
+    text = re.sub(r"\bdu (?:scraping|parsing)\b", "de la lecture", " | ".join(parts))
+    return re.sub(r"\(HTTP (404|410)\)", r"(adresse introuvable, HTTP \1)", text)
 
 
 class OfferData:
@@ -165,6 +183,8 @@ class BasePriceScraper(ABC):
         # Flag to indicate if fallback data was used (scraping failed)
         self.used_fallback = False
         self.fallback_reason: str | None = None
+        # Why scrape() returned nothing, readable by an admin
+        self.failure_reason: str | None = None
 
     def flag_hardcoded_prices(self, reason: str) -> None:
         """
@@ -204,20 +224,23 @@ class BasePriceScraper(ABC):
         Main method to scrape and validate offers
 
         Returns:
-            List[OfferData]: List of validated offers
+            List[OfferData]: List of validated offers, empty on failure (see `failure_reason`)
         """
+        self.failure_reason = None
         try:
             self.logger.info(f"Starting price scraping for {self.provider_name}")
             offers = await self.fetch_offers()
 
             if not offers:
                 self.logger.warning(f"No offers found for {self.provider_name}")
+                self.failure_reason = "aucun tarif reconnu dans les documents du fournisseur"
                 return []
 
             self.logger.info(f"Found {len(offers)} offers for {self.provider_name}")
 
             if not await self.validate_data(offers):
                 self.logger.error(f"Data validation failed for {self.provider_name}")
+                self.failure_reason = "les tarifs lus sont incomplets ou incohérents"
                 return []
 
             self.logger.info(f"Successfully scraped and validated {len(offers)} offers")
@@ -225,4 +248,7 @@ class BasePriceScraper(ABC):
 
         except Exception as e:
             self.logger.error(f"Error scraping {self.provider_name}: {str(e)}", exc_info=True)
+            # Only the scrapers' own messages are written for a human
+            own_message = type(e).__module__.startswith(__name__.rpartition(".")[0]) or str(e).startswith("Échec")
+            self.failure_reason = admin_reason(str(e)) if own_message else "erreur inattendue pendant la lecture"
             return []
