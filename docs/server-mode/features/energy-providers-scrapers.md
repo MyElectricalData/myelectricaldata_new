@@ -370,7 +370,7 @@ Lorsqu'un fournisseur change l'URL de sa grille tarifaire:
 1. Utiliser le bouton "Modifier les URLs" dans l'interface admin
 2. Mettre à jour l'URL
 3. Tester avec "Prévisualiser"
-4. Appliquer avec "Rafraîchir"
+4. Appliquer avec "Appliquer les changements" (impossible tant que des prix de secours sont utilisés)
 
 Alternativement, mise à jour SQL directe:
 ```sql

@@ -244,7 +244,7 @@ uv run pytest tests/services/test_price_scrapers/ -v
 
 ### Mise à Jour des Tarifs Statiques
 
-Lorsque les fournisseurs changent leurs tarifs, mettre à jour les constantes `FALLBACK_PRICES` dans chaque scraper :
+Les constantes `FALLBACK_PRICES` servent à l'aperçu quand un fournisseur est illisible : **elles ne sont jamais appliquées au catalogue**. Pour changer un tarif, réparer la lecture du scraper (ou passer par une contribution). Les constantes de secours sont dans chaque scraper :
 
 - `apps/api/src/services/price_scrapers/edf_scraper.py`
 - `apps/api/src/services/price_scrapers/enercoop_scraper.py`

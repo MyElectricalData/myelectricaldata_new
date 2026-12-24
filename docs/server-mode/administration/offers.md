@@ -189,22 +189,7 @@ class NewProviderScraper(BaseScraper):
 
 ## Mise à jour automatique
 
-Un job planifié met à jour les offres quotidiennement :
-
-```python
-# Exécuté à 2h du matin
-scheduler.add_job(
-    scraper_service.update_all_offers,
-    trigger=CronTrigger(hour=2, minute=0),
-)
-```
-
-### Désactiver la mise à jour automatique
-
-```bash
-# Variable d'environnement
-DISABLE_OFFER_SCRAPER=true
-```
+Aucune : les offres ne sont jamais mises à jour par une tâche planifiée. Un administrateur prévisualise puis applique les changements, un fournisseur à la fois.
 
 ---
 
