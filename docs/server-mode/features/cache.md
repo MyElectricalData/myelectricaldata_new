@@ -92,6 +92,12 @@ Même avec plusieurs pods, un process par pod saturait son cœur aux rafales (re
 
 Preuve (banc `med174-proof`, Valkey et PostgreSQL réels, faux Enedis qui horodate la réception) : 3 pods, 1050 requêtes en 30 s, à vide et sous 12 boucles CPU, jamais plus de 5 appels reçus en 0,9 s ni en 1,0 s, attente maximale 5,1 s, compteur horaire égal aux appels reçus. La passerelle d'avant (1 pod) recevait 15 à 17 appels en 1,0 s dans le même scénario.
 
+### Lecture groupée des jours (MED-280)
+
+Les jours en cache d'une plage (`{préfixe}:{pdl}:{jour}`) et les marqueurs de jours rejetés se lisent par `MGET`, 32 clés au plus par commande (`MGET_BATCH`), et non plus un `GET` par jour : une courbe de 7 jours refusée faisait 15 allers-retours. Une valeur absente, illisible ou chiffrée avec une autre clé vaut un jour absent, sans toucher aux autres.
+
+**Contrainte de déploiement** : ces clés n'ont pas de hash tag, elles tombent donc dans des slots différents. Valkey doit rester en mode non cluster (serveur seul, réplication ou sentinel). En mode cluster, `MGET` échouerait en `CROSSSLOT` ; l'erreur est avalée comme une panne de lecture, et le cache Enedis serait toujours vide, sans aucune réponse 500 (seule trace : `[CACHE] lecture Valkey impossible`). Une ACL qui retire `mget` aurait le même effet.
+
 ### Activation par défaut (`use_cache`)
 
 Le paramètre `use_cache` vaut `true` par défaut sur toutes les routes Enedis de la passerelle (MED-43) : un appelant qui ne l'envoie pas (conteneur local <= 2.1.x, script tiers) est servi par le cache et compte sur le quota avec cache. Pour forcer des données fraîches chez Enedis, envoyer `use_cache=false` explicitement : l'appel compte alors sur le quota sans cache. Le front et les conteneurs >= 2.2.0 envoient le paramètre eux-mêmes sur les routes de mesures. Les conteneurs appellent en revanche contrat et adresse sans `use_cache` : ces deux routes, aux données quasi statiques, sont désormais servies par le cache passerelle (jusqu'à 24 h de retard, même pour un rafraîchissement forcé côté conteneur).
