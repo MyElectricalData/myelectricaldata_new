@@ -10,7 +10,7 @@ const { energyApi, toast } = vi.hoisted(() => ({
     previewRefresh: vi.fn(),
     refreshOffers: vi.fn(),
   },
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }))
 vi.mock('@/api/energy', () => ({ energyApi }))
 vi.mock('@/stores/notificationStore', () => ({ toast }))
@@ -213,6 +213,17 @@ describe('Synchronisation des offres du fournisseur', () => {
     afficherPage()
     fireEvent.click(await screen.findByRole('button', { name: 'Prévisualiser' }))
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message, { duration: 0 }))
+  })
+
+  it('retire le motif d’un échec précédent quand un nouvel aperçu est lancé', async () => {
+    energyApi.previewRefresh.mockResolvedValueOnce({ success: false, error: { code: 'PREVIEW_FAILED', message: 'Site injoignable.' } })
+    toast.error.mockReturnValueOnce('toast-echec')
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Prévisualiser' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(toast.dismiss).not.toHaveBeenCalled()
+    await previsualiser()
+    expect(toast.dismiss).toHaveBeenCalledWith('toast-echec')
   })
 
   it('efface les choix de création et de fermeture à la réouverture', async () => {

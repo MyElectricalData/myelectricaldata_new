@@ -1,4 +1,4 @@
-import { useState, useEffect as React_useEffect } from 'react'
+import { useState, useRef, useEffect as React_useEffect } from 'react'
 import * as React from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Zap, Edit2, Trash2, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, CheckSquare, Square, X, Eye, RefreshCw, Loader2, AlertTriangle } from 'lucide-react'
@@ -168,8 +168,15 @@ export default function Offers() {
     setTimeout(() => setNotification(null), 5000)
   }
 
+  // Motif d'échec du dernier aperçu : il reste à l'écran jusqu'à ce que l'admin le ferme ou relance un aperçu
+  const previewFailureToast = useRef<string | null>(null)
+
   // Preview refresh handler
   const handlePreviewRefresh = async (providerId: string, providerName: string) => {
+    if (previewFailureToast.current) {
+      toast.dismiss(previewFailureToast.current)
+      previewFailureToast.current = null
+    }
     setLoadingPreview(providerId)
     try {
       const response = await energyApi.previewRefresh(providerName)
@@ -208,8 +215,7 @@ export default function Offers() {
         }
       } else {
         // Extract error message from backend response
-        // Le motif reste affiché jusqu'à ce que l'admin le ferme
-        toast.error(response.error?.message || 'Impossible de charger la prévisualisation', { duration: 0 })
+        previewFailureToast.current = toast.error(response.error?.message || 'Impossible de charger la prévisualisation', { duration: 0 })
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Erreur lors de la prévisualisation'
