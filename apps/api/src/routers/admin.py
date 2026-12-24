@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, Request, HTTPException, Path, Query
+from fastapi import APIRouter, Body, Depends, Request, HTTPException, Path, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import select, func, and_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -47,29 +48,32 @@ async def _get_redis_client() -> redis.Redis:  # type: ignore[return-value]
     return await redis.from_url(settings.REDIS_URL, encoding="utf-8", decode_responses=True)  # type: ignore[no-any-return]
 
 
-async def _cache_scraped_offers(provider: str, offers: List[dict]) -> None:
-    """Cache les offres scrapées pour éviter un double scraping"""
+def _scraped_offers_key(provider: str) -> str:
+    # « v2 » : lecture avec son indicateur de repli. Un pod d'avant MED-282 ne doit ni lire ni fournir cette entrée.
+    return f"scraped_offers:v2:{provider}"
+
+
+async def _cache_scraped_offers(provider: str, reading: dict[str, Any]) -> None:
+    """Cache la lecture des tarifs (offres et indicateur de repli) pour éviter un double scraping"""
     try:
         client = await _get_redis_client()
-        cache_key = f"scraped_offers:{provider}"
-        await client.setex(cache_key, SCRAPED_OFFERS_CACHE_TTL, json.dumps(offers))
+        await client.setex(_scraped_offers_key(provider), SCRAPED_OFFERS_CACHE_TTL, json.dumps(reading))
         await client.close()
-        logger.info(f"Cached {len(offers)} scraped offers for {provider} (TTL: {SCRAPED_OFFERS_CACHE_TTL}s)")
+        logger.info(f"Cached {len(reading['offers'])} scraped offers for {provider} (TTL: {SCRAPED_OFFERS_CACHE_TTL}s)")
     except Exception as e:
         logger.error(f"Failed to cache offers for {provider}: {e}")
 
 
-async def _get_cached_offers(provider: str) -> List[dict] | None:
-    """Récupère les offres scrapées du cache si disponibles"""
+async def _get_cached_offers(provider: str) -> dict[str, Any] | None:
+    """Récupère la lecture des tarifs du cache si disponible"""
     try:
         client = await _get_redis_client()
-        cache_key = f"scraped_offers:{provider}"
-        cached = await client.get(cache_key)
+        cached = await client.get(_scraped_offers_key(provider))
         await client.close()
         if cached:
-            offers: List[dict] = json.loads(cached)
-            logger.info(f"Found {len(offers)} cached offers for {provider}")
-            return offers
+            reading: dict[str, Any] = json.loads(cached)
+            logger.info(f"Found {len(reading['offers'])} cached offers for {provider}")
+            return reading
     except Exception as e:
         logger.error(f"Failed to get cached offers for {provider}: {e}")
     return None
@@ -79,8 +83,7 @@ async def _clear_cached_offers(provider: str) -> None:
     """Supprime les offres scrapées du cache après utilisation"""
     try:
         client = await _get_redis_client()
-        cache_key = f"scraped_offers:{provider}"
-        await client.delete(cache_key)
+        await client.delete(_scraped_offers_key(provider))
         await client.close()
         logger.info(f"Cleared cached offers for {provider}")
     except Exception as e:
@@ -1011,6 +1014,35 @@ async def get_sync_status(
     )
 
 
+def _preview_payload(preview: dict[str, Any]) -> dict[str, Any]:
+    """Aperçu d'un fournisseur tel que rendu par l'API ; un échec garde les mêmes clés, avec `error`."""
+    summary = preview.get("summary", {})
+    payload = {
+        "fingerprint": preview.get("fingerprint"),
+        "offers_to_create": preview.get("offers_to_create", []),
+        "offers_to_update": preview.get("offers_to_update", []),
+        "offers_to_deactivate": preview.get("offers_to_deactivate", []),
+        "conflicts": preview.get("conflicts", []),
+        "used_fallback": preview.get("used_fallback", False),
+        "fallback_reason": preview.get("fallback_reason"),
+        "summary": {
+            "total_offers": summary.get("total_scraped", 0),
+            **{name: summary.get(name, 0) for name in ("new", "updated", "deactivated", "unchanged", "conflicts")},
+        },
+    }
+    if not preview.get("success"):
+        payload["error"] = preview.get("error", "Unknown error")
+    return payload
+
+
+class OffersRefreshRequest(BaseModel):
+    """Aperçu validé par l'admin et ses choix ; sans choix, rien n'est créé ni fermé hors des remplacements annoncés."""
+
+    fingerprint: Optional[str] = Field(None, description="Empreinte rendue par l'aperçu (obligatoire pour appliquer)")
+    create: List[str] = Field(default_factory=list, description="Clés des nouvelles offres à créer")
+    close: List[str] = Field(default_factory=list, description="Identifiants des offres absentes du site à fermer")
+
+
 @router.get("/offers/preview", response_model=APIResponse)
 async def preview_offers_update(
     provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). If not specified, all providers will be previewed."),
@@ -1021,7 +1053,8 @@ async def preview_offers_update(
     Preview energy provider offers update WITHOUT saving to database (DRY RUN)
 
     This endpoint scrapes the latest tariffs from provider websites and compares them
-    with current database offers, showing what would be created, updated, or deactivated.
+    with current database offers: price changes, new offers and offers missing from the website
+    (both only applied if the admin selects them), and conflicts that are never applied.
     Requires 'offers' permission.
 
     Args:
@@ -1080,27 +1113,12 @@ async def preview_offers_update(
                     )
 
                 # Cache scraped offers for later refresh (avoids re-scraping)
-                if preview_result.get("scraped_offers"):
-                    await _cache_scraped_offers(provider, preview_result["scraped_offers"])
+                await _cache_scraped_offers(provider, preview_result["reading"])
 
                 return APIResponse(
                     success=True,
                     data={
-                        "preview": {
-                            provider: {
-                                "offers_to_create": preview_result["offers_to_create"],
-                                "offers_to_update": preview_result["offers_to_update"],
-                                "offers_to_deactivate": preview_result["offers_to_deactivate"],
-                                "used_fallback": preview_result.get("used_fallback", False),
-                                "fallback_reason": preview_result.get("fallback_reason"),
-                                "summary": {
-                                    "total_offers": preview_result["summary"]["total_scraped"],
-                                    "new": preview_result["summary"]["new"],
-                                    "updated": preview_result["summary"]["updated"],
-                                    "deactivated": preview_result["summary"]["deactivated"],
-                                }
-                            }
-                        },
+                        "preview": {provider: _preview_payload(preview_result)},
                         "timestamp": datetime.now(UTC).isoformat()
                     }
                 )
@@ -1113,49 +1131,7 @@ async def preview_offers_update(
                 for idx, provider_name in enumerate(providers_list):
                     progress = 10 + int((idx / total_providers) * 80)
                     _update_scraper_progress(f"Téléchargement {provider_name} ({idx + 1}/{total_providers})", progress)
-
-                    try:
-                        preview_result = await service.preview_provider_update(provider_name)
-
-                        if preview_result.get("success"):
-                            preview_results[provider_name] = {
-                                "offers_to_create": preview_result["offers_to_create"],
-                                "offers_to_update": preview_result["offers_to_update"],
-                                "offers_to_deactivate": preview_result["offers_to_deactivate"],
-                                "summary": {
-                                    "total_offers": preview_result["summary"]["total_scraped"],
-                                    "new": preview_result["summary"]["new"],
-                                    "updated": preview_result["summary"]["updated"],
-                                    "deactivated": preview_result["summary"]["deactivated"],
-                                }
-                            }
-                        else:
-                            preview_results[provider_name] = {
-                                "error": preview_result.get("error", "Unknown error"),
-                                "offers_to_create": [],
-                                "offers_to_update": [],
-                                "offers_to_deactivate": [],
-                                "summary": {
-                                    "total_offers": 0,
-                                    "new": 0,
-                                    "updated": 0,
-                                    "deactivated": 0,
-                                }
-                            }
-                    except Exception as e:
-                        logger.error(f"Error previewing {provider_name}: {e}", exc_info=True)
-                        preview_results[provider_name] = {
-                            "error": str(e),
-                            "offers_to_create": [],
-                            "offers_to_update": [],
-                            "offers_to_deactivate": [],
-                            "summary": {
-                                "total_offers": 0,
-                                "new": 0,
-                                "updated": 0,
-                                "deactivated": 0,
-                            }
-                        }
+                    preview_results[provider_name] = _preview_payload(await service.preview_provider_update(provider_name))
 
                 return APIResponse(
                     success=True,
@@ -1180,23 +1156,38 @@ async def preview_offers_update(
 
 @router.post("/offers/refresh", response_model=APIResponse)
 async def refresh_offers(
-    provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). If not specified, all providers will be updated."),
+    provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). Required: providers are updated one at a time."),
+    request: Optional[OffersRefreshRequest] = Body(None),
     current_user: User = Depends(require_permission('offers')),
     db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """
-    Refresh energy provider offers from external sources
+    Apply the previewed update of one energy provider
 
-    This endpoint scrapes the latest tariffs from provider websites and updates the database.
+    Only the plan shown by `GET /admin/offers/preview` is applied: price changes, plus the new offers
+    and the closures the admin selected. Refused without any write, with an error code:
+    PREVIEW_REQUIRED (no fingerprint or no provider), PREVIEW_STALE (catalog or prices changed since
+    the preview), FALLBACK_PRICES (hardcoded prices), INVALID_CHOICE (choice outside the preview).
     Requires 'offers' permission.
 
     Args:
-        provider: Optional provider name to update. If None, all providers are updated.
+        provider: Provider name to update
+        request: Fingerprint of the preview and selected offers
 
     Returns:
         APIResponse with update results
     """
     global _scraper_status
+
+    if not provider:
+        return APIResponse(
+            success=False,
+            error=ErrorDetail(
+                code="PREVIEW_REQUIRED",
+                message="Choisissez un fournisseur et prévisualisez ses changements avant de les appliquer."
+            )
+        )
+    choices = request or OffersRefreshRequest(fingerprint=None)
 
     # Vérifier si une synchronisation est déjà en cours
     if _scraper_lock.locked():
@@ -1212,7 +1203,7 @@ async def refresh_offers(
         try:
             _scraper_status = {
                 "running": True,
-                "provider": provider or "all",
+                "provider": provider,
                 "started_at": datetime.now(UTC).isoformat(),
                 "current_step": "Initialisation",
                 "steps": ["Initialisation"],
@@ -1221,77 +1212,55 @@ async def refresh_offers(
 
             service = PriceUpdateService(db)
 
-            if provider:
-                # Update single provider
-                if provider not in PriceUpdateService.SCRAPERS:
-                    return APIResponse(
-                        success=False,
-                        error=ErrorDetail(
-                            code="INVALID_PROVIDER",
-                            message=f"Unknown provider: {provider}. Available: {', '.join(PriceUpdateService.SCRAPERS.keys())}"
-                        )
-                    )
-
-                # Check for cached offers from preview (avoids re-scraping)
-                cached_offers = await _get_cached_offers(provider)
-
-                if cached_offers:
-                    # Continue from where preview left off (80%)
-                    # Preview: 0% → 20% (download) → 80% (analysis done)
-                    # Refresh with cache: 80% → 90% (DB update) → 100% (done)
-                    _update_scraper_progress(f"Utilisation des données en cache pour {provider}", 82)
-                else:
-                    _update_scraper_progress(f"Téléchargement des tarifs {provider}", 20)
-
-                result = await service.update_provider(provider, cached_offers=cached_offers)
-
-                # Progress depends on whether we used cache
-                _update_scraper_progress("Mise à jour de la base de données", 90 if cached_offers else 80)
-
-                # Clear cache after use
-                if cached_offers:
-                    await _clear_cached_offers(provider)
-
-                if not result.get("success"):
-                    return APIResponse(
-                        success=False,
-                        error=ErrorDetail(
-                            code="UPDATE_FAILED",
-                            message=result.get("error", "Unknown error")  # type: ignore
-                        )
-                    )
-
-                _update_scraper_progress("Terminé", 100)
+            if provider not in PriceUpdateService.SCRAPERS:
                 return APIResponse(
-                    success=True,
-                    data={
-                        "message": f"Successfully updated {provider}" + (" (from cache)" if cached_offers else ""),
-                        "result": result,
-                        "used_cache": cached_offers is not None
-                    }
+                    success=False,
+                    error=ErrorDetail(
+                        code="INVALID_PROVIDER",
+                        message=f"Unknown provider: {provider}. Available: {', '.join(PriceUpdateService.SCRAPERS.keys())}"
+                    )
                 )
+
+            # Reading kept by the preview (avoids re-scraping)
+            cached_reading = await _get_cached_offers(provider)
+
+            if cached_reading:
+                # Continue from where preview left off (80%)
+                # Preview: 0% → 20% (download) → 80% (analysis done)
+                # Refresh with cache: 80% → 90% (DB update) → 100% (done)
+                _update_scraper_progress(f"Utilisation des données en cache pour {provider}", 82)
             else:
-                # Update all providers
-                _update_scraper_progress("Mise à jour de tous les fournisseurs", 10)
-                results = await service.update_all_providers()
+                _update_scraper_progress(f"Téléchargement des tarifs {provider}", 20)
 
-                successful = sum(1 for r in results.values() if r.get("success"))
-                failed = len(results) - successful
+            result = await service.update_provider(
+                provider,
+                fingerprint=choices.fingerprint,
+                create=choices.create,
+                close=choices.close,
+                cached=cached_reading,
+            )
 
-                total_created = sum(r.get("offers_created", 0) for r in results.values() if r.get("success"))
-                total_updated = sum(r.get("offers_updated", 0) for r in results.values() if r.get("success"))
-
+            if not result.get("success"):
                 return APIResponse(
-                    success=True,
-                    data={
-                        "message": f"Updated {successful} providers ({failed} failed)",
-                        "providers_updated": successful,
-                        "providers_failed": failed,
-                        "total_offers_created": total_created,
-                        "total_offers_updated": total_updated,
-                        "results": results
-                    }
+                    success=False,
+                    error=ErrorDetail(
+                        code=result.get("code", "UPDATE_FAILED"),
+                        message=result.get("error", "Unknown error")
+                    )
                 )
+
+            if cached_reading:
+                await _clear_cached_offers(provider)
+
+            _update_scraper_progress("Terminé", 100)
+            return APIResponse(
+                success=True,
+                data={
+                    "message": f"Successfully updated {provider}" + (" (from cache)" if cached_reading else ""),
+                    "result": result,
+                    "used_cache": cached_reading is not None
+                }
+            )
 
         except Exception as e:
             logger.error(f"Error refreshing offers: {e}", exc_info=True)

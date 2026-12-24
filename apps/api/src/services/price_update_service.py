@@ -1,16 +1,58 @@
 """Service for updating energy provider prices"""
-from typing import Dict, List, Any
-from datetime import datetime, UTC
+from dataclasses import dataclass
+from datetime import datetime, timedelta, UTC
+from typing import Any, Collection, Dict, List
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
+from sqlalchemy import select
+import inspect
 import uuid
 import logging
 
 from ..models import EnergyProvider, EnergyOffer
+from .offer_grids import PRICE_FIELDS, end_of_day, paris_day, start_of_day
+from .offer_sync_plan import Change, Creation, OfferKey, SyncPlan, build_plan, stored_price
 from .price_scrapers import EDFPriceScraper, EnercoopPriceScraper, TotalEnergiesPriceScraper, PrimeoEnergiePriceScraper, EngieScraper, AlpiqScraper, AlternaScraper, EkwateurScraper, OctopusScraper, VattenfallScraper, MintEnergieScraper
 from .price_scrapers.base import OfferData
 
 logger = logging.getLogger(__name__)
+
+# Paramètres d'OfferData : les autres clés de to_dict (is_active, price_updated_at) ne se relisent pas
+OFFER_DATA_FIELDS = frozenset(inspect.signature(OfferData).parameters)
+
+
+@dataclass
+class Reading:
+    """Prix lus chez un fournisseur ; `used_fallback` = prix codés en dur, jamais applicables."""
+
+    offers: List[OfferData]
+    used_fallback: bool = False
+    fallback_reason: str | None = None
+
+    def to_cache(self) -> Dict[str, Any]:
+        return {
+            "offers": [offer.to_dict(for_json=True) for offer in self.offers],
+            "used_fallback": self.used_fallback,
+            "fallback_reason": self.fallback_reason,
+        }
+
+    @classmethod
+    def from_cache(cls, cached: Dict[str, Any]) -> "Reading":
+        offers = []
+        for cached_offer in cached["offers"]:
+            values = {name: value for name, value in cached_offer.items() if name in OFFER_DATA_FIELDS}
+            for name in ("valid_from", "valid_to"):
+                if values.get(name):
+                    values[name] = datetime.fromisoformat(values[name])
+            offers.append(OfferData(**values))
+        return cls(offers, cached["used_fallback"], cached["fallback_reason"])
+
+
+class SyncRefused(Exception):
+    """Synchronisation refusée sans aucune écriture ; `code` est rendu tel quel par l'API."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
 
 
 class PriceUpdateService:
@@ -60,39 +102,58 @@ class PriceUpdateService:
         scraper = scraper_class(scraper_urls=None)  # type: ignore
         return scraper.scraper_urls if hasattr(scraper, 'scraper_urls') else None
 
-    async def update_all_providers(self) -> Dict[str, Any]:
-        """
-        Update prices for all providers
+    async def _find_provider(self, name: str, lock: bool = False) -> EnergyProvider | None:
+        """Fournisseur en base, relu et verrouillé jusqu'à la fin de la transaction si `lock` (sans effet sous SQLite)."""
+        query = select(EnergyProvider).where(EnergyProvider.name == name)
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return (await self.db.execute(query)).scalar_one_or_none()
 
-        Returns:
-            Dict with update results for each provider
-        """
-        results = {}
+    async def _open_offers(self, provider: EnergyProvider | None) -> List[EnergyOffer]:
+        """Grilles ouvertes du fournisseur : les grilles closes (historique) ne sont jamais comparées ni modifiées."""
+        if provider is None:
+            return []
+        result = await self.db.execute(
+            select(EnergyOffer)
+            .where(
+                EnergyOffer.provider_id == provider.id,
+                EnergyOffer.is_active.is_(True),
+                EnergyOffer.valid_to.is_(None),
+            )
+            .order_by(EnergyOffer.name, EnergyOffer.offer_type, EnergyOffer.power_kva, EnergyOffer.id)
+            .execution_options(populate_existing=True)
+        )
+        return list(result.scalars().all())
 
-        for provider_name in self.SCRAPERS.keys():
-            try:
-                result = await self.update_provider(provider_name)
-                results[provider_name] = result
-            except Exception as e:
-                logger.error(f"Error updating {provider_name}: {str(e)}", exc_info=True)
-                results[provider_name] = {"success": False, "error": str(e)}
-
-        return results
+    async def _read_prices(self, provider_name: str, provider: EnergyProvider | None) -> Reading:
+        """Lit les prix du fournisseur aux URL enregistrées en base (URL par défaut du scraper sinon)."""
+        scraper = self.SCRAPERS[provider_name](scraper_urls=provider.scraper_urls if provider else None)  # type: ignore
+        offers = await scraper.scrape()
+        return Reading(offers, scraper.used_fallback, scraper.fallback_reason)
 
     async def update_provider(
         self,
         provider_name: str,
-        cached_offers: List[Dict[str, Any]] | None = None
+        fingerprint: str | None = None,
+        create: Collection[str] = (),
+        close: Collection[str] = (),
+        cached: Dict[str, Any] | None = None,
     ) -> Dict[str, Any]:
         """
-        Update prices for a specific provider
+        Apply the plan an admin has just previewed, all or nothing
+
+        The plan is computed again from the database and the prices read: it only applies if its
+        fingerprint is the previewed one. Without a choice, nothing but the announced changes is written.
 
         Args:
             provider_name: Name of the provider (EDF, Enercoop, TotalEnergies)
-            cached_offers: Optional pre-scraped offers from preview (avoids re-scraping)
+            fingerprint: Fingerprint of the preview (mandatory)
+            create: Keys of the new offers to create (`offers_to_create[].key`)
+            close: Ids of the absent offers to close (`offers_to_deactivate[].id`)
+            cached: Optional reading kept by the preview (avoids re-scraping)
 
         Returns:
-            Dict with update results
+            Dict with update results, or `success: False` with a `code` when refused
         """
         if provider_name not in self.SCRAPERS:
             return {"success": False, "error": f"Unknown provider: {provider_name}"}
@@ -100,106 +161,113 @@ class PriceUpdateService:
         logger.info(f"Starting price update for {provider_name}")
 
         try:
-            # Get or create provider
-            provider = await self._get_or_create_provider(provider_name)
-
-            # Use cached offers if provided, otherwise scrape
-            if cached_offers:
-                logger.info(f"Using {len(cached_offers)} cached offers for {provider_name}")
-                offers = [self._offer_from_cache(offer) for offer in cached_offers]
-            else:
-                # Scrape prices (pass scraper_urls from database)
-                scraper_class = self.SCRAPERS[provider_name]
-                scraper = scraper_class(scraper_urls=provider.scraper_urls)  # type: ignore
-                offers = await scraper.scrape()
-
-            if not offers:
-                return {"success": False, "error": "No offers found", "offers_updated": 0}
-
-            # Deactivate old offers
-            await self._deactivate_old_offers(provider.id)
-
-            # Save new offers
-            created_count = 0
-            updated_count = 0
-
-            for offer_data in offers:
-                is_new = await self._save_offer(provider.id, offer_data)
-                if is_new:
-                    created_count += 1
-                else:
-                    updated_count += 1
-
+            result = await self._apply(provider_name, fingerprint, set(create), set(close), cached)
             await self.db.commit()
-
-            logger.info(
-                f"Successfully updated {provider_name}: "
-                f"{created_count} created, {updated_count} updated"
-            )
-
-            return {
-                "success": True,
-                "provider": provider_name,
-                "offers_created": created_count,
-                "offers_updated": updated_count,
-                "total_offers": len(offers),
-                "updated_at": datetime.now(UTC).isoformat(),
-            }
-
+        except SyncRefused as refusal:
+            await self.db.rollback()
+            logger.warning(f"Update of {provider_name} refused ({refusal.code})")
+            return {"success": False, "code": refusal.code, "error": str(refusal)}
         except Exception as e:
             await self.db.rollback()
             logger.error(f"Error updating {provider_name}: {str(e)}", exc_info=True)
             return {"success": False, "error": str(e)}
 
-    def _offer_from_cache(self, offer_dict: Dict[str, Any]) -> OfferData:
-        """Convert cached offer dict back to OfferData, parsing ISO date strings"""
-        # Parse ISO date strings back to datetime objects
-        valid_from = None
-        valid_to = None
-
-        if offer_dict.get("valid_from"):
-            try:
-                # Use datetime.fromisoformat() - built-in since Python 3.7
-                valid_from = datetime.fromisoformat(offer_dict["valid_from"])
-            except (ValueError, TypeError):
-                pass
-
-        if offer_dict.get("valid_to"):
-            try:
-                valid_to = datetime.fromisoformat(offer_dict["valid_to"])
-            except (ValueError, TypeError):
-                pass
-
-        return OfferData(
-            name=offer_dict["name"],
-            offer_type=offer_dict["offer_type"],
-            description=offer_dict.get("description"),
-            subscription_price=offer_dict.get("subscription_price", 0.0),
-            base_price=offer_dict.get("base_price"),
-            hc_price=offer_dict.get("hc_price"),
-            hp_price=offer_dict.get("hp_price"),
-            base_price_weekend=offer_dict.get("base_price_weekend"),
-            hp_price_weekend=offer_dict.get("hp_price_weekend"),
-            hc_price_weekend=offer_dict.get("hc_price_weekend"),
-            tempo_blue_hc=offer_dict.get("tempo_blue_hc"),
-            tempo_blue_hp=offer_dict.get("tempo_blue_hp"),
-            tempo_white_hc=offer_dict.get("tempo_white_hc"),
-            tempo_white_hp=offer_dict.get("tempo_white_hp"),
-            tempo_red_hc=offer_dict.get("tempo_red_hc"),
-            tempo_red_hp=offer_dict.get("tempo_red_hp"),
-            ejp_normal=offer_dict.get("ejp_normal"),
-            ejp_peak=offer_dict.get("ejp_peak"),
-            hc_price_winter=offer_dict.get("hc_price_winter"),
-            hp_price_winter=offer_dict.get("hp_price_winter"),
-            hc_price_summer=offer_dict.get("hc_price_summer"),
-            hp_price_summer=offer_dict.get("hp_price_summer"),
-            peak_day_price=offer_dict.get("peak_day_price"),
-            hc_schedules=offer_dict.get("hc_schedules"),
-            power_kva=offer_dict.get("power_kva"),
-            valid_from=valid_from,
-            valid_to=valid_to,
-            offer_url=offer_dict.get("offer_url"),
+        logger.info(
+            f"Successfully updated {provider_name}: {result['offers_created']} created, "
+            f"{result['offers_updated']} updated, {result['offers_closed']} closed"
         )
+        return {"success": True, "provider": provider_name, **result, "updated_at": datetime.now(UTC).isoformat()}
+
+    async def _apply(
+        self, provider_name: str, fingerprint: str | None, create: set[str], close: set[str], cached: Dict[str, Any] | None
+    ) -> Dict[str, int]:
+        """Contrôle la demande puis écrit le plan dans la transaction courante, sans la valider."""
+        if not fingerprint:
+            raise SyncRefused("PREVIEW_REQUIRED", "Prévisualisez les changements de ce fournisseur avant de les appliquer.")
+
+        # La lecture peut durer : elle précède le verrou
+        if cached:
+            reading = Reading.from_cache(cached)
+        else:
+            reading = await self._read_prices(provider_name, await self._find_provider(provider_name))
+        if not reading.offers:
+            raise ValueError("No offers found")
+        if reading.used_fallback:
+            raise SyncRefused(
+                "FALLBACK_PRICES",
+                "Les tarifs du site n'ont pas pu être lus : les prix de secours ne peuvent pas être appliqués.",
+            )
+
+        # Verrou AVANT de lire les grilles : une synchro concurrente voit le catalogue validé par la première
+        provider = await self._find_provider(provider_name, lock=True)
+        plan = build_plan(provider_name, await self._open_offers(provider), reading.offers)
+        if plan.fingerprint != fingerprint:
+            raise SyncRefused(
+                "PREVIEW_STALE",
+                "Le catalogue ou les tarifs lus ont changé depuis l'aperçu : relancez la prévisualisation.",
+            )
+        creations = {str(creation.key): creation for creation in plan.creations}
+        absent = {offer.id: offer for offer in plan.absent}
+        if create - creations.keys() or close - absent.keys():
+            raise SyncRefused(
+                "INVALID_CHOICE", "Une offre cochée ne fait pas partie de l'aperçu : relancez la prévisualisation."
+            )
+
+        if create and provider is None:
+            provider = await self._get_or_create_provider(provider_name)
+        for key, creation in creations.items():
+            if key in create and provider is not None:
+                self._create_offer(provider.id, creation)
+        for change in plan.changes:
+            if change.action == "correct":
+                self._correct_offer(change)
+            else:
+                self._replace_offer(change)
+        today = paris_day(datetime.now(UTC))
+        for offer_id in close:
+            offer = absent[offer_id]
+            # Une grille à venir n'est jamais close avant son début
+            offer.valid_to = end_of_day(max(today, paris_day(offer.valid_from)) if offer.valid_from else today)
+
+        replaced = sum(change.action == "replace" for change in plan.changes)
+        return {
+            "offers_created": len(create) + replaced,
+            "offers_updated": len(plan.changes) - replaced,
+            "offers_closed": len(close) + replaced,
+        }
+
+    def _create_offer(self, provider_id: str, creation: Creation, previous: EnergyOffer | None = None) -> None:
+        """Ouvre une grille à minuit, heure de Paris ; une information non lue est reprise de la grille remplacée."""
+        scraped = creation.scraped
+        self.db.add(
+            EnergyOffer(
+                provider_id=provider_id,
+                name=creation.key.name,
+                offer_type=creation.key.offer_type,
+                power_kva=creation.key.power_kva,
+                description=scraped.description or (previous.description if previous else None),
+                hc_schedules=scraped.hc_schedules or (previous.hc_schedules if previous else None),
+                offer_url=scraped.offer_url or (previous.offer_url if previous else None),
+                valid_from=start_of_day(creation.day),
+                price_updated_at=datetime.now(UTC),
+                **{name: stored_price(getattr(scraped, name)) for name in PRICE_FIELDS},
+            )
+        )
+
+    def _correct_offer(self, change: Change) -> None:
+        """Corrige les prix de la grille du même jour : id, dates et PDL rattachés gardés."""
+        for name in change.fields:
+            setattr(change.offer, name, stored_price(getattr(change.scraped, name)))
+        if change.scraped.offer_url:
+            change.offer.offer_url = change.scraped.offer_url
+        change.offer.price_updated_at = datetime.now(UTC)
+
+    def _replace_offer(self, change: Change) -> None:
+        """Clôt la grille à la veille (elle reste is_active, comme pour une contribution) et ouvre la nouvelle."""
+        offer = change.offer
+        offer.valid_to = end_of_day(change.day - timedelta(days=1))
+        key = OfferKey(offer.name, offer.offer_type, offer.power_kva)
+        self._create_offer(offer.provider_id, Creation(key, change.scraped, change.day), previous=offer)
 
     async def _get_or_create_provider(self, name: str) -> EnergyProvider:
         """Get existing provider or create new one with default values"""
@@ -237,70 +305,6 @@ class PriceUpdateService:
 
         return provider
 
-    async def _deactivate_old_offers(self, provider_id: str) -> None:
-        """Mark all current offers as inactive (will be replaced by new ones)"""
-        result = await self.db.execute(
-            select(EnergyOffer).where(
-                and_(
-                    EnergyOffer.provider_id == provider_id,
-                    EnergyOffer.is_active == True,  # noqa: E712
-                    EnergyOffer.valid_to.is_(None),
-                )
-            )
-        )
-        old_offers = result.scalars().all()
-
-        now = datetime.now(UTC)
-        for offer in old_offers:
-            offer.valid_to = now
-            offer.is_active = False
-
-        logger.info(f"Deactivated {len(old_offers)} old offers for provider {provider_id}")
-
-    async def _save_offer(self, provider_id: str, offer_data: OfferData) -> bool:
-        """
-        Save or update an offer
-
-        Args:
-            provider_id: Provider ID
-            offer_data: Offer data to save
-
-        Returns:
-            bool: True if new offer created, False if updated
-        """
-        # Check if similar offer exists
-        result = await self.db.execute(
-            select(EnergyOffer).where(
-                and_(
-                    EnergyOffer.provider_id == provider_id,
-                    EnergyOffer.name == offer_data.name,
-                    EnergyOffer.offer_type == offer_data.offer_type,
-                    EnergyOffer.power_kva == offer_data.power_kva,
-                    EnergyOffer.is_active == True,  # noqa: E712
-                )
-            )
-        )
-        existing_offer = result.scalar_one_or_none()
-
-        if existing_offer:
-            # Update existing offer
-            for key, value in offer_data.to_dict().items():
-                if hasattr(existing_offer, key):
-                    setattr(existing_offer, key, value)
-            existing_offer.updated_at = datetime.now(UTC)
-            logger.debug(f"Updated offer: {offer_data.name}")
-            return False
-        else:
-            # Create new offer
-            offer = EnergyOffer(
-                id=str(uuid.uuid4()),
-                provider_id=provider_id,
-                **offer_data.to_dict(),
-            )
-            self.db.add(offer)
-            logger.debug(f"Created offer: {offer_data.name}")
-            return True
-
     async def get_active_offers(self, provider_name: str | None = None) -> List[EnergyOffer]:
         """
         Get all active offers, optionally filtered by provider
@@ -336,194 +340,80 @@ class PriceUpdateService:
             return {"success": False, "error": f"Unknown provider: {provider_name}"}
 
         logger.info(f"Starting preview for {provider_name}")
+        empty: Dict[str, Any] = {
+            "offers_to_create": [], "offers_to_update": [], "offers_to_deactivate": [], "conflicts": []
+        }
 
         try:
-            # Get existing provider (without creating)
-            result = await self.db.execute(
-                select(EnergyProvider).where(EnergyProvider.name == provider_name)
-            )
-            provider = result.scalar_one_or_none()
+            provider = await self._find_provider(provider_name)
+            reading = await self._read_prices(provider_name, provider)
+            if not reading.offers:
+                return {"success": False, "error": "No offers found from scraper", **empty}
 
-            if not provider:
-                # Provider doesn't exist yet
-                logger.info(f"Provider {provider_name} does not exist yet")
-                current_offers = []
-            else:
-                # Get current active offers
-                current_result = await self.db.execute(
-                    select(EnergyOffer).where(
-                        and_(
-                            EnergyOffer.provider_id == provider.id,
-                            EnergyOffer.is_active == True,  # noqa: E712
-                        )
-                    )
-                )
-                current_offers = list(current_result.scalars().all())
-
-            # Scrape new offers (WITHOUT saving)
-            scraper_class = self.SCRAPERS[provider_name]
-            scraper = scraper_class()  # type: ignore
-            scraped_offers = await scraper.scrape()
-
-            if not scraped_offers:
-                return {
-                    "success": False,
-                    "error": "No offers found from scraper",
-                    "offers_to_create": [],
-                    "offers_to_update": [],
-                    "offers_to_deactivate": []
-                }
-
-            # Compare current offers with scraped offers
-            offers_to_create = []
-            offers_to_update = []
-            matched_current_offers = set()
-
-            for scraped_offer in scraped_offers:
-                # Try to find matching current offer
-                matching_offer = None
-                for current_offer in current_offers:
-                    if (
-                        current_offer.name == scraped_offer.name
-                        and current_offer.offer_type == scraped_offer.offer_type
-                        and current_offer.power_kva == scraped_offer.power_kva
-                    ):
-                        matching_offer = current_offer
-                        matched_current_offers.add(current_offer.id)
-                        break
-
-                if matching_offer:
-                    # Check if there are differences (would be updated)
-                    diff = self._get_offer_diff(matching_offer, scraped_offer)
-                    if diff:
-                        offers_to_update.append({
-                            "id": matching_offer.id,
-                            "name": matching_offer.name,
-                            "offer_type": matching_offer.offer_type,
-                            "power_kva": matching_offer.power_kva,
-                            "current": self._offer_to_dict(matching_offer),
-                            "new": scraped_offer.to_dict(for_json=True),
-                            "changes": diff
-                        })
-                else:
-                    # New offer to create
-                    offers_to_create.append(scraped_offer.to_dict(for_json=True))
-
-            # Offers to deactivate (current offers not matched)
-            offers_to_deactivate = []
-            for current_offer in current_offers:
-                if current_offer.id not in matched_current_offers:
-                    offers_to_deactivate.append({
-                        "id": current_offer.id,
-                        "name": current_offer.name,
-                        "offer_type": current_offer.offer_type,
-                        "power_kva": current_offer.power_kva,
-                        "subscription_price": current_offer.subscription_price,
-                        "base_price": current_offer.base_price,
-                        "hc_price": current_offer.hc_price,
-                        "hp_price": current_offer.hp_price,
-                    })
-
-            logger.info(
-                f"Preview for {provider_name}: "
-                f"{len(offers_to_create)} to create, "
-                f"{len(offers_to_update)} to update, "
-                f"{len(offers_to_deactivate)} to deactivate"
-            )
-
-            # Convert all scraped offers to dict for caching (JSON serializable)
-            all_scraped_offers = [offer.to_dict(for_json=True) for offer in scraped_offers]
+            current_offers = await self._open_offers(provider)
+            plan = build_plan(provider_name, current_offers, reading.offers)
+            preview = self._describe(plan)
+            logger.info(f"Preview for {provider_name}: {preview['summary']}")
+            preview["summary"] |= {"total_current": len(current_offers), "total_scraped": len(reading.offers)}
 
             return {
                 "success": True,
                 "provider": provider_name,
-                "offers_to_create": offers_to_create,
-                "offers_to_update": offers_to_update,
-                "offers_to_deactivate": offers_to_deactivate,
-                "scraped_offers": all_scraped_offers,  # All scraped offers for caching
-                "used_fallback": scraper.used_fallback,
-                "fallback_reason": scraper.fallback_reason,
-                "summary": {
-                    "total_current": len(current_offers),
-                    "total_scraped": len(scraped_offers),
-                    "new": len(offers_to_create),
-                    "updated": len(offers_to_update),
-                    "deactivated": len(offers_to_deactivate),
-                }
+                **preview,
+                "used_fallback": reading.used_fallback,
+                "fallback_reason": reading.fallback_reason,
+                "reading": reading.to_cache(),  # Kept by the route until the plan is applied
             }
 
         except Exception as e:
             logger.error(f"Error previewing {provider_name}: {str(e)}", exc_info=True)
-            return {"success": False, "error": str(e)}
+            return {"success": False, "error": str(e), **empty}
 
-    def _get_offer_diff(self, current_offer: EnergyOffer, scraped_offer: OfferData) -> Dict[str, Any]:
-        """
-        Compare current offer with scraped offer and return differences
-
-        Args:
-            current_offer: Current offer from database
-            scraped_offer: Scraped offer data
-
-        Returns:
-            Dict of fields that changed {field_name: {"old": value, "new": value}}
-        """
-        diff: Dict[str, Any] = {}
-        scraped_dict = scraped_offer.to_dict()
-
-        # Fields to compare
-        comparable_fields = [
-            "description", "subscription_price", "base_price", "hc_price", "hp_price",
-            "base_price_weekend", "hp_price_weekend", "hc_price_weekend",
-            "tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp",
-            "tempo_red_hc", "tempo_red_hp", "ejp_normal", "ejp_peak",
-            "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
-            "peak_day_price", "hc_schedules"
-        ]
-
-        # Price fields that should use tolerance comparison (avoid float precision issues)
-        price_fields = {
-            "subscription_price", "base_price", "hc_price", "hp_price",
-            "base_price_weekend", "hp_price_weekend", "hc_price_weekend",
-            "tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp",
-            "tempo_red_hc", "tempo_red_hp", "ejp_normal", "ejp_peak",
-            "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
-            "peak_day_price"
-        }
-
-        # Tolerance for price comparison (0.00001 = 0.001 centime)
-        PRICE_TOLERANCE = 0.00001
-
-        for field in comparable_fields:
-            current_value = getattr(current_offer, field, None)
-            new_value = scraped_dict.get(field)
-
-            # Handle None vs 0.0 comparison for numeric fields
-            if (current_value is None or current_value == 0.0) and (new_value is None or new_value == 0.0):
-                continue
-
-            # For price fields, use tolerance comparison to avoid float precision issues
-            if field in price_fields:
-                # Convert to float for comparison
-                current_float = float(current_value) if current_value is not None else 0.0
-                new_float = float(new_value) if new_value is not None else 0.0
-
-                # If difference is below tolerance, consider them equal
-                if abs(current_float - new_float) < PRICE_TOLERANCE:
-                    continue
-
-                diff[field] = {  # type: ignore[dict-item]
-                    "old": current_float,
-                    "new": new_float
-                }
-            else:
-                # For non-price fields, use exact comparison
-                if current_value != new_value:
-                    diff[field] = {  # type: ignore[dict-item]
-                        "old": current_value,
-                        "new": new_value
+    def _describe(self, plan: SyncPlan) -> Dict[str, Any]:
+        """Plan en données d'API ; `valid_from` est toujours le début de la grille qui en résulterait."""
+        updates = []
+        for change in plan.changes:
+            offer = change.offer
+            correction = change.action == "correct" and offer.valid_from is not None
+            updates.append({
+                "id": offer.id,
+                "name": offer.name,
+                "offer_type": offer.offer_type,
+                "power_kva": offer.power_kva,
+                "action": change.action,
+                "valid_from": (offer.valid_from if correction else start_of_day(change.day)).isoformat(),
+                "current": self._offer_to_dict(offer),
+                "new": change.scraped.to_dict(for_json=True) | {"name": offer.name},
+                "changes": {
+                    name: {
+                        "old": float(getattr(offer, name) or 0),
+                        "new": float(stored_price(getattr(change.scraped, name)) or 0),
                     }
-
-        return diff
+                    for name in change.fields
+                },
+            })
+        return {
+            "fingerprint": plan.fingerprint,
+            "offers_to_create": [
+                creation.scraped.to_dict(for_json=True)
+                | {
+                    "key": str(creation.key),
+                    "name": creation.key.name,
+                    "valid_from": start_of_day(creation.day).isoformat(),
+                }
+                for creation in plan.creations
+            ],
+            "offers_to_update": updates,
+            "offers_to_deactivate": [{"id": offer.id, **self._offer_to_dict(offer)} for offer in plan.absent],
+            "conflicts": [{**conflict.key._asdict(), "reason": conflict.reason} for conflict in plan.conflicts],
+            "summary": {
+                "new": len(plan.creations),
+                "updated": len(plan.changes),
+                "deactivated": len(plan.absent),
+                "unchanged": plan.unchanged,
+                "conflicts": len(plan.conflicts),
+            },
+        }
 
     def _offer_to_dict(self, offer: EnergyOffer) -> Dict[str, Any]:
         """Convert EnergyOffer model to dict for comparison"""
