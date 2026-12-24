@@ -6,10 +6,18 @@ son premier jeton donne la famille de l'outil (`MyElectricalData-Client`, `HomeA
 `python-requests`…) et sa version. On garde UNE ligne par (utilisateur, famille) dans
 `user_client_versions`, pour l'administration.
 
-Chemin chaud de l'auth (MED-156, MED-240) : la capture n'émet aucune requête SQL dans la requête. Elle
-parse l'en-tête, consulte un throttle en mémoire (par worker) et planifie une écriture de fond sur sa
-propre session courte, jamais celle de la requête. Tout est best-effort : une panne (en-tête illisible,
-base indisponible, file pleine) est avalée et ne touche jamais l'authentification.
+Chemin chaud de l'auth (MED-156, MED-240) : la capture n'émet aucune requête SQL ni aucun appel Valkey dans
+la requête. Elle parse l'en-tête, consulte un throttle en mémoire (par worker) et dépose l'écriture dans une
+file bornée, vidée par UN écrivain de fond par worker, sur sa propre session courte (MED-258 : une connexion
+PG au plus par worker pour ces écritures, au lieu de quatre).
+
+Dédoublonnage entre workers et pods (MED-258) : avant d'écrire, l'écrivain réserve
+`client_version:{user}:{famille}:{version}` dans Valkey (`SET NX EX 3600`) ; seul le gagnant écrit. Valkey
+absent ou en panne : rien n'est écrit et le throttle local est gardé (pas de nouvel essai à chaque appel
+pendant la panne). Écriture PG ratée : la clé est rendue et le throttle oublié, pour un nouvel essai.
+
+Tout est best-effort : une panne (en-tête illisible, Valkey ou base indisponible, file pleine) est avalée et
+ne touche jamais l'authentification.
 """
 
 from __future__ import annotations
@@ -18,6 +26,7 @@ import asyncio
 import logging
 import re
 import time
+from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Optional
@@ -26,6 +35,7 @@ from sqlalchemy import select
 
 from ..models import database
 from ..models.user_client_version import UserClientVersion
+from .cache import cache_service
 from .upsert import conflict_target, dialect_insert
 
 logger = logging.getLogger(__name__)
@@ -38,10 +48,13 @@ USER_AGENT_MAX = 256
 RECORD_INTERVAL_SECONDS = 3600
 # Borne mémoire du throttle (par worker) : au-delà, il est vidé (une écriture de plus par client, rien de grave).
 THROTTLE_MAX_ENTRIES = 50_000
-# Écritures de fond simultanées par worker. Après un redémarrage, le throttle est vide : la première
-# rafale d'un quart d'heure voudrait une écriture par utilisateur, en même temps, sur le pool PG (MED-240).
-# Au-delà, l'écriture est abandonnée et l'entrée du throttle effacée : elle sera retentée au prochain appel.
-MAX_INFLIGHT_WRITES = 4
+# Écritures en attente par worker, vidées une à une par un seul écrivain (MED-258 : une session PG à la fois).
+# Après un redémarrage, le throttle est vide et la première rafale :00/:30 veut une écriture par compte (banc
+# MED-240 : 60 comptes sur 3 workers). Au-delà, la capture est abandonnée AVANT toute réservation Valkey et
+# l'entrée du throttle effacée : elle sera retentée au prochain appel du compte (environ 30 min plus tard).
+WRITE_QUEUE_MAX = 256
+# Préfixe de la réservation partagée (Valkey) d'une version, posée pour RECORD_INTERVAL_SECONDS.
+SHARED_KEY_PREFIX = "client_version"
 # Familles retenues par utilisateur : le premier jeton du User-Agent est libre, un compte authentifié pourrait
 # sinon créer des lignes à volonté en le variant. Une famille de plus que le plafond est ignorée.
 MAX_FAMILIES_PER_USER = 20
@@ -138,8 +151,12 @@ def parse_client_ua(user_agent: Optional[str]) -> Optional[ClientInfo]:
 
 # (user_id, famille) -> (version, instant du dernier enregistrement)
 _throttle: dict[tuple[str, str], tuple[str, float]] = {}
-# Références fortes : asyncio ne garde qu'une référence faible aux tâches créées.
-_pending: set[asyncio.Task[None]] = set()
+# Écritures en attente de l'écrivain unique du worker : (user_id, version, instant de la capture).
+_queue: deque[tuple[str, ClientInfo, float]] = deque()
+# Écrivain en cours (référence forte : asyncio ne garde qu'une référence faible aux tâches créées).
+_writer: Optional[asyncio.Task[None]] = None
+# Horloge du throttle et de la réservation partagée (remplacée par les tests).
+_clock = time.monotonic
 
 
 def reset_throttle() -> None:
@@ -148,7 +165,7 @@ def reset_throttle() -> None:
 
 def should_record(user_id: str, info: ClientInfo, now: Optional[float] = None) -> bool:
     """Vrai (et note l'instant) si cette version doit être écrite : nouvelle, changée, ou vue il y a >= 1 h."""
-    now = time.monotonic() if now is None else now
+    now = _clock() if now is None else now
     key = (user_id, info.family)
     previous = _throttle.get(key)
     if previous is not None and previous[0] == info.version and now - previous[1] < RECORD_INTERVAL_SECONDS:
@@ -161,6 +178,51 @@ def should_record(user_id: str, info: ClientInfo, now: Optional[float] = None) -
 
 def _forget(user_id: str, info: ClientInfo) -> None:
     _throttle.pop((user_id, info.family), None)
+
+
+def shared_key(user_id: str, info: ClientInfo) -> str:
+    # La version est dans la clé : un changement de version dans l'heure reste écrit, comme should_record().
+    return f"{SHARED_KEY_PREFIX}:{user_id}:{info.family}:{info.version}"
+
+
+def _shared_ttl_ms(captured_at: Optional[float]) -> int:
+    """Durée de la réservation : jusqu'à l'instant de la CAPTURE + 1 h, pas de l'écriture (MED-258, revue).
+
+    Le throttle local est noté à la capture ; la clé n'est posée qu'après l'attente dans la file. Avec la même
+    durée, la clé survivrait de quelques secondes au throttle : les clients appelant pile à :00 et :30, l'appel
+    suivant passerait le throttle, échouerait sur la clé encore vivante et réarmerait le throttle pour une
+    heure de plus (une écriture toutes les deux heures). Une seconde au moins.
+    """
+    elapsed = 0.0 if captured_at is None else max(0.0, _clock() - captured_at)
+    return max(1000, int((RECORD_INTERVAL_SECONDS - elapsed) * 1000))
+
+
+async def claim_shared(user_id: str, info: ClientInfo, captured_at: Optional[float] = None) -> bool:
+    """Réserve l'écriture de cette version pour une heure, tous workers et pods confondus (SET NX PX).
+
+    Faux si un autre worker l'a déjà réservée, ou si Valkey est absent ou en panne (consigne MED-135 : pas
+    d'écriture sans réservation partagée ; Valkey KO rend de toute façon la passerelle inutilisable).
+    """
+    client = cache_service.redis_client
+    if client is None:
+        return False
+    try:
+        return bool(await client.set(shared_key(user_id, info), "1", nx=True, px=_shared_ttl_ms(captured_at)))
+    except Exception as exc:
+        logger.warning("[CLIENT_VERSIONS] réservation Valkey impossible (%s): %s", info.family, type(exc).__name__)
+        return False
+
+
+async def _release_shared(user_id: str, info: ClientInfo) -> None:
+    """Rend la réservation après une écriture ratée : sinon le compte serait perdu une heure pour tous les workers."""
+    client = cache_service.redis_client
+    if client is None:
+        return None
+    try:
+        await client.delete(shared_key(user_id, info))
+    except Exception as exc:
+        logger.warning("[CLIENT_VERSIONS] réservation non rendue (%s): %s", info.family, type(exc).__name__)
+    return None
 
 
 async def record_client_version(user_id: str, info: ClientInfo, now: Optional[datetime] = None) -> None:
@@ -195,44 +257,76 @@ async def record_client_version(user_id: str, info: ClientInfo, now: Optional[da
             await session.commit()
     except Exception as exc:  # best-effort : jamais d'effet sur l'appelant
         # Écriture ratée (pool saturé, base indisponible) : sans ceci, le throttle garderait l'instant noté par
-        # should_record() et l'utilisateur ne serait retenté qu'une heure plus tard.
+        # should_record() et la réservation partagée masquerait le compte une heure à tous les workers.
         _forget(user_id, info)
+        await _release_shared(user_id, info)
         logger.warning("[CLIENT_VERSIONS] écriture ignorée (%s): %s", info.family, type(exc).__name__)
     return None
 
 
-async def _record_safely(user_id: str, info: ClientInfo) -> None:
-    # record_client_version avale déjà ses erreurs (et oublie l'entrée du throttle) ; ce filet couvre le reste
-    # (annulation exclue : CancelledError n'est pas une Exception).
+async def _write_one(user_id: str, info: ClientInfo, captured_at: float) -> None:
+    # Fonctions lues dans le module à chaque appel (les tests les remplacent).
     try:
+        if not await claim_shared(user_id, info, captured_at):
+            # Déjà écrite par un autre worker dans l'heure, ou Valkey KO : throttle local gardé.
+            return None
         await record_client_version(user_id, info)
-    except Exception as exc:
+    except Exception as exc:  # filet : une erreur imprévue ne doit pas tuer l'écrivain (file bloquée)
         _forget(user_id, info)
         logger.warning("[CLIENT_VERSIONS] écriture en échec (%s): %s", info.family, type(exc).__name__)
+    return None
+
+
+async def _run_writer() -> None:
+    # Pas d'await entre le test de la file vide et la fin de la tâche : une capture voit soit l'écrivain en
+    # attente (il reprendra son élément), soit l'écrivain terminé (elle en relance un).
+    while _queue:
+        user_id, info, captured_at = _queue.popleft()
+        await _write_one(user_id, info, captured_at)
+
+
+def _adopt_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Oublie l'écrivain et la file d'une boucle précédente (fermée : cas des tests, une boucle par test)."""
+    global _writer
+    if _writer is not None and _writer.get_loop() is not loop:
+        for user_id, info, _captured_at in _queue:
+            _forget(user_id, info)
+        _queue.clear()
+        _writer = None
+    return None
+
+
+def _ensure_writer(loop: asyncio.AbstractEventLoop) -> None:
+    global _writer
+    if _writer is None or _writer.done():
+        _writer = loop.create_task(_run_writer())
+    return None
 
 
 def capture_client_version(request: Any, user: Any) -> None:
-    """Planifie l'enregistrement de la version du client de cette requête. Synchrone, sans SQL, jamais bloquant."""
+    """Dépose l'enregistrement de la version du client de cette requête. Synchrone, sans SQL ni Valkey."""
     try:
         info = parse_client_ua(request.headers.get("user-agent"))
         if info is None:
             return None
         user_id = str(user.id)
         loop = asyncio.get_running_loop()
-        if not should_record(user_id, info):
+        captured_at = _clock()
+        if not should_record(user_id, info, captured_at):
             return None
-        if len(_pending) >= MAX_INFLIGHT_WRITES:
+        _adopt_loop(loop)
+        if len(_queue) >= WRITE_QUEUE_MAX:
             _forget(user_id, info)
             return None
-        task = loop.create_task(_record_safely(user_id, info))
-        _pending.add(task)
-        task.add_done_callback(_pending.discard)
+        _queue.append((user_id, info, captured_at))
+        _ensure_writer(loop)
     except Exception as exc:
         logger.debug("[CLIENT_VERSIONS] capture ignorée: %s", type(exc).__name__)
     return None
 
 
 async def drain() -> None:
-    """Attend les écritures de fond en cours (tests, arrêt propre)."""
-    while _pending:
-        await asyncio.gather(*list(_pending), return_exceptions=True)
+    """Attend que l'écrivain ait vidé la file (tests, arrêt propre)."""
+    loop = asyncio.get_running_loop()
+    while _writer is not None and not _writer.done() and _writer.get_loop() is loop:
+        await asyncio.gather(_writer, return_exceptions=True)

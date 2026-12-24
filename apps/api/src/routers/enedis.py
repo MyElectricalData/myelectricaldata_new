@@ -3030,6 +3030,9 @@ async def delete_cache(
                 message="Access denied: You do not own this PDL."
             )
         )
+    # Termine la transaction de lecture AVANT le SCAN Valkey (MED-258) : sinon la session reste « idle in
+    # transaction » pendant tout le parcours du keyspace (des dizaines de secondes en prod, MED-141).
+    await db.commit()
 
     # Delete all consumption cache keys for this PDL
     # Cache keys format: consumption:detail:{usage_point_id}:{date}

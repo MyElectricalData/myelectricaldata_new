@@ -12,6 +12,8 @@ from src.services import client_versions as cv
 from src.services.cache import cache_service
 from src.utils import create_access_token
 
+CLAIM_SHARED_ORIGINAL = getattr(cv, 'claim_shared', None)
+
 @pytest.fixture(autouse=True)
 def throttle():
     cv.reset_throttle()
@@ -22,6 +24,7 @@ async def contexte(monkeypatch):
     monkeypatch.setattr(settings, 'REQUIRE_EMAIL_VERIFICATION', False)
     monkeypatch.setattr(type(settings), 'CLIENT_MODE', property(lambda self: False))
     monkeypatch.setattr(cache_service, 'redis_client', None)
+    monkeypatch.setattr(cv, 'claim_shared', AsyncMock(return_value=True), raising=False)
     moteur = create_async_engine('sqlite+aiosqlite:///:memory:')
     async with moteur.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
@@ -188,13 +191,19 @@ async def test_capture_sans_sql_synchrone(contexte):
 @pytest.mark.parametrize('panne', ['absent', 'exception'])
 async def test_valkey_indisponible(contexte, monkeypatch, variante, panne):
     session, user, _, appels, _ = contexte
+    assert CLAIM_SHARED_ORIGINAL is not None, "le service doit exposer claim_shared pour réserver la version"
+    monkeypatch.setattr(cv, 'claim_shared', CLAIM_SHARED_ORIGINAL)
     if panne == 'exception':
         class ValkeyEnPanne:
-            async def get(self, *args): raise ConnectionError('Valkey indisponible')
+            async def get(self, *args):
+                raise ConnectionError('Valkey indisponible')
+
+            async def set(self, *args, **kwargs):
+                raise ConnectionError('Valkey indisponible')
         monkeypatch.setattr(cache_service, 'redis_client', ValkeyEnPanne())
     assert (await appeler(variante, session, user.client_secret)).id == user.id
     await cv.drain()
-    assert appels == [(user.id, 'MyElectricalData-Client', '2.49.2')]
+    assert appels == [], "aucune écriture quand Valkey est indisponible"
 
 def test_capture_sans_boucle_et_ua_invalide(monkeypatch):
     class RequeteInvalide:
