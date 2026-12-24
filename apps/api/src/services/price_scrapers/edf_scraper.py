@@ -17,7 +17,7 @@ NOMBRE = re.compile(r"\d+(?:[.,]\d+)?")
 
 
 class GrilleInattendueError(Exception):
-    """La grille Tarif Bleu contient une ligne de tarif que le scraper ne sait pas lire (MED-281).
+    """La grille Tarif Bleu a une ligne de tarif illisible ou une option sans aucune ligne (MED-281).
 
     Elle interrompt tout le scraping EDF : appliquer un résultat partiel désactiverait les offres
     absentes. Un seul argument, le message : l'erreur revient du processus de lecture du PDF (pickle).
@@ -149,7 +149,7 @@ class EDFPriceScraper(BasePriceScraper):
             List[OfferData]: List of all EDF offers (Tarif Bleu + Zen Week-End)
 
         Raises:
-            GrilleInattendueError: If a Tarif Bleu row cannot be read (no partial result)
+            GrilleInattendueError: If a Tarif Bleu row or option cannot be read (no partial result)
             Exception: If scraping fails for any reason
         """
         all_offers = []
@@ -232,7 +232,7 @@ class EDFPriceScraper(BasePriceScraper):
             List[OfferData]: Extracted offers or empty list if parsing fails
 
         Raises:
-            GrilleInattendueError: If a tariff row does not have the expected shape
+            GrilleInattendueError: If a tariff row does not have the expected shape, or an option has no row
         """
         try:
             offers = []
@@ -244,6 +244,14 @@ class EDFPriceScraper(BasePriceScraper):
                     text += page.extract_text() or ""
 
                 base_prices, hc_hp_prices = self._extract_base_and_hc_hp_prices(text)
+                tempo_prices = self._extract_tempo_prices(text)
+
+                options = {"Base": base_prices, "Heures Creuses": hc_hp_prices, "Tempo": tempo_prices}
+                missing = [option for option, prices in options.items() if not prices]
+                if missing:
+                    raise GrilleInattendueError(
+                        f"Option sans aucune ligne dans la grille Tarif Bleu : {', '.join(missing)}"
+                    )
 
                 # BASE prices (Option Base)
                 if base_prices:
@@ -276,8 +284,7 @@ class EDFPriceScraper(BasePriceScraper):
                             )
                         )
 
-                # Extract TEMPO prices
-                tempo_prices = self._extract_tempo_prices(text)
+                # TEMPO prices (Option Tempo)
                 if tempo_prices:
                     for power, prices in tempo_prices.items():
                         offers.append(
@@ -307,10 +314,15 @@ class EDFPriceScraper(BasePriceScraper):
 
     @staticmethod
     def _read_row(line: str) -> list[float] | None:
-        """Nombres d'une ligne de tarif, mots collés par l'extraction ignorés ; None si ce n'en est pas une"""
-        if not LIGNE_TARIF.search(line):
-            return None
-        return [float(token.replace(',', '.')) for token in line.split() if NOMBRE.fullmatch(token)]
+        """
+        Nombres d'une ligne de tarif, mots collés par l'extraction ignorés ; None si ce n'en est pas une
+
+        Une ligne faite uniquement de nombres en est toujours une, même réduite à sa puissance (« 36 »).
+        """
+        tokens = line.split()
+        numbers = [float(token.replace(',', '.')) for token in tokens if NOMBRE.fullmatch(token)]
+        only_numbers = bool(numbers) and len(numbers) == len(tokens)
+        return numbers if only_numbers or LIGNE_TARIF.search(line) else None
 
     @staticmethod
     def _add_row(prices: dict, values: list[float], keys: tuple[str, ...], line: str) -> None:
@@ -337,13 +349,14 @@ class EDFPriceScraper(BasePriceScraper):
           3 = Base                "36 53,88 19,85"
           4 = Heures Creuses      "36 53,88 21,42 15,89"
           7 = Base puis HC        "9 19,88 19,85 6 15,86 21,42 15,89"
+        Un seul des deux intitulés suffit à ouvrir la lecture : l'autre peut changer de libellé.
         """
         base_prices: dict = {}
         hc_hp_prices: dict = {}
         in_section = False
 
         for line in text.split('\n'):
-            if 'Option Base' in line:
+            if 'Option Base' in line or 'Option Heures Creuses' in line:
                 in_section = True
                 continue
             if in_section and 'Option Tempo' in line:

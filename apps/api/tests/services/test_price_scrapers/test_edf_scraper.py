@@ -161,13 +161,14 @@ async def test_ancienne_grille(grilles_edf):
 
 
 @pytest.mark.parametrize(("originale", "fautive"), [
+    ("36 53,88 21,42 15,89", "36"),
     ("36 53,88 21,42 15,89", "36 53,88"),
     ("36 53,88 21,42 15,89", "36 53,88 21,42"),
     ("36 53,88 21,42 15,89", "42 53,88 21,42 15,89"),
     ("36 53,88 21,42 15,89", "36 53,88 21,42 15,89 1"),
     ("36 53,88 21,42 15,89", "36 53,88 21,42 15,89 1 2"),
     ("36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "36 53,76 13,56 16,54 15,36 19,21 16,15"),
-], ids=["base-hc-2", "hc-amputee-vue-comme-base", "puissance-inconnue", "base-hc-5", "base-hc-6", "tempo-7"])
+], ids=["puissance-seule", "base-hc-2", "hc-amputee-vue-comme-base", "puissance-inconnue", "base-hc-5", "base-hc-6", "tempo-7"])
 async def test_rejette_ligne_inattendue(grilles_edf, originale, fautive, caplog):
     url = EDFPriceScraper.TARIFF_BLEU_URL
     assert originale in grilles_edf[url].splitlines()
@@ -175,11 +176,36 @@ async def test_rejette_ligne_inattendue(grilles_edf, originale, fautive, caplog)
     scraper = EDFPriceScraper()
     with pytest.raises(Exception) as erreur:
         await scraper.fetch_offers()
-    assert fautive in str(erreur.value)
+    assert f"« {fautive} »" in str(erreur.value)
     caplog.clear()
     with caplog.at_level(logging.ERROR):
         assert await scraper.scrape() == []
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+async def test_intitule_base_renomme(grilles_edf):
+    """Les deux tableaux sont côte à côte : un seul intitulé reconnu suffit à les lire"""
+    url = EDFPriceScraper.TARIFF_BLEU_URL
+    assert "Option Base (TTC)" in grilles_edf[url]
+    grilles_edf[url] = grilles_edf[url].replace("Option Base (TTC)", "Option de Base (TTC)")
+    offres = [o for o in await EDFPriceScraper().fetch_offers() if o.name == "Tarif Bleu"]
+    for option in ("BASE", "HC_HP"):
+        assert {o.power_kva for o in offres if o.offer_type == option} == ABONNEMENTS.keys()
+
+
+@pytest.mark.parametrize(("grille", "manquantes"), [
+    ("Base 36\nOption Tempo\n36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "Base, Heures Creuses"),
+    ("Option Base\n36 53,88 19,85\nOption Tempo\n36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "Heures Creuses"),
+    ("Option Base Option Heures Creuses\n36 53,88 19,85 36 53,88 21,42 15,89", "Tempo"),
+    ("", "Base, Heures Creuses, Tempo"),
+], ids=["base-et-hc", "hc", "tempo", "vide"])
+async def test_rejette_option_sans_ligne(grilles_edf, grille, manquantes):
+    """Une option disparue sans erreur ferait désactiver toutes ses offres"""
+    grilles_edf[EDFPriceScraper.TARIFF_BLEU_URL] = grille
+    scraper = EDFPriceScraper()
+    with pytest.raises(edf_scraper.GrilleInattendueError, match=f": {manquantes}$"):
+        await scraper.fetch_offers()
+    assert await scraper.scrape() == []
 
 
 def _pdf(lignes):
@@ -205,7 +231,8 @@ def _pdf(lignes):
 async def test_garde_fou_a_travers_le_processus_pdf(grilles_edf, monkeypatch, derniere):
     """Le PDF est lu dans un autre processus : l'erreur du garde-fou doit en revenir (pickle)."""
     url = EDFPriceScraper.TARIFF_BLEU_URL
-    contenu = _pdf(["Option Base Option Heures Creuses", "36 53,88 19,85", derniere, "Option Tempo"])
+    tempo = "36 53,76 13,56 16,54 15,36 19,21 16,15 72,95"
+    contenu = _pdf(["Option Base Option Heures Creuses", "36 53,88 19,85", derniere, "Option Tempo", tempo])
 
     async def lire_dans_un_processus(fonction, _contenu):
         return await base.run_sync_in_process(fonction, contenu)
@@ -217,5 +244,5 @@ async def test_garde_fou_a_travers_le_processus_pdf(grilles_edf, monkeypatch, de
             await scraper.fetch_offers()
         return
     offres = [o for o in await scraper.fetch_offers() if o.name == "Tarif Bleu"]
-    assert {(o.offer_type, o.power_kva) for o in offres} == {("BASE", 36), ("HC_HP", 36)}
+    assert {(o.offer_type, o.power_kva) for o in offres} == {("BASE", 36), ("HC_HP", 36), ("TEMPO", 36)}
     assert next(o for o in offres if o.offer_type == "BASE").base_price == pytest.approx(0.1985)
