@@ -51,9 +51,9 @@ function simulerApercu(modifications: Partial<typeof apercu> = {}) {
       preview: { [fournisseur]: {
         ...valeurs,
         summary: {
-          to_create: valeurs.offers_to_create.length,
-          to_update: valeurs.offers_to_update.length,
-          to_deactivate: valeurs.offers_to_deactivate.length,
+          new: valeurs.offers_to_create.length,
+          updated: valeurs.offers_to_update.length,
+          deactivated: valeurs.offers_to_deactivate.length,
           conflicts: valeurs.conflicts.length,
         },
       } },
