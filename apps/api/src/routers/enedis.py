@@ -125,15 +125,15 @@ async def get_adapter_for_user(user: User) -> tuple:
 
 async def verify_pdl_ownership(usage_point_id: str, user: User, db: AsyncSession) -> bool:
     """Verify that the PDL belongs to the current user and is active"""
+    # Une colonne et non la ligne entière (MED-280) : chaque route Enedis passe ici, l'objet n'était pas lu
     result = await db.execute(
-        select(PDL).where(
+        select(PDL.id).where(
             PDL.user_id == user.id,
             PDL.usage_point_id == usage_point_id,
             PDL.is_active == True  # noqa: E712
         )
     )
-    pdl = result.scalar_one_or_none()
-    return pdl is not None
+    return result.scalar_one_or_none() is not None
 
 
 async def get_pdl_with_owner(
@@ -921,10 +921,8 @@ async def _read_global_token(db: AsyncSession) -> Token | None:
     return result.scalar_one_or_none()
 
 
-def _global_token_expired(token: Token | None) -> bool:
-    if token is None:
-        return True
-    expires = token.expires_at.replace(tzinfo=UTC) if token.expires_at.tzinfo is None else token.expires_at
+def _global_token_expired(expires_at: datetime) -> bool:
+    expires = expires_at.replace(tzinfo=UTC) if expires_at.tzinfo is None else expires_at
     return expires <= datetime.now(UTC)
 
 
@@ -993,10 +991,16 @@ async def _resolve_global_token(db: AsyncSession) -> str | TokenError:
     """
     global _global_token_renewal
 
-    token = await _read_global_token(db)
-    if not _global_token_expired(token):
-        assert token is not None
-        return token.access_token
+    # Deux colonnes et non l'objet (MED-280) : lu à chaque requête Enedis ; le renouvellement relit la ligne entière
+    row = (
+        await db.execute(
+            select(Token.access_token, Token.expires_at)
+            .where(Token.user_id.is_(None), Token.usage_point_id == "__global__")
+            .limit(1)
+        )
+    ).one_or_none()
+    if row is not None and not _global_token_expired(row.expires_at):
+        return str(row.access_token)
 
     if db.in_transaction():
         await db.commit()  # rend la connexion avant toute attente Enedis
