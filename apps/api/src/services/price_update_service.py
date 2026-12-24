@@ -144,7 +144,7 @@ class PriceUpdateService:
     @staticmethod
     def _unreadable(provider_name: str, reason: str | None) -> str:
         """Message d'écran d'une lecture sans aucun tarif exploitable."""
-        return f"Les tarifs de {provider_name} n'ont pas pu être lus : {reason or 'raison inconnue'}."
+        return f"Lecture des tarifs {provider_name} impossible : {reason or 'raison inconnue'}."
 
     async def update_provider(
         self,
