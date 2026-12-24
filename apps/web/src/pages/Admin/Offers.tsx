@@ -1977,7 +1977,7 @@ export default function Offers() {
                   {previewData.new_offers && previewData.new_offers.length > 0 ? (
                     <div className="space-y-3">
                       <p className="text-sm text-gray-600 dark:text-gray-400">
-                        Aucune grille ouverte ne porte ce nom. Vérifiez qu’il ne s’agit pas d’une offre déjà au catalogue sous un autre nom, puis cochez les offres à créer.
+                        Aucune grille ouverte n’a à la fois ce nom, ce type et cette puissance. Vérifiez qu’il ne s’agit pas d’une offre déjà au catalogue sous un autre nom, puis cochez les offres à créer.
                       </p>
                       {previewData.new_offers.map((offer: any) => (
                         <div

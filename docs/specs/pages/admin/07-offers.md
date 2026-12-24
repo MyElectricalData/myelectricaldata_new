@@ -46,7 +46,7 @@ Section avec carte par fournisseur :
 4 onglets avec compteurs (MED-282) :
 
 - **Mises a jour** (fond bleu) : grilles ouvertes dont un prix change, avec diff des prix et date de debut. Seul onglet applique sans choix
-- **Nouvelles offres** (fond vert) : noms lus sans grille ouverte, une case **decochee** par offre
+- **Nouvelles offres** (fond vert) : offres lues sans grille ouverte de memes nom, type et puissance, une case **decochee** par offre
 - **Absentes du site** : offres ouvertes que la lecture ne contient pas, une case **decochee** par offre ; elles restent ouvertes sauf si cochees
 - **Conflits** (fond ambre) : motif en francais, jamais appliques
 

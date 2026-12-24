@@ -215,9 +215,10 @@ Par défaut, seuls les administrateurs ont accès à ces endpoints.
 
 Le système conserve un historique des tarifs :
 
-- **Nouvelles offres** → Créées avec `valid_from` = date du jour
-- **Offres existantes** → `valid_to` est défini lors de la mise à jour
-- **Offres inactives** → `is_active = false`
+- **Nouvelle grille** → `valid_from` = minuit (heure de Paris) du jour lu chez le fournisseur, du jour courant si la lecture n'est pas datée
+- **Grille remplacée** → `valid_to` = la veille à 23:59:59, elle reste `is_active`
+- **Offre absente du site et cochée** → `valid_to` = fin du jour, elle reste `is_active`
+- **Prix inchangés** → aucune écriture
 
 Cela permet de :
 - Comparer l'évolution des prix dans le temps
