@@ -1,12 +1,11 @@
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, func, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from datetime import date, datetime, time, timedelta, UTC
-from zoneinfo import ZoneInfo
+from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
 from ..models.database import get_db
 from ..schemas import APIResponse, ErrorDetail
@@ -14,6 +13,15 @@ from ..middleware import get_current_user, require_permission, require_action, r
 from ..services.email import email_service
 from ..services.slack import slack_service
 from ..services.offers import get_all_offer_types
+from ..services.offer_grids import (
+    PARIS as PARIS,
+    PRICE_FIELDS as PRICE_FIELDS,
+    end_of_day as end_of_day,
+    paris_day as paris_day,
+    same_price as same_price,
+    start_of_day as start_of_day,
+    to_price as to_price,
+)
 from ..services.offer_names import clean_offer_name
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
 from ..config import settings
@@ -24,50 +32,6 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/energy", tags=["Energy Offers"])
-
-
-PARIS = ZoneInfo("Europe/Paris")
-
-# Champs tarifaires d'une offre : une modification de l'un d'eux, et d'eux seuls, date les prix
-PRICE_FIELDS: tuple[str, ...] = (
-    "subscription_price", "base_price", "hc_price", "hp_price",
-    "base_price_weekend", "hc_price_weekend", "hp_price_weekend",
-    "tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp", "tempo_red_hc", "tempo_red_hp",
-    "ejp_normal", "ejp_peak",
-    "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
-    "peak_day_price",
-)
-
-
-def start_of_day(day: date) -> datetime:
-    """Minuit d'un jour à l'heure de Paris, en UTC (convention du valid_from d'une grille)."""
-    return datetime.combine(day, time(0), tzinfo=PARIS).astimezone(UTC)
-
-
-def paris_day(instant: datetime) -> date:
-    """Jour de Paris d'un instant ; un instant sans fuseau est lu en UTC."""
-    aware = instant if instant.tzinfo else instant.replace(tzinfo=UTC)
-    return aware.astimezone(PARIS).date()
-
-
-def to_price(value: object) -> Decimal | None:
-    """Prix lu en Decimal ; None ou chaîne vide = pas de prix, valeur illisible = ValueError."""
-    if value is None or value == "":
-        return None
-    if isinstance(value, bool):
-        raise ValueError(f"Prix illisible: {value!r}")
-    try:
-        price = Decimal(str(value))
-    except InvalidOperation as exc:
-        raise ValueError(f"Prix illisible: {value!r}") from exc
-    if not price.is_finite():
-        raise ValueError(f"Prix illisible: {value!r}")
-    return price
-
-
-def same_price(left: object, right: object) -> bool:
-    """Deux prix égaux en valeur décimale (0.25 == Decimal('0.25000')), None compris."""
-    return to_price(left) == to_price(right)
 
 
 def safe_offer_url(value: object) -> str | None:
@@ -105,15 +69,6 @@ def parse_iso_datetime(value: str | None) -> datetime | None:
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
     except (ValueError, AttributeError, TypeError):
         return None
-
-
-def end_of_day(day: date) -> datetime:
-    """Dernière seconde d'un jour à l'heure de Paris, en UTC.
-
-    Une offre close « au 31/07 » reste en vigueur tout le 31/07 pour le simulateur et l'export HA,
-    qui comparent valid_to à l'instant présent ; le front, lui, lit le jour 'YYYY-MM-DD'.
-    """
-    return datetime.combine(day, time(23, 59, 59), tzinfo=PARIS).astimezone(UTC)
 
 
 def parse_valid_to(raw: str) -> datetime:
