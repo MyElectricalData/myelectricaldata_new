@@ -1,0 +1,79 @@
+"""MED-282 : applique les deux scénarios à chaque catalogue embarqué, sans téléchargement."""
+
+from collections import Counter
+from datetime import timedelta
+from decimal import Decimal
+
+import pytest
+from sqlalchemy import Numeric
+
+from src.models import EnergyOffer
+from src.services.price_update_service import PriceUpdateService
+from tests.unit.med282_support import DECEMBRE, FEVRIER, debut_paris, ouvertes, ouvrir_banc, totaux
+
+
+PRIX = [c.name for c in EnergyOffer.__table__.columns if isinstance(c.type, Numeric)]
+
+
+def cle(offre):
+    return offre["name"], offre["offer_type"], offre["power_kva"]
+
+
+@pytest.mark.parametrize(
+    ("nom", "scraper"), list(PriceUpdateService.SCRAPERS.items()), ids=list(PriceUpdateService.SCRAPERS)
+)
+@pytest.mark.parametrize("hausse", [False, True], ids=["identique", "hausse"])
+async def test_catalogue_du_fournisseur(monkeypatch, nom, scraper, hausse):
+    # Les vrais jeux de secours fournissent uniquement les données d'essai : la lecture simulée réussit.
+    lecture = scraper()._get_fallback_offers()
+    assert lecture, f"Catalogue embarqué vide pour {nom}"
+    for offre in lecture:
+        offre.valid_from = FEVRIER
+        offre.valid_to = None
+    async with ouvrir_banc(monkeypatch, nom) as banc:
+        grilles = [o.to_dict() for o in lecture]
+        anciennes = await banc.semer(*grilles)
+        historiques = await banc.semer(
+            *(
+                o | {"valid_from": FEVRIER - timedelta(days=31), "valid_to": FEVRIER - timedelta(seconds=1)}
+                for o in grilles
+            )
+        )
+        inconnue = await banc.offre(name="Contrat local hors catalogue")
+        pdl = await banc.pdl(anciennes[0])
+        avant = await banc.photo()
+        if hausse:
+            for offre in lecture:
+                offre.valid_from = DECEMBRE
+                for champ in PRIX:
+                    prix = getattr(offre, champ)
+                    if prix is not None:
+                        setattr(
+                            offre, champ, float((Decimal(str(prix)) * Decimal("1.10")).quantize(Decimal("0.00001")))
+                        )
+        banc.simuler(lecture)
+        plan, rep = await banc.synchroniser()
+        apres = await banc.photo()
+        assert await banc.selection(pdl) == anciennes[0], "La sélection du PDL a changé"
+        if not hausse:
+            assert apres == avant, f"La lecture identique de {nom} a modifié energy_offers"
+            assert plan.get("summary", {}).get("unchanged") == len(grilles)
+            totaux(rep)
+            return
+
+        assert apres.get(inconnue) == avant[inconnue], f"{nom} a fermé l'offre locale sans confirmation"
+        assert all(apres.get(i) == avant[i] for i in historiques), f"{nom} a modifié l'historique"
+        actives = ouvertes(apres)
+        assert Counter(map(cle, actives.values())) == Counter(map(cle, ouvertes(avant).values()))
+        assert len(apres) == len(avant) + len(lecture)
+        par_cle = {cle(o): o for o in actives.values()}
+        debut = debut_paris(DECEMBRE)
+        for ancienne, offre in zip(anciennes, lecture, strict=True):
+            nouvelle = par_cle[cle(avant[ancienne])]
+            assert nouvelle["id"] not in avant and nouvelle["valid_from"] == debut
+            assert apres[ancienne]["is_active"] and apres[ancienne]["valid_to"] == debut - timedelta(seconds=1)
+            assert all(apres[ancienne][k] == avant[ancienne][k] for k in PRIX)
+            for champ in PRIX:
+                prix = getattr(offre, champ)
+                assert (nouvelle[champ] or 0) == Decimal(str(prix or 0)), (nom, cle(nouvelle), champ)
+        totaux(rep, creees=len(lecture), closes=len(lecture))
