@@ -6,7 +6,7 @@ This directory contains scrapers for automatically fetching and updating energy 
 
 | Provider | File | Offers | Source Type |
 |----------|------|--------|-------------|
-| EDF | `edf_scraper.py` | 49 | 2 PDFs |
+| EDF | `edf_scraper.py` | 51 | 2 PDFs |
 | Enercoop | `enercoop_scraper.py` | 33 | 1 PDF |
 | TotalEnergies | `totalenergies_scraper.py` | 34 | 2 PDFs |
 | Priméo Énergie | `primeo_scraper.py` | 17 | 1 PDF |
