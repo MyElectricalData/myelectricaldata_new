@@ -86,12 +86,14 @@ async def test_inchangee_conserve_toutes_les_colonnes_et_le_pdl(banc, champs):
 async def test_correction_du_meme_jour_de_paris_en_place(banc):
     ancienne = await banc.offre()
     pdl = await banc.pdl(ancienne)
+    avant = await banc.photo()
     banc.simuler([lue(valid_from=FEVRIER + timedelta(hours=12), base_price=0.200006)])
     plan, rep = await banc.synchroniser()
     photo = await banc.photo()
     assert set(ouvertes(photo)) == {ancienne}, "Une correction doit conserver l'id"
     assert len(photo) == 1 and photo[ancienne]["valid_from"] == FEVRIER
     assert photo[ancienne]["base_price"] == Decimal("0.20001")
+    assert photo[ancienne]["price_updated_at"] > avant[ancienne]["price_updated_at"]
     assert await banc.selection(pdl) == ancienne
     verifier_action(plan, ancienne, "correct", FEVRIER)
     totaux(rep, corrigees=1)
@@ -203,6 +205,39 @@ async def test_absente_cochee_fermee_en_fin_de_jour(banc):
     assert fermee["is_active"] and await banc.selection(pdl) == ancienne
     assert [o.get("id") for o in plan.get("offers_to_deactivate", [])] == [ancienne]
     totaux(rep, closes=1)
+
+
+async def test_absente_a_date_future_jamais_close_avant_son_debut(banc):
+    debut = debut_paris(datetime.now(UTC) + timedelta(days=10))
+    future = await banc.offre(name="Grille à venir", valid_from=debut)
+    banc.simuler([lue()])
+    _, rep = await banc.synchroniser(fermer=[future])
+    fermee = (await banc.photo())[future]
+    assert fermee["valid_to"] == datetime.combine(debut.astimezone(PARIS).date(), time(23, 59, 59), PARIS)
+    totaux(rep, closes=1)
+
+
+async def test_fournisseur_absent_en_base_cree_avec_les_offres_cochees(banc):
+    async with banc.sessions.begin() as db:
+        await db.delete(await db.get(EnergyProvider, banc.fournisseur.id))
+    banc.simuler([lue(name="Première"), lue(name="Seconde")])
+    plan, rep = await banc.synchroniser(creer=["Première"])
+    assert [o["name"] for o in (await banc.photo()).values()] == ["Première"], "Seule la case cochée est créée"
+    assert [o.get("name") for o in plan.get("offers_to_create", [])] == ["Première", "Seconde"]
+    totaux(rep, creees=1)
+
+
+async def test_apercu_de_tous_les_fournisseurs_signale_repli_et_conflits(banc):
+    await banc.offre()
+    for nom in PriceUpdateService.SCRAPERS:
+        banc.simuler([lue(base_price=0.1)], repli=nom == "EDF", fournisseur=nom)
+    avant = await banc.photo()
+    rep = (await banc.client.get("/admin/offers/preview")).json()
+    assert await banc.photo() == avant
+    plans = rep["data"]["preview"]
+    assert set(plans) == set(PriceUpdateService.SCRAPERS)
+    assert {nom for nom, plan in plans.items() if plan.get("used_fallback")} == {"EDF"}
+    assert all(plan.get("fingerprint") and plan.get("conflicts") == [] for plan in plans.values()), plans["EDF"]
 
 
 @pytest.mark.parametrize("tous", [False, True], ids=["sans_empreinte", "sans_fournisseur"])
