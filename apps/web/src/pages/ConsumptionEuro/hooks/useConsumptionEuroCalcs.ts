@@ -12,12 +12,15 @@ import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useConsumptionDetailCache } from './useConsumptionDetailCache'
 import { tempoColorsFetchStart, tempoDayOf } from '@/utils/simulatorCalendar'
+import { gridForDay } from '@/utils/regulatedTariff'
 
 interface UseConsumptionEuroCalcsProps {
   selectedPDL: string | null
   selectedPDLDetails: PDL | undefined
   selectedOffer: SelectedOfferWithProvider | null
   hcHpCalculationTrigger: number
+  /** Grilles successives d'une offre au tarif réglementé (MED-284) ; vide ou absent : prix de l'offre à toute date */
+  regulatedGrids?: EnergyOffer[]
 }
 
 // Parse price that may be string (Decimal) or number
@@ -113,12 +116,22 @@ const tempoUncoloredSummary = (days: Set<string>) => {
   }
 }
 
+// Jours sans grille réglementée connue d'une période : nombre, premier et dernier jour (YYYY-MM-DD)
+const unknownGridSummary = (days: Set<string>) => {
+  const sorted = Array.from(days).sort()
+  return {
+    unknownGridDays: sorted.length,
+    ...(sorted.length > 0 ? { unknownGridFirstDay: sorted[0], unknownGridLastDay: sorted[sorted.length - 1] } : {})
+  }
+}
+
 export function useConsumptionEuroCalcs({
   selectedPDL,
   selectedPDLDetails,
   selectedOffer,
   // Ignoré : le calcul suit le cache par abonnement (MED-181), plus un compteur posé par la page
-  hcHpCalculationTrigger: _hcHpCalculationTrigger
+  hcHpCalculationTrigger: _hcHpCalculationTrigger,
+  regulatedGrids
 }: UseConsumptionEuroCalcsProps) {
   // Relevés du cache suivis par abonnement (MED-181) : le calcul suit chaque lot d'un « Récupérer », même tardif
   const detailResponses = useConsumptionDetailCache(selectedPDL)
@@ -282,6 +295,19 @@ export function useConsumptionEuroCalcs({
     const defaultPrices = getOfferPrices(selectedOffer)
     const subscriptionMonthly = parsePrice(selectedOffer.subscription_price)
 
+    // Tarif réglementé (MED-284) : grille en vigueur chaque jour civil de Paris, cherchée une fois par jour. Un jour
+    // sans grille connue garde les prix de l'offre choisie, et il est signalé
+    const isRegulated = !!regulatedGrids && regulatedGrids.length > 0
+    const gridsByDay = new Map<string, EnergyOffer | null>()
+    const gridOfDay = (day: string): EnergyOffer | null => {
+      let grid = gridsByDay.get(day)
+      if (grid === undefined) {
+        grid = gridForDay(regulatedGrids ?? [], day)
+        gridsByDay.set(day, grid)
+      }
+      return grid
+    }
+
     const dayLabel = (date: Date) => date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
     const result = prepared.periods.map(period => {
@@ -290,6 +316,8 @@ export function useConsumptionEuroCalcs({
       const zenFlexUnknownDays = new Set<string>()
       // Jours Tempo sans couleur (MED-273) : non chiffrables, exclus des euros, des kWh et des jours couverts
       const tempoUncoloredDays = new Set<string>()
+      // Jours avec relevés chiffrés sans grille réglementée connue (MED-284)
+      const unknownGridDays = new Set<string>()
 
       // Group by month
       const monthlyData: Record<string, {
@@ -308,6 +336,8 @@ export function useConsumptionEuroCalcs({
         // Get the price for this reading
         let hcPrice = defaultPrices.hcPrice
         let hpPrice = defaultPrices.hpPrice
+        // La couleur Tempo suit la journée de 6 h à 6 h (dateKey), la grille le jour civil (dayKey)
+        const grid = isRegulated ? gridOfDay(dayKey) : null
         if (isTempo) {
           const tempoColor = tempoColorMap.get(reading.dateKey)
           if (!tempoColor) {
@@ -316,10 +346,16 @@ export function useConsumptionEuroCalcs({
             tempoUncoloredDays.add(reading.dateKey)
             return
           }
-          const tempoPrices = getTempoPrices(selectedOffer, tempoColor)
+          const tempoPrices = getTempoPrices(grid ?? selectedOffer, tempoColor)
           hcPrice = tempoPrices.hcPrice
           hpPrice = tempoPrices.hpPrice
+        } else if (grid) {
+          const gridPrices = getOfferPrices(grid)
+          hcPrice = gridPrices.hcPrice
+          hpPrice = gridPrices.hpPrice
         }
+        // Après l'exclusion des jours Tempo sans couleur : un jour non chiffré n'est pas un jour sans grille
+        if (isRegulated && !grid) unknownGridDays.add(dayKey)
 
         if (!monthlyData[monthKey]) {
           monthlyData[monthKey] = {
@@ -353,16 +389,20 @@ export function useConsumptionEuroCalcs({
         const data = monthlyData[monthKey]
         const totalKwh = data.hcKwh + data.hpKwh
 
-        // Tempo et Zen Flex : coûts calculés relevé par relevé (prix du jour)
+        // Tempo, Zen Flex et tarif réglementé : coûts calculés relevé par relevé (prix du jour)
         // Autres types : calculés ici
-        const pricedPerReading = isTempo || isZenFlex
+        const pricedPerReading = isTempo || isZenFlex || isRegulated
         const hcCost = pricedPerReading ? data.hcCost : data.hcKwh * defaultPrices.hcPrice
         const hpCost = pricedPerReading ? data.hpCost : data.hpKwh * defaultPrices.hpPrice
         const consumptionCost = hcCost + hpCost
 
         // Subscription cost for the month (prorated for partial months)
         const daysInMonth = new Date(parseInt(monthKey.split('-')[0]), parseInt(monthKey.split('-')[1]), 0).getDate()
-        const subscriptionCost = (data.daysWithData.size / daysInMonth) * subscriptionMonthly
+        // Tarif réglementé : même prorata, chaque jour à l'abonnement de sa grille
+        const subscriptionCost = isRegulated
+          ? Array.from(data.daysWithData).reduce(
+              (sum, day) => sum + parsePrice((gridOfDay(day) ?? selectedOffer).subscription_price) / daysInMonth, 0)
+          : (data.daysWithData.size / daysInMonth) * subscriptionMonthly
 
         return {
           month: monthKey,
@@ -410,12 +450,13 @@ export function useConsumptionEuroCalcs({
         avgMonthlyCost: days > 0 ? (totalCost / days) * MONTH_DAYS : 0,
         avgMonthlyKwh: days > 0 ? (totalKwh / days) * MONTH_DAYS : 0,
         ...(isZenFlex ? { zenFlexUnknownDays: zenFlexUnknownDays.size } : {}),
-        ...(isTempo ? tempoUncoloredSummary(tempoUncoloredDays) : {})
+        ...(isTempo ? tempoUncoloredSummary(tempoUncoloredDays) : {}),
+        ...(isRegulated ? unknownGridSummary(unknownGridDays) : {})
       }
     }) // Période gardée même entièrement sans couleur Tempo : le bandeau dit pourquoi elle est à zéro
 
     return result
-  }, [selectedOffer, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar])
+  }, [selectedOffer, regulatedGrids, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar])
 
   return {
     yearlyCosts
