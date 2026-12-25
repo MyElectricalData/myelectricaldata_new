@@ -95,6 +95,14 @@ describe('Grille en vigueur à midi à Paris', () => {
     expect(tarifs().gridForDay(grids, day)).toEqual(winner)
   })
 
+  it('à début égal, garde la grille qui finit le plus tard, quel que soit l’ordre', () => {
+    const closed = { ...base, id: 'republiée', valid_from: '2026-08-01', valid_to: '2026-08-20' }
+    const open = { ...base, id: 'ouverte', valid_from: '2026-08-01' }
+    for (const grids of [[closed, open], [open, closed]]) {
+      expect(tarifs().gridForDay(grids, '2026-08-10')).toEqual(open)
+    }
+  })
+
   it('renvoie null entre deux grilles', () => {
     expect(tarifs().gridForDay([
       { ...base, valid_to: '2026-07-01' }, { ...base, valid_from: '2026-08-01' },

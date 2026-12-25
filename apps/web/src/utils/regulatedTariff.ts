@@ -58,6 +58,8 @@ export function gridForDay(grids: EnergyOffer[], day: string): EnergyOffer | nul
   const noon = parisNoon(day)
   return grids.reduce<EnergyOffer | null>((best, grid) => {
     if (startOf(grid) > noon || endOf(grid) < noon) return best
-    return !best || startOf(grid) > startOf(best) ? grid : best
+    if (!best || startOf(grid) > startOf(best)) return grid
+    // Même début (grille republiée après une clôture) : celle qui finit le plus tard
+    return startOf(grid) === startOf(best) && endOf(grid) > endOf(best) ? grid : best
   }, null)
 }
