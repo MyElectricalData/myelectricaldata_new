@@ -32,6 +32,8 @@ interface OfferPricingCardProps {
   defaultExpanded?: boolean
   // The PDL's offer is closed (deactivated or valid_to in the past): prices still apply to past consumption
   isOfferClosed?: boolean
+  // Regulated tariff (MED-284): the card shows today's prices, past days are priced with the grid of their day
+  isRegulated?: boolean
 }
 
 // Format currency
@@ -61,7 +63,8 @@ export function OfferPricingCard({
   onComparisonChange,
   comparisonOfferId,
   defaultExpanded = false,
-  isOfferClosed = false
+  isOfferClosed = false,
+  isRegulated = false
 }: OfferPricingCardProps) {
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
   const [isExpanded, setIsExpanded] = useState(defaultExpanded)
@@ -127,6 +130,11 @@ export function OfferPricingCard({
             <div className="font-semibold text-gray-900 dark:text-white">
               {selectedOffer.providerName} - {selectedOffer.name}
             </div>
+            {isRegulated && (
+              <div className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Tarif réglementé : les coûts suivent le prix en vigueur chaque jour
+              </div>
+            )}
             {isOfferClosed && (
               <span className="inline-block mt-1 text-xs px-2 py-0.5 bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 rounded">
                 {selectedOffer.valid_to

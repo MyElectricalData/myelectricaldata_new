@@ -12,6 +12,7 @@ import { Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { YearlyCost } from '../types/euro.types'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
+import { regulatedGridExportFields } from './regulatedGridExport'
 
 interface EuroYearlyChartProps {
   yearlyCosts: YearlyCost[]
@@ -55,6 +56,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
       subscriptionCost: year.subscriptionCost,
       // Tempo (MED-273) : jours sans couleur, exclus des totaux
       ...tempoUncoloredExportFields(year),
+      ...regulatedGridExportFields(year),
       months: year.months.map(m => ({
         month: m.month,
         monthLabel: m.monthLabel,

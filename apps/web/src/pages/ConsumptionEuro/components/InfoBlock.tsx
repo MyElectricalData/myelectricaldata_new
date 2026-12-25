@@ -56,6 +56,7 @@ export function InfoBlock({ isExpanded, onToggle }: InfoBlockProps) {
               </p>
               <ul className="list-disc list-inside space-y-1 ml-2">
                 <li>Les coûts sont calculés à partir de vos données de consommation <strong>HC/HP</strong> et des tarifs de l'offre sélectionnée</li>
+                <li>Au <strong>tarif réglementé</strong> (Tarif Bleu, Tempo d'EDF), chaque jour est calculé au prix en vigueur ce jour-là, abonnement compris ; les autres offres gardent le même prix sur toute la période</li>
                 <li>L'abonnement est calculé au <strong>prorata du nombre de jours</strong> de chaque mois</li>
                 <li>Les calculs suivent la <strong>période d'analyse</strong> choisie dans les réglages (année Tempo, glissante, calendaire ou date personnalisée) : période en cours et période précédente</li>
                 <li>Les prix affichés sont <strong>TTC</strong> (toutes taxes comprises)</li>

@@ -1,19 +1,12 @@
 import type { YearlyCost } from '../types/euro.types'
-
-// Jour YYYY-MM-DD en toutes lettres (« 10 juin 2024 »), lu en UTC pour ne pas glisser d'un jour selon le fuseau
-const formatDayLong = (day: string): string =>
-  new Date(`${day}T00:00:00Z`).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' })
+import { noticeDayRange } from './noticeDays'
 
 // Tempo (MED-273) : jours sans couleur d'une période, exclus du calcul
 const tempoUncoloredText = (period: YearlyCost, which: string): string | null => {
   const count = period.tempoUncoloredDays ?? 0
   if (count === 0) return null
   const plural = count > 1
-  const first = period.tempoUncoloredFirstDay
-  const last = period.tempoUncoloredLastDay
-  const range = first && last
-    ? first === last ? ` le ${formatDayLong(first)}` : ` du ${formatDayLong(first)} au ${formatDayLong(last)}`
-    : ''
+  const range = noticeDayRange(period.tempoUncoloredFirstDay, period.tempoUncoloredLastDay)
   return `${which} : ${count} ${plural ? 'jours' : 'jour'} sans couleur Tempo${range}, ${plural ? 'exclus' : 'exclu'} des euros et des kWh.`
 }
 
