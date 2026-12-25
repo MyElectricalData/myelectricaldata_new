@@ -168,10 +168,10 @@ async def test_ajouts_recalages_et_lignes_preservees(base, avant):
     assert pdls == anciens_pdls
     assert anciennes.keys() <= offres.keys()
     nouveaux = offres.keys() - anciennes.keys()
-    assert len(nouveaux) == 80
+    assert len(nouveaux) == 100
     edf = catalogue()["provider"]["id"]
     periodes = source()["periodes"]
-    revisees = {chaine(g) for g in periodes[3]["grilles"]}
+    revisees = {chaine(g) for g in periodes[4]["grilles"]}
     recalees = 0
     for identifiant, ancienne in anciennes.items():
         attendue = ancienne
@@ -181,7 +181,7 @@ async def test_ajouts_recalages_et_lignes_preservees(base, avant):
         assert offres[identifiant] == attendue, identifiant
     assert recalees == 20
 
-    attendues = {(p["debut"], chaine(g)): (p, g) for p in periodes[:5] if p["debut"] != "2025-08-01"
+    attendues = {(p["debut"], chaine(g)): (p, g) for p in periodes[:6] if p["debut"] != "2025-08-01"
                  for g in p["grilles"]}
     for identifiant in nouveaux:
         offre = offres[identifiant]
@@ -201,7 +201,7 @@ async def test_ajouts_recalages_et_lignes_preservees(base, avant):
 async def test_une_grille_par_jour_a_midi_de_paris(base, avant):
     migrer(base)
     offres, _ = await instantane(base)
-    chaines = {chaine(g) for p in source()["periodes"][:5] for g in p["grilles"]}
+    chaines = {chaine(g) for p in source()["periodes"][:6] for g in p["grilles"]}
     par_chaine = defaultdict(list)
     edf = catalogue()["provider"]["id"]
     for offre in offres.values():
@@ -229,7 +229,7 @@ async def test_liste_des_offres_avec_et_sans_historique(base, avant):
     migrer(base)
     assert await ids_visibles(base, False) == courantes
     apres = await ids_visibles(base, True)
-    assert historique <= apres and len(apres - historique) == 80
+    assert historique <= apres and len(apres - historique) == 100
 
 
 async def test_rejeu_apres_stamp(base, avant):
@@ -273,7 +273,7 @@ async def test_periode_deja_couverte(base, avant):
     actives = [o["id"] for o in offres.values() if o["provider_id"] == edf and chaine(o) == ("BASE", 6)
                and en_vigueur(o, a_paris("2023-09-01", time(12)))]
     assert actives == [offre["id"]]
-    assert len(offres.keys() - origine[0].keys()) == 79
+    assert len(offres.keys() - origine[0].keys()) == 99
     alembic(base, "downgrade", revision().down_revision)
     assert await instantane(base) == origine
 

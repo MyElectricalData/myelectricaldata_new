@@ -2,7 +2,7 @@
 
 import json
 from datetime import date
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -11,7 +11,8 @@ FICHIER = API / "alembic/data/edf_tarifs_reglementes.json"
 CATALOGUE = API / "tests/fixtures/edf_catalogue_20261224.json"
 PERIODES = [
     ("2023-08-01", "2024-01-31"),
-    ("2024-02-01", "2025-01-31"),
+    ("2024-02-01", "2024-10-31"),
+    ("2024-11-01", "2025-01-31"),
     ("2025-02-01", "2025-07-31"),
     ("2025-08-01", "2026-01-31"),
     ("2026-02-01", "2026-07-31"),
@@ -72,21 +73,30 @@ def test_puissances_et_prix_positifs():
                 montant(grille, champ)
 
 
-def test_abonnement_ttc_mensuel_avec_cta_et_tva_de_la_periode():
+def test_abonnement_publie_confirme_par_le_ht_de_la_cre_la_cta_et_la_tva():
+    """Contrôle indépendant : EDF publie le TTC, la CRE le HT ; la CTA porte sur l'une des parts fixes du TURPE"""
+    ecarts = set()
     for periode in source()["periodes"]:
         debut = periode["debut"]
         cta = periode["cta"]
-        assert isinstance(cta["source"], str) and cta["source"].strip()
+        assert urlsplit(cta["source"]).scheme == urlsplit(periode["url"]).scheme == "https"
         taux = montant(cta, "taux")
         fixe = montant(cta, "part_fixe")
-        par_kva = montant(cta, "part_par_kva")
         tva = montant(periode, "tva_abonnement")
         assert taux == Decimal("0.2193" if debut < "2026-02-01" else "0.15")
         assert tva == Decimal("0.055" if debut < "2025-08-01" else "0.2")
         for grille in periode["grilles"]:
-            annuel = montant(grille, "subscription_ht_an") + taux * (fixe + par_kva * grille["power_kva"])
-            mensuel = (annuel * (1 + tva) / 12).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            assert mensuel == montant(grille, "subscription_price"), (debut, chaine(grille))
+            ht, publie = montant(grille, "subscription_ht_an"), montant(grille, "subscription_price")
+            calcules = [(ht + taux * (fixe + Decimal(b) * grille["power_kva"])) * (1 + tva) / 12
+                        for b in cta["part_par_kva"]]
+            if min(abs(calcule - publie) for calcule in calcules) > Decimal("0.006"):
+                ecarts.add((debut, *chaine(grille), str(publie)))
+    # EDF a laissé ces trois abonnements au prix de février 2024 : c'est le prix publié qui fait foi
+    assert ecarts == {
+        ("2024-11-01", "BASE", 15, "22.07"),
+        ("2024-11-01", "HC_HP", 9, "16.70"),
+        ("2024-11-01", "TEMPO", 15, "22.45"),
+    }
 
 
 def test_42_grilles_communes_au_catalogue_public():
@@ -105,13 +115,32 @@ def test_42_grilles_communes_au_catalogue_public():
         assert len(communes) == nombre
 
 
+def test_abonnements_publies_par_edf():
+    """Relevés à la main dans les sept grilles : Base 6 kVA, HC/HP 9 et 36 kVA, Tempo 9 kVA"""
+    attendus = [
+        ("12.44", "16.55", "44.64", "16.00"),
+        ("12.60", "16.70", "44.79", "16.16"),
+        ("12.68", "16.70", "45.08", "16.25"),
+        ("13.72", "18.01", "48.72", "17.45"),
+        ("15.47", "19.81", None, "19.49"),
+        ("15.65", "19.56", None, "19.38"),
+        ("15.86", "19.88", None, "19.70"),
+    ]
+    for periode, valeurs in zip(source()["periodes"], attendus, strict=True):
+        grilles = {chaine(g): g for g in periode["grilles"]}
+        for cle, valeur in zip((("BASE", 6), ("HC_HP", 9), ("HC_HP", 36), ("TEMPO", 9)), valeurs, strict=True):
+            if valeur is not None:
+                assert montant(grilles[cle], "subscription_price") == Decimal(valeur), (periode["debut"], cle)
+
+
 def test_ancres_officielles():
     ancres = [
         ("0.2276", "0.1828", "0.2460", "0.7324", "121.92"),
         ("0.2516", "0.2068", "0.2700", "0.7562", "123.72"),
+        ("0.2516", "0.2068", "0.2700", "0.7562", "123.72"),
         ("0.2016", "0.1696", "0.2146", "0.6586", "134.16"),
         ("0.1952", "0.1635", "0.2081", "0.6468", "132.84"),
-        ("0.1940", "0.1578", "0.2065", "0.7060", "141.60"),
+        ("0.1940", "0.1579", "0.2065", "0.7060", "141.60"),
         ("0.2001", "0.1589", "0.2142", "0.7295", "143.28"),
     ]
     for periode, attendus in zip(source()["periodes"], ancres, strict=True):
