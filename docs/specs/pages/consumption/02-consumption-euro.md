@@ -83,6 +83,7 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Détail des prix par tranche (BASE, HP, HC, TEMPO)
 - Puissance souscrite
 - **Comparaison d'offres** : Possibilité de comparer avec une autre offre compatible
+- Tarif réglementé (MED-284) : la carte montre la grille en vigueur aujourd'hui et précise que les coûts suivent le prix de chaque jour
 
 ### 4. Graphiques (`EuroYearlyChart`)
 
@@ -96,7 +97,8 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Répartition HC/HP pour les offres concernées
 - Comparaison avec l'année précédente
 - Bloc « Taxes et contributions (estimation) » (`EuroTaxBreakdown`) dans le détail de chaque période :
-  énergie HT, accise sur l'électricité, abonnement HT (CTA comprise) et TVA, avec leur part du total TTC
+  énergie HT, accise sur l'électricité, abonnement HT (CTA comprise) et TVA, avec leur part du total TTC.
+  Taux du mois des prix de l'offre ; taux du mois consommé au tarif réglementé (MED-284)
 
 ### 6. Bloc informatif (`InfoBlock`)
 
@@ -116,6 +118,7 @@ apps/web/src/pages/ConsumptionEuro/
 │   ├── EuroMonthlyBreakdown.tsx       # Tableau détaillé par mois
 │   ├── EuroTaxBreakdown.tsx           # Détail des taxes comprises dans le total
 │   ├── OfferPricingCard.tsx           # Détail de l'offre + comparaison
+│   ├── RegulatedGridNotice.tsx        # Jours chiffrés sans grille réglementée connue
 │   └── InfoBlock.tsx                  # Bloc informatif
 ├── hooks/
 │   ├── useConsumptionDetailCache.ts   # Relevés détaillés du cache, suivis par abonnement (MED-181) ; s'appuie sur hooks/useDetailCache.ts, partagé avec la page Production (MED-185)
@@ -154,6 +157,22 @@ apps/web/src/pages/ConsumptionEuro/
 - `isOfferExpired` (`apps/web/src/utils/offers.ts`) : close = désactivée ou `valid_to` passé, même règle que le filtre de l'API
 - `OfferPricingCard` affiche sous le nom de l'offre le badge « Offre close depuis le JJ/MM/AAAA · changer d'offre » (date en UTC, lien vers `/dashboard`), sauf si une offre de comparaison est choisie
 - Le comparateur ne liste que les offres en cours de même puissance, plus l'offre du PDL (« Actuelle ») même close
+
+### Tarif réglementé : une grille par jour (MED-284)
+
+- Règle dans `apps/web/src/utils/regulatedTariff.ts`, identique côté API (`services/regulated_tariff.py`) : fournisseur
+  EDF et (« Tarif Bleu » de type `BASE` ou `HC_HP`, ou type `TEMPO`)
+- Grilles successives : même fournisseur, même type, même puissance. Une grille close reste valable pour le passé ; une
+  grille désactivée sans date de fin, incomplète ou de durée nulle est écartée
+- Grille d'un jour : celle en vigueur à midi, heure de Paris ; la plus récente en cas de chevauchement. La couleur Tempo
+  suit la journée de 6 h à 6 h, la grille le jour civil
+- Abonnement : même prorata (jours avec relevés / jours du mois), chaque jour à l'abonnement de sa grille
+- Jour sans grille connue : prix de l'offre choisie, signalé par `RegulatedGridNotice` et dans les exports JSON
+  (`unknownGridDays`)
+- `selected_offer_id` n'est jamais modifié. Un PDL resté sur une ancienne grille n'affiche plus « Offre close » si une
+  grille est en vigueur, et le comparateur ne propose pas les autres grilles de la même offre
+- L'offre de comparaison suit la même règle si elle est réglementée ; offres de marché et saisies : prix unique
+- Le simulateur ne change pas : il classe les offres à leurs prix actuels
 
 4. **Configuration PDL**
    - `selected_offer_id` : ID de l'offre sélectionnée
