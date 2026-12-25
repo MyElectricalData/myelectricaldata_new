@@ -60,6 +60,34 @@ Structure avec 2 tableaux cote a cote:
 
 > **Note**: Option Heures Creuses et Tempo disponibles a partir de 6 kVA
 
+## Historique des grilles reglementees
+
+Le cout d'un jour passe suit la grille du Tarif Bleu ou de Tempo en vigueur ce jour-la (page Euros et export Home
+Assistant). Le catalogue garde donc les grilles passees, inactives : elles ne sont jamais proposees comme offres courantes.
+
+| Periode | Contenu |
+|---------|---------|
+| 01/08/2023 - 31/01/2024 | ajoutee par migration |
+| 01/02/2024 - 31/10/2024 | ajoutee par migration |
+| 01/11/2024 - 31/01/2025 | ajoutee par migration : abonnement seul (CTA), prix du kWh inchanges |
+| 01/02/2025 - 31/07/2025 | ajoutee par migration |
+| 01/08/2025 - 31/01/2026 | deja au catalogue, dates recalees |
+| 01/02/2026 - 31/07/2026 | ajoutee par migration |
+| depuis le 01/08/2026 | grille courante, jamais touchee par la migration |
+
+- **Donnees** : `apps/api/alembic/data/edf_tarifs_reglementes.json`, avec l'adresse de chaque grille publiee par EDF.
+- **Prix retenus** : ceux publies par EDF, donc factures. Ils sont recoupes en test avec l'historique de la CRE
+  (abonnement HT et prix du kWh), la CTA et la TVA. La CRE ne montre pas la hausse d'abonnement du 01/11/2024.
+- **Puissances** : 3 a 15 kVA en Base, 6 a 36 kVA en Heures Creuses et Tempo. L'option Base de 18 a 36 kVA, en extinction,
+  n'a pas d'historique.
+- **Mode client** : la migration n'ecrit rien ; les grilles arrivent par la synchronisation du catalogue.
+
+### Au prochain changement de tarif
+
+Aucune migration n'est a ecrire. Cloturer l'ancienne grille la veille (23:59:59, heure de Paris) et ajouter la nouvelle au
+jour du changement (minuit), sans modifier les prix de l'ancienne : les jours passes gardent ainsi leur prix. Un trou ou un
+chevauchement entre deux grilles fausse les jours concernes.
+
 ## Donnees de fallback
 
 Prix TTC mis a jour au 1er aout 2025 (-3.17% sur le kWh).
