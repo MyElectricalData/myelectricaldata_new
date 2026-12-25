@@ -43,10 +43,18 @@ from zoneinfo import ZoneInfo
 
 import aiomqtt
 import websockets
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...models.zen_flex_day import ZenFlexDayType
+from ..regulated_tariff import (
+    REGULATED_NAME,
+    REGULATED_PRICE_FIELDS,
+    REGULATED_PROVIDER,
+    grid_for_day,
+    load_regulated_grids,
+    paris_noon,
+)
 from .analysis_period import analysis_previous_window, analysis_year_window, load_analysis_period
 from .base import BaseExporter
 from .tariff import (
@@ -71,22 +79,37 @@ SEASONAL_WINTER_MONTHS = frozenset({11, 12, 1, 2, 3})
 WEEKEND_PRICE_OPTIONS = frozenset({"HC_WEEKEND", "WEEKEND", "BASE_WEEKEND"})
 
 
-def tarif_bleu_fallback_query(pricing_option: str, power_kva: int | None):
-    """Tarif Bleu de repli pour un PDL sans offre choisie : la grille courante la plus récente.
+def _in_force_at(at: datetime) -> list[Any]:
+    """Filtres d'une grille du catalogue en vigueur à l'instant `at`
+
+    Une grille close est inactive mais garde sa date de fin : elle vaut encore pour le passé (MED-284). Une grille
+    inactive sans date de fin a été retirée. Une grille publiée en avance attend sa date.
+    """
+    from ...models.energy_provider import EnergyOffer
+
+    return [
+        or_(EnergyOffer.is_active.is_(True), EnergyOffer.valid_to.is_not(None)),
+        or_(EnergyOffer.valid_from.is_(None), EnergyOffer.valid_from <= at),
+        or_(EnergyOffer.valid_to.is_(None), EnergyOffer.valid_to >= at),
+    ]
+
+
+def tarif_bleu_fallback_query(pricing_option: str, power_kva: int | None, at: datetime | None = None):
+    """Tarif Bleu de repli pour un PDL sans offre choisie : la grille EDF en vigueur à `at` (maintenant par défaut)
 
     Plusieurs lignes portent le nom « Tarif Bleu » (historique, ancienne grille désactivée par la
     migration f4a9c1d7b3e5) : sans filtre ni tri, limit(1) pouvait retenir un ancien prix.
     """
-    from sqlalchemy import or_, select
-
-    from ...models.energy_provider import EnergyOffer
+    from ...models.energy_provider import EnergyOffer, EnergyProvider
 
     query = (
-        select(EnergyOffer.offer_type, EnergyOffer.base_price, EnergyOffer.hc_price, EnergyOffer.hp_price)
-        .where(EnergyOffer.name == "Tarif Bleu")
+        select(EnergyOffer)
+        .join(EnergyProvider, EnergyProvider.id == EnergyOffer.provider_id)
+        .where(EnergyProvider.name == REGULATED_PROVIDER)
+        .where(EnergyOffer.name == REGULATED_NAME)
         .where(EnergyOffer.offer_type == pricing_option)
-        .where(EnergyOffer.is_active.is_(True))
-        .where(or_(EnergyOffer.valid_to.is_(None), EnergyOffer.valid_to > datetime.now()))
+        .where(*_in_force_at(at or datetime.now(UTC)))
+        .where(*(getattr(EnergyOffer, field) > 0 for field in REGULATED_PRICE_FIELDS.get(pricing_option, ())))
     )
     if power_kva:
         query = query.where(EnergyOffer.power_kva == power_kva)
@@ -96,33 +119,33 @@ def tarif_bleu_fallback_query(pricing_option: str, power_kva: int | None):
 def edf_tempo_catalogue_query(power_kva: int | None = None, at: datetime | None = None):
     """Offre EDF Tempo en vigueur dans le catalogue local, pour un PDL Tempo sans offre choisie (#236)
 
-    Actif, fournisseur EDF, valid_from passé (une grille publiée en avance attend sa date), valid_to
-    absent ou futur, et les 6 prix renseignés : tout est filtré AVANT le limit(1), sinon une ligne
-    récente mais incomplète masquerait la grille complète. Pas de filtre sur le nom (le scraper EDF
-    nomme ses offres Tempo « Tarif Bleu », les contributions « Tempo »). Les prix Tempo ne dépendent pas de la puissance : la plus
-    récente gagne, la puissance du PDL ne sert qu'à départager deux grilles de même date. `at` = instant
-    pour lequel la grille doit être en vigueur (maintenant par défaut) : le coût d'un jour passé suit la
-    grille de ce jour, pas celle d'aujourd'hui.
+    Fournisseur EDF, en vigueur à `at` (_in_force_at) et les 6 prix renseignés : tout est filtré AVANT le
+    limit(1), sinon une ligne récente mais incomplète masquerait la grille complète. Pas de filtre sur le nom (le
+    scraper EDF nomme ses offres Tempo « Tarif Bleu », les contributions « Tempo »). Les prix Tempo ne dépendent pas
+    de la puissance : la plus récente gagne, la puissance du PDL ne sert qu'à départager deux grilles de même date.
+    `at` = instant pour lequel la grille doit être en vigueur (maintenant par défaut) : le coût d'un jour passé suit
+    la grille de ce jour, pas celle d'aujourd'hui.
     """
-    from sqlalchemy import case, or_, select
-
     from ...models.energy_provider import EnergyOffer, EnergyProvider
 
-    now = at or datetime.now(UTC)
     query = (
         select(EnergyOffer)
         .join(EnergyProvider, EnergyProvider.id == EnergyOffer.provider_id)
-        .where(EnergyProvider.name == "EDF")
+        .where(EnergyProvider.name == REGULATED_PROVIDER)
         .where(func.upper(EnergyOffer.offer_type).contains("TEMPO"))
-        .where(EnergyOffer.is_active.is_(True))
-        .where(or_(EnergyOffer.valid_from.is_(None), EnergyOffer.valid_from <= now))
-        .where(or_(EnergyOffer.valid_to.is_(None), EnergyOffer.valid_to > now))
+        .where(*_in_force_at(at or datetime.now(UTC)))
         .where(*(getattr(EnergyOffer, f"tempo_{key}") > 0 for key in TEMPO_PRICES))
     )
     order = [EnergyOffer.valid_from.desc().nulls_last()]
     if power_kva:
         order.append(case((EnergyOffer.power_kva == power_kva, 0), else_=1))
     return query.order_by(*order).limit(1)
+
+
+def _tempo_grid_prices(offer: Any) -> dict[str, float]:
+    """Les 6 prix Tempo d'une offre (EUR/kWh), {} s'il en manque un"""
+    prices = {key: float(getattr(offer, f"tempo_{key}", None) or 0) for key in TEMPO_PRICES}
+    return prices if all(prices.values()) else {}
 
 
 def _is_zen_flex(offer: Any) -> bool:
@@ -1639,11 +1662,11 @@ class HomeAssistantExporter(BaseExporter):
         # Récupérer les prix depuis l'offre sélectionnée du PDL
         from ...models.energy_provider import EnergyOffer
         offer_result = await db.execute(
-            select(EnergyOffer.offer_type, EnergyOffer.base_price, EnergyOffer.hc_price, EnergyOffer.hp_price)
+            select(EnergyOffer)
             .join(PDL, PDL.selected_offer_id == EnergyOffer.id)
             .where(PDL.usage_point_id == pdl)
         )
-        offer_row = offer_result.first()
+        offer_row = offer_result.scalars().first()
         # Type de l'offre CHOISIE, avant le repli Tarif Bleu (qui suit l'option du PDL)
         chosen_offer_type = offer_row.offer_type if offer_row else None
 
@@ -1659,22 +1682,26 @@ class HomeAssistantExporter(BaseExporter):
                 power_kva = pdl_row.subscribed_power
                 # Chercher une offre Tarif Bleu qui matche le type et la puissance
                 fallback_result = await db.execute(tarif_bleu_fallback_query(pricing_option, power_kva))
-                offer_row = fallback_result.first()
+                offer_row = fallback_result.scalars().first()
 
-        if offer_row:
-            offer_type = offer_row.offer_type
-            kwh_price = float(offer_row.base_price or 0)
-            kwh_price_hc = float(offer_row.hc_price or 0)
-            kwh_price_hp = float(offer_row.hp_price or 0)
+        # Tarif réglementé (MED-284) : grilles successives, chaque jour de la carte est au prix de la sienne
+        grids = await load_regulated_grids(db, offer_row) if offer_row else []
+
+        def kwh_prices_of(day: date) -> tuple[float, float, float]:
+            """Prix du kWh (unique, HC, HP) d'un jour, 0 si inconnu"""
+            offer = grid_for_day(grids, day) or offer_row
+            if not offer:
+                # Fallback sur la config d'export
+                return (
+                    self.config.get("kwh_price", 0.0),
+                    self.config.get("kwh_price_hc", 0.0),
+                    self.config.get("kwh_price_hp", 0.0),
+                )
+            base = float(offer.base_price or 0)
             # Pour les offres BASE, utiliser base_price comme prix unique
-            if offer_type == "BASE" and kwh_price > 0:
-                kwh_price_hc = kwh_price
-                kwh_price_hp = kwh_price
-        else:
-            # Fallback sur la config d'export
-            kwh_price = self.config.get("kwh_price", 0.0)
-            kwh_price_hc = self.config.get("kwh_price_hc", 0.0)
-            kwh_price_hp = self.config.get("kwh_price_hp", 0.0)
+            if offer.offer_type == "BASE" and base > 0:
+                return base, base, base
+            return base, float(offer.hc_price or 0), float(offer.hp_price or 0)
 
         device = self._get_device_linky(pdl)
         oldest_date = today - timedelta(days=nb_days)
@@ -1689,6 +1716,7 @@ class HomeAssistantExporter(BaseExporter):
         # Offre choisie Tempo sur une option HC/HP (issue #280) : prix Tempo aussi, et la contradiction est
         # signalée (l'option vient de la passerelle, l'offre du client)
         tempo_prices: dict[str, float] = {}
+        tempo_grids = grids
         if direction == "consumption" and tempo_prices_apply(tariff_info.family, chosen_offer_type):
             if tariff_info.family != "TEMPO":
                 logger.warning(
@@ -1698,6 +1726,14 @@ class HomeAssistantExporter(BaseExporter):
             prices = await self._get_pdl_prices(db, pdl)
             if all(prices.get(f"{c}_{p}") for c in ("blue", "white", "red") for p in ("hc", "hp")):
                 tempo_prices = prices
+                if not offer_row or offer_row.offer_type != "TEMPO":
+                    # Aucune offre Tempo choisie : grilles successives du catalogue EDF
+                    catalogue_offer = (await db.execute(edf_tempo_catalogue_query(subscribed_power_kva))).scalars().first()
+                    tempo_grids = await load_regulated_grids(db, catalogue_offer) if catalogue_offer else []
+
+        def tempo_prices_of(day: date) -> dict[str, float]:
+            grid = grid_for_day(tempo_grids, day)
+            return _tempo_grid_prices(grid) if grid else tempo_prices
 
         # =====================================================================
         # BATCH QUERIES (minimiser les allers-retours DB)
@@ -1787,6 +1823,8 @@ class HomeAssistantExporter(BaseExporter):
             cost_hc_eur = 0.0
             cost_hp_eur = 0.0
             tempo_known = bool(tempo_prices) and (has_offpeak or tempo_ranges is not None)
+            # La couleur suit la journée de 6 h à 6 h, la grille de prix le jour civil
+            day_tempo_prices = tempo_prices_of(day_date) if tempo_known else {}
 
             for interval_start, value, step_minutes in intervals:
                 # Les valeurs DETAILED sont en W (puissance moyenne sur le créneau) :
@@ -1816,8 +1854,8 @@ class HomeAssistantExporter(BaseExporter):
                             fraction if tempo_ranges is None
                             else offpeak_slot_fraction(day_date, interval_start, tempo_ranges, False, slot_minutes) or 0.0
                         )
-                        cost_hc_eur += wh * tempo_fraction / 1000 * tempo_prices[f"{color.lower()}_hc"]
-                        cost_hp_eur += wh * (1 - tempo_fraction) / 1000 * tempo_prices[f"{color.lower()}_hp"]
+                        cost_hc_eur += wh * tempo_fraction / 1000 * day_tempo_prices[f"{color.lower()}_hc"]
+                        cost_hp_eur += wh * (1 - tempo_fraction) / 1000 * day_tempo_prices[f"{color.lower()}_hp"]
 
                 # Puissance max (W → kW)
                 power_kw = value / 1000
@@ -1866,6 +1904,7 @@ class HomeAssistantExporter(BaseExporter):
             yesterday_hc_kwh = -1
 
         # Coût journalier (HC*prix_HC + HP*prix_HP si dispo, sinon total*prix_base)
+        kwh_price, kwh_price_hc, kwh_price_hp = kwh_prices_of(yesterday)
         if yesterday in daily_tempo_cost:
             daily_cost = round(sum(daily_tempo_cost[yesterday]), 2)
         elif yesterday_hc_kwh != -1 and yesterday_hp_kwh != -1 and (kwh_price_hc > 0 or kwh_price_hp > 0):
@@ -2019,6 +2058,7 @@ class HomeAssistantExporter(BaseExporter):
             day = current_day
             current_day += timedelta(days=1)
             day_wh = daily_totals.get(day)
+            kwh_price, kwh_price_hc, kwh_price_hp = kwh_prices_of(day)
 
             if day_wh is not None:
                 day_kwh = round(day_wh / 1000, 2)
@@ -2278,7 +2318,8 @@ class HomeAssistantExporter(BaseExporter):
         """Récupère les tarifs (en EUR/kWh) d'un PDL pour un jour (hier par défaut) selon le contrat et l'offre
 
         Hors Tempo, le prix suit les règles des statistiques long terme (_day_price) : saison de l'offre
-        SEASONAL, prix week-end, jour Éco / Sobriété de Zen Flex. {} si l'offre Zen Flex choisie n'a pas
+        SEASONAL, prix week-end, jour Éco / Sobriété de Zen Flex. Une offre au tarif réglementé prend la
+        grille en vigueur ce jour-là (MED-284), à défaut l'offre choisie. {} si l'offre Zen Flex choisie n'a pas
         de prix pour ce jour (calendrier absent) : un prix de repli serait faux.
         """
         from ...models.energy_provider import EnergyOffer
@@ -2299,33 +2340,22 @@ class HomeAssistantExporter(BaseExporter):
                 select(EnergyOffer).where(EnergyOffer.id == pdl_record.selected_offer_id)
             )
             offer = offer_result.scalar_one_or_none()
+            if offer:
+                offer = grid_for_day(await load_regulated_grids(db, offer), day) or offer
 
         prices: dict[str, float] = {}
-        # Grille Tempo du catalogue en vigueur au milieu du jour calculé (heure de Paris) : valid_to d'une
+        # Grille du catalogue en vigueur au milieu du jour calculé (heure de Paris) : valid_to d'une
         # ancienne grille est la dernière seconde de la veille de la suivante (end_of_day) et valid_from
         # la minuit de Paris, la fin de journée UTC retiendrait donc déjà la nouvelle grille le dernier
         # jour de l'ancienne
-        tariff_at = datetime.combine(day, time(12), tzinfo=ZoneInfo("Europe/Paris"))
+        tariff_at = paris_noon(day)
 
         if offer:
             family = tariff_profile(offer.offer_type).family
             if family == "TEMPO":
-                if getattr(offer, "tempo_blue_hc", None):
-                    prices["blue_hc"] = float(offer.tempo_blue_hc)
-                if getattr(offer, "tempo_blue_hp", None):
-                    prices["blue_hp"] = float(offer.tempo_blue_hp)
-                if getattr(offer, "tempo_white_hc", None):
-                    prices["white_hc"] = float(offer.tempo_white_hc)
-                if getattr(offer, "tempo_white_hp", None):
-                    prices["white_hp"] = float(offer.tempo_white_hp)
-                if getattr(offer, "tempo_red_hc", None):
-                    prices["red_hc"] = float(offer.tempo_red_hc)
-                if getattr(offer, "tempo_red_hp", None):
-                    prices["red_hp"] = float(offer.tempo_red_hp)
-                if len(prices) < len(TEMPO_PRICES):
-                    # Offre choisie incomplète : même repli que _get_tempo_prices (grille complète du catalogue),
-                    # un dictionnaire partiel empêcherait le calcul des coûts Tempo
-                    prices = {}
+                # Offre choisie incomplète : même repli que _get_tempo_prices (grille complète du catalogue),
+                # un dictionnaire partiel empêcherait le calcul des coûts Tempo
+                prices = _tempo_grid_prices(offer)
             else:
                 zen_flex_day = None
                 if _is_zen_flex(offer):
@@ -2346,8 +2376,14 @@ class HomeAssistantExporter(BaseExporter):
         # 3. Fallback pour HC_HP ou BASE : recherche Tarif Bleu en base
         if not prices:
             pricing_option = (pdl_record and pdl_record.pricing_option) or profile.family
-            fallback_result = await db.execute(tarif_bleu_fallback_query(pricing_option, subscribed_power_kva))
-            offer_row = fallback_result.first()
+            offer_row = (
+                await db.execute(tarif_bleu_fallback_query(pricing_option, subscribed_power_kva, tariff_at))
+            ).scalars().first()
+            if offer_row is None:
+                # Jour hors de l'historique du catalogue : grille courante, plutôt qu'un prix codé en dur
+                offer_row = (
+                    await db.execute(tarif_bleu_fallback_query(pricing_option, subscribed_power_kva))
+                ).scalars().first()
             if offer_row:
                 if profile.family == "HC_HP":
                     if getattr(offer_row, "hc_price", None):
@@ -2997,6 +3033,7 @@ class HomeAssistantExporter(BaseExporter):
         from ...models.pdl import PDL
 
         if usage_point_ids:
+            today = _paris_time(datetime.now(UTC)).date()
             result = await db.execute(
                 select(EnergyOffer)
                 .join(PDL, PDL.selected_offer_id == EnergyOffer.id)
@@ -3006,6 +3043,8 @@ class HomeAssistantExporter(BaseExporter):
             for offer in result.scalars().all():
                 if tariff_profile(offer.offer_type).family != "TEMPO":
                     continue
+                # PDL resté sur une ancienne grille réglementée : prix de la grille d'aujourd'hui (MED-284)
+                offer = grid_for_day(await load_regulated_grids(db, offer), today) or offer
                 prices = {key: getattr(offer, f"tempo_{key}") for key in TEMPO_PRICES}
                 if all(value is not None for value in prices.values()):
                     return {key: float(value) for key, value in prices.items()}, {
@@ -3019,8 +3058,11 @@ class HomeAssistantExporter(BaseExporter):
     async def _get_catalogue_tempo_prices(
         self, db: AsyncSession, power_kva: int | None = None, at: datetime | None = None
     ) -> tuple[dict[str, float], dict[str, Any]]:
-        """Prix de l'offre EDF Tempo en vigueur du catalogue local, sinon TEMPO_PRICES (dernier repli)"""
+        """Prix de l'offre EDF Tempo du catalogue local en vigueur à `at`, sinon la grille courante (jour hors de
+        l'historique), sinon TEMPO_PRICES (dernier repli)"""
         offer = (await db.execute(edf_tempo_catalogue_query(power_kva, at))).scalars().first()
+        if offer is None and at is not None:
+            offer = (await db.execute(edf_tempo_catalogue_query(power_kva))).scalars().first()
         if offer is None:
             return dict(TEMPO_PRICES), {"source": "default"}
         # float() : les colonnes Numeric rendent des Decimal
@@ -5406,7 +5448,8 @@ class HomeAssistantExporter(BaseExporter):
         """Calculate cost statistics from consumption data and energy offer prices
 
         Uses the PDL's selected_offer to get the tariff prices, then multiplies
-        consumption by price for each tariff bucket.
+        consumption by price for each tariff bucket. A regulated tariff (Tarif Bleu, Tempo)
+        is priced day by day with the grid in force that day.
 
         Args:
             db: Database session
@@ -5452,15 +5495,21 @@ class HomeAssistantExporter(BaseExporter):
         # autres offres : prix pouvant dépendre de la saison ou du week-end (cf. _day_price)
         family = tariff_profile(offer.offer_type).family
 
+        # Tarif réglementé (MED-284) : grille en vigueur chaque jour civil, cherchée une fois par jour. Un jour sans
+        # grille connue garde l'offre choisie : un seul prix absent supprimerait toute la série de coût
+        grids = await load_regulated_grids(db, offer)
+        offers_by_day: dict[date, EnergyOffer] = {}
+
+        def offer_of(day: date) -> EnergyOffer:
+            if day not in offers_by_day:
+                offers_by_day[day] = grid_for_day(grids, day) or offer
+            return offers_by_day[day]
+
         if family == "TEMPO":
-            tempo_prices = {
-                tag: float(value)
-                for tag in ("blue_hc", "blue_hp", "white_hc", "white_hp", "red_hc", "red_hp")
-                if (value := getattr(offer, f"tempo_{tag}"))
-            }
 
             def price_of(tariff_tag: str, day: date) -> float | None:
-                return tempo_prices.get(tariff_tag)
+                price = getattr(offer_of(day), f"tempo_{tariff_tag}", None)
+                return float(price) if price else None
         else:
             tags = ("hc", "hp") if family == "HC_HP" else ("base",)
             # Zen Flex : type de chaque jour (Éco / Sobriété / Bonus) lu dans le calendrier synchronisé
@@ -5475,7 +5524,7 @@ class HomeAssistantExporter(BaseExporter):
             def price_of(tariff_tag: str, day: date) -> float | None:
                 if tariff_tag not in tags:
                     return None
-                return _day_price(offer, tariff_tag, day, zen_flex_days.get(day))
+                return _day_price(offer_of(day), tariff_tag, day, zen_flex_days.get(day))
 
         # Calculate cost for each tariff bucket
         cost_by_tariff: dict[str, list[dict[str, Any]]] = {}
