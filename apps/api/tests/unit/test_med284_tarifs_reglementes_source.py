@@ -25,6 +25,15 @@ KWH = {
 }
 
 
+# Option Base fermée aux nouveaux clients depuis 2010, encore facturée aux anciens : publiée par EDF, absente des
+# données de la CRE
+BASE_EN_EXTINCTION = [18, 24, 30, 36]
+
+
+def sans_ht_cre(grille):
+    return grille["offer_type"] == "BASE" and grille["power_kva"] in BASE_EN_EXTINCTION
+
+
 def source():
     assert FICHIER.is_file(), f"Fichier de données EDF attendu dans {FICHIER}"
     return json.loads(FICHIER.read_text(encoding="utf-8"))
@@ -61,7 +70,7 @@ def test_puissances_et_prix_positifs():
     for periode in source()["periodes"]:
         ouverte = periode["fin"] is None
         puissances = {
-            "BASE": [3, 6, 9, 12, 15],
+            "BASE": [3, 6, 9, 12, 15, *BASE_EN_EXTINCTION],
             "HC_HP": ([3] if ouverte else []) + [6, 9, 12, 15, 18, 24, 30, 36],
             "TEMPO": [6, 9, 12, 15, 18] + ([24] if ouverte else []) + [30, 36],
         }
@@ -69,8 +78,12 @@ def test_puissances_et_prix_positifs():
         assert sorted(map(chaine, periode["grilles"])) == sorted(attendu), periode["debut"]
         for grille in periode["grilles"]:
             assert type(grille["power_kva"]) is int
-            for champ in ("subscription_ht_an", "subscription_price", *KWH[grille["offer_type"]]):
+            for champ in ("subscription_price", *KWH[grille["offer_type"]]):
                 montant(grille, champ)
+            if sans_ht_cre(grille):
+                assert "subscription_ht_an" not in grille
+            else:
+                montant(grille, "subscription_ht_an")
 
 
 def test_abonnement_publie_confirme_par_le_ht_de_la_cre_la_cta_et_la_tva():
@@ -86,6 +99,8 @@ def test_abonnement_publie_confirme_par_le_ht_de_la_cre_la_cta_et_la_tva():
         assert taux == Decimal("0.2193" if debut < "2026-02-01" else "0.15")
         assert tva == Decimal("0.055" if debut < "2025-08-01" else "0.2")
         for grille in periode["grilles"]:
+            if sans_ht_cre(grille):
+                continue
             ht, publie = montant(grille, "subscription_ht_an"), montant(grille, "subscription_price")
             calcules = [(ht + taux * (fixe + Decimal(b) * grille["power_kva"])) * (1 + tva) / 12
                         for b in cta["part_par_kva"]]
@@ -99,9 +114,9 @@ def test_abonnement_publie_confirme_par_le_ht_de_la_cre_la_cta_et_la_tva():
     }
 
 
-def test_42_grilles_communes_au_catalogue_public():
+def test_50_grilles_communes_au_catalogue_public():
     periodes = {p["debut"]: p for p in source()["periodes"]}
-    for debut, closes, nombre in [("2025-08-01", True, 20), ("2026-08-01", False, 22)]:
+    for debut, closes, nombre in [("2025-08-01", True, 24), ("2026-08-01", False, 26)]:
         grilles = {chaine(g): g for g in periodes[debut]["grilles"]}
         communes = set()
         for offre in catalogue()["offers"]:
@@ -131,6 +146,25 @@ def test_abonnements_publies_par_edf():
         for cle, valeur in zip((("BASE", 6), ("HC_HP", 9), ("HC_HP", 36), ("TEMPO", 9)), valeurs, strict=True):
             if valeur is not None:
                 assert montant(grilles[cle], "subscription_price") == Decimal(valeur), (periode["debut"], cle)
+
+
+def test_base_en_extinction_publiee_par_edf():
+    """Relevés à la main dans les sept grilles : prix du kWh, puis abonnement à 18, 24, 30 et 36 kVA"""
+    attendus = [
+        ("0.2276", "24.92", "31.60", "37.29", "44.66"),
+        ("0.2516", "25.09", "31.76", "37.44", "44.82"),
+        ("0.2516", "25.24", "31.96", "37.68", "44.43"),
+        ("0.2016", "27.39", "34.68", "41.99", "48.39"),
+        ("0.1952", "30.76", "38.79", "46.44", "54.29"),
+        ("0.1927", "30.49", "38.24", "45.37", "52.54"),
+        ("0.1985", "31.14", "39.14", "46.47", "53.88"),
+    ]
+    for periode, (kwh, *abonnements) in zip(source()["periodes"], attendus, strict=True):
+        grilles = {chaine(g): g for g in periode["grilles"]}
+        for kva, abonnement in zip(BASE_EN_EXTINCTION, abonnements, strict=True):
+            grille = grilles["BASE", kva]
+            assert (montant(grille, "base_price"), montant(grille, "subscription_price")) == (
+                Decimal(kwh), Decimal(abonnement)), (periode["debut"], kva)
 
 
 def test_ancres_officielles():

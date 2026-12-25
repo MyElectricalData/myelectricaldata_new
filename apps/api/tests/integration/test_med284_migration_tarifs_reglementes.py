@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
-from sqlalchemy import insert, select, text, update
+from sqlalchemy import delete, insert, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from src.models import EnergyOffer, EnergyProvider, PDL, User
@@ -168,7 +168,7 @@ async def test_ajouts_recalages_et_lignes_preservees(base, avant):
     assert pdls == anciens_pdls
     assert anciennes.keys() <= offres.keys()
     nouveaux = offres.keys() - anciennes.keys()
-    assert len(nouveaux) == 100
+    assert len(nouveaux) == 120
     edf = catalogue()["provider"]["id"]
     periodes = source()["periodes"]
     revisees = {chaine(g) for g in periodes[4]["grilles"]}
@@ -179,7 +179,7 @@ async def test_ajouts_recalages_et_lignes_preservees(base, avant):
             attendue = dict(ancienne, valid_from=a_paris("2025-08-01"), valid_to=a_paris("2026-01-31", time(23, 59, 59)))
             recalees += 1
         assert offres[identifiant] == attendue, identifiant
-    assert recalees == 20
+    assert recalees == 24
 
     attendues = {(p["debut"], chaine(g)): (p, g) for p in periodes[:6] if p["debut"] != "2025-08-01"
                  for g in p["grilles"]}
@@ -229,7 +229,7 @@ async def test_liste_des_offres_avec_et_sans_historique(base, avant):
     migrer(base)
     assert await ids_visibles(base, False) == courantes
     apres = await ids_visibles(base, True)
-    assert historique <= apres and len(apres - historique) == 100
+    assert historique <= apres and len(apres - historique) == 120
 
 
 async def test_rejeu_apres_stamp(base, avant):
@@ -273,7 +273,27 @@ async def test_periode_deja_couverte(base, avant):
     actives = [o["id"] for o in offres.values() if o["provider_id"] == edf and chaine(o) == ("BASE", 6)
                and en_vigueur(o, a_paris("2023-09-01", time(12)))]
     assert actives == [offre["id"]]
-    assert len(offres.keys() - origine[0].keys()) == 99
+    assert len(offres.keys() - origine[0].keys()) == 119
+    alembic(base, "downgrade", revision().down_revision)
+    assert await instantane(base) == origine
+
+
+async def test_grille_a_recaler_absente(base, avant):
+    """Ancienne grille perdue : la période d'août 2025 est ajoutée comme les autres"""
+    edf = catalogue()["provider"]["id"]
+    reference = base_six_close(o for o in avant[0].values() if o["provider_id"] == edf)
+    courante = next(o for o in avant[0].values() if o["provider_id"] == edf and chaine(o) == ("BASE", 6)
+                    and o["valid_to"] is None)
+    async with base.begin() as conn:
+        await conn.execute(update(PDL).values(selected_offer_id=courante["id"]))
+        await conn.execute(delete(EnergyOffer).where(EnergyOffer.id == reference["id"]))
+    origine = await instantane(base)
+    migrer(base)
+    offres, _ = await instantane(base)
+    assert len(offres.keys() - origine[0].keys()) == 121
+    decembre = [o["base_price"] for o in offres.values() if o["provider_id"] == edf and chaine(o) == ("BASE", 6)
+                and en_vigueur(o, a_paris("2025-12-15", time(12)))]
+    assert decembre == [Decimal("0.1952")]
     alembic(base, "downgrade", revision().down_revision)
     assert await instantane(base) == origine
 

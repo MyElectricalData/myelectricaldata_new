@@ -78,8 +78,8 @@ Assistant). Le catalogue garde donc les grilles passees, inactives : elles ne so
 - **Donnees** : `apps/api/alembic/data/edf_tarifs_reglementes.json`, avec l'adresse de chaque grille publiee par EDF.
 - **Prix retenus** : ceux publies par EDF, donc factures. Ils sont recoupes en test avec l'historique de la CRE
   (abonnement HT et prix du kWh), la CTA et la TVA. La CRE ne montre pas la hausse d'abonnement du 01/11/2024.
-- **Puissances** : 3 a 15 kVA en Base, 6 a 36 kVA en Heures Creuses et Tempo. L'option Base de 18 a 36 kVA, en extinction,
-  n'a pas d'historique.
+- **Puissances** : 3 a 36 kVA en Base, 6 a 36 kVA en Heures Creuses et Tempo. L'option Base de 18 a 36 kVA, fermee aux
+  nouveaux clients mais encore facturee aux anciens, est publiee par EDF et absente des donnees de la CRE.
 - **Mode client** : la migration n'ecrit rien ; les grilles arrivent par la synchronisation du catalogue.
 
 ### Au prochain changement de tarif

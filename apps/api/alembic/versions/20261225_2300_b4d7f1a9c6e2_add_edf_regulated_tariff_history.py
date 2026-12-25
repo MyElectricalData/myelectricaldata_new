@@ -9,7 +9,8 @@ connaître les grilles passées. Il n'en avait qu'une par puissance, aux prix d'
 prolongée à tort jusqu'au 31/07/2026 (la grille de février 2026 manquait).
 
 - grilles closes aux prix d'août 2025 : dates recalées sur leur vraie période (01/08/2025 - 31/01/2026) ;
-- autres périodes closes depuis août 2023 : grilles ajoutées, inactives, donc jamais proposées comme courantes.
+- périodes closes depuis août 2023 absentes du catalogue : grilles ajoutées, inactives, donc jamais proposées comme
+  courantes.
 
 Prix lus dans alembic/data/edf_tarifs_reglementes.json (source et licence dans le fichier), sans appel réseau.
 Passerelle seulement : un client reçoit ces lignes par la synchronisation du catalogue, qui efface toute offre
@@ -161,7 +162,7 @@ def upgrade() -> None:
     added = []
     for period, grid in _closed_grids():
         start, end = _start(period["debut"]), _end(period["fin"])
-        if period["debut"] == RESTATED_PERIOD or any(
+        if any(
             (row["offer_type"], row["power_kva"]) == (grid["offer_type"], grid["power_kva"])
             and (row["name"] == NAME or row["offer_type"] == "TEMPO")
             and (row["is_active"] or row["valid_to"] is not None)

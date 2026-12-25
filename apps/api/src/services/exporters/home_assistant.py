@@ -1726,7 +1726,10 @@ class HomeAssistantExporter(BaseExporter):
             prices = await self._get_pdl_prices(db, pdl)
             if all(prices.get(f"{c}_{p}") for c in ("blue", "white", "red") for p in ("hc", "hp")):
                 tempo_prices = prices
-                if not offer_row or offer_row.offer_type != "TEMPO":
+                if offer_row and offer_row.offer_type == "TEMPO":
+                    # Jour sans grille connue : prix de l'offre choisie, comme la page Euros, pas ceux de la veille
+                    tempo_prices = _tempo_grid_prices(offer_row) or prices
+                else:
                     # Aucune offre Tempo choisie : grilles successives du catalogue EDF
                     catalogue_offer = (await db.execute(edf_tempo_catalogue_query(subscribed_power_kva))).scalars().first()
                     tempo_grids = await load_regulated_grids(db, catalogue_offer) if catalogue_offer else []

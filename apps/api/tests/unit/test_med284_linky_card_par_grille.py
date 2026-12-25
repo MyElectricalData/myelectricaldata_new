@@ -78,3 +78,22 @@ async def test_carte_sur_31_jours(monkeypatch, famille, choix, total, hc, hp):
         for cle, valeurs in [("dailyweek_cost", total), ("dailyweek_costHC", hc), ("dailyweek_costHP", hp)]:
             assert list(map(float, attrs[cle].split(","))) == pytest.approx([valeurs[0]] + [valeurs[1]] * 30)
         assert await selection(db) == choix
+
+
+async def test_tempo_jour_sans_grille_au_prix_de_l_offre_choisie(monkeypatch):
+    """Trou du 20 au 31 juillet : prix de l'offre choisie, comme la page Euros, et non ceux de la veille de l'export"""
+    monkeypatch.setattr(home_assistant, "date", DateExport)
+    jours = [date(2026, 7, 2) + timedelta(days=i) for i in range(31)]
+    close, courante = catalogue("TEMPO")
+    close.valid_to = datetime(2026, 7, 19, 21, 59, 59, tzinfo=UTC)
+    async with session_sqlite() as db:
+        await installer(db, "TEMPO", [close, courante], "close")
+        for jour in [jours[0] - timedelta(days=1), *jours]:
+            db.add(TempoDay(id=jour.isoformat(), date=datetime.combine(jour, time(), tzinfo=UTC), color="RED"))
+        await db.commit()
+        instance = exporteur("TEMPO")
+        instance._publish_sensor_old_format = AsyncMock()
+        await instance._export_linky_card_stats(MagicMock(), Stats(jours), db, PDL_ID)
+        attrs = instance._publish_sensor_old_format.await_args.kwargs["attributes"]
+        # 2 HC + 6 HP rouges : 4,70 € le 1er août, puis 4,17 € en juillet, trou compris
+        assert list(map(float, attrs["dailyweek_cost"].split(","))) == pytest.approx([4.70] + [4.17] * 30)
