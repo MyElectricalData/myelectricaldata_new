@@ -24,6 +24,24 @@ const CONFLICT_REASONS: Record<OfferConflict['reason'], string> = {
   duplicate_open: 'Plusieurs grilles sont ouvertes en base pour cette offre.',
 }
 
+const EDF_DOCUMENTS = 'https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres'
+const TOTAL_DOCUMENTS = 'https://www.totalenergies.fr/fileadmin/Digital/Documents-contractuels/GT'
+const MINT_DOCUMENTS = 'https://doc.mint-energie.com/MintEnergie'
+
+/** Offre lue à chaque adresse par défaut ; une adresse saisie à la main reste sans libellé. */
+const SCRAPER_URL_LABELS: Record<string, string> = {
+  [`${EDF_DOCUMENTS}/Grille_prix_Tarif_Bleu.pdf`]: 'Tarif Bleu (réglementé)',
+  [`${EDF_DOCUMENTS}/grille-prix-zen-week-end.pdf`]: 'Zen Week-End (marché)',
+  [`${TOTAL_DOCUMENTS}/grille-tarifaire-offre-essentielle-souscrite-a-partir-du-03-03-2022-particuliers.pdf`]: 'Essentielle',
+  [`${TOTAL_DOCUMENTS}/grille-tarifaire-verte-fixe-particuliers.pdf`]: 'Verte Fixe',
+  [`${MINT_DOCUMENTS}/MINT_ENERGIE_Fiche_Tarifs_21912_ONLINE_GREEN.pdf`]: 'Online & Green',
+  [`${MINT_DOCUMENTS}/MINT_ENERGIE_Fiche_Tarifs_23012_CLASSIC_GREEN.pdf`]: 'Classic & Green',
+  [`${MINT_DOCUMENTS}/MINT_ENERGIE_Fiche_Tarifs_23224_SMART_GREEN.pdf`]: 'Smart & Green',
+  'https://www.alterna-energie.fr/tarifs-electricite-francaise': 'Mon électricité française',
+  'https://www.alterna-energie.fr/tarifs-electricite-locale': 'Mon électricité du coin',
+  'https://particuliers.alpiq.fr/grille-tarifaire/particuliers/gtr_elec_part.pdf': 'Électricité Sérénité',
+}
+
 /** Copie d'un ensemble où `value` a été ajoutée, ou retirée si elle y était. */
 const toggled = (values: Set<string>, value: string): Set<string> => {
   const next = new Set(values)
@@ -192,8 +210,7 @@ export default function Offers() {
             absent_offers: preview.offers_to_deactivate || [],
             conflicts: preview.conflicts || [],
             last_update: (response.data as any).timestamp,
-            used_fallback: preview.used_fallback || false,
-            fallback_reason: preview.fallback_reason
+            unread: preview.unread || [],
           }
           setPreviewData(mappedData)
           setPreviewModalOpen(true)
@@ -258,6 +275,10 @@ export default function Offers() {
     }
   }
 
+  const withoutScraper = (Array.isArray(providersData) ? providersData : [])
+    .filter((provider) => !provider.has_scraper)
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }))
+
   // Edit scraper URLs handlers
   const handleOpenEditScraperUrls = (provider: EnergyProvider) => {
     setEditingScraperUrls(provider)
@@ -274,12 +295,12 @@ export default function Offers() {
       })
 
       if (response.success) {
-        await queryClient.invalidateQueries({ queryKey: ['energy-providers'] })
+        await queryClient.invalidateQueries({ queryKey: ['energy-providers-with-scrapers'] })
         toast.success('URLs du scraper mises à jour avec succès')
         setEditingScraperUrls(null)
         setScraperUrlsInput([])
       } else {
-        toast.error('Échec de la mise à jour des URLs')
+        toast.error(response.error?.message || 'Échec de la mise à jour des URLs')
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Erreur lors de la mise à jour'
@@ -914,20 +935,6 @@ export default function Offers() {
 
                             {/* Affichage des sources du scraper */}
                             {provider.scraper_urls && provider.scraper_urls.length > 0 && (() => {
-                              // Labels pour les URLs en fonction du fournisseur
-                              const urlLabels: Record<string, string[]> = {
-                                'EDF': ['Tarif Bleu (réglementé)', 'Zen Week-End (marché)'],
-                                'Enercoop': ['Grille tarifaire (PDF officiel)'],
-                                'TotalEnergies': ['Offre Essentielle (Eco Electricité)', 'Offre Verte Fixe'],
-                                'Priméo Énergie': ['Offre Fixe -20% (PDF)'],
-                                'Engie': ['Tarifs Engie (HelloWatt)'],
-                                'ALPIQ': ['Électricité Stable -21,5% (PDF)', 'Stable -8% + Référence -4% (PDF)'],
-                                'Alterna': ['Électricité verte 100% locale', 'Électricité verte 100% française', 'Électricité verte 100% VE'],
-                                'Ekwateur': ['Prix kwh électricité et abonnement'],
-                                'Mint Énergie': ['Online & Green (PDF)', 'Classic & Green (PDF)', 'Smart & Green (PDF)']
-                              }
-                              const labels = urlLabels[provider.name] || []
-
                               return (
                                 <div className="mt-2 pt-2 border-t border-gray-200 dark:border-gray-700">
                                   <div className="flex items-center justify-between mb-1">
@@ -946,9 +953,9 @@ export default function Offers() {
                                   </div>
                                   {provider.scraper_urls.map((url, idx) => (
                                     <div key={idx} className="mb-1">
-                                      {labels[idx] && (
+                                      {SCRAPER_URL_LABELS[url] && (
                                         <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
-                                          {labels[idx]} :{' '}
+                                          {SCRAPER_URL_LABELS[url]} :{' '}
                                         </span>
                                       )}
                                       <a
@@ -973,6 +980,26 @@ export default function Offers() {
                 )
               })}
         </div>
+        {withoutScraper.length > 0 && (
+          <section aria-labelledby="providers-without-sync" className="mt-6 pt-4 border-t border-gray-300 dark:border-gray-700">
+            <h3 id="providers-without-sync" className="font-semibold text-gray-900 dark:text-white">
+              Fournisseurs sans synchronisation
+            </h3>
+            <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
+              Aucune grille publique ne se lit de façon fiable : leurs tarifs sont tenus à jour par les contributions.
+            </p>
+            <ul className="mt-3 flex flex-wrap gap-2">
+              {withoutScraper.map((provider) => (
+                <li
+                  key={provider.id}
+                  className="px-3 py-1 text-sm bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-300 rounded-full"
+                >
+                  {provider.name}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </div>
 
       {/* Filters */}
@@ -1930,24 +1957,22 @@ export default function Offers() {
                 </p>
               )}
 
-              {/* Fallback Warning */}
-              {previewData.used_fallback && (
+              {/* Lecture partielle : ce qui manque est nommé, le reste s'applique */}
+              {previewData.unread.length > 0 && (
                 <div className="mt-4 p-4 bg-amber-50 dark:bg-amber-900/30 border border-amber-300 dark:border-amber-700 rounded-lg">
                   <div className="flex items-start gap-3">
                     <AlertTriangle className="text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" size={24} />
                     <div>
-                      <h4 className="font-semibold text-amber-800 dark:text-amber-200">
-                        ⚠️ Données de secours utilisées
-                      </h4>
+                      <h4 className="font-semibold text-amber-800 dark:text-amber-200">Lecture partielle</h4>
                       <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                        Les tarifs du site n'ont pas pu être lus en entier. Des prix affichés proviennent d'une sauvegarde
-                        manuelle et peuvent être obsolètes : ils ne peuvent pas être appliqués.
+                        Ces tarifs n’ont pas pu être lus. Leurs offres en base apparaissent « Absentes du site » : ne les
+                        fermez pas sans avoir vérifié.
                       </p>
-                      {previewData.fallback_reason && (
-                        <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-mono bg-amber-100 dark:bg-amber-900/50 p-2 rounded">
-                          Raison : {previewData.fallback_reason}
-                        </p>
-                      )}
+                      <ul className="mt-2 list-disc list-inside text-sm text-amber-700 dark:text-amber-300">
+                        {previewData.unread.map((item) => (
+                          <li key={item}>{item}</li>
+                        ))}
+                      </ul>
                     </div>
                   </div>
                 </div>
@@ -1995,7 +2020,6 @@ export default function Offers() {
                               type="checkbox"
                               checked={offersToCreate.has(offer.key)}
                               onChange={() => setOffersToCreate(selection => toggled(selection, offer.key))}
-                              disabled={previewData.used_fallback}
                               aria-label={`Créer ${offer.name}${offer.power_kva ? ` ${offer.power_kva} kVA` : ''}`}
                               className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
                             />
@@ -2271,8 +2295,7 @@ export default function Offers() {
                                 type="checkbox"
                                 checked={closing}
                                 onChange={() => setOffersToClose(selection => toggled(selection, currentOffer.id))}
-                                disabled={previewData.used_fallback}
-                                aria-label={`Fermer ${currentOffer.name}${currentOffer.power_kva ? ` ${currentOffer.power_kva} kVA` : ''}`}
+                                  aria-label={`Fermer ${currentOffer.name}${currentOffer.power_kva ? ` ${currentOffer.power_kva} kVA` : ''}`}
                                 className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
                               />
                               <div className="flex-1">
@@ -2489,7 +2512,7 @@ export default function Offers() {
                       }
                     }}
                     className="btn btn-primary flex items-center gap-2"
-                    disabled={refreshingProvider !== null || previewData.used_fallback || previewTotal === 0}
+                    disabled={refreshingProvider !== null || previewTotal === 0}
                   >
                     {refreshingProvider ? (
                       <>
@@ -2532,41 +2555,25 @@ export default function Offers() {
 
               <div className="space-y-4">
                 <p className="text-sm text-gray-600 dark:text-gray-400">
-                  Les URLs sont utilisées par le scraper pour récupérer automatiquement les tarifs depuis le site du fournisseur.
+                  Adresses publiques des grilles du fournisseur, lues à chaque prévisualisation. Une adresse interne est refusée.
                 </p>
 
-                {(() => {
-                  // Labels pour les URLs en fonction du fournisseur
-                  const urlLabels: Record<string, string[]> = {
-                    'EDF': ['Tarif Bleu (réglementé)', 'Zen Week-End (marché)'],
-                    'Enercoop': ['Grille tarifaire (PDF officiel)'],
-                    'TotalEnergies': ['Offre Essentielle (Eco Electricité)', 'Offre Verte Fixe'],
-                    'Priméo Énergie': ['Offre Fixe -20% (PDF)'],
-                    'Engie': ['Tarifs Engie (HelloWatt)'],
-                    'ALPIQ': ['Électricité Stable -21,5% (PDF)', 'Stable -8% + Référence -4% (PDF)'],
-                    'Alterna': ['Électricité verte 100% locale', 'Électricité verte 100% française', 'Électricité verte 100% VE'],
-                    'Ekwateur': ['Prix kwh électricité et abonnement'],
-                    'Mint Énergie': ['Online & Green (PDF)', 'Classic & Green (PDF)', 'Smart & Green (PDF)']
-                  }
-                  const labels = urlLabels[editingScraperUrls?.name || ''] || []
-
-                  return scraperUrlsInput.map((url, index) => (
-                    <div key={index} className="space-y-1">
-                      {labels[index] && (
-                        <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">
-                          {labels[index]}
-                        </label>
-                      )}
-                      <input
-                        type="url"
-                        value={url}
-                        onChange={(e) => handleUpdateScraperUrl(index, e.target.value)}
-                        placeholder="https://..."
-                        className="input w-full"
-                      />
-                    </div>
-                  ))
-                })()}
+                {scraperUrlsInput.map((url, index) => (
+                  <div key={index} className="space-y-1">
+                    {SCRAPER_URL_LABELS[url] && (
+                      <label className="block text-xs font-medium text-gray-700 dark:text-gray-300">
+                        {SCRAPER_URL_LABELS[url]}
+                      </label>
+                    )}
+                    <input
+                      type="url"
+                      value={url}
+                      onChange={(e) => handleUpdateScraperUrl(index, e.target.value)}
+                      placeholder="https://..."
+                      className="input w-full"
+                    />
+                  </div>
+                ))}
               </div>
 
               <div className="flex gap-3 mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
