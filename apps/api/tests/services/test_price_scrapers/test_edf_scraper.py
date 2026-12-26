@@ -1,11 +1,16 @@
-"""Tests for EDF price scraper"""
+"""Tests for EDF price scraper, sur les grilles publiques de 2026 (aucun appel réseau)"""
+import logging
+
 import pytest
+from src.services.price_scrapers import base, edf_scraper
 from src.services.price_scrapers.edf_scraper import EDFPriceScraper
+
+pytestmark = pytest.mark.usefixtures("grilles_edf")
 
 
 @pytest.mark.asyncio
 async def test_edf_scraper_fallback_offers():
-    """Test that EDF scraper returns fallback offers"""
+    """Toutes les options et puissances de la grille du 01/08/2026"""
     scraper = EDFPriceScraper()
     offers = await scraper.scrape()
 
@@ -18,7 +23,7 @@ async def test_edf_scraper_fallback_offers():
 
     # Check HC_HP offers
     hc_hp_offers = [o for o in offers if o.offer_type == "HC_HP"]
-    assert len(hc_hp_offers) == 8  # 8 power levels (6-36, no 3kVA)
+    assert len(hc_hp_offers) == 9  # 9 power levels (3-36, 3 kVA ajoutée par la grille du 01/08/2026)
 
     # Check TEMPO offers
     tempo_offers = [o for o in offers if o.offer_type == "TEMPO"]
@@ -27,7 +32,7 @@ async def test_edf_scraper_fallback_offers():
     # Validate a BASE offer
     base_6kva = next((o for o in base_offers if o.power_kva == 6), None)
     assert base_6kva is not None
-    assert base_6kva.name == "Tarif Bleu - Base 6 kVA"
+    assert base_6kva.name == "Tarif Bleu"
     assert base_6kva.subscription_price > 0
     assert base_6kva.base_price is not None
     assert base_6kva.base_price > 0
@@ -103,3 +108,141 @@ async def test_edf_scraper_tempo_offer_structure():
     assert tempo_offer.tempo_blue_hc < tempo_offer.tempo_blue_hp
     assert tempo_offer.tempo_white_hc < tempo_offer.tempo_white_hp
     assert tempo_offer.tempo_red_hc < tempo_offer.tempo_red_hp
+
+
+ABONNEMENTS = {3: 12.13, 6: 15.86, 9: 19.88, 12: 23.76, 15: 27.40, 18: 31.14, 24: 39.14, 30: 46.47, 36: 53.88}
+
+
+@pytest.mark.parametrize("option", ["BASE", "HC_HP"])
+async def test_prix_aout_2026(option):
+    offres = await EDFPriceScraper().fetch_offers()
+    tarifs = {o.power_kva: o for o in offres if o.name == "Tarif Bleu" and o.offer_type == option}
+    assert tarifs.keys() == ABONNEMENTS.keys()
+    for puissance, abonnement in ABONNEMENTS.items():
+        offre = tarifs[puissance]
+        assert offre.subscription_price == pytest.approx(abonnement)
+        if option == "BASE":
+            assert offre.base_price == pytest.approx(0.2001 if puissance <= 6 else 0.1985)
+        else:
+            assert (offre.hp_price, offre.hc_price) == pytest.approx((0.2142, 0.1589))
+
+
+@pytest.mark.parametrize(("puissance", "abonnement"), [(6, 15.80), (36, 53.76)])
+async def test_prix_tempo_aout_2026(puissance, abonnement):
+    offres = await EDFPriceScraper().fetch_offers()
+    offre = next(o for o in offres if o.offer_type == "TEMPO" and o.power_kva == puissance)
+    assert (
+        offre.subscription_price, offre.tempo_blue_hc, offre.tempo_blue_hp,
+        offre.tempo_white_hc, offre.tempo_white_hp, offre.tempo_red_hc, offre.tempo_red_hp,
+    ) == pytest.approx((abonnement, 0.1356, 0.1654, 0.1536, 0.1921, 0.1615, 0.7295))
+
+
+async def test_ancienne_grille(grilles_edf):
+    url = EDFPriceScraper.TARIFF_BLEU_URL
+    entete = "Option Tempo (TTC)"
+    tempo = grilles_edf[url].split(entete, 1)[1]
+    lignes = ["Option Base (TTC) Option Heures Creuses (TTC)", "3 11,73 19,52"]
+    for puissance in list(ABONNEMENTS)[1:]:
+        entier = puissance + 9
+        lignes.append(f"{puissance} {entier},47 19,52 {puissance} {entier},74 20,81 16,35")
+    grilles_edf[url] = "\n".join([*lignes, entete + tempo])
+    offres = await EDFPriceScraper().fetch_offers()
+    base = {o.power_kva: o for o in offres if o.name == "Tarif Bleu" and o.offer_type == "BASE"}
+    heures = {o.power_kva: o for o in offres if o.name == "Tarif Bleu" and o.offer_type == "HC_HP"}
+    assert base.keys() == ABONNEMENTS.keys()
+    assert heures.keys() == ABONNEMENTS.keys() - {3}
+    for puissance, offre in base.items():
+        abonnement = 11.73 if puissance == 3 else puissance + 9.47
+        assert (offre.subscription_price, offre.base_price) == pytest.approx((abonnement, 0.1952))
+    for puissance, offre in heures.items():
+        assert (offre.subscription_price, offre.hp_price, offre.hc_price) == pytest.approx(
+            (puissance + 9.74, 0.2081, 0.1635)
+        )
+
+
+@pytest.mark.parametrize(("originale", "fautive"), [
+    ("36 53,88 21,42 15,89", "36"),
+    ("36 53,88 21,42 15,89", "36 53,88"),
+    ("36 53,88 21,42 15,89", "36 53,88 21,42"),
+    ("36 53,88 21,42 15,89", "42 53,88 21,42 15,89"),
+    ("36 53,88 21,42 15,89", "36 53,88 21,42 15,89 1"),
+    ("36 53,88 21,42 15,89", "36 53,88 21,42 15,89 1 2"),
+    ("36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "36 53,76 13,56 16,54 15,36 19,21 16,15"),
+], ids=["puissance-seule", "base-hc-2", "hc-amputee-vue-comme-base", "puissance-inconnue", "base-hc-5", "base-hc-6", "tempo-7"])
+async def test_rejette_ligne_inattendue(grilles_edf, originale, fautive, caplog):
+    url = EDFPriceScraper.TARIFF_BLEU_URL
+    assert originale in grilles_edf[url].splitlines()
+    grilles_edf[url] = grilles_edf[url].replace(originale, fautive)
+    scraper = EDFPriceScraper()
+    with pytest.raises(Exception) as erreur:
+        await scraper.fetch_offers()
+    assert f"« {fautive} »" in str(erreur.value)
+    caplog.clear()
+    with caplog.at_level(logging.ERROR):
+        assert await scraper.scrape() == []
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+
+
+async def test_intitule_base_renomme(grilles_edf):
+    """Les deux tableaux sont côte à côte : un seul intitulé reconnu suffit à les lire"""
+    url = EDFPriceScraper.TARIFF_BLEU_URL
+    assert "Option Base (TTC)" in grilles_edf[url]
+    grilles_edf[url] = grilles_edf[url].replace("Option Base (TTC)", "Option de Base (TTC)")
+    offres = [o for o in await EDFPriceScraper().fetch_offers() if o.name == "Tarif Bleu"]
+    for option in ("BASE", "HC_HP"):
+        assert {o.power_kva for o in offres if o.offer_type == option} == ABONNEMENTS.keys()
+
+
+@pytest.mark.parametrize(("grille", "manquantes"), [
+    ("Base 36\nOption Tempo\n36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "Base, Heures Creuses"),
+    ("Option Base\n36 53,88 19,85\nOption Tempo\n36 53,76 13,56 16,54 15,36 19,21 16,15 72,95", "Heures Creuses"),
+    ("Option Base Option Heures Creuses\n36 53,88 19,85 36 53,88 21,42 15,89", "Tempo"),
+    ("", "Base, Heures Creuses, Tempo"),
+], ids=["base-et-hc", "hc", "tempo", "vide"])
+async def test_rejette_option_sans_ligne(grilles_edf, grille, manquantes):
+    """Une option disparue sans erreur ferait désactiver toutes ses offres"""
+    grilles_edf[EDFPriceScraper.TARIFF_BLEU_URL] = grille
+    scraper = EDFPriceScraper()
+    with pytest.raises(edf_scraper.GrilleInattendueError, match=f": {manquantes}$"):
+        await scraper.fetch_offers()
+    assert await scraper.scrape() == []
+
+
+def _pdf(lignes):
+    """PDF minimal d'une page, une ligne de texte par ligne du tableau (ASCII, sans parenthèse)."""
+    texte = "BT /F1 9 Tf 12 TL 40 800 Td " + " ".join(f"({ligne}) Tj T*" for ligne in lignes) + " ET"
+    objets = [
+        "<</Type/Catalog/Pages 2 0 R>>",
+        "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+        "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+        f"<</Length {len(texte)}>>stream\n{texte}\nendstream\n",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+    ]
+    corps, positions = "%PDF-1.4\n", []
+    for numero, objet in enumerate(objets, 1):
+        positions.append(len(corps))
+        corps += f"{numero} 0 obj{objet}endobj\n"
+    table = "".join(f"{position:010d} 00000 n \n" for position in positions)
+    fin = f"xref\n0 6\n0000000000 65535 f \n{table}trailer<</Size 6/Root 1 0 R>>\nstartxref\n{len(corps)}\n%%EOF"
+    return (corps + fin).encode("ascii")
+
+
+@pytest.mark.parametrize("derniere", ["36 53,88 21,42 15,89", "36 53,88"], ids=["valide", "inattendue"])
+async def test_garde_fou_a_travers_le_processus_pdf(grilles_edf, monkeypatch, derniere):
+    """Le PDF est lu dans un autre processus : l'erreur du garde-fou doit en revenir (pickle)."""
+    url = EDFPriceScraper.TARIFF_BLEU_URL
+    tempo = "36 53,76 13,56 16,54 15,36 19,21 16,15 72,95"
+    contenu = _pdf(["Option Base Option Heures Creuses", "36 53,88 19,85", derniere, "Option Tempo", tempo])
+
+    async def lire_dans_un_processus(fonction, _contenu):
+        return await base.run_sync_in_process(fonction, contenu)
+
+    monkeypatch.setattr(edf_scraper, "run_sync_in_thread", lire_dans_un_processus)
+    scraper = EDFPriceScraper(scraper_urls=[url, url])
+    if derniere == "36 53,88":
+        with pytest.raises(Exception, match=f"(?m){derniere}(?! [0-9])"):
+            await scraper.fetch_offers()
+        return
+    offres = [o for o in await scraper.fetch_offers() if o.name == "Tarif Bleu"]
+    assert {(o.offer_type, o.power_kva) for o in offres} == {("BASE", 36), ("HC_HP", 36), ("TEMPO", 36)}
+    assert next(o for o in offres if o.offer_type == "BASE").base_price == pytest.approx(0.1985)

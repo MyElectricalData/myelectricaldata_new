@@ -4,17 +4,17 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint
+from sqlalchemy import ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from .base import Base
+from .base import Base, TZDateTime
 
 
 class UserClientVersion(Base):
     """Une ligne par (utilisateur, famille) : un même client_secret peut servir plusieurs outils.
 
-    DateTime(timezone=True) et non TZDateTime : SQLite (client local) relit des dates naïves, que
-    l'administration sérialise en UTC ; la table n'y est de toute façon jamais écrite (mode client).
+    TZDateTime, comme toutes les dates du dépôt : SQLite les relit avec leur fuseau (MED-281). Même
+    DDL que DateTime(timezone=True), donc sans migration.
     Pas de relation côté User : la suppression d'un compte passe par ON DELETE CASCADE.
     """
 
@@ -28,5 +28,5 @@ class UserClientVersion(Base):
     family: Mapped[str] = mapped_column(String(64), nullable=False)
     version: Mapped[str] = mapped_column(String(32), nullable=False, default="")
     user_agent: Mapped[str] = mapped_column(String(256), nullable=False, default="")
-    first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    first_seen: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
+    last_seen: Mapped[datetime] = mapped_column(TZDateTime(), nullable=False)
