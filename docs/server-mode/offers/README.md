@@ -153,6 +153,10 @@ en base : changer celles du code suffit, sauf pour une liste modifiée à la mai
   mélange les colonnes : un prix changeait de puissance.
 - `grid_rows.py` lit ces lignes. Une ligne qui ressemble à une ligne de prix est lue en entier, ou la grille est refusée
   (`GrilleInattendueError`).
+- Un prix est lu d'après son rang : les intitulés des colonnes doivent être ceux attendus, et le prix du kWh plausible
+  (entre 0,03 et 2 €), sinon rien n'est repris.
+- Deux dates de grille différentes dans un document le font refuser. Deux adresses qui servent la même grille : la seconde
+  est nommée « non lue » dans l'aperçu.
 
 ### Prix en cellule fusionnée (Mint, ALPIQ)
 
@@ -163,8 +167,9 @@ ligne manquante décalerait ce milieu : toute l'échelle des puissances est donc
 ## Ajouter un fournisseur
 
 1. Vérifier que la source est publique, stable, datée et permise par le `robots.txt` du site
-2. Ajouter le PDF et ses valeurs, transcrites à la main, dans `apps/api/tests/fixtures/grilles_2026/` (`attendus.json`) :
-   les tests de lecture, de perte de ligne et de date s'y appliquent d'office
+2. Relever la place des caractères du PDF, sans l'ajouter au dépôt (`uv run python -m tests.grilles_pdf ~/grille.pdf`,
+   depuis `apps/api`), et transcrire ses valeurs à la main dans `apps/api/tests/fixtures/grilles_2026/attendus.json` :
+   les tests de lecture, de perte de ligne, d'unité et de date s'y appliquent d'office
 3. Créer `nouveau_scraper.py` dans `apps/api/src/services/price_scrapers/` : `DEFAULT_URLS` et `parse_document()`
 4. L'exporter dans `__init__.py` et l'ajouter à `SCRAPERS` et `PROVIDER_DEFAULTS` (`price_update_service.py`)
 5. Ajouter sa page ici et dans `apps/docs/sidebars.ts`
@@ -178,5 +183,6 @@ class NouveauScraper(BasePriceScraper):
 
     def parse_document(self, pages: list[list[str]]) -> list[OfferData]:
         valid_from = find_day(pages[0], "applicable au")
+        require_headings(pages[0], "Abonnement Heures Pleines Heures Creuses$")  # Ordre des colonnes
         ...  # GrilleInattendueError au moindre doute, self._report_missing() pour une puissance absente
 ```

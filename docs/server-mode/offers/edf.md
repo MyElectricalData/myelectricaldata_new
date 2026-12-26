@@ -57,10 +57,11 @@ Toute la lecture EDF échoue (`GrilleInattendueError`, aucune offre rendue, cata
 - la date de la grille est absente ou illisible ;
 - une ligne de tarif a un autre nombre de valeurs ;
 - une puissance est inconnue ou en double ;
-- une option n'a aucune ligne.
+- une option n'a aucune ligne ;
+- les intitulés des colonnes (heures pleines et creuses, couleurs, jours) ont changé d'ordre.
 
-La cause est affichée à l'écran d'administration. Si EDF a changé sa grille : ajouter son PDF aux échantillons
-(`apps/api/tests/fixtures/grilles_2026/`), puis adapter le lecteur.
+La cause est affichée à l'écran d'administration. Si EDF a changé sa grille : relever la nouvelle dans les
+échantillons (étapes de [Ajouter un fournisseur](./README.md#ajouter-un-fournisseur)), puis adapter le lecteur.
 
 Une puissance absente du PDF, ou une grille introuvable alors que l'autre est lue, est nommée dans l'aperçu
 (« Lecture partielle »).
