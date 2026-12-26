@@ -2,6 +2,7 @@ import { Euro, TrendingDown, TrendingUp, Zap, Moon, Sun, Calendar, Download } fr
 import { toast } from '@/stores/notificationStore'
 import type { YearlyCost, SelectedOfferWithProvider } from '../types/euro.types'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
+import { regulatedGridExportFields } from './regulatedGridExport'
 
 interface EuroCostCardsProps {
   yearlyCosts: YearlyCost[]
@@ -56,7 +57,8 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         hcKwh: year.hcKwh,
         hpKwh: year.hpKwh,
         // Tempo (MED-273) : jours sans couleur, exclus des totaux ci-dessus
-        ...tempoUncoloredExportFields(year)
+        ...tempoUncoloredExportFields(year),
+        ...regulatedGridExportFields(year)
       }))
     }
     const jsonData = JSON.stringify(exportData, null, 2)

@@ -548,6 +548,7 @@ async def _export_tempo_publications(offer=None, catalogue=None, now=None):
         TempoResult(scalar=43), TempoResult(scalar=0),               # blanc
         TempoResult(scalar=0), TempoResult(scalar=0),                # rouge
         TempoResult(rows=[offer] if offer else []),                  # offre sélectionnée
+        *([TempoResult()] if offer else []),                         # ses grilles réglementées (MED-284)
         TempoResult(rows=[catalogue] if catalogue else []),          # offre EDF Tempo du catalogue
     ])
 
@@ -571,7 +572,7 @@ async def test_tempo_jours_restants_par_quota():
 
 async def test_tempo_prix_de_l_offre_selectionnee():
     offer = SimpleNamespace(
-        name="Tempo EDF", offer_type="TEMPO",
+        name="Tempo EDF", offer_type="TEMPO", provider_id="edf", power_kva=6,
         tempo_blue_hc=0.1, tempo_blue_hp=0.2, tempo_white_hc=0.3,
         tempo_white_hp=0.4, tempo_red_hc=0.5, tempo_red_hp=0.6,
     )

@@ -90,7 +90,7 @@ async def play(language: str) -> list[tuple[str, Any]]:
 
     bleu = SimpleNamespace(color=SimpleNamespace(value="BLUE"))
     offer = SimpleNamespace(
-        name="Tempo EDF", offer_type="TEMPO",
+        name="Tempo EDF", offer_type="TEMPO", provider_id="edf", power_kva=6,
         tempo_blue_hc=0.1, tempo_blue_hp=0.2, tempo_white_hc=0.3,
         tempo_white_hp=0.4, tempo_red_hc=0.5, tempo_red_hp=0.6,
     )
@@ -101,6 +101,7 @@ async def play(language: str) -> list[tuple[str, Any]]:
         Result(scalar=43), Result(scalar=0),
         Result(scalar=0), Result(scalar=0),
         Result(rows=[offer]),
+        Result(),  # grilles réglementées de l'offre (MED-284) : aucune, l'offre choisie est publiée
     ])
     await exporter._export_tempo(client, db, [PDL])
 

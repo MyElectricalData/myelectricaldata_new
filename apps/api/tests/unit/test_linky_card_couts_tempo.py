@@ -63,10 +63,15 @@ def make_exporter(colors: dict[date, str]) -> tuple[HomeAssistantExporter, dict[
     exporter._publish_sensor_old_format = AsyncMock(side_effect=publish)
 
     offer = MagicMock()
-    offer.first.return_value = SimpleNamespace(offer_type="TEMPO", base_price=None, hc_price=None, hp_price=None)
+    offer.scalars.return_value.first.return_value = SimpleNamespace(
+        name="Tempo", offer_type="TEMPO", provider_id="p", power_kva=9, base_price=None, hc_price=None, hp_price=None
+    )
+    # Aucune grille réglementée (MED-284) : chaque jour garde les prix de _get_pdl_prices
+    grids = MagicMock()
+    grids.scalars.return_value.all.return_value = []
     tempo = MagicMock()
     tempo.all.return_value = [(d.isoformat(), SimpleNamespace(value=c)) for d, c in colors.items()]
-    exporter._db = SimpleNamespace(execute=AsyncMock(side_effect=[offer, tempo]))
+    exporter._db = SimpleNamespace(execute=AsyncMock(side_effect=[offer, grids, tempo]))
     return exporter, published
 
 
