@@ -146,7 +146,7 @@ async def test_ancienne_grille(grilles_edf):
     url = EDFPriceScraper.TARIFF_BLEU_URL
     entete = "Option Tempo (TTC)"
     tempo = grilles_edf[url].split(entete, 1)[1]
-    lignes = [ENTETE, "Option Base (TTC) Option Heures Creuses (TTC)", "3 11,73 19,52"]
+    lignes = [ENTETE, "Option Base (TTC) Option Heures Creuses (TTC)", "Pleines Creuses", "3 11,73 19,52"]
     for puissance in list(ABONNEMENTS)[1:]:
         entier = puissance + 9
         lignes.append(f"{puissance} {entier},47 19,52 {puissance} {entier},74 20,81 16,35")
@@ -236,8 +236,9 @@ async def test_lecture_dans_le_processus_pdf(monkeypatch):
     """Le PDF est lu dans un autre processus, l'analyse et ses éléments non lus restent dans celui du serveur."""
     tempo = "36 53,76 13,56 16,54 15,36 19,21 16,15 72,95"
     contenu = _pdf([
-        "\\253 Tarif Bleu \\273", "Applicable au 1er aout 2026", "Option Base Option Heures Creuses",
-        "36 53,88 19,85", "36 53,88 21,42 15,89", "Option Tempo", tempo,
+        "\\253 Tarif Bleu \\273", "Applicable au 1er aout 2026", "Option Base Option Heures Creuses", "Pleines Creuses",
+        "36 53,88 19,85", "36 53,88 21,42 15,89", "Option Tempo",
+        "Bleu Bleu Blanc Blanc Rouge Rouge", "HC HP HC HP HC HP", tempo,
     ])
 
     async def telecharger(url):

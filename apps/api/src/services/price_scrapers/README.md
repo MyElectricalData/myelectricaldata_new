@@ -16,7 +16,8 @@ and reading rules of each one: `docs/server-mode/offers/`.
 - **No hardcoded price**: a price is returned only if it was read in a document.
 - **Refuse when in doubt**: raise `GrilleInattendueError` for a missing date or an unexpected price row. It refuses the
   whole provider, and its message is shown to the admin (in French).
-- **Name what is missing**: `unread` lists unavailable documents and unread powers (`_report_missing()`).
+- **Check the column headings** (`require_headings()`): a price is read by its rank in the row.
+- **Name what is missing**: `unread` lists unavailable or repeated documents and unread powers (`_report_missing()`).
 - **Recognize a document by its content**, never by the position of its URL.
 - `read_document()` runs in another process, `parse_document()` in the server's: a state set in the former is lost.
 - Never import an HTTP client in a scraper: use `safe_download`.
@@ -35,8 +36,10 @@ The admin screen goes through `PriceUpdateService` (`preview_provider_update`, t
 
 ## Tests
 
-`tests/fixtures/grilles_2026/` holds the real documents and `attendus.json`, their values transcribed by hand. Each test
-applies to every document: exact prices, removal of each row and number, missing or rewritten date.
+`tests/fixtures/grilles_2026/` holds the position of every character of the real documents, and `attendus.json` their
+values transcribed by hand. The providers' PDFs are not published: `tests/grilles_pdf.py` draws the characters back into a
+PDF, so the reading still goes through pdfminer. Each test applies to every document: exact prices, removal of each row and
+number, changed unit, missing or rewritten date.
 
 ```bash
 uv run python -m pytest tests/services/test_price_scrapers

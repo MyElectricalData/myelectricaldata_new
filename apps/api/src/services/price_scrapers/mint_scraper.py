@@ -3,7 +3,7 @@ import re
 from typing import List
 
 from .base import STANDARD_POWERS, BasePriceScraper, GrilleInattendueError, OfferData
-from .grid_rows import find_day, read_merged_tables
+from .grid_rows import find_day, read_merged_tables, require_headings
 
 
 class MintEnergieScraper(BasePriceScraper):
@@ -33,8 +33,13 @@ class MintEnergieScraper(BasePriceScraper):
         name, description = self.OFFERS[titles[0]]
         valid_from = find_day(lines, r"Grille tarifaire applicable (?:au|du)")
 
+        require_headings(lines, "^Option tarifaire BASE Option tarifaire HP/HC$", "HP HC$", "^€ HTT € TTC € HTT € TTC € HTT € TTC$")
+
         # Prix du kWh HTT et TTC ; en Heures Creuses, HP puis HC
         base, off_peak = read_merged_tables(lines, base_width=2, hc_width=4)
+        base_rows, off_peak_rows = base.rows(STANDARD_POWERS), off_peak.rows(STANDARD_POWERS[1:])
+        self._report_missing(name, "Base", base_rows, STANDARD_POWERS)
+        self._report_missing(name, "Heures Creuses", off_peak_rows, STANDARD_POWERS[1:])
         return [
             OfferData(
                 name=name,
@@ -45,7 +50,7 @@ class MintEnergieScraper(BasePriceScraper):
                 power_kva=power,
                 valid_from=valid_from,
             )
-            for power, (subscription, prices) in base.rows(STANDARD_POWERS).items()
+            for power, (subscription, prices) in base_rows.items()
         ] + [
             OfferData(
                 name=name,
@@ -57,5 +62,5 @@ class MintEnergieScraper(BasePriceScraper):
                 power_kva=power,
                 valid_from=valid_from,
             )
-            for power, (subscription, prices) in off_peak.rows(STANDARD_POWERS[1:]).items()
+            for power, (subscription, prices) in off_peak_rows.items()
         ]

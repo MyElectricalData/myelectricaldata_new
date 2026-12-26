@@ -59,6 +59,10 @@ REQUIRED_PRICES: dict[str, tuple[str, ...]] = {
 }
 
 
+# Prix TTC du kWh plausible, en euros : hors de là, le document a changé d'unité (centimes, €/MWh)
+KWH_PRICE_RANGE = (0.03, 2.0)
+
+
 class GrilleInattendueError(Exception):
     """Le document n'a pas la forme attendue : rien n'en est repris, un prix pourrait changer de colonne (MED-281).
 
@@ -251,7 +255,8 @@ class BasePriceScraper(ABC):
         """
         Download and read every document of the provider
 
-        An unavailable document is named in `unread` and the others are still read. An unexpected one refuses the
+        An unavailable document, or one that repeats the grid of another, is named in `unread` and the others are still
+        read. An unexpected one refuses the
         whole reading: its layout changed, which must be looked at before anything is applied.
 
         Raises:
@@ -259,7 +264,8 @@ class BasePriceScraper(ABC):
             DocumentIndisponibleError: If no document is available
         """
         offers: List[OfferData] = []
-        unavailable = []
+        grids: set[tuple[str, str]] = set()
+        unavailable: List[str] = []
         for url in self.scraper_urls:
             name = document_name(url)
             try:
@@ -273,6 +279,13 @@ class BasePriceScraper(ABC):
                 document_offers = self.parse_document(await run_sync_in_process(self.read_document, content))
             except GrilleInattendueError as error:
                 raise GrilleInattendueError(f"Document {name} refusé : {error}") from error
+            grid = {(offer.name, offer.offer_type) for offer in document_offers}
+            if grid & grids:
+                # Le site sert la même grille à deux adresses : celle qui manque passerait pour retirée de la vente
+                self.logger.warning(f"{self.provider_name}: {name} repeats a grid already read")
+                unavailable.append(f"Document {name} non lu (même grille qu'un autre document)")
+                continue
+            grids |= grid
             for offer in document_offers:
                 offer.offer_url = url
             offers.extend(document_offers)
@@ -301,9 +314,15 @@ class BasePriceScraper(ABC):
             if not all(price and price > 0 for price in prices.values()):
                 self.logger.error(f"Missing price: {label}")
                 return False
+            if not all(KWH_PRICE_RANGE[0] <= prices[field] <= KWH_PRICE_RANGE[1] for field in fields):
+                self.logger.error(f"Implausible price per kWh: {label}")
+                return False
             # Colonnes inversées dans une nouvelle mise en page
             if any(price > prices[field.replace("hc", "hp")] for field, price in prices.items() if "hc" in field):
                 self.logger.error(f"Off-peak price above peak price: {label}")
+                return False
+            if any(price > prices[field.replace("_weekend", "")] for field, price in prices.items()):
+                self.logger.error(f"Weekend price above week price: {label}")
                 return False
         return bool(offers)
 

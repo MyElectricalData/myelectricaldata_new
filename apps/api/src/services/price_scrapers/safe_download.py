@@ -93,16 +93,19 @@ async def _get(url: str) -> tuple[int, str | None, bytes]:
     async with new_client() as client, client.stream(
         "GET",
         logical.copy_with(host=address),
-        headers={"Host": logical.netloc.decode("ascii"), "User-Agent": USER_AGENT},
+        # Sans compression : une réponse compressée déborderait MAX_BYTES avant d'être mesurée
+        headers={"Host": logical.netloc.decode("ascii"), "User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
         extensions={"sni_hostname": logical.raw_host.decode("ascii") or host},
     ) as response:
         if response.status_code != 200:
             return response.status_code, response.headers.get("Location"), b""
+        if response.headers.get("Content-Encoding", "identity").lower() != "identity":
+            raise DocumentIndisponibleError("réponse compressée")
         content = bytearray()
         async for chunk in response.aiter_bytes():
-            content += chunk
-            if len(content) > MAX_BYTES:
+            if len(content) + len(chunk) > MAX_BYTES:
                 raise DocumentIndisponibleError("document trop volumineux")
+            content += chunk
         return 200, None, bytes(content)
 
 

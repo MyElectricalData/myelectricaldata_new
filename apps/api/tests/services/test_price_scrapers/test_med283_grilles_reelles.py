@@ -7,7 +7,7 @@ import pytest
 
 from src.services.offer_grids import paris_day
 from src.services.price_update_service import PriceUpdateService
-from tests.grilles_pdf import CATALOGUE, grille_pdf
+from tests.grilles_pdf import CATALOGUE, fabriquer_pdf, grille_pdf, relever_positions
 
 DOCUMENTS = CATALOGUE["documents"]
 FOURNISSEURS = list(dict.fromkeys(doc["provider"] for doc in DOCUMENTS))
@@ -151,3 +151,21 @@ async def test_alpiq_respecte_robots(site):
     await PriceUpdateService.SCRAPERS["ALPIQ"]().scrape()
     assert documents_de("ALPIQ")[0]["url"] in demandes
     assert all("PRIX_STABLE" not in url for url in demandes), demandes
+
+
+@pytest.mark.parametrize("nom", [nom for nom in FOURNISSEURS if len(documents_de(nom)) > 1])
+async def test_meme_grille_a_deux_adresses(site, nom):
+    """Le site sert deux fois la même grille : celle qui manque est nommée, jamais donnée pour retirée de la vente."""
+    reponses, _ = site()
+    premier, double, *autres = documents_de(nom)
+    reponses[double["url"]] = reponses[premier["url"]]
+    scraper = PriceUpdateService.SCRAPERS[nom]()
+    verifier_offres(await scraper.scrape(), [premier, *autres])
+    assert len(scraper.unread) == 1 and "même grille" in scraper.unread[0], scraper.unread
+
+
+@pytest.mark.parametrize("doc", DOCUMENTS, ids=lambda doc: doc["file"])
+def test_positions_relevees_a_l_identique(doc):
+    """Le relevé des positions et la fabrication du PDF se répondent : rien n'est perdu entre les deux."""
+    contenu = grille_pdf(doc["file"])
+    assert fabriquer_pdf(relever_positions(contenu)) == contenu

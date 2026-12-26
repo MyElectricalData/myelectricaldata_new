@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.config import settings
@@ -326,3 +326,31 @@ async def test_un_client_neuf_par_saut(monkeypatch):
     monkeypatch.setattr(module(), "new_client", nouveau)
     assert await module().download(URL) == b"PDF"
     assert len(clients) == 2
+
+
+@pytest.mark.parametrize("encodage", ["gzip", "br"])
+async def test_reponse_compressee_refusee(monkeypatch, encodage):
+    """Décompressée avant d'être mesurée, elle déborderait la taille admise."""
+    demandes = []
+
+    def servir(requete):
+        demandes.append(requete.headers["Accept-Encoding"])
+        return httpx.Response(200, headers={"Content-Encoding": encodage}, stream=httpx.ByteStream(b"PDF"))
+
+    resoudre_par(monkeypatch, [IP])
+    transport(monkeypatch, servir)
+    with pytest.raises(module().DocumentIndisponibleError, match="compressée"):
+        await module().download(URL)
+    assert demandes == ["identity"]
+
+
+@pytest.mark.parametrize("urls", ["defaut", None])
+async def test_put_ecrit_un_null_sql(fournisseur, monkeypatch, urls):
+    """« null » en JSON se relit None en Python, mais échappe à « scraper_urls IS NULL »."""
+    client, chemin, sessions = fournisseur
+    resoudre_par(monkeypatch, [IP])
+    valeur = PriceUpdateService.get_default_scraper_urls("Alterna") if urls else None
+    reponse = await client.put(chemin, json={"name": "Alterna", "scraper_urls": valeur})
+    assert reponse.json()["success"] is True, reponse.text
+    async with sessions() as db:
+        assert (await db.execute(text("SELECT scraper_urls IS NULL FROM energy_providers"))).scalar_one()

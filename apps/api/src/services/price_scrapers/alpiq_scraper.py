@@ -2,7 +2,7 @@
 from typing import List
 
 from .base import STANDARD_POWERS, BasePriceScraper, GrilleInattendueError, OfferData
-from .grid_rows import find_day, read_merged_tables
+from .grid_rows import find_day, read_merged_tables, require_headings
 
 
 class AlpiqScraper(BasePriceScraper):
@@ -24,6 +24,14 @@ class AlpiqScraper(BasePriceScraper):
         if not any(line.endswith(self.OFFER_NAME) for line in lines[:3]):
             raise GrilleInattendueError(f"ce n'est pas la grille {self.OFFER_NAME}")
         valid_from = find_day(lines, "Valable à compter du")
+
+        require_headings(
+            lines,
+            "^Option tarifaire Base Option tarifaire Heures Creuses$",
+            "Heures pleines Heures creuses$",
+            "^réglementés Alpiq réglementés Alpiq$",
+            "^HT TTC HT TTC HT TTC HT TTC HT TTC HT TTC HT TTC HT TTC$",
+        )
 
         # Prix HT et TTC du tarif réglementé (barrés), puis d'ALPIQ ; en Heures Creuses, HP puis HC
         base, off_peak = read_merged_tables(lines, base_width=4, hc_width=8)

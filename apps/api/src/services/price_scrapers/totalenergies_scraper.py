@@ -3,7 +3,7 @@ import re
 from typing import List, NamedTuple
 
 from .base import STANDARD_POWERS, BasePriceScraper, GrilleInattendueError, OfferData
-from .grid_rows import DATE, is_price_row, read_cells, read_day, unexpected
+from .grid_rows import DATE, is_price_row, read_cells, read_day, require_headings, unexpected
 
 # Le titre porte la date d'édition de la grille : « Offre Verte Fixe - 18 déc. 2026 »
 TITLE = re.compile(rf"Offre (Essentielle|Verte Fixe)\b.* - {DATE}")
@@ -18,6 +18,7 @@ class Layout(NamedTuple):
     hc_width: int
     peak: int
     off_peak: int
+    taxes: str  # Ligne « HT TTC » du tableau, sans ses renvois « (1) »
 
 
 class TotalEnergiesPriceScraper(BasePriceScraper):
@@ -30,9 +31,13 @@ class TotalEnergiesPriceScraper(BasePriceScraper):
 
     LAYOUTS = {
         # Tarif réglementé, écart, puis prix de l'offre ; un tiret là où le tarif réglementé n'existe pas
-        "Essentielle": Layout("Offre Essentielle indexée TRV", base_width=7, base=6, hc_width=12, peak=6, off_peak=11),
+        "Essentielle": Layout(
+            "Offre Essentielle indexée TRV", base_width=7, base=6, hc_width=12, peak=6, off_peak=11,
+            taxes="HT TTC HT TTC HT HT TTC" + " HT TTC" + " HT TTC HT HT TTC" * 2,
+        ),
         "Verte Fixe": Layout(
-            "Offre électricité verte à prix fixe pendant 1 an", base_width=4, base=3, hc_width=6, peak=3, off_peak=5
+            "Offre électricité verte à prix fixe pendant 1 an", base_width=4, base=3, hc_width=6, peak=3, off_peak=5,
+            taxes=" ".join(["HT TTC"] * 5),
         ),
     }
 
@@ -47,6 +52,12 @@ class TotalEnergiesPriceScraper(BasePriceScraper):
         name = titles[0][1]
         valid_from = read_day(titles[0][2])
         layout = self.LAYOUTS[name]
+        require_headings(
+            [line.replace("(1)", "") for line in lines],
+            "Option tarifaire Base .*Option tarifaire Heures Pleines / Heures Creuses$",
+            "Heures Pleines Heures Creuses$",
+            f"^{layout.taxes}$",
+        )
 
         offers: dict[tuple[str, int], OfferData] = {}
         for line in filter(is_price_row, lines):

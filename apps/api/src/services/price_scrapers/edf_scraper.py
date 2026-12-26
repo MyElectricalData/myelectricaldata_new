@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import Any, List
 
 from .base import STANDARD_POWERS, BasePriceScraper, GrilleInattendueError, OfferData
-from .grid_rows import find_day, number
+from .grid_rows import find_day, number, require_headings
 
 # Ligne de tarif : une puissance entière suivie d'un abonnement décimal (« 6 15,86 … »)
 LIGNE_TARIF = re.compile(r"(?<!\S)\d+\s+\d+[.,]\d")
@@ -39,6 +39,7 @@ class EDFPriceScraper(BasePriceScraper):
         )
         tempo = self._read_table(lines, opening="Option Tempo", closing=("Majoration", "EDF SA"), width=8)
         self._require({"Base": base, "Heures Creuses": off_peak, "Tempo": tempo})
+        require_headings(lines, r"\bPleines Creuses$", "^Bleu Bleu Blanc Blanc Rouge Rouge$", "^HC HP HC HP HC HP$")
         valid_from = find_day(lines, "Applicable au")
         name, regulated = "Tarif Bleu", "Tarif réglementé EDF option"
         self._report_missing(name, "Base", base, STANDARD_POWERS)
@@ -65,6 +66,13 @@ class EDFPriceScraper(BasePriceScraper):
         )
         flex = self._read_table(lines, opening="Option Flex", closing=("Majoration", "EDF SA"), width=6)
         self._require({"Week-End": weekend, "Heures Creuses + WE": off_peak, "Flex": flex})
+        require_headings(
+            lines,
+            r"\bPleines Creuses Pleines Creuses$",
+            r"\bSemaine Semaine Week-End Week-End$",
+            r"\bHeures Creuses Heures Pleines Heures Creuses Heures Pleines$",
+            "^Jour Éco Jour Éco Jour Sobriété Jour Sobriété$",
+        )
         valid_from = find_day(lines, "Applicable à compter du")
         name = "Zen Week-End"
         self._report_missing(name, "Week-End", weekend, STANDARD_POWERS)

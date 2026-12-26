@@ -180,3 +180,100 @@ def test_ligne_de_prix_inconnue(doc, ligne):
     pages[0].insert(index + 1, ligne)
     with pytest.raises(GrilleInattendueError, match="ligne de prix inattendue"):
         classe().parse_document(pages)
+
+
+# Colonnes interverties : les nombres restent aussi nombreux, seuls les intitulés le disent
+INVERSIONS = [
+    ("edf_tarif_bleu.pdf", "Pleines Creuses", "Creuses Pleines"),
+    ("edf_tarif_bleu.pdf", "HC HP HC HP HC HP", "HP HC HP HC HP HC"),
+    ("edf_tarif_bleu.pdf", "Bleu Bleu Blanc Blanc Rouge Rouge", "Rouge Rouge Blanc Blanc Bleu Bleu"),
+    ("edf_zen_week_end.pdf", "Semaine Semaine Week-End Week-End", "Week-End Week-End Semaine Semaine"),
+    ("edf_zen_week_end.pdf", "Jour Éco Jour Éco Jour Sobriété Jour Sobriété", "Jour Sobriété Jour Sobriété Jour Éco Jour Éco"),
+    ("totalenergies_essentielle.pdf", "Heures Pleines Heures Creuses", "Heures Creuses Heures Pleines"),
+    ("totalenergies_verte_fixe.pdf", "HT TTC(1) HT TTC(1)", "TTC(1) HT TTC(1) HT"),
+    ("mint_online_green.pdf", "HP HC", "HC HP"),
+    ("mint_smart_green.pdf", "€ HTT € TTC", "€ TTC € HTT"),
+    ("alterna_francaise.pdf", "Option Base Option Heures Creuses", "Option Heures Creuses Option Base"),
+    ("alterna_du_coin.pdf", "H. Pleines H. Creuses", "H. Creuses H. Pleines"),
+    ("alpiq_serenite.pdf", "réglementés Alpiq", "Alpiq réglementés"),
+    ("alpiq_serenite.pdf", "HT TTC", "TTC HT"),
+]
+
+
+@pytest.mark.parametrize(("fichier", "avant", "apres"), INVERSIONS)
+def test_colonnes_interverties(fichier, avant, apres):
+    doc = next(d for d in DOCUMENTS if d["file"] == fichier)
+    classe, pages = lire(doc)
+    from src.services.price_scrapers.base import GrilleInattendueError
+
+    page = page_ttc(doc)
+    assert any(avant in ligne for ligne in pages[page]), "Intitulé absent de la grille"
+    pages[page] = [ligne.replace(avant, apres) for ligne in pages[page]]
+    with pytest.raises(GrilleInattendueError, match="intitulés"):
+        classe().parse_document(pages)
+
+
+@PAR_DOCUMENT
+@pytest.mark.parametrize("facteur", ["0.01", "100"], ids=["centimes", "par-cent"])
+async def test_unite_des_prix_changee(doc, facteur, monkeypatch):
+    """Prix du kWh passés des euros aux centimes, ou l'inverse : aucun n'est plausible, aucun n'est rendu."""
+    classe, pages = lire(doc)
+    scraper = classe()
+    offres = scraper.parse_document(pages)
+    for offre in offres:
+        for champ in PRICE_FIELDS:
+            if champ != "subscription_price" and getattr(offre, champ) is not None:
+                setattr(offre, champ, float(Decimal(str(getattr(offre, champ))) * Decimal(facteur)))
+
+    async def lues():
+        return offres
+
+    monkeypatch.setattr(scraper, "fetch_offers", lues)
+    assert await scraper.scrape() == []
+    assert "incohérents" in scraper.failure_reason
+
+
+@pytest.mark.parametrize("suffixe", ["0", " puis", ""])
+def test_date_delimitee(suffixe):
+    from src.services.price_scrapers.base import GrilleInattendueError
+    from src.services.price_scrapers.grid_rows import find_day
+
+    lignes = [f"Applicable au 01/08/2026{suffixe}"]
+    if suffixe == "0":
+        with pytest.raises(GrilleInattendueError):
+            find_day(lignes, "Applicable au")
+    else:
+        assert paris_day(find_day(lignes * 2, "Applicable au")) == date(2026, 8, 1)
+
+
+def test_dates_contradictoires():
+    from src.services.price_scrapers.base import GrilleInattendueError
+    from src.services.price_scrapers.grid_rows import find_day
+
+    with pytest.raises(GrilleInattendueError, match="plusieurs dates"):
+        find_day(["Applicable au 01/08/2025", "Applicable au 1er août 2026"], "Applicable au")
+
+
+@pytest.mark.parametrize("ligne", ["9 22,28 0,1904 22,56 0,2054 0,1528 (1)", "42 60,00 0,1904 61,00 0,2054 0,1528 (1)"])
+def test_alterna_ligne_annotee(ligne):
+    """Un renvoi « (1) » ne fait pas passer une ligne de prix pour du texte."""
+    classe, pages = lire(documents_de("Alterna")[0])
+    from src.services.price_scrapers.base import GrilleInattendueError
+
+    pages[1].insert(20, ligne)
+    with pytest.raises(GrilleInattendueError, match="ligne de prix inattendue"):
+        classe().parse_document(pages)
+
+
+def test_mint_puissance_illisible_nommee():
+    """Abonnements superposés, comme sur la ligne 36 kVA d'ALPIQ : la puissance est nommée, pas oubliée."""
+    classe, pages = lire(documents_de("Mint Énergie")[0])
+    index = next(i for i, ligne in enumerate(pages[0]) if ligne.startswith("24 kVA"))
+    pages[0][index] = "24 kVA 2389,,9194 39,14 24 kVA 28,99"
+    scraper = classe()
+    offres = scraper.parse_document(pages)
+    assert all(offre.power_kva != 24 for offre in offres) and len(offres) == 15
+    assert scraper.unread == [
+        "Online & Green, option Base : 24 kVA",
+        "Online & Green, option Heures Creuses : 24 kVA",
+    ]

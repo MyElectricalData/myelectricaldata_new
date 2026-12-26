@@ -13,7 +13,7 @@ from typing import NamedTuple
 from ..offer_grids import start_of_day
 from .base import GrilleInattendueError
 
-DATE = r"(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}(?: ?er)? [^\W\d]+\.? \d{4})"
+DATE = r"(\d{1,2}/\d{1,2}/\d{4}|\d{1,2}(?: ?er)? [^\W\d]+\.? \d{4})(?!\d)"
 DECIMAL = r"\d+,\d+"
 CELL = rf"(\d+) kVA((?: (?:{DECIMAL}|-))+)"
 ROW = re.compile(rf"{CELL}(?: {CELL})?")
@@ -44,8 +44,8 @@ def number(text: str) -> float:
 
 
 def is_price_row(line: str) -> bool:
-    """« kVA » suivi d'un prix, ou rien que des nombres dont un prix"""
-    if re.search(r"kVA\s+[\d,]*,", line):
+    """« kVA » suivi d'un prix, une puissance suivie d'un prix, ou rien que des nombres dont un prix"""
+    if re.search(rf"kVA\s+[\d,]*,|^\s*\d+ {DECIMAL}", line):
         return True
     return bool(re.search(DECIMAL, line)) and all(re.fullmatch(r"[\d,]+|kVA|-", token) for token in line.split())
 
@@ -72,10 +72,23 @@ def read_day(text: str) -> datetime:
 
 def find_day(lines: Sequence[str], introduction: str) -> datetime:
     """Début de la grille, lu après la formule du document (expression régulière)"""
-    for line in lines:
-        if match := re.search(f"{introduction} {DATE}", line, re.IGNORECASE):
-            return read_day(match[1])
-    raise GrilleInattendueError("date de la grille introuvable")
+    days = {read_day(match[1]) for line in lines for match in re.finditer(f"{introduction} {DATE}", line, re.IGNORECASE)}
+    if len(days) > 1:
+        raise GrilleInattendueError("plusieurs dates de grille différentes")
+    if not days:
+        raise GrilleInattendueError("date de la grille introuvable")
+    return days.pop()
+
+
+def require_headings(lines: Sequence[str], *headings: str) -> None:
+    """
+    Refuse la grille s'il manque un intitulé de colonne (expressions régulières)
+
+    Un prix est lu d'après son rang dans la ligne : seuls les intitulés disent que l'ordre des colonnes n'a pas changé.
+    """
+    for heading in headings:
+        if not any(re.search(heading, line) for line in lines):
+            raise GrilleInattendueError("les intitulés des colonnes ne sont pas ceux attendus")
 
 
 def read_cells(line: str) -> list[Cell]:

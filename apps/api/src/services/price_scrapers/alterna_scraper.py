@@ -3,7 +3,7 @@ import re
 from typing import List
 
 from .base import STANDARD_POWERS, BasePriceScraper, GrilleInattendueError, OfferData
-from .grid_rows import DECIMAL, find_day, is_price_row, number, unexpected
+from .grid_rows import DECIMAL, find_day, is_price_row, number, require_headings, unexpected
 
 ROW = re.compile(rf"(\d+) ({DECIMAL}) ({DECIMAL}) ({DECIMAL}) ({DECIMAL}) ({DECIMAL})")
 
@@ -36,6 +36,13 @@ class AlternaScraper(BasePriceScraper):
             raise GrilleInattendueError("offre à prix fixe d'Alterna non reconnue")
         name = names[0]
         valid_from = find_day(lines, "Tarifs TTC - applicables au")
+
+        require_headings(
+            lines,
+            "^Option Base Option Heures Creuses$",
+            "Abonnement Prix de l'énergie Abonnement Prix de l'énergie",
+            r"\(en €/mois\) \(en €/kWh\) \(en €/mois\) H\. Pleines H\. Creuses$",
+        )
 
         offers = []
         powers: list[int] = []
