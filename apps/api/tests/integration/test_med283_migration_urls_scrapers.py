@@ -1,13 +1,15 @@
-"""Normalisation réversible des URL des deux fournisseurs."""
+"""Normalisation réversible des URL par défaut figées en base."""
 
+import asyncio
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import insert, null, select
+from sqlalchemy import JSON, insert, null, select, text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.models import EnergyOffer, EnergyProvider
+from src.services.price_update_service import PriceUpdateService
 from tests.integration.test_med284_migration_tarifs_reglementes import alembic, scripts, url_base as base_de_test
 from tests.unit.postgres_reel import postgres_url  # noqa: F401
 
@@ -102,7 +104,7 @@ def verifier(origine, actuel, urls_attendues, horodatages_libres):
         (ALTERNA + PERSO[:1], ALPIQ + PERSO[:1]),
         (PERSO, PERSO),
         ([], []),
-        (None, None),
+        (JSON.NULL, JSON.NULL),
         (null(), null()),
         (ALTERNA, [GENERAL]),
     ],
@@ -155,6 +157,53 @@ async def test_sans_fournisseurs_vises(base, listes):
 
 
 async def test_mode_client(base):
-    await semer(base, {"Alterna": ALTERNA, "ALPIQ": HELLOWATT})
+    """Un client ne lit pas les fournisseurs : rien n'y change, ni à la montée ni à la descente."""
+    await semer(base, {"Alterna": ALTERNA, "ALPIQ": HELLOWATT, "EDF": null()})
+    avant = await photo(base)
     alembic(base, "upgrade", revision().revision, serveur=False)
+    assert await photo(base) == avant
     alembic(base, "downgrade", PARENT, serveur=False)
+    assert await photo(base) == avant
+
+
+@pytest.mark.parametrize("nom", ["EDF", "TotalEnergies", "Mint Énergie"])
+async def test_defauts_encore_bons_liberes(base, nom):
+    """Figés en base, ils survivraient à leur prochain changement dans le code."""
+    defaut = PriceUpdateService.get_default_scraper_urls(nom)
+    await semer(base, {nom: defaut, "Témoin": defaut})
+    origine = await photo(base)
+    alembic(base, "upgrade", revision().revision)
+    verifier(origine, await photo(base), {nom: None, "Témoin": defaut}, {nom})
+    alembic(base, "downgrade", PARENT)
+    verifier(origine, await photo(base), {nom: defaut, "Témoin": defaut}, {nom})
+
+
+async def test_page_commerciale_totalenergies(base):
+    """L'ancien défaut sans aucun prix est libéré ; une liste réordonnée à la main ne l'est pas."""
+    page = ["https://totalenergies.fr/particuliers/electricite-gaz/offres/electricite"]
+    await semer(base, {"TotalEnergies": page, "EDF": PriceUpdateService.get_default_scraper_urls("EDF")[::-1]})
+    origine = await photo(base)
+    alembic(base, "upgrade", revision().revision)
+    attendu = {"TotalEnergies": None, "EDF": origine[0]["EDF"]["scraper_urls"]}
+    verifier(origine, await photo(base), attendu, {"TotalEnergies"})
+
+
+async def test_liste_modifiee_pendant_la_migration(base):
+    """PostgreSQL : la migration attend l'administrateur qui enregistre, puis respecte sa liste."""
+    if base.dialect.name != "postgresql":
+        pytest.skip("SQLite n'a qu'un écrivain à la fois")
+    await semer(base, {"Alterna": ALTERNA})
+    async with base.connect() as admin:
+        await admin.execute(update(EnergyProvider).values(scraper_urls=PERSO))
+        montee = asyncio.create_task(asyncio.to_thread(alembic, base, "upgrade", revision().revision))
+        bloquees = 0
+        for _ in range(200):
+            async with base.connect() as temoin:
+                bloquees = await temoin.scalar(text("SELECT count(*) FROM pg_locks WHERE NOT granted"))
+            if bloquees or montee.done():
+                break
+            await asyncio.sleep(0.05)
+        assert bloquees and not montee.done(), "La migration n'a pas attendu l'écriture en cours"
+        await admin.commit()
+    await montee
+    assert (await photo(base))[0]["Alterna"]["scraper_urls"] == PERSO
