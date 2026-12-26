@@ -241,7 +241,6 @@ Voir [Ajouter un fournisseur](../offers/README.md#ajouter-un-fournisseur).
 - [x] Modification des URLs de scraping via l'interface ✅
 - [x] Affichage des dates de tarifs ✅
 - [ ] Notifications lors de changements tarifaires
-- [ ] Scraping JavaScript (Selenium/Playwright) pour sites dynamiques (actuellement Ekwateur utilise du HTML simple)
 - [ ] API publique RTE pour tarifs réglementés
 - [ ] Calcul automatique de recommandations personnalisées
 - [ ] Export des grilles tarifaires (CSV, PDF)
