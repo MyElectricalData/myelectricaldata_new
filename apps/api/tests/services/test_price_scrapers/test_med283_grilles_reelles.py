@@ -13,13 +13,20 @@ DOCUMENTS = CATALOGUE["documents"]
 FOURNISSEURS = list(dict.fromkeys(doc["provider"] for doc in DOCUMENTS))
 
 
+MILLIONIEME = Decimal("0.000001")  # Précision des documents ; efface le bruit de « centimes / 100 » en flottant
+
+
+def exact(valeur):
+    return None if valeur is None else Decimal(str(valeur)).quantize(MILLIONIEME)
+
+
 def documents_de(nom):
     return [doc for doc in DOCUMENTS if doc["provider"] == nom]
 
 
 def prix_attendus(doc):
     return {
-        (nom, option, int(puissance)): tuple(map(Decimal, tarifs))
+        (nom, option, int(puissance)): tuple(map(exact, tarifs))
         for nom, options in doc["offers"].items()
         for option, puissances in options.items()
         for puissance, tarifs in puissances.items()
@@ -32,8 +39,7 @@ def prix_lus(offres):
         cle = offre.name, offre.offer_type, offre.power_kva
         assert cle not in resultat, f"Offre en double : {cle}"
         assert offre.offer_type in CATALOGUE["fields"], f"Option inconnue : {cle}"
-        valeurs = [getattr(offre, champ) for champ in CATALOGUE["fields"][offre.offer_type]]
-        resultat[cle] = tuple(None if v is None else Decimal(str(v)) for v in valeurs)
+        resultat[cle] = tuple(exact(getattr(offre, champ)) for champ in CATALOGUE["fields"][offre.offer_type])
     return resultat
 
 
