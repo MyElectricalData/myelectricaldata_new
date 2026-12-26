@@ -167,3 +167,16 @@ def test_alpiq_prix_barres_et_puissance_illisible():
     assert all(o.power_kva != 36 for o in offres)
     prix = {Decimal(str(getattr(o, champ))) for o in offres for champ in PRICE_FIELDS if getattr(o, champ) is not None}
     assert prix.isdisjoint({Decimal("0.200064"), Decimal("0.198504")})
+
+
+@pytest.mark.parametrize("doc", documents_de("ALPIQ") + documents_de("Mint Énergie"), ids=lambda doc: doc["file"])
+@pytest.mark.parametrize("ligne", ["40 kVA 10,00 12,00 (1)", "0,1500 0,1800 (1) kVA 0,1500"])
+def test_ligne_de_prix_inconnue(doc, ligne):
+    """Une ligne de prix en trop est refusée, jamais ignorée."""
+    classe, pages = lire(doc)
+    from src.services.price_scrapers.base import GrilleInattendueError
+
+    index = max(i for i, texte in enumerate(pages[0]) if re.match(r"\d+ kVA \d", texte.strip()))
+    pages[0].insert(index + 1, ligne)
+    with pytest.raises(GrilleInattendueError, match="ligne de prix inattendue"):
+        classe().parse_document(pages)
