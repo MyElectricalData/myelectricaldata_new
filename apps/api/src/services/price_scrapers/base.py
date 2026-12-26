@@ -1,13 +1,16 @@
 """Base class for energy provider price scrapers"""
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Callable, TypeVar
+from typing import List, Dict, Any, Callable, Iterable, TypeVar
 from datetime import datetime, UTC
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
 import asyncio
 import logging
 import re
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
+
+from . import safe_download
+from .pdf_lines import read_lines
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +43,33 @@ async def run_sync_in_process(func: Callable[..., T], *args: Any) -> T:
     return await loop.run_in_executor(pdf_executor, func, *args)
 
 
-# Alias for backward compatibility
-run_sync_in_thread = run_sync_in_process
+# Puissances souscrites (kVA) du catalogue : les puissances intermédiaires d'une grille ne sont pas reprises
+STANDARD_POWERS = (3, 6, 9, 12, 15, 18, 24, 30, 36)
+
+# Prix qu'une offre lue doit porter, selon son type
+REQUIRED_PRICES: dict[str, tuple[str, ...]] = {
+    "BASE": ("base_price",),
+    "HC_HP": ("hc_price", "hp_price"),
+    "TEMPO": (
+        "tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp", "tempo_red_hc", "tempo_red_hp",
+    ),
+    "BASE_WEEKEND": ("base_price", "base_price_weekend"),
+    "HC_WEEKEND": ("hc_price", "hp_price", "hc_price_weekend", "hp_price_weekend"),
+    "SEASONAL": ("hc_price_summer", "hp_price_summer", "hc_price_winter", "hp_price_winter"),
+}
+
+
+class GrilleInattendueError(Exception):
+    """Le document n'a pas la forme attendue : rien n'en est repris, un prix pourrait changer de colonne (MED-281).
+
+    Un seul argument, le message, rédigé pour l'administrateur : l'erreur revient d'un autre processus (pickle).
+    """
+
+
+def document_name(url: str) -> str:
+    """Nom court d'un document, sans hôte ni paramètres"""
+    parts = urlsplit(url)
+    return unquote(parts.path.rstrip("/")).rpartition("/")[2] or parts.hostname or "sans nom"
 
 
 def admin_reason(reason: str) -> str:
@@ -175,38 +203,84 @@ class OfferData:
 
 
 class BasePriceScraper(ABC):
-    """Abstract base class for price scrapers"""
+    """
+    Reads the offers of a provider from its public price documents (MED-283)
 
-    def __init__(self, provider_name: str):
+    A price is only returned when it was read in a document: there are no hardcoded prices. What could not be read
+    is named in `unread`.
+    """
+
+    # Documents lus si aucune adresse n'est enregistrée en base
+    DEFAULT_URLS: tuple[str, ...] = ()
+
+    def __init__(self, provider_name: str, scraper_urls: list[str] | None = None):
         self.provider_name = provider_name
+        self.scraper_urls = list(scraper_urls or self.DEFAULT_URLS)
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
-        # Flag to indicate if fallback data was used (scraping failed)
-        self.used_fallback = False
-        self.fallback_reason: str | None = None
+        # Documents et puissances que la dernière lecture n'a pas pu lire, lisibles par un admin
+        self.unread: list[str] = []
         # Why scrape() returned nothing, readable by an admin
         self.failure_reason: str | None = None
 
-    def flag_hardcoded_prices(self, reason: str) -> None:
-        """
-        Flag a reading completed with hardcoded prices: such prices are shown but never applied (MED-282).
-
-        Must run in the main process: a flag set inside run_sync_in_process is lost with the child's copy.
-        """
-        self.logger.warning(f"Hardcoded prices used for {self.provider_name}: {reason}")
-        self.used_fallback = True
-        self.fallback_reason = f"{self.fallback_reason} | {reason}" if self.fallback_reason else reason
+    @staticmethod
+    def read_document(content: bytes) -> list[list[str]]:
+        """Lignes de texte de chaque page d'un PDF"""
+        try:
+            return read_lines(content)
+        except Exception as error:
+            raise GrilleInattendueError("le document n'est pas un PDF lisible") from error
 
     @abstractmethod
+    def parse_document(self, pages: list[list[str]]) -> List[OfferData]:
+        """
+        Offers of one document, recognized by its content and not by its URL
+
+        Powers that cannot be read are added to `unread`.
+
+        Raises:
+            GrilleInattendueError: If the document, its date or one of its price rows is not the expected one
+        """
+
+    def _report_missing(self, offer: str, option: str, read: Iterable[int], expected: Iterable[int]) -> None:
+        """Nomme dans `unread` les puissances attendues d'une option qui n'ont pas été lues"""
+        missing = sorted(set(expected) - set(read))
+        if missing:
+            self.unread.append(f"{offer}, option {option} : {', '.join(f'{power} kVA' for power in missing)}")
+
     async def fetch_offers(self) -> List[OfferData]:
         """
-        Fetch current offers from the provider's website/API
+        Download and read every document of the provider
 
-        Returns:
-            List[OfferData]: List of offers with pricing information
+        An unavailable document is named in `unread` and the others are still read. An unexpected one refuses the
+        whole reading: its layout changed, which must be looked at before anything is applied.
+
+        Raises:
+            GrilleInattendueError: If a document cannot be read safely
+            DocumentIndisponibleError: If no document is available
         """
-        pass
+        offers: List[OfferData] = []
+        unavailable = []
+        for url in self.scraper_urls:
+            name = document_name(url)
+            try:
+                content = await safe_download.download(url)
+            except (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError) as error:
+                self.logger.warning(f"{self.provider_name}: {name} not read: {error}")
+                unavailable.append(admin_reason(f"Document {name} non lu ({error})"))
+                continue
+            try:
+                # Lecture du PDF dans un autre processus ; `parse_document` reste ici, `unread` y serait perdu
+                document_offers = self.parse_document(await run_sync_in_process(self.read_document, content))
+            except GrilleInattendueError as error:
+                raise GrilleInattendueError(f"Document {name} refusé : {error}") from error
+            for offer in document_offers:
+                offer.offer_url = url
+            offers.extend(document_offers)
+        if unavailable and len(unavailable) == len(self.scraper_urls):
+            raise safe_download.DocumentIndisponibleError(" | ".join(unavailable))
+        self.unread = unavailable + self.unread
+        return offers
 
-    @abstractmethod
     async def validate_data(self, offers: List[OfferData]) -> bool:
         """
         Validate fetched data before saving to database
@@ -215,9 +289,23 @@ class BasePriceScraper(ABC):
             offers: List of offers to validate
 
         Returns:
-            bool: True if data is valid, False otherwise
+            bool: True if every offer has its prices, off-peak hours being cheaper than peak hours
         """
-        pass
+        for offer in offers:
+            label = f"{offer.name} {offer.offer_type} {offer.power_kva} kVA"
+            fields = REQUIRED_PRICES.get(offer.offer_type)
+            if not offer.name or fields is None or offer.power_kva not in STANDARD_POWERS:
+                self.logger.error(f"Invalid offer: {label}")
+                return False
+            prices = {field: getattr(offer, field) for field in ("subscription_price", *fields)}
+            if not all(price and price > 0 for price in prices.values()):
+                self.logger.error(f"Missing price: {label}")
+                return False
+            # Colonnes inversées dans une nouvelle mise en page
+            if any(price > prices[field.replace("hc", "hp")] for field, price in prices.items() if "hc" in field):
+                self.logger.error(f"Off-peak price above peak price: {label}")
+                return False
+        return bool(offers)
 
     async def scrape(self) -> List[OfferData]:
         """
@@ -227,6 +315,7 @@ class BasePriceScraper(ABC):
             List[OfferData]: List of validated offers, empty on failure (see `failure_reason`)
         """
         self.failure_reason = None
+        self.unread = []
         try:
             self.logger.info(f"Starting price scraping for {self.provider_name}")
             offers = await self.fetch_offers()

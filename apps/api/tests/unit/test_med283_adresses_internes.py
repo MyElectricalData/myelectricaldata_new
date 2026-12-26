@@ -15,6 +15,7 @@ from src.middleware.auth import get_current_user
 from src.models import EnergyProvider, User
 from src.models.database import get_db
 from src.routers import energy_offers
+from src.services.price_update_service import PriceUpdateService
 
 IP = "93.184.215.14"
 IPV6 = "2606:2800:21f:cb07:6820:80da:af6b:8b2c"
@@ -296,3 +297,32 @@ async def test_put_accepte(fournisseur, urls):
     assert reponse.status_code == 200, reponse.text
     assert reponse.json()["success"] is True, reponse.text
     assert (await photo(sessions))["scraper_urls"] == urls
+
+
+async def test_put_adresses_par_defaut_non_figees(fournisseur, monkeypatch):
+    """L'écran préremplit les adresses par défaut : les réenregistrer ne doit pas les figer en base."""
+    client, chemin, sessions = fournisseur
+    resoudre_par(monkeypatch, [IP])
+    defaut = PriceUpdateService.get_default_scraper_urls("Alterna")
+    reponse = await client.put(chemin, json={"name": "Alterna", "scraper_urls": defaut})
+    assert reponse.json()["success"] is True, reponse.text
+    assert (await photo(sessions))["scraper_urls"] is None
+
+
+async def test_un_client_neuf_par_saut(monkeypatch):
+    """httpx garde ses connexions par IP : deux sites de la même IP partageraient une connexion TLS."""
+    clients = []
+
+    def servir(requete):
+        if requete.headers["Host"] == "grilles.test":
+            return httpx.Response(302, headers={"Location": "https://archives.test/grille"})
+        return httpx.Response(200, content=b"PDF")
+
+    def nouveau():
+        clients.append(httpx.AsyncClient(transport=httpx.MockTransport(servir)))
+        return clients[-1]
+
+    resoudre_par(monkeypatch, [IP])
+    monkeypatch.setattr(module(), "new_client", nouveau)
+    assert await module().download(URL) == b"PDF"
+    assert len(clients) == 2

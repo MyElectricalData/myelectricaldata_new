@@ -1,10 +1,6 @@
 """Tests des prix saisonniers de l'option EDF Zen Flex."""
 
-from contextlib import contextmanager
-from types import SimpleNamespace
-
 import pytest
-from src.services.price_scrapers import edf_scraper
 from src.services.price_scrapers.edf_scraper import EDFPriceScraper
 
 
@@ -15,21 +11,14 @@ from src.services.price_scrapers.edf_scraper import EDFPriceScraper
         (9, 0.1605, 0.2152, 0.2162, 0.7567),
     ],
 )
-def test_zen_flex_pdf_assigne_eco_a_ete_et_sobriete_a_hiver(
-    monkeypatch, power_kva, hc_eco, hp_eco, hc_sobriete, hp_sobriete
+async def test_zen_flex_pdf_assigne_eco_a_ete_et_sobriete_a_hiver(
+    grilles_edf, power_kva, hc_eco, hp_eco, hc_sobriete, hp_sobriete
 ):
-    texte = (
-        "6 15,74 15,95 21,42 21,42 74,67\n"
-        "9 19,80 16,05 21,52 21,62 75,67"
-    )
-    page = SimpleNamespace(extract_text=lambda: texte)
-
-    @contextmanager
-    def faux_pdf(_contenu):
-        yield SimpleNamespace(pages=[page])
-
-    monkeypatch.setattr(edf_scraper.pdfplumber, "open", faux_pdf)
-    offres = EDFPriceScraper()._parse_zen_weekend_pdf(b"faux PDF")
+    url = EDFPriceScraper.ZEN_WEEKEND_URL
+    originale = "9 19,88 15,95 21,42 21,42 74,67"
+    assert originale in grilles_edf[url]
+    grilles_edf[url] = grilles_edf[url].replace(originale, "9 19,80 16,05 21,52 21,62 75,67")
+    offres = await EDFPriceScraper(scraper_urls=[url]).fetch_offers()
     offre = next(
         o for o in offres if o.name == "Zen Week-End - Option Flex" and o.power_kva == power_kva
     )

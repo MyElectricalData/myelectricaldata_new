@@ -2,14 +2,19 @@
 import logging
 
 import pytest
-from src.services.price_scrapers import base, edf_scraper
+from src.services.price_scrapers import base, safe_download
+from src.services.price_scrapers.base import GrilleInattendueError
 from src.services.price_scrapers.edf_scraper import EDFPriceScraper
 
 pytestmark = pytest.mark.usefixtures("grilles_edf")
 
+# Titre et date, sans lesquels un document n'est pas reconnu (MED-283)
+ENTETE = "« Tarif Bleu »\nApplicable au 1er aout 2026\n"
+LIRE_DANS_UN_PROCESSUS = base.run_sync_in_process  # La vraie, avant que grilles_edf ne la remplace
+
 
 @pytest.mark.asyncio
-async def test_edf_scraper_fallback_offers():
+async def test_edf_scraper_offers():
     """Toutes les options et puissances de la grille du 01/08/2026"""
     scraper = EDFPriceScraper()
     offers = await scraper.scrape()
@@ -46,7 +51,7 @@ async def test_edf_scraper_validate_data():
     scraper = EDFPriceScraper()
     offers = await scraper.scrape()
 
-    # Validation should pass for fallback data
+    # Validation should pass for the published grid
     is_valid = await scraper.validate_data(offers)
     assert is_valid is True
 
@@ -141,7 +146,7 @@ async def test_ancienne_grille(grilles_edf):
     url = EDFPriceScraper.TARIFF_BLEU_URL
     entete = "Option Tempo (TTC)"
     tempo = grilles_edf[url].split(entete, 1)[1]
-    lignes = ["Option Base (TTC) Option Heures Creuses (TTC)", "3 11,73 19,52"]
+    lignes = [ENTETE, "Option Base (TTC) Option Heures Creuses (TTC)", "3 11,73 19,52"]
     for puissance in list(ABONNEMENTS)[1:]:
         entier = puissance + 9
         lignes.append(f"{puissance} {entier},47 19,52 {puissance} {entier},74 20,81 16,35")
@@ -201,9 +206,9 @@ async def test_intitule_base_renomme(grilles_edf):
 ], ids=["base-et-hc", "hc", "tempo", "vide"])
 async def test_rejette_option_sans_ligne(grilles_edf, grille, manquantes):
     """Une option disparue sans erreur ferait désactiver toutes ses offres"""
-    grilles_edf[EDFPriceScraper.TARIFF_BLEU_URL] = grille
+    grilles_edf[EDFPriceScraper.TARIFF_BLEU_URL] = ENTETE + grille
     scraper = EDFPriceScraper()
-    with pytest.raises(edf_scraper.GrilleInattendueError, match=f": {manquantes}$"):
+    with pytest.raises(GrilleInattendueError, match=f": {manquantes}$"):
         await scraper.fetch_offers()
     assert await scraper.scrape() == []
 
@@ -216,7 +221,7 @@ def _pdf(lignes):
         "<</Type/Pages/Kids[3 0 R]/Count 1>>",
         "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
         f"<</Length {len(texte)}>>stream\n{texte}\nendstream\n",
-        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>",
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
     ]
     corps, positions = "%PDF-1.4\n", []
     for numero, objet in enumerate(objets, 1):
@@ -227,22 +232,39 @@ def _pdf(lignes):
     return (corps + fin).encode("ascii")
 
 
-@pytest.mark.parametrize("derniere", ["36 53,88 21,42 15,89", "36 53,88"], ids=["valide", "inattendue"])
-async def test_garde_fou_a_travers_le_processus_pdf(grilles_edf, monkeypatch, derniere):
-    """Le PDF est lu dans un autre processus : l'erreur du garde-fou doit en revenir (pickle)."""
-    url = EDFPriceScraper.TARIFF_BLEU_URL
+async def test_lecture_dans_le_processus_pdf(monkeypatch):
+    """Le PDF est lu dans un autre processus, l'analyse et ses éléments non lus restent dans celui du serveur."""
     tempo = "36 53,76 13,56 16,54 15,36 19,21 16,15 72,95"
-    contenu = _pdf(["Option Base Option Heures Creuses", "36 53,88 19,85", derniere, "Option Tempo", tempo])
+    contenu = _pdf([
+        "\\253 Tarif Bleu \\273", "Applicable au 1er aout 2026", "Option Base Option Heures Creuses",
+        "36 53,88 19,85", "36 53,88 21,42 15,89", "Option Tempo", tempo,
+    ])
 
-    async def lire_dans_un_processus(fonction, _contenu):
-        return await base.run_sync_in_process(fonction, contenu)
+    async def telecharger(url):
+        return contenu
 
-    monkeypatch.setattr(edf_scraper, "run_sync_in_thread", lire_dans_un_processus)
-    scraper = EDFPriceScraper(scraper_urls=[url, url])
-    if derniere == "36 53,88":
-        with pytest.raises(Exception, match=f"(?m){derniere}(?! [0-9])"):
-            await scraper.fetch_offers()
-        return
-    offres = [o for o in await scraper.fetch_offers() if o.name == "Tarif Bleu"]
+    monkeypatch.setattr(safe_download, "download", telecharger)
+    monkeypatch.setattr(base, "run_sync_in_process", LIRE_DANS_UN_PROCESSUS)
+    scraper = EDFPriceScraper(scraper_urls=[EDFPriceScraper.TARIFF_BLEU_URL])
+    offres = await scraper.fetch_offers()
     assert {(o.offer_type, o.power_kva) for o in offres} == {("BASE", 36), ("HC_HP", 36), ("TEMPO", 36)}
     assert next(o for o in offres if o.offer_type == "BASE").base_price == pytest.approx(0.1985)
+    manquantes = "6 kVA, 9 kVA, 12 kVA, 15 kVA, 18 kVA, 24 kVA, 30 kVA"
+    assert scraper.unread == [
+        f"Tarif Bleu, option Base : 3 kVA, {manquantes}",
+        f"Tarif Bleu, option Heures Creuses : 3 kVA, {manquantes}",
+        f"Tarif Bleu, option Tempo : {manquantes}",
+    ]
+
+
+async def test_document_qui_n_est_pas_un_pdf(monkeypatch):
+    """Une page web servie à la place du PDF : le refus revient du processus de lecture (pickle)."""
+
+    async def telecharger(url):
+        return b"<html>Maintenance</html>"
+
+    monkeypatch.setattr(safe_download, "download", telecharger)
+    monkeypatch.setattr(base, "run_sync_in_process", LIRE_DANS_UN_PROCESSUS)
+    scraper = EDFPriceScraper()
+    assert await scraper.scrape() == []
+    assert "Grille_prix_Tarif_Bleu.pdf" in scraper.failure_reason and "PDF lisible" in scraper.failure_reason

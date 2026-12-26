@@ -1,13 +1,12 @@
-"""MED-282 : alias Tempo face au vrai catalogue EDF, et prix codés en dur signalés par chaque scraper."""
+"""MED-282 : alias Tempo face au vrai catalogue EDF et motifs d'échec d'une lecture."""
 
 from datetime import UTC, datetime
-from types import SimpleNamespace
 
 import pytest
 
 from src.models import EnergyOffer
 from src.services.offer_sync_plan import build_plan
-from src.services.price_scrapers import AlpiqScraper, PrimeoEnergiePriceScraper, VattenfallScraper, alpiq_scraper
+from src.services.price_scrapers import AlpiqScraper
 from src.services.price_scrapers.base import admin_reason
 from tests.unit.med282_support import DECEMBRE, FEVRIER, lue
 
@@ -51,38 +50,6 @@ def test_ordre_et_horodatage_sans_effet_sur_l_empreinte():
     assert build_plan("EDF", ouvertes[::-1], lecture[::-1]).fingerprint == empreinte
     lecture[0].valid_from = datetime(2026, 12, 2, tzinfo=UTC)
     assert build_plan("EDF", ouvertes, lecture).fingerprint != empreinte, "La date de début fait partie de l'aperçu"
-
-
-def test_primeo_signale_les_prix_absents_du_pdf():
-    scraper = PrimeoEnergiePriceScraper()
-    assert scraper._parse_pdf("grille devenue illisible"), "Le scraper complète avec ses constantes"
-    assert scraper.used_fallback is True
-    assert "abonnement" in scraper.fallback_reason and "kWh" in scraper.fallback_reason
-
-
-def test_vattenfall_toujours_signale_car_aucun_prix_n_est_lu():
-    """Même un PDF qui montre toutes les constantes ne prouve rien : elles peuvent venir d'une autre colonne."""
-    scraper = VattenfallScraper()
-    offres = scraper._get_fallback_offers()
-    prix = [f"{o.subscription_price:.2f}" for o in offres]
-    prix += [f"{p * 100:.2f}" for o in offres for p in (o.base_price, o.hp_price, o.hc_price) if p]
-    assert scraper._parse_pdf(" ".join(prix).replace(".", ","))
-    assert scraper.used_fallback is True and scraper.fallback_reason
-
-
-async def test_alpiq_toujours_signale_car_les_abonnements_sont_en_dur(monkeypatch):
-    scraper = AlpiqScraper()
-
-    async def telecharger(self, url):
-        return SimpleNamespace(status_code=200, content=b"")
-
-    async def lire(analyse, contenu):
-        return [lue()]
-
-    monkeypatch.setattr(alpiq_scraper.httpx.AsyncClient, "get", telecharger)
-    monkeypatch.setattr(alpiq_scraper, "run_sync_in_thread", lire)
-    assert await scraper.fetch_offers()
-    assert scraper.used_fallback is True and "abonnement" in scraper.fallback_reason
 
 
 def test_alias_tempo_decide_puissance_par_puissance():

@@ -79,7 +79,7 @@ async def test_inchangee_conserve_toutes_les_colonnes_et_le_pdl(banc, champs):
         "unchanged": 1,
         "conflicts": 0,
     }
-    assert plan.get("used_fallback") is False and "fallback_reason" in plan
+    assert plan.get("unread") == []
     totaux(rep)
 
 
@@ -227,16 +227,16 @@ async def test_fournisseur_absent_en_base_cree_avec_les_offres_cochees(banc):
     totaux(rep, creees=1)
 
 
-async def test_apercu_de_tous_les_fournisseurs_signale_repli_et_conflits(banc):
+async def test_apercu_de_tous_les_fournisseurs_signale_non_lus_et_conflits(banc):
     await banc.offre()
     for nom in PriceUpdateService.SCRAPERS:
-        banc.simuler([lue(base_price=0.1)], repli=nom == "EDF", fournisseur=nom)
+        banc.simuler([lue(base_price=0.1)], non_lus=["Option week-end"] if nom == "EDF" else [], fournisseur=nom)
     avant = await banc.photo()
     rep = (await banc.client.get("/admin/offers/preview")).json()
     assert await banc.photo() == avant
     plans = rep["data"]["preview"]
     assert set(plans) == set(PriceUpdateService.SCRAPERS)
-    assert {nom for nom, plan in plans.items() if plan.get("used_fallback")} == {"EDF"}
+    assert {nom: plan.get("unread") for nom, plan in plans.items() if plan.get("unread")} == {"EDF": ["Option week-end"]}
     assert all(plan.get("fingerprint") and plan.get("conflicts") == [] for plan in plans.values()), plans["EDF"]
 
 
@@ -295,25 +295,6 @@ async def test_apercu_et_relecture_utilisent_les_url_du_fournisseur(banc):
     rep = await banc.appliquer({"fingerprint": plan.get("fingerprint"), "create": [], "close": []})
     assert banc.urls_lues == [URLS, URLS], "Les deux lectures doivent utiliser provider.scraper_urls"
     totaux(rep)
-
-
-@pytest.mark.parametrize("expirer", [False, True], ids=["cache", "relecture"])
-async def test_prix_de_repli_refuses(banc, expirer):
-    await banc.offre()
-    banc.simuler([lue(base_price=0.1)], repli=not expirer)
-    avant = await banc.photo()
-    plan = await banc.apercu()
-    assert banc.cache, "L'aperçu doit alimenter le cache pour tester le chemin de relecture"
-    if expirer:
-        banc.cache.clear()
-        banc.simuler([lue(base_price=0.1)], repli=True)
-    rep = await banc.appliquer({"fingerprint": plan.get("fingerprint"), "create": [], "close": []})
-    assert await banc.photo() == avant, "Des prix de repli ont été appliqués"
-    refus(rep, "FALLBACK_PRICES")
-    assert plan.get("used_fallback") is (not expirer)
-    if not expirer:
-        assert plan.get("fallback_reason") == "HTTP 503"
-    assert len(banc.urls_lues) == (2 if expirer else 1)
 
 
 @pytest.mark.parametrize("choix", ["cle_inconnue", "autre_fournisseur", "presente", "deja_close"])

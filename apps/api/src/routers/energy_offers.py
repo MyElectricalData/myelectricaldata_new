@@ -24,6 +24,8 @@ from ..services.offer_grids import (
 )
 from ..services.offer_names import clean_offer_name
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
+from ..services.price_scrapers.safe_download import AdresseRefuseeError, check_url
+from ..services.price_update_service import PriceUpdateService
 from ..config import settings
 import logging
 from urllib.parse import urlparse
@@ -1997,6 +1999,18 @@ async def update_provider(
     if not provider:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Provider not found"))
 
+    # Le serveur ira lire ces adresses : toutes sont contrôlées avant la moindre écriture (MED-283)
+    scraper_urls = update_data.get("scraper_urls")
+    if scraper_urls is not None and not isinstance(scraper_urls, list):
+        return APIResponse(
+            success=False, error=ErrorDetail(code="INVALID_URL", message="scraper_urls doit être une liste d'adresses")
+        )
+    for url in scraper_urls or []:
+        try:
+            await check_url(url)
+        except AdresseRefuseeError as refusal:
+            return APIResponse(success=False, error=ErrorDetail(code="INVALID_URL", message=str(refusal)))
+
     try:
         # Update allowed fields
         if "name" in update_data:
@@ -2006,7 +2020,9 @@ async def update_provider(
         if "logo_url" in update_data:
             provider.logo_url = update_data["logo_url"]
         if "scraper_urls" in update_data:
-            provider.scraper_urls = update_data["scraper_urls"]
+            # L'écran préremplit les adresses par défaut : réenregistrées telles quelles, elles resteraient figées en base
+            default_urls = PriceUpdateService.get_default_scraper_urls(provider.name)
+            provider.scraper_urls = None if scraper_urls == default_urls else scraper_urls
 
         provider.updated_at = datetime.now(UTC)
         await db.commit()

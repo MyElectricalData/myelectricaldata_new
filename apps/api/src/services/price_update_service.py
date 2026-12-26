@@ -1,5 +1,5 @@
 """Service for updating energy provider prices"""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, UTC
 from typing import Any, Collection, Dict, List
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,8 +11,15 @@ import logging
 from ..models import EnergyProvider, EnergyOffer
 from .offer_grids import PRICE_FIELDS, end_of_day, paris_day, start_of_day
 from .offer_sync_plan import Change, Creation, OfferKey, SyncPlan, build_plan, stored_price
-from .price_scrapers import EDFPriceScraper, EnercoopPriceScraper, TotalEnergiesPriceScraper, PrimeoEnergiePriceScraper, EngieScraper, AlpiqScraper, AlternaScraper, EkwateurScraper, OctopusScraper, VattenfallScraper, MintEnergieScraper
-from .price_scrapers.base import OfferData, admin_reason
+from .price_scrapers import (
+    AlpiqScraper,
+    AlternaScraper,
+    BasePriceScraper,
+    EDFPriceScraper,
+    MintEnergieScraper,
+    TotalEnergiesPriceScraper,
+)
+from .price_scrapers.base import OfferData
 
 logger = logging.getLogger(__name__)
 
@@ -25,18 +32,16 @@ INTERNAL_ERROR = "Erreur interne pendant la synchronisation : le détail est dan
 
 @dataclass
 class Reading:
-    """Prix lus chez un fournisseur ; `used_fallback` = prix codés en dur, jamais applicables."""
+    """Prix lus chez un fournisseur ; `unread` nomme les documents et les puissances non lus."""
 
     offers: List[OfferData]
-    used_fallback: bool = False
-    fallback_reason: str | None = None
+    unread: List[str] = field(default_factory=list)
     failure_reason: str | None = None  # Lecture vide, jamais mise en cache
 
     def to_cache(self) -> Dict[str, Any]:
         return {
             "offers": [offer.to_dict(for_json=True) for offer in self.offers],
-            "used_fallback": self.used_fallback,
-            "fallback_reason": self.fallback_reason,
+            "unread": self.unread,
         }
 
     @classmethod
@@ -48,7 +53,7 @@ class Reading:
                 if values.get(name):
                     values[name] = datetime.fromisoformat(values[name])
             offers.append(OfferData(**values))
-        return cls(offers, cached["used_fallback"], cached["fallback_reason"])
+        return cls(offers, cached["unread"])
 
 
 class SyncRefused(Exception):
@@ -62,33 +67,22 @@ class SyncRefused(Exception):
 class PriceUpdateService:
     """Service to update energy provider prices from scrapers"""
 
-    # Mapping of provider names to their scrapers
-    SCRAPERS = {
+    # Fournisseurs dont une source publique et stable se lit pour de vrai (MED-283).
+    # Les autres restent au catalogue, tenus par les contributions.
+    SCRAPERS: dict[str, type[BasePriceScraper]] = {
         "EDF": EDFPriceScraper,
-        "Enercoop": EnercoopPriceScraper,
         "TotalEnergies": TotalEnergiesPriceScraper,
-        "Priméo Énergie": PrimeoEnergiePriceScraper,
-        "Engie": EngieScraper,
         "ALPIQ": AlpiqScraper,
         "Alterna": AlternaScraper,
-        "Ekwateur": EkwateurScraper,
-        "Octopus": OctopusScraper,
-        "Vattenfall": VattenfallScraper,
         "Mint Énergie": MintEnergieScraper,
     }
 
     # Default provider info (website URLs)
     PROVIDER_DEFAULTS = {
         "EDF": {"website": "https://particulier.edf.fr"},
-        "Enercoop": {"website": "https://www.enercoop.fr"},
         "TotalEnergies": {"website": "https://totalenergies.fr"},
-        "Priméo Énergie": {"website": "https://www.primeo-energie.fr"},
-        "Engie": {"website": "https://particuliers.engie.fr"},
         "ALPIQ": {"website": "https://particuliers.alpiq.fr"},
         "Alterna": {"website": "https://www.alterna-energie.fr"},
-        "Ekwateur": {"website": "https://ekwateur.fr"},
-        "Octopus": {"website": "https://octopusenergy.fr"},
-        "Vattenfall": {"website": "https://www.vattenfall.fr"},
         "Mint Énergie": {"website": "https://www.mint-energie.com"},
     }
 
@@ -99,12 +93,7 @@ class PriceUpdateService:
     def get_default_scraper_urls(cls, provider_name: str) -> list[str] | None:
         """Get default scraper URLs from the scraper class"""
         scraper_class = cls.SCRAPERS.get(provider_name)
-        if not scraper_class:
-            return None
-
-        # Instantiate scraper with no URLs to get defaults
-        scraper = scraper_class(scraper_urls=None)  # type: ignore
-        return scraper.scraper_urls if hasattr(scraper, 'scraper_urls') else None
+        return list(scraper_class.DEFAULT_URLS) if scraper_class else None
 
     async def _find_provider(self, name: str, lock: bool = False) -> EnergyProvider | None:
         """Fournisseur en base, relu et verrouillé jusqu'à la fin de la transaction si `lock` (sans effet sous SQLite)."""
@@ -138,8 +127,7 @@ class PriceUpdateService:
         """Lit les prix du fournisseur aux URL enregistrées en base (URL par défaut du scraper sinon)."""
         scraper = self.SCRAPERS[provider_name](scraper_urls=provider.scraper_urls if provider else None)  # type: ignore
         offers = await scraper.scrape()
-        fallback_reason = admin_reason(scraper.fallback_reason) if scraper.fallback_reason else None
-        return Reading(offers, scraper.used_fallback, fallback_reason, scraper.failure_reason)
+        return Reading(offers, scraper.unread, scraper.failure_reason)
 
     @staticmethod
     def _unreadable(provider_name: str, reason: str | None) -> str:
@@ -161,7 +149,7 @@ class PriceUpdateService:
         fingerprint is the previewed one. Without a choice, nothing but the announced changes is written.
 
         Args:
-            provider_name: Name of the provider (EDF, Enercoop, TotalEnergies)
+            provider_name: Name of the provider (EDF, TotalEnergies, Alterna...)
             fingerprint: Fingerprint of the preview (mandatory)
             create: Keys of the new offers to create (`offers_to_create[].key`)
             close: Ids of the absent offers to close (`offers_to_deactivate[].id`)
@@ -207,12 +195,6 @@ class PriceUpdateService:
             reading = await self._read_prices(provider_name, await self._find_provider(provider_name))
         if not reading.offers:
             raise SyncRefused("READ_FAILED", self._unreadable(provider_name, reading.failure_reason))
-        if reading.used_fallback:
-            raise SyncRefused(
-                "FALLBACK_PRICES",
-                f"{self._unreadable(provider_name, reading.fallback_reason)} "
-                "Les prix de secours ne peuvent pas être appliqués.",
-            )
 
         # Verrou AVANT de lire les grilles : une synchro concurrente voit le catalogue validé par la première
         provider = await self._find_provider(provider_name, lock=True)
@@ -290,34 +272,17 @@ class PriceUpdateService:
         result = await self.db.execute(select(EnergyProvider).where(EnergyProvider.name == name))
         provider = result.scalar_one_or_none()
 
-        # Get default values
-        defaults = self.PROVIDER_DEFAULTS.get(name, {})
-        default_urls = self.get_default_scraper_urls(name)
+        # Les adresses par défaut ne sont jamais enregistrées : elles suivent le code (MED-283)
+        website = self.PROVIDER_DEFAULTS.get(name, {}).get("website")
 
         if not provider:
-            # Create new provider with defaults
-            logger.info(f"Creating new provider: {name} with default URLs")
-            provider = EnergyProvider(
-                id=str(uuid.uuid4()),
-                name=name,
-                website=defaults.get("website"),
-                scraper_urls=default_urls,
-                is_active=True,
-            )
+            logger.info(f"Creating new provider: {name}")
+            provider = EnergyProvider(id=str(uuid.uuid4()), name=name, website=website, is_active=True)
             self.db.add(provider)
             await self.db.flush()
-        else:
-            # Update existing provider if scraper_urls is missing
-            updated = False
-            if not provider.scraper_urls and default_urls:
-                provider.scraper_urls = default_urls
-                updated = True
-                logger.info(f"Updated provider {name} with default scraper URLs")
-            if not provider.website and defaults.get("website"):
-                provider.website = defaults.get("website")
-                updated = True
-            if updated:
-                await self.db.flush()
+        elif not provider.website and website:
+            provider.website = website
+            await self.db.flush()
 
         return provider
 
@@ -347,7 +312,7 @@ class PriceUpdateService:
         Preview what would happen when updating a provider (DRY RUN - no DB changes)
 
         Args:
-            provider_name: Name of the provider (EDF, Enercoop, TotalEnergies)
+            provider_name: Name of the provider (EDF, TotalEnergies, Alterna...)
 
         Returns:
             Dict with preview results
@@ -376,8 +341,7 @@ class PriceUpdateService:
                 "success": True,
                 "provider": provider_name,
                 **preview,
-                "used_fallback": reading.used_fallback,
-                "fallback_reason": reading.fallback_reason,
+                "unread": reading.unread,
                 "reading": reading.to_cache(),  # Kept by the route until the plan is applied
             }
 

@@ -1,0 +1,50 @@
+"""Lecture d'un PDF ligne par ligne, d'après la position des caractères (MED-283)
+
+Le texte brut de pdfminer suit l'ordre d'écriture du document et mélange les colonnes d'un tableau : un prix peut
+changer de ligne ou de puissance. Ici, une ligne réunit les caractères de même hauteur, lus de gauche à droite.
+"""
+import io
+import re
+from collections.abc import Iterator
+
+from pdfminer.high_level import extract_pages
+from pdfminer.layout import LAParams, LTChar, LTContainer
+
+SAME_LINE = 2.5  # Écart de hauteur maximal, en points, entre deux caractères d'une même ligne
+WORD_GAP = 1.5  # Écart horizontal, en points, au-delà duquel deux caractères sont séparés par une espace
+
+
+def _characters(item: object) -> Iterator[LTChar]:
+    if isinstance(item, LTChar):
+        yield item
+    elif isinstance(item, LTContainer):
+        for child in item:
+            yield from _characters(child)
+
+
+def _height(char: LTChar) -> float:
+    return (char.y0 + char.y1) / 2
+
+
+def _join(chars: list[LTChar]) -> str:
+    text, right = "", None
+    for char in sorted(chars, key=lambda char: char.x0):
+        if right is not None and char.x0 - right > WORD_GAP:
+            text += " "
+        text += char.get_text()
+        right = char.x1
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def read_lines(content: bytes) -> list[list[str]]:
+    """Lignes non vides de chaque page, de haut en bas"""
+    pages = []
+    for page in extract_pages(io.BytesIO(content), laparams=LAParams(all_texts=True)):
+        rows: list[tuple[float, list[LTChar]]] = []
+        for char in sorted(_characters(page), key=_height, reverse=True):
+            if rows and rows[-1][0] - _height(char) < SAME_LINE:
+                rows[-1][1].append(char)
+            else:
+                rows.append((_height(char), [char]))
+        pages.append([line for _, chars in rows if (line := _join(chars))])
+    return pages
