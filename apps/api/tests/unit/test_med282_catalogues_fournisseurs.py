@@ -1,13 +1,16 @@
-"""MED-282 : applique les deux scénarios à chaque catalogue embarqué, sans téléchargement."""
+"""MED-282 : applique les deux scénarios à chaque catalogue de référence, sans téléchargement."""
 
+import json
 from collections import Counter
 from datetime import timedelta
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 from sqlalchemy import Numeric
 
 from src.models import EnergyOffer
+from src.services.price_scrapers.base import OfferData
 from src.services.price_update_service import PriceUpdateService
 from tests.unit.med282_support import DECEMBRE, FEVRIER, debut_paris, ouvertes, ouvrir_banc, totaux
 
@@ -19,17 +22,29 @@ def cle(offre):
     return offre["name"], offre["offer_type"], offre["power_kva"]
 
 
-@pytest.mark.parametrize(
-    ("nom", "scraper"), list(PriceUpdateService.SCRAPERS.items()), ids=list(PriceUpdateService.SCRAPERS)
-)
+CATALOGUES = json.loads((Path(__file__).parents[1] / "fixtures/grilles_2026/attendus.json").read_text("utf-8"))
+
+
+def catalogue(nom):
+    lecture = []
+    for document in CATALOGUES["documents"]:
+        if document["provider"] != nom:
+            continue
+        for offre, types in document["offers"].items():
+            for type_offre, puissances in types.items():
+                champs = CATALOGUES["fields"][type_offre]
+                for puissance, valeurs in puissances.items():
+                    prix = dict(zip(champs, map(float, valeurs), strict=True))
+                    lecture.append(OfferData(name=offre, offer_type=type_offre, power_kva=int(puissance),
+                                             valid_from=FEVRIER, **prix))
+    return lecture
+
+
+@pytest.mark.parametrize("nom", ["EDF", "TotalEnergies", "Mint Énergie", "Alterna", "ALPIQ"])
 @pytest.mark.parametrize("hausse", [False, True], ids=["identique", "hausse"])
-async def test_catalogue_du_fournisseur(monkeypatch, nom, scraper, hausse):
-    # Les vrais jeux de secours fournissent uniquement les données d'essai : la lecture simulée réussit.
-    lecture = scraper()._get_fallback_offers()
-    assert lecture, f"Catalogue embarqué vide pour {nom}"
-    for offre in lecture:
-        offre.valid_from = FEVRIER
-        offre.valid_to = None
+async def test_catalogue_du_fournisseur(monkeypatch, nom, hausse):
+    lecture = catalogue(nom)
+    assert lecture, f"Catalogue vide pour {nom}"
     async with ouvrir_banc(monkeypatch, nom) as banc:
         grilles = [o.to_dict() for o in lecture]
         anciennes = await banc.semer(*grilles)
@@ -51,7 +66,11 @@ async def test_catalogue_du_fournisseur(monkeypatch, nom, scraper, hausse):
                         setattr(
                             offre, champ, float((Decimal(str(prix)) * Decimal("1.10")).quantize(Decimal("0.00001")))
                         )
-        banc.simuler(lecture)
+        async def lire(scraper):
+            scraper.unread = []
+            return lecture
+
+        monkeypatch.setattr(PriceUpdateService.SCRAPERS[nom], "scrape", lire)
         plan, rep = await banc.synchroniser()
         apres = await banc.photo()
         assert await banc.selection(pdl) == anciennes[0], "La sélection du PDL a changé"
