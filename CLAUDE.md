@@ -252,18 +252,18 @@ Key relationships:
 
 **Automatic price scraping system** for energy providers:
 
-- **4 providers supported**: EDF, Enercoop, TotalEnergies, Priméo Énergie
-- **Dynamic URLs**: Scraper URLs stored in database (`scraper_urls` JSON field), editable via admin interface
+- **5 providers read from their public PDFs**: EDF, TotalEnergies, Mint Énergie, Alterna, ALPIQ (the others rely on contributions)
+- **Dynamic URLs**: `scraper_urls` JSON field, editable via admin interface; NULL = the scraper's `DEFAULT_URLS`
 - **Provider logos**: Via Clearbit Logo API (`https://logo.clearbit.com/{domain}`)
-- **Fallback mechanism**: Manual pricing data if scraping fails, shown in the preview but never applied (flag every hardcoded price)
+- **No hardcoded price**: an unexpected grid refuses the whole reading, a missing document or power is named in `unread`
+- **Single download point** (`safe_download.py`): public IP required at every hop, internal addresses refused
 - **Preview then apply**: the apply route only writes the previewed plan; new or missing offers need an explicit choice (`offer_sync_plan.py`)
 - **Admin interface**: `/admin/offers` with logo display, URL management, preview/apply actions
 
 **Scraper types**:
 
-- PDF parsing (EDF, Enercoop, TotalEnergies, Priméo)
-- Fallback data for all providers
-- ~133 total offers across 4 providers
+- PDF parsing, line by line from the characters' position; no hardcoded price
+- 187 offers read across 5 providers
 
 See `docs/server-mode/features/energy-providers-scrapers.md` for detailed documentation.
 

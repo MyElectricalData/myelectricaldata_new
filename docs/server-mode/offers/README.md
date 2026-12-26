@@ -4,12 +4,14 @@ Ce dossier contient la documentation des scrapers de prix pour chaque fournisseu
 
 ## Vue d'ensemble
 
-Le systeme de scraping permet de recuperer automatiquement les grilles tarifaires des fournisseurs d'electricite francais. Chaque scraper:
+Un scraper lit les grilles tarifaires officielles d'un fournisseur, à la demande d'un administrateur. Chaque scraper :
 
-1. **Telecharge** les donnees depuis une source officielle (PDF ou page web)
-2. **Parse** les informations pour extraire les prix TTC
-3. **Valide** les donnees extraites
-4. **Utilise un fallback** en cas d'echec du scraping
+1. **Télécharge** les documents publics du fournisseur
+2. **Lit** la date de la grille et les prix TTC, puissance par puissance
+3. **Refuse** la lecture entière si une ligne de prix ou la date n'a pas la forme attendue
+4. **Nomme** dans `unread` ce qui manque : document indisponible, puissance absente ou illisible
+
+Aucun prix n'est codé en dur : un prix affiché a été lu dans un document (MED-283).
 
 ## Architecture commune
 
@@ -63,22 +65,29 @@ AVANT `offer.offer_type`. Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche
 - Les prix week-end d'une offre `HC_NUIT_WEEKEND` n'influencent pas l'export (le week-end passe par le
   prix HC) ; on les aligne sur `hc_price` pour la coherence du catalogue et du simulateur.
 
-## Fournisseurs supportes
+## Fournisseurs lus
 
-| Fournisseur | Fichier | Source | Type |
-|-------------|---------|--------|------|
-| [EDF](./edf.md) | `edf_scraper.py` | PDF officiel | Tarif reglemente + marche |
-| [Enercoop](./enercoop.md) | `enercoop_scraper.py` | PDF officiel | 100% renouvelable |
-| [TotalEnergies](./totalenergies.md) | `totalenergies_scraper.py` | PDF officiel | Marche |
-| [Primeo Energie](./primeo.md) | `primeo_scraper.py` | PDF officiel | Marche |
-| [Engie](./engie.md) | `engie_scraper.py` | HelloWatt | Marche |
-| [Alpiq](./alpiq.md) | `alpiq_scraper.py` | PDF officiel | Marche |
-| [Alterna](./alterna.md) | `alterna_scraper.py` | PDF officiel | 100% vert |
-| [Ekwateur](./ekwateur.md) | `ekwateur_scraper.py` | Site web | 100% vert |
-| [Vattenfall](./vattenfall.md) | `vattenfall_scraper.py` | PDF officiel | 100% vert |
-| [Octopus Energy](./octopus.md) | `octopus_scraper.py` | HelloWatt | Marche |
+| Fournisseur | Fichier | Source | Offres lues |
+|-------------|---------|--------|-------------|
+| [EDF](./edf.md) | `edf_scraper.py` | 2 PDF | 51 |
+| [TotalEnergies](./totalenergies.md) | `totalenergies_scraper.py` | 2 PDF | 34 |
+| [Mint Énergie](./mint.md) | `mint_scraper.py` | 3 PDF | 51 |
+| [Alterna](./alterna.md) | `alterna_scraper.py` | 2 PDF | 36 |
+| [ALPIQ](./alpiq.md) | `alpiq_scraper.py` | 1 PDF | 15 |
 
-| [Mint Energie](./mint.md) | `mint_scraper.py` | PDF officiel | 100% vert |
+### Fournisseurs sans scraper
+
+Un scraper n'existe que si une source publique et stable du fournisseur se lit pour de vrai. Ces six fournisseurs restent
+au catalogue avec leurs offres, tenues à jour par les contributions (relevé du 26/12/2026) :
+
+| Fournisseur | Raison du retrait |
+|-------------|-------------------|
+| Enercoop | document introuvable (404), page des tarifs fermée aux robots, adresses de PDF changeantes |
+| Priméo Énergie | document introuvable (404), nouvelle grille en image |
+| Vattenfall | plus d'offre depuis le 01/07/2026, clients repris par Alterna |
+| Ekwateur | aucun prix dans la page servie |
+| Engie | site officiel fermé aux robots ; l'ancienne source était un comparateur |
+| Octopus Energy | site officiel fermé aux robots ; l'ancienne source était un comparateur |
 
 ## Mise a jour des tarifs
 
@@ -96,7 +105,7 @@ POST /api/admin/offers/apply?provider=EDF
 - Sans choix, seules les mises à jour de prix annoncées sont écrites.
 - Une nouvelle offre n'est créée que si sa clé est dans `create`.
 - Une offre absente du site n'est fermée que si son identifiant est dans `close`.
-- Les prix de secours (`used_fallback`) sont montrés mais refusés à l'application.
+- Ce qui n'a pas pu être lu est nommé dans `unread`, sans bloquer le reste.
 - Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
 
 Règles détaillées : `docs/specs/pages/admin/07-offers.md`.
@@ -115,83 +124,59 @@ for offer in offers:
     print(f"{offer.name}: {offer.base_price} EUR/kWh")
 ```
 
-### Avec des URLs personnalisees
+### Avec des URLs personnalisées
 
 ```python
-# URLs stockees en base de donnees (champ scraper_urls du provider)
-custom_urls = ["https://example.com/tarifs.pdf"]
-scraper = EDFPriceScraper(scraper_urls=custom_urls)
-```
-
-### Verifier si le fallback a ete utilise
-
-```python
-scraper = EDFPriceScraper()
+# Adresses enregistrées en base (champ scraper_urls du fournisseur) ; NULL = adresses par défaut du code
+scraper = EDFPriceScraper(scraper_urls=["https://example.com/tarifs.pdf"])
 offers = await scraper.scrape()
-
-if scraper.used_fallback:
-    print(f"Fallback utilise: {scraper.fallback_reason}")
+print(scraper.unread, scraper.failure_reason)
 ```
 
-## Ajouter un nouveau fournisseur
+Un document est reconnu à son contenu, jamais au rang de son adresse. Les adresses par défaut ne sont pas enregistrées
+en base : changer celles du code suffit, sauf pour une liste modifiée à la main.
 
-1. Creer un fichier `nouveau_scraper.py` dans `apps/api/src/services/price_scrapers/`
-2. Heriter de `BasePriceScraper`
-3. Implementer `fetch_offers()` et `validate_data()`
-4. Definir les `FALLBACK_PRICES` avec des donnees manuelles
-5. Ajouter l'export dans `__init__.py`
-6. Creer la documentation dans `docs/fournisseurs/`
+## Téléchargement
 
-### Template de scraper
+`safe_download.py` est le seul point de téléchargement. L'adresse vient d'un écran d'administration, donc :
+
+- seuls `http` et `https` sont acceptés, sans identifiants ;
+- toutes les IP du site doivent être publiques, sinon l'adresse est refusée ;
+- la connexion se fait à l'IP contrôlée, et chaque redirection (5 au plus) repasse par le même contrôle ;
+- un document dépasse 20 Mo ou 60 secondes : il est abandonné.
+
+`PUT /api/energy/providers/{id}` applique le même contrôle et répond `INVALID_URL` sans rien écrire.
+
+## Lecture d'une grille
+
+- `pdf_lines.py` rend les lignes d'après la **position** des caractères. Le texte brut d'un PDF suit l'ordre d'écriture et
+  mélange les colonnes : un prix changeait de puissance.
+- `grid_rows.py` lit ces lignes. Une ligne qui ressemble à une ligne de prix est lue en entier, ou la grille est refusée
+  (`GrilleInattendueError`).
+
+### Prix en cellule fusionnée (Mint, ALPIQ)
+
+Quand un prix vaut pour plusieurs puissances, il n'est écrit qu'une fois, au milieu de leurs lignes. Le lecteur cherche le
+découpage des puissances qui place chaque prix au milieu de son groupe, et refuse s'il n'y en a pas exactement un. Une
+ligne manquante décalerait ce milieu : toute l'échelle des puissances est donc exigée d'abord.
+
+## Ajouter un fournisseur
+
+1. Vérifier que la source est publique, stable, datée et permise par le `robots.txt` du site
+2. Ajouter le PDF et ses valeurs, transcrites à la main, dans `apps/api/tests/fixtures/grilles_2026/` (`attendus.json`) :
+   les tests de lecture, de perte de ligne et de date s'y appliquent d'office
+3. Créer `nouveau_scraper.py` dans `apps/api/src/services/price_scrapers/` : `DEFAULT_URLS` et `parse_document()`
+4. L'exporter dans `__init__.py` et l'ajouter à `SCRAPERS` et `PROVIDER_DEFAULTS` (`price_update_service.py`)
+5. Ajouter sa page ici et dans `apps/docs/sidebars.ts`
 
 ```python
-from typing import List
-from datetime import datetime, UTC
-from .base import BasePriceScraper, OfferData
-
 class NouveauScraper(BasePriceScraper):
-    """Scraper pour Nouveau Fournisseur"""
-
-    # URL source
-    TARIFF_URL = "https://..."
-
-    # Donnees de fallback TTC
-    FALLBACK_PRICES = {
-        "BASE": {
-            6: {"subscription": 15.47, "kwh": 0.19},
-            # ...
-        },
-    }
+    DEFAULT_URLS = ("https://www.exemple.fr/grille.pdf",)
 
     def __init__(self, scraper_urls: list[str] | None = None):
-        super().__init__("Nouveau Fournisseur")
-        self.scraper_urls = scraper_urls or [self.TARIFF_URL]
+        super().__init__("Nouveau Fournisseur", scraper_urls)
 
-    async def fetch_offers(self) -> List[OfferData]:
-        # Implementation du scraping
-        pass
-
-    async def validate_data(self, offers: List[OfferData]) -> bool:
-        # Validation des donnees
-        pass
+    def parse_document(self, pages: list[list[str]]) -> list[OfferData]:
+        valid_from = find_day(pages[0], "applicable au")
+        ...  # GrilleInattendueError au moindre doute, self._report_missing() pour une puissance absente
 ```
-
-## Notes techniques
-
-### Parsing PDF
-
-- Utiliser `pdfplumber` pour les tableaux bien structures
-- Utiliser `pdfminer` pour l'extraction de texte brut
-- Executer le parsing dans un thread pool (`run_sync_in_thread`)
-
-### Parsing HTML
-
-- Utiliser `BeautifulSoup` avec le parser `html.parser`
-- Identifier les tableaux de prix par leurs en-tetes
-- Gerer les formats de prix francais (virgule decimale)
-
-### Gestion des erreurs
-
-- Toujours implementer un mecanisme de fallback
-- Logger les erreurs avec le contexte
-- Definir `used_fallback` et `fallback_reason` si applicable

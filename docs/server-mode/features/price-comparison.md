@@ -10,18 +10,18 @@ Le comparateur de tarifs permet de récupérer automatiquement les grilles tarif
 
 ## Fournisseurs Intégrés
 
-- **EDF** - Tarifs réglementés (Tarif Bleu) + Zen Week-End - 51 offres
-- **Enercoop** - Électricité 100% renouvelable et coopérative - 33 offres
-- **TotalEnergies** - Offres de marché (Verte Fixe, Online) - 34 offres
-- **Priméo Énergie** - Offre fixe avec -20% de réduction - 17 offres
-- **Engie** - Électricité de référence 1 an - 17 offres
-- **ALPIQ** - Électricité Stable (-8%) et Référence (-4%) - 34 offres
-- **Alterna** - Électricité verte 100% locale et française - 34 offres
-- **Ekwateur** - Électricité verte variable, fixe et spéciale VE - 18 offres
+Lus automatiquement, à la demande d'un administrateur :
 
-**Total : ~236 offres énergétiques**
+- **EDF** - Tarif Bleu (réglementé) et Zen Week-End - 51 offres
+- **TotalEnergies** - Essentielle et Verte Fixe - 34 offres
+- **Mint Énergie** - Online, Classic et Smart & Green - 51 offres
+- **Alterna** - Mon électricité française et Mon électricité du coin - 36 offres
+- **ALPIQ** - Électricité Sérénité - 15 offres
 
-Pour plus de détails sur chaque fournisseur, voir la [documentation des fournisseurs](../fournisseurs/) et la [documentation des scrapers](./energy-providers-scrapers.md).
+Enercoop, Priméo Énergie, Vattenfall, Ekwateur, Engie, Octopus et les autres fournisseurs sont tenus à jour par les
+contributions.
+
+Pour plus de détails, voir la [documentation des scrapers](../offers/README.md).
 
 ## Architecture
 
@@ -54,44 +54,26 @@ EnergyOffer (Offre tarifaire)
 
 ### Scrapers
 
-Chaque fournisseur dispose d'un scraper dédié :
-
-- `apps/api/src/services/price_scrapers/edf_scraper.py`
-- `apps/api/src/services/price_scrapers/enercoop_scraper.py`
-- `apps/api/src/services/price_scrapers/totalenergies_scraper.py`
-- `apps/api/src/services/price_scrapers/primeo_scraper.py`
-- `apps/api/src/services/price_scrapers/engie_scraper.py`
-- `apps/api/src/services/price_scrapers/alpiq_scraper.py`
-- `apps/api/src/services/price_scrapers/alterna_scraper.py`
-- `apps/api/src/services/price_scrapers/ekwateur_scraper.py`
-
-Les scrapers utilisent une classe de base `BasePriceScraper` qui définit l'interface commune :
+Un scraper par fournisseur lu, dans `apps/api/src/services/price_scrapers/`. La classe de base `BasePriceScraper`
+télécharge les documents, les lit et contrôle les prix ; chaque scraper n'écrit que l'analyse de ses grilles :
 
 ```python
 class BasePriceScraper(ABC):
-    async def fetch_offers(self) -> List[OfferData]
-    async def validate_data(self, offers: List[OfferData]) -> bool
+    DEFAULT_URLS: tuple[str, ...]
+    unread: list[str]  # Documents et puissances non lus
+
+    def parse_document(self, pages: list[list[str]]) -> List[OfferData]
     async def scrape(self) -> List[OfferData]
 ```
 
-#### Stratégie de Scraping
-
-1. **Tentative de scraping en direct** - Récupération depuis le site web du fournisseur
-2. **Fallback sur données statiques** - Utilisation de tarifs pré-configurés en cas d'échec
-
-Les données statiques sont mises à jour manuellement lors de changements tarifaires officiels.
+Aucun prix n'est codé en dur : une grille qui n'a pas la forme attendue est refusée, et ce qui manque est nommé dans
+l'aperçu.
 
 ## Utilisation
 
 ### 1. Initialisation des Fournisseurs
 
-Avant la première utilisation, exécuter la migration :
-
-```bash
-docker compose exec backend python /app/migrations/init_energy_providers.py
-```
-
-Cette commande crée les 8 fournisseurs dans la base de données avec leurs URLs de scraping et logos.
+Rien à faire : les fournisseurs lus automatiquement sont créés à l'ouverture de l'écran `/admin/offers`.
 
 ### 2. Mise à Jour des Tarifs
 
@@ -111,7 +93,7 @@ POST /api/admin/offers/apply?provider=EDF
 - Sans choix, seules les mises à jour de prix annoncées sont écrites.
 - Une nouvelle offre n'est créée que si sa clé est dans `create`.
 - Une offre absente du site n'est fermée que si son identifiant est dans `close`.
-- Les prix de secours (`used_fallback`) sont montrés mais refusés à l'application.
+- Ce qui n'a pas pu être lu est nommé dans `unread`, sans bloquer le reste.
 - Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
 
 **Réponse :**
@@ -242,32 +224,13 @@ uv run pytest tests/services/test_price_scrapers/ -v
 
 ## Maintenance
 
-### Mise à Jour des Tarifs Statiques
-
-Les constantes `FALLBACK_PRICES` servent à l'aperçu quand un fournisseur est illisible : **elles ne sont jamais appliquées au catalogue**. Pour changer un tarif, réparer la lecture du scraper (ou passer par une contribution). Les constantes de secours sont dans chaque scraper :
-
-- `apps/api/src/services/price_scrapers/edf_scraper.py`
-- `apps/api/src/services/price_scrapers/enercoop_scraper.py`
-- `apps/api/src/services/price_scrapers/totalenergies_scraper.py`
-- `apps/api/src/services/price_scrapers/primeo_scraper.py`
-- `apps/api/src/services/price_scrapers/engie_scraper.py`
-- `apps/api/src/services/price_scrapers/alpiq_scraper.py`
-- `apps/api/src/services/price_scrapers/alterna_scraper.py`
-- `apps/api/src/services/price_scrapers/ekwateur_scraper.py`
-
 ### Ajout d'un Nouveau Fournisseur
 
-1. Créer un nouveau scraper dans `apps/api/src/services/price_scrapers/`
-2. Hériter de `BasePriceScraper`
-3. Implémenter `fetch_offers()` et `validate_data()`
-4. Ajouter le scraper dans `PriceUpdateService.SCRAPERS`
-5. Créer les tests dans `tests/services/test_price_scrapers/`
-6. Documenter dans `docs/fournisseurs/`
+Voir [Ajouter un fournisseur](../offers/README.md#ajouter-un-fournisseur).
 
 ## Limitations
 
-- **Scraping HTML** - Les sites web évoluent, nécessite maintenance
-- **Données statiques** - Fallback manuel à mettre à jour
+- **Mise en page des grilles** - Un document remanié est refusé tant que son lecteur n'est pas adapté
 - **Tarifs dynamiques** - Certains fournisseurs ont des prix variables non capturés
 - **Zones tarifaires** - Pas de distinction géographique (à implémenter si nécessaire)
 
@@ -279,7 +242,6 @@ Les constantes `FALLBACK_PRICES` servent à l'aperçu quand un fournisseur est i
 - [x] Affichage des dates de tarifs ✅
 - [ ] Notifications lors de changements tarifaires
 - [ ] Scraping JavaScript (Selenium/Playwright) pour sites dynamiques (actuellement Ekwateur utilise du HTML simple)
-- [ ] Parser les PDFs au lieu d'utiliser uniquement les fallbacks
 - [ ] API publique RTE pour tarifs réglementés
 - [ ] Calcul automatique de recommandations personnalisées
 - [ ] Export des grilles tarifaires (CSV, PDF)

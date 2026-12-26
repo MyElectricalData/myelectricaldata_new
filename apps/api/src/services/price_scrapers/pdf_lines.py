@@ -4,11 +4,15 @@ Le texte brut de pdfminer suit l'ordre d'écriture du document et mélange les c
 changer de ligne ou de puissance. Ici, une ligne réunit les caractères de même hauteur, lus de gauche à droite.
 """
 import io
+import logging
 import re
 from collections.abc import Iterator
 
 from pdfminer.high_level import extract_pages
 from pdfminer.layout import LAParams, LTChar, LTContainer
+
+# Un avertissement par couleur illisible, sans effet sur le texte : des dizaines par document
+logging.getLogger("pdfminer").setLevel(logging.ERROR)
 
 SAME_LINE = 2.5  # Écart de hauteur maximal, en points, entre deux caractères d'une même ligne
 WORD_GAP = 1.5  # Écart horizontal, en points, au-delà duquel deux caractères sont séparés par une espace
