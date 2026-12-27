@@ -1,5 +1,10 @@
 # Changelog - Energy Provider Scrapers Update
 
+> **Document historique, ne pas exécuter ses commandes.** Depuis MED-283, cinq fournisseurs sont lus sur leurs
+> documents publics et les adresses par défaut ne sont plus enregistrées en base (`scraper_urls` à NULL = adresses du
+> code). `add_scraper_urls_to_providers.py` figerait à nouveau d'anciennes adresses.
+> État actuel : `docs/server-mode/features/energy-providers-scrapers.md`.
+
 ## Date: 2025-01-22
 
 ### Summary
