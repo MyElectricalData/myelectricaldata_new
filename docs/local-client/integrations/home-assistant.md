@@ -71,6 +71,7 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 | `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques. Facultatifs si seul MQTT Discovery est utilisé |
 | `mqtt_enabled`, `energy_enabled` | `true` | Interrupteurs « Activer MQTT Discovery » et « Activer Energy Dashboard » de la page |
 | `statistic_id_prefix` | `myelectricaldata` | Préfixe des statistiques du panneau Énergie |
+| `energy_zen_flex_day_types` | `false` | Offre EDF Zen Flex : six séries type de jour × HC/HP dans le panneau Énergie au lieu de `hc` et `hp` (voir [Zen Flex par type de jour](#zen-flex-par-type-de-jour)). Case « EDF Zen Flex : une série par type de jour » |
 
 ### Panneau Énergie sans broker MQTT
 
@@ -381,7 +382,7 @@ bord > Énergie :
 
 | Statistique | Description |
 |-------------|-------------|
-| `<prefix>:consumption_<pdl>_<série>` | Consommation par série (`base`, `hc`/`hp`, ou les 6 séries Tempo) |
+| `<prefix>:consumption_<pdl>_<série>` | Consommation par série (`base`, `hc`/`hp`, les 6 séries Tempo ou, en option, les 6 séries Zen Flex) |
 | `<prefix>:cost_<pdl>_<série>` | Coût de la série, en EUR |
 | `<prefix>:cost_<pdl>` | Coût total, toutes séries confondues, en EUR (entité « coûts totaux » du panneau Énergie) |
 | `<prefix>:production_<pdl>` | Production |
@@ -401,6 +402,23 @@ Le coût utilise l'offre sélectionnée sur le PDL :
   restent sans coût, avec un avertissement dans les logs ; des prix HP identiques laissent la série
   sans coût plutôt qu'avec un coût faux ;
 - autres offres : prix unique de la série.
+
+### Zen Flex par type de jour
+
+Par défaut, un PDL à l'offre EDF Zen Flex est exporté en deux séries, `hc` et `hp`. Avec l'option
+`energy_zen_flex_day_types`, il l'est en six séries de consommation et six de coût, comme Tempo :
+`eco_hc`, `eco_hp`, `sobriete_hc`, `sobriete_hp`, `bonus_hc`, `bonus_hp`. Le type vaut pour le jour civil
+entier (0 h à 24 h), comme le prix. L'option est sans effet sur les PDL à une autre offre.
+
+- Les jours antérieurs au lancement de l'offre (novembre 2023) sont rangés en Éco, sans coût.
+- L'export s'arrête avant un jour absent du calendrier synchronisé, avec un avertissement dans le résultat de
+  l'import, et reprend à l'import suivant.
+- Une fois l'option activée, les séries `hc` et `hp` ne sont plus alimentées : sélectionnez les six
+  nouvelles séries dans le panneau Énergie. En mode différentiel, elles démarrent à la date de reprise, sans
+  l'historique antérieur ; un import **Complet** le reconstruit, mais supprime d'abord toutes les
+  statistiques du préfixe, y compris celles qu'il ne sait pas réécrire.
+- Pour essayer les six séries sans toucher aux anciennes, changez d'abord `statistic_id_prefix` (par exemple
+  `myelectricaldata_flex`) : l'import n'écrit et n'efface que les statistiques du préfixe configuré.
 
 ### Courbe de charge ou relevé quotidien, jour par jour
 
@@ -444,7 +462,7 @@ de charge, qui était ignoré jusqu'ici dès qu'une courbe existait.
 
 L'export s'arrête à la première heure qu'il ne sait pas encore classer, et la reprend à l'import
 suivant : un jour Tempo postérieur au dernier jour connu du calendrier (couleur pas encore publiée),
-ou, pour le coût Zen Flex, un jour absent du calendrier après son premier jour connu (rattrapage en
+ou, pour le coût Zen Flex (et la consommation exportée par type de jour), un jour absent du calendrier après son premier jour connu (rattrapage en
 cours). Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
 dans le résultat de l'import ; les jours antérieurs au calendrier sont aussi comptés en bleu.
 
