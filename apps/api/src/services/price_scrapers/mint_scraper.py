@@ -38,8 +38,8 @@ class MintEnergieScraper(BasePriceScraper):
         # Prix du kWh HTT et TTC ; en Heures Creuses, HP puis HC
         base, off_peak = read_merged_tables(lines, base_width=2, hc_width=4)
         base_rows, off_peak_rows = base.rows(STANDARD_POWERS), off_peak.rows(STANDARD_POWERS[1:])
-        self._report_missing(name, "Base", base_rows, STANDARD_POWERS)
-        self._report_missing(name, "Heures Creuses", off_peak_rows, STANDARD_POWERS[1:])
+        self._report_missing(name, "BASE", "Base", base_rows, STANDARD_POWERS)
+        self._report_missing(name, "HC_HP", "Heures Creuses", off_peak_rows, STANDARD_POWERS[1:])
         return [
             OfferData(
                 name=name,

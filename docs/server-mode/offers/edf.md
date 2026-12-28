@@ -4,7 +4,7 @@
 
 ## Description
 
-EDF est le fournisseur historique d'electricite en France. Le scraper recupere les tarifs reglementes (Tarif Bleu) et les offres de marche (Zen Week-End).
+EDF est le fournisseur historique d'electricite en France. Le scraper recupere les tarifs reglementes (Tarif Bleu) et cinq offres de marche.
 
 ## URLs Sources
 
@@ -12,6 +12,10 @@ EDF est le fournisseur historique d'electricite en France. Le scraper recupere l
 |-------|-----|------|
 | Tarif Bleu | `https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres/Grille_prix_Tarif_Bleu.pdf` | PDF |
 | Zen Week-End | `https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres/grille-prix-zen-week-end.pdf` | PDF |
+| Zen Week-End Plus | `https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres/grille-prix-zen-week-end-plus.pdf` | PDF |
+| Vert électrique | `https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres/grille-prix-vert-electrique.pdf` | PDF |
+| Zen Online | `https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres/grille-prix-zen-online.pdf` | PDF |
+| Zen Fixe (2 ans) | `https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres/Grille-prix-zen-fixe.pdf` (G majuscule) | PDF |
 
 ## Types d'offres
 
@@ -30,6 +34,15 @@ EDF est le fournisseur historique d'electricite en France. Le scraper recupere l
 | Option Week-End | `BASE_WEEKEND` | Tarif reduit le week-end |
 | HC/HP + WE | `HC_WEEKEND` | HC/HP avec tarif week-end |
 | Flex | `SEASONAL` (nom « Zen Week-End - Option Flex ») ou `ZEN_FLEX` | 345 jours Eco + 20 jours Sobriete ; convention unique (scraper, formulaires, prompt IA) : Eco dans `*_summer`, Sobriete dans `*_winter` ; reconnue par le type `ZEN_FLEX` ou le nom « Option Flex » ; calendrier des jours : route `/zen-flex` |
+
+### Zen Week-End Plus (Marche)
+
+`BASE_WEEKEND` et `HC_WEEKEND`, a partir de 6 kVA. Le tarif reduit vaut le week-end et un jour choisi. Le catalogue n'a
+qu'un prix reduit : la grille est refusee si le jour choisi n'est plus au prix du week-end.
+
+### Vert electrique, Zen Online, Zen Fixe (Marche)
+
+`BASE` a partir de 3 kVA, `HC_HP` a partir de 6 kVA.
 
 ## Methode de scraping
 
@@ -63,9 +76,9 @@ Toute la lecture EDF échoue (`GrilleInattendueError`, aucune offre rendue, cata
 La cause est affichée à l'écran d'administration. Si EDF a changé sa grille : relever la nouvelle dans les
 échantillons (étapes de [Ajouter un fournisseur](./README.md#ajouter-un-fournisseur)), puis adapter le lecteur.
 
-Une puissance absente du PDF, ou une grille introuvable alors que l'autre est lue, est nommée dans l'aperçu
-(« Lecture partielle »). Ses offres y apparaissent comme absentes du site : elles restent ouvertes tant que
-l'admin ne les coche pas.
+Une puissance absente du PDF, ou une grille introuvable ou refusée alors que les autres sont lues, est nommée dans
+l'aperçu (« Lecture partielle »). Ses offres y sont rangées dans « Non suivies » : elles restent ouvertes et ne peuvent
+pas être fermées par la synchronisation.
 
 ### Parsing PDF Zen Week-End
 
@@ -75,6 +88,15 @@ Structure avec 2 tableaux cote a cote:
 - Option Flex, à la suite: `power subscription hc_eco hp_eco hc_sobriete hp_sobriete`
 
 Date : « Applicable à compter du 15 septembre 2026 ».
+
+### Parsing PDF Zen Fixe
+
+- Le prix du kWh est ecrit une fois pour plusieurs puissances, au milieu de sa cellule. Le rattachement est decrit dans le
+  [README](./README.md).
+- La reference imprimee de bas en haut dans la marge se melange aux lignes du tableau : `read_document()` ecarte les
+  caracteres qui commencent avant 32 points.
+- EDF vend aussi, sous le meme nom et par telephone, une offre a prix fixe **3 ans** a d'autres prix
+  (`Documents/Prix/grille-prix-zen-fixe50.pdf`, 21/10/2026). Sa grille annonce sa duree sous le titre : elle est refusee.
 
 ## Puissances supportees
 

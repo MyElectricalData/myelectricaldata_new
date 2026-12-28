@@ -1,7 +1,7 @@
 """ALPIQ price scraper - Fetches the « Électricité Sérénité » tariffs from the official PDF"""
 from typing import List
 
-from .base import STANDARD_POWERS, BasePriceScraper, GrilleInattendueError, OfferData
+from .base import BasePriceScraper, GrilleInattendueError, OfferData
 from .grid_rows import find_day, read_merged_tables, require_headings
 
 
@@ -9,11 +9,13 @@ class AlpiqScraper(BasePriceScraper):
     """
     Scraper for the ALPIQ indexed offer
 
-    « Électricité Stable » is not read: the robots.txt of the site only allows this document.
+    The other offers are not read: the robots.txt of the site only allows this document.
     """
 
     DEFAULT_URLS = ("https://particuliers.alpiq.fr/grille-tarifaire/particuliers/gtr_elec_part.pdf",)
     OFFER_NAME = "Électricité Sérénité"
+    POWERS = range(3, 37)
+    OFF_PEAK_POWERS = range(6, 37)
 
     def __init__(self, scraper_urls: list[str] | None = None):
         super().__init__("ALPIQ", scraper_urls)
@@ -35,9 +37,9 @@ class AlpiqScraper(BasePriceScraper):
 
         # Prix HT et TTC du tarif réglementé (barrés), puis d'ALPIQ ; en Heures Creuses, HP puis HC
         base, off_peak = read_merged_tables(lines, base_width=4, hc_width=8)
-        base_rows, off_peak_rows = base.rows(range(3, 37)), off_peak.rows(range(6, 37))
-        self._report_missing(self.OFFER_NAME, "Base", base_rows, STANDARD_POWERS)
-        self._report_missing(self.OFFER_NAME, "Heures Creuses", off_peak_rows, STANDARD_POWERS[1:])
+        base_rows, off_peak_rows = base.rows(self.POWERS), off_peak.rows(self.OFF_PEAK_POWERS)
+        self._report_missing(self.OFFER_NAME, "BASE", "Base", base_rows, self.POWERS)
+        self._report_missing(self.OFFER_NAME, "HC_HP", "Heures Creuses", off_peak_rows, self.OFF_PEAK_POWERS)
 
         description = "Offre indexée sur le tarif réglementé"
         return [
@@ -51,7 +53,6 @@ class AlpiqScraper(BasePriceScraper):
                 valid_from=valid_from,
             )
             for power, (subscription, prices) in base_rows.items()
-            if power in STANDARD_POWERS
         ] + [
             OfferData(
                 name=self.OFFER_NAME,
@@ -64,5 +65,4 @@ class AlpiqScraper(BasePriceScraper):
                 valid_from=valid_from,
             )
             for power, (subscription, prices) in off_peak_rows.items()
-            if power in STANDARD_POWERS
         ]

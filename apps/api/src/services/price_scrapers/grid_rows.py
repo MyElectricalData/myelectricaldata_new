@@ -137,14 +137,11 @@ class MergedTable:
         self.powers.append(power)
         self.subscriptions.append(subscription)
 
-    def add_cell(self, cell: Cell, line: str) -> None:
-        """Abonnement HT et TTC, puis les prix du kWh quand la cellule fusionnée tombe sur cette ligne"""
-        values = [value for value in cell.values if value is not None]
-        if len(values) != len(cell.values) or len(values) not in (2, 2 + self.width):
-            raise unexpected(line)
-        self.add_row(cell.power, values[1])
-        if len(values) > 2:
-            self.tiers.append(Tier(len(self.powers) - 1, values[2:]))
+    def add_cell(self, power: int, subscription: float, prices: list[float]) -> None:
+        """Une puissance, et les prix du kWh quand la cellule fusionnée tombe sur sa ligne"""
+        self.add_row(power, subscription)
+        if prices:
+            self.tiers.append(Tier(len(self.powers) - 1, prices))
 
     def add_prices(self, prices: list[float]) -> None:
         self.tiers.append(Tier(len(self.powers) - 0.5, prices))
@@ -176,7 +173,11 @@ def read_merged_tables(lines: Sequence[str], base_width: int, hc_width: int) -> 
                 table.add_row(int(power), None)
         elif "kVA" in line:
             for table, cell in zip((base, off_peak), read_cells(line), strict=False):
-                table.add_cell(cell, line)
+                # Abonnement HT et TTC, puis les prix du kWh éventuels
+                values = [value for value in cell.values if value is not None]
+                if len(values) != len(cell.values) or len(values) not in (2, 2 + table.width):
+                    raise unexpected(line)
+                table.add_cell(cell.power, values[1], values[2:])
         else:
             if not re.fullmatch(rf"{DECIMAL}(?: {DECIMAL})*", line.strip()):
                 raise unexpected(line)

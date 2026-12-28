@@ -8,8 +8,8 @@ Un scraper lit les grilles tarifaires officielles d'un fournisseur, à la demand
 
 1. **Télécharge** les documents publics du fournisseur
 2. **Lit** la date de la grille et les prix TTC, puissance par puissance
-3. **Refuse** la lecture entière si une ligne de prix ou la date n'a pas la forme attendue
-4. **Nomme** dans `unread` ce qui manque : document indisponible, puissance absente ou illisible
+3. **Refuse** un document entier si une ligne de prix ou la date n'a pas la forme attendue ; les autres sont lus
+4. **Nomme** dans `unread` ce qui manque : document indisponible ou refusé, puissance absente ou illisible
 
 Aucun prix n'est codé en dur : un prix affiché a été lu dans un document (MED-283).
 
@@ -30,7 +30,7 @@ Structure de donnees pour une offre:
 | `base_price` | float | Prix kWh Base TTC |
 | `hp_price` | float | Prix kWh Heures Pleines TTC |
 | `hc_price` | float | Prix kWh Heures Creuses TTC |
-| `power_kva` | int | Puissance souscrite (3, 6, 9, 12, 15, 18, 24, 30, 36 kVA) |
+| `power_kva` | int | Puissance souscrite : 3, 6, 9, 12, 15, 18, 24, 30, 36 kVA, et toutes de 3 à 36 chez TotalEnergies et ALPIQ |
 | `valid_from` | datetime | Date de debut de validite |
 | `offer_url` | str | URL source des donnees |
 
@@ -69,11 +69,11 @@ AVANT `offer.offer_type`. Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche
 
 | Fournisseur | Fichier | Source | Offres lues |
 |-------------|---------|--------|-------------|
-| [EDF](./edf.md) | `edf_scraper.py` | 2 PDF | 51 |
-| [TotalEnergies](./totalenergies.md) | `totalenergies_scraper.py` | 2 PDF | 34 |
+| [EDF](./edf.md) | `edf_scraper.py` | 6 PDF | 118 |
+| [TotalEnergies](./totalenergies.md) | `totalenergies_scraper.py` | 10 PDF | 616 |
 | [Mint Énergie](./mint.md) | `mint_scraper.py` | 3 PDF | 51 |
-| [Alterna](./alterna.md) | `alterna_scraper.py` | 2 PDF | 36 |
-| [ALPIQ](./alpiq.md) | `alpiq_scraper.py` | 1 PDF | 15 |
+| [Alterna](./alterna.md) | `alterna_scraper.py` | 3 PDF | 54 |
+| [ALPIQ](./alpiq.md) | `alpiq_scraper.py` | 1 PDF | 63 |
 
 ### Fournisseurs sans scraper
 
@@ -105,6 +105,8 @@ POST /api/admin/offers/apply?provider=EDF
 - Sans choix, seules les mises à jour de prix annoncées sont écrites.
 - Une nouvelle offre n'est créée que si sa clé est dans `create`.
 - Une offre absente du site n'est fermée que si son identifiant est dans `close`.
+- Une offre dont la grille ou la puissance n'a pas été lue est dans `offers_untracked` : la fermer est refusé
+  (`INVALID_CHOICE`).
 - Ce qui n'a pas pu être lu est nommé dans `unread`, sans bloquer le reste.
 - Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
 
@@ -157,8 +159,11 @@ en base : changer celles du code suffit, sauf pour une liste modifiée à la mai
   (entre 0,03 et 2 €), sinon rien n'est repris.
 - Deux dates de grille différentes dans un document le font refuser. Deux adresses qui servent la même grille : la seconde
   est nommée « non lue » dans l'aperçu.
+- Un document refusé ne rend aucun prix et n'arrête pas les autres. Ses offres deviennent « non suivies », jamais
+  « absentes » (MED-290). La lecture n'échoue que si aucun document n'est exploitable.
+- Le nom rendu est celui du catalogue : sous un autre nom, une offre connue serait proposée en création.
 
-### Prix en cellule fusionnée (Mint, ALPIQ)
+### Prix en cellule fusionnée (Mint, ALPIQ, Zen Fixe)
 
 Quand un prix vaut pour plusieurs puissances, il n'est écrit qu'une fois, au milieu de leurs lignes. Le lecteur cherche le
 découpage des puissances qui place chaque prix au milieu de son groupe, et refuse s'il n'y en a pas exactement un. Une

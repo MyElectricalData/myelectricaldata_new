@@ -50,7 +50,7 @@ async def _get_redis_client() -> redis.Redis:  # type: ignore[return-value]
 
 def _scraped_offers_key(provider: str) -> str:
     # Numéro de la forme de l'entrée : un pod d'une autre version ne doit ni la lire ni la fournir (MED-282, MED-283)
-    return f"scraped_offers:v3:{provider}"
+    return f"scraped_offers:v4:{provider}"
 
 
 async def _cache_scraped_offers(provider: str, reading: dict[str, Any]) -> None:
@@ -1022,11 +1022,15 @@ def _preview_payload(preview: dict[str, Any]) -> dict[str, Any]:
         "offers_to_create": preview.get("offers_to_create", []),
         "offers_to_update": preview.get("offers_to_update", []),
         "offers_to_deactivate": preview.get("offers_to_deactivate", []),
+        "offers_untracked": preview.get("offers_untracked", []),
         "conflicts": preview.get("conflicts", []),
         "unread": preview.get("unread", []),
         "summary": {
             "total_offers": summary.get("total_scraped", 0),
-            **{name: summary.get(name, 0) for name in ("new", "updated", "deactivated", "unchanged", "conflicts")},
+            **{
+                name: summary.get(name, 0)
+                for name in ("new", "updated", "deactivated", "untracked", "unchanged", "conflicts")
+            },
         },
     }
     if not preview.get("success"):
