@@ -430,12 +430,17 @@ Par défaut, un PDL à l'offre EDF Zen Flex est exporté en deux séries, `hc` e
 entier (0 h à 24 h), comme le prix. L'option est sans effet sur les PDL à une autre offre.
 
 - Les jours antérieurs au lancement de l'offre (novembre 2023) sont rangés en Éco, sans coût.
-- L'export s'arrête avant un jour absent du calendrier synchronisé, avec un avertissement dans le résultat de
-  l'import, et reprend à l'import suivant.
+- L'export de la consommation et du coût s'arrête avant un jour absent du calendrier synchronisé, avec un
+  avertissement dans le résultat de l'import. Il reprend, sans rien perdre, à l'import qui suit l'arrivée de ce
+  jour. Si un jour manque durablement, décochez l'option : la consommation en attente part alors dans `hc` et
+  `hp`, qui ne dépendent pas du calendrier, au prochain import différentiel. Le coût, lui, attend ce jour.
 - Une fois l'option activée, les séries `hc` et `hp` ne sont plus alimentées : sélectionnez les six
-  nouvelles séries dans le panneau Énergie. En mode différentiel, elles démarrent à la date de reprise, sans
-  l'historique antérieur ; un import **Complet** le reconstruit, mais supprime d'abord toutes les
+  nouvelles séries dans le panneau Énergie. En mode différentiel, elles démarrent juste après la dernière
+  heure exportée en `hc` et `hp`, sans l'historique antérieur ; un import **Complet** le reconstruit, mais supprime d'abord toutes les
   statistiques du préfixe, y compris celles qu'il ne sait pas réécrire.
+- Une fois l'option désactivée, `hc` et `hp` reprennent là où elles s'étaient arrêtées, donc rattrapent la
+  période exportée par type de jour, et les six séries restent telles quelles. Retirez alors ces dernières du panneau Énergie, sinon cette période y est
+  comptée deux fois.
 - Pour essayer les six séries sans toucher aux anciennes, changez d'abord `statistic_id_prefix` (par exemple
   `myelectricaldata_flex`) : l'import n'écrit et n'efface que les statistiques du préfixe configuré.
 
@@ -476,13 +481,16 @@ de charge, qui était ignoré jusqu'ici dès qu'une courbe existait.
   en prolongeant cette somme. Une série sans point sur les 30 derniers jours (Tempo rouge d'avril à
   octobre, PDL dont la synchronisation s'est arrêtée) est retrouvée sur l'historique mensuel de Home
   Assistant. Sans aucune statistique existante pour les PDL importés, l'import différentiel devient un
-  import complet, sans aucune suppression. Si la lecture des statistiques échoue, l'import
+  import complet, sans aucune suppression. Si aucune heure de consommation d'un PDL n'est encore dans Home
+  Assistant alors que la base locale contient ses relevés (calendrier Tempo ou Zen Flex pas encore synchronisé
+  au premier import), tout son historique de consommation est importé. Si la lecture des statistiques échoue, l'import
   différentiel s'arrête en erreur, sans rien écrire.
 
 L'export s'arrête à la première heure qu'il ne sait pas encore classer, et la reprend à l'import
 suivant : un jour Tempo postérieur au dernier jour connu du calendrier (couleur pas encore publiée),
-ou, pour le coût Zen Flex (et la consommation exportée par type de jour), un jour absent du calendrier après son premier jour connu (rattrapage en
-cours). Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
+pour le coût Zen Flex, un jour absent du calendrier après son premier jour connu (rattrapage en cours) ou,
+pour la consommation Zen Flex exportée par type de jour, tout jour absent du calendrier depuis le lancement
+de l'offre. Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
 dans le résultat de l'import ; les jours antérieurs au calendrier sont aussi comptés en bleu.
 
 Limites du mode différentiel (un import **Complet** les rattrape) :

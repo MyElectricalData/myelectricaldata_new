@@ -472,6 +472,18 @@ async def test_trou_du_calendrier_avertit_puis_reprend(db, importer):
     assert resumed.rows == full.rows
 
 
+@pytest.mark.parametrize("production", [True, False], ids=["producteur", "sans_production"])
+async def test_trou_durable_option_coupee_la_consommation_repart_en_hc_hp(db, importer, production):
+    """Jour jamais publié au calendrier : décocher l'option exporte la consommation en attente."""
+    await readings(db, DAYS[:4], production=production)
+    await calendar(db, (DAYS[0], DAYS[2], DAYS[3]))
+    recorder = FakeRecorder()
+    await importer(recorder)
+    await importer(recorder, split=False, incremental=True)
+    exported = hourly(series(recorder, "consumption")).keys() | hourly(series(recorder, "consumption", PERIODS)).keys()
+    assert exported == {midnight(FIRST) + timedelta(hours=h) for h in range(96)}
+
+
 async def test_jour_de_25_heures_conserve_les_deux_heures_locales(db, importer):
     """Le quotidien du 25 octobre couvre les 25 instants UTC de la journée."""
     day = date(2026, 10, 25)

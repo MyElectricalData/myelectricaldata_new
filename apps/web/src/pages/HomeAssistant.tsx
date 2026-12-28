@@ -1125,8 +1125,8 @@ export default function HomeAssistant() {
                         <span className="block text-xs text-gray-500 dark:text-gray-400">
                           Avec l'offre Zen Flex sélectionnée sur le PDL, six séries (Éco, Sobriété, Bonus × HC/HP)
                           remplacent les séries HC et HP, qui ne sont plus alimentées. Choisissez ensuite les nouvelles
-                          séries dans le tableau Énergie. En mode Différentiel, elles démarrent à la date de reprise ;
-                          le mode Complet reconstruit leur historique, mais supprime d'abord toutes les statistiques du préfixe.
+                          séries dans le tableau Énergie. En mode Différentiel, elles démarrent après la dernière heure
+                          exportée en HC ou HP ; le mode Complet reconstruit leur historique, mais supprime d'abord toutes les statistiques du préfixe.
                         </span>
                       </label>
                     </div>
