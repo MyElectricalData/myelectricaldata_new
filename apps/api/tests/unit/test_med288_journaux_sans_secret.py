@@ -32,6 +32,7 @@ from src.models import EmailVerificationToken, PasswordResetToken, User
 from src.models.database import Base, get_db, make_engine
 from src.routers import accounts, enedis, oauth
 from src.services import enedis_admission, enedis_quota, slack
+from src.services.exporters import victoriametrics
 
 RACINE = Path(__file__).resolve().parents[4]
 COURRIEL = "lectrice@example.com"
@@ -399,6 +400,47 @@ async def test_identifiants_url(journalisation):
     journal = journalisation.tout()
     ligne_utile(journal, "httpx", "GET", "hote.test/", "200")
     sans_fuite(journal, passe=passe)
+
+
+@pytest.mark.parametrize("statut", [204, 401])
+async def test_identifiants_url_exporteur(statut, journalisation, monkeypatch):
+    """L'adresse VictoriaMetrics peut porter ses identifiants ; httpx la recopie dans le message de ses erreurs."""
+    passe = "T4n8Kd-métriques"
+    exporteur = victoriametrics.VictoriaMetricsExporter({"url": f"http://lecteur:{passe}@vm.test:8428"})
+    simuler_http(monkeypatch, victoriametrics, lambda r: httpx.Response(statut))
+    if statut == 204:
+        assert await exporteur.test_connection()
+    try:
+        await exporteur._send_lines(["mesure valeur=1"])
+    except httpx.HTTPStatusError as e:
+        assert passe[:6] in str(e)
+        logging.getLogger("src.scheduler").error(f"[VM] Failed to send metrics: {e}", exc_info=True)
+    journal = journalisation.tout()
+    ligne_utile(journal, "[VM]", "vm.test:8428")
+    assert ("Traceback" in journal) is (statut == 401)
+    sans_fuite(journal, passe=passe)
+
+
+def test_identifiants_url_vers_valkey(monkeypatch):
+    """La page admin lit les WARNING et ERROR depuis Valkey, sans passer par le formateur du fichier."""
+    passe, écrits = "V7f3Hs-base", []
+    monkeypatch.setattr(logging_config, "store_log_entry", lambda client, niveau, entrée: écrits.append(entrée))
+    handler = logging_config.RedisLogHandler(SimpleNamespace(redis_client=object()), "redis://valkey.test:6379/0")
+    try:
+        raise ValueError(f"refus de http://lecteur:{passe}@vm.test/write")
+    except ValueError as e:
+        handler.emit(logging.LogRecord("src", logging.ERROR, __file__, 1, f"échec : {e}", None, sys.exc_info()))
+    handler.flush()
+    handler.close()
+    (entrée,) = map(json.loads, écrits)
+    assert "vm.test/write" in entrée["message"] and "vm.test/write" in entrée["exception"]
+    sans_fuite("\n".join(écrits), passe=passe)
+
+
+@pytest.mark.parametrize("texte", ["contact a@b.test, voir https://hote.test/page", "http://hote.test/?mail=a@b.test"])
+def test_arobase_sans_identifiants(texte, journalisation):
+    logging.getLogger("src").info(texte)
+    ligne_utile(journalisation.tout(), texte)
 
 
 async def test_entêtes_de_réponse_httpcore(journalisation):

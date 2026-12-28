@@ -71,7 +71,8 @@ Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un jour
 
 | Où | Protection |
 |----|------------|
-| Lignes d'accès (`uvicorn.access`) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key` et `password`, identifiants d'URL et chemin du webhook Slack remplacés par `***` |
+| Lignes d'accès (`uvicorn.access`) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key` et `password`, et chemin du webhook Slack remplacés par `***` |
+| Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`) remplacés par `***` |
 | Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
 | Erreurs SQL | La requête sans ses valeurs (`hide_parameters`). Avec `DEBUG_SQL=true`, elles sont aussi masquées |
 | nginx (front, image client) | Chemin sans ses paramètres, Referer remplacé par `-` |

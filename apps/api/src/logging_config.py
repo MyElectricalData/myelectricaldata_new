@@ -5,6 +5,7 @@ import json
 import logging
 import os
 import queue
+import re
 import sys
 import threading
 from datetime import datetime
@@ -76,6 +77,19 @@ def store_log_entry(
     pipe.execute()
 
 
+REDACTED = "***"
+_URL_CREDENTIALS = re.compile(r"(?<=://)[^\s/?#]+@")
+
+
+def mask_url_credentials(text: str) -> str:
+    """Retire « utilisateur:motdepasse@ » des URL d'une ligne (MED-288).
+
+    Au formatage, donc pour tous les loggers et les traces : les erreurs httpx recopient l'URL appelée, et
+    l'adresse d'un export peut porter ses identifiants.
+    """
+    return _URL_CREDENTIALS.sub(f"{REDACTED}@", text) if "://" in text and "@" in text else text
+
+
 class LocalTimeFormatter(logging.Formatter):
     """Custom formatter that uses Europe/Paris timezone and centers the level name."""
 
@@ -99,7 +113,7 @@ class LocalTimeFormatter(logging.Formatter):
         right_padding = total_padding // 2  # Round down
 
         record.levelname = " " * left_padding + levelname + " " * right_padding
-        return super().format(record)
+        return mask_url_credentials(super().format(record))
 
 
 class SQLAlchemyFilter(logging.Filter):
@@ -129,7 +143,6 @@ class SQLAlchemyFilter(logging.Filter):
 SENSITIVE_QUERY_KEYS = frozenset(
     {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password"}
 )
-REDACTED = "***"
 _SLACK_HOST = "hooks.slack.com"
 
 
@@ -139,17 +152,13 @@ def _redact_pair(pair: str) -> str:
 
 
 def redact_url(url: str) -> str:
-    """URL (ou chemin) sans ses valeurs sensibles : paramètres, identifiants, chemin d'un webhook Slack."""
+    """URL (ou chemin) sans ses valeurs sensibles : paramètres et chemin d'un webhook Slack."""
     base, question, query = url.partition("?")
     scheme, separator, rest = base.partition("://")
     if separator:
-        authority, slash, path = rest.partition("/")
-        host = authority.rpartition("@")[2]
-        if host != authority:
-            authority = f"{REDACTED}@{host}"
+        host, _, path = rest.partition("/")
         if path and host == _SLACK_HOST:
-            path = REDACTED  # le chemin du webhook EST le secret
-        base = f"{scheme}://{authority}{slash}{path}"
+            base = f"{scheme}://{host}/{REDACTED}"  # le chemin du webhook EST le secret
     if question:
         query = "&".join(map(_redact_pair, query.split("&")))
     return f"{base}{question}{query}"
@@ -170,7 +179,7 @@ class UrlSecretsFilter(logging.Filter):
     @staticmethod
     def _redact(arg: object) -> object:
         if isinstance(arg, httpx.URL):
-            return redact_url(str(arg))  # str() rend le mot de passe en clair, seul repr() le masque
+            return redact_url(str(arg))
         if isinstance(arg, str) and ("?" in arg or "://" in arg):
             return redact_url(arg)
         return arg
@@ -230,7 +239,7 @@ class RedisLogHandler(logging.Handler):
 
         try:
             # Filter out HTTP request logs for specific endpoints to avoid recursion
-            message = record.getMessage()
+            message = mask_url_credentials(record.getMessage())
             # Match HTTP method patterns like "GET /admin/logs", "POST /admin/logs", etc.
             http_patterns = [
                 'GET /admin/logs', 'POST /admin/logs', 'PUT /admin/logs', 'DELETE /admin/logs',
@@ -259,7 +268,7 @@ class RedisLogHandler(logging.Handler):
 
             # Add exception info if available
             if record.exc_info:
-                log_entry["exception"] = logging.Formatter().formatException(record.exc_info)
+                log_entry["exception"] = mask_url_credentials(logging.Formatter().formatException(record.exc_info))
 
             self._queue.put_nowait((original_levelname, json.dumps(log_entry)))
 
