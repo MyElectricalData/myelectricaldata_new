@@ -232,6 +232,9 @@ Deux options :
   **Complet (réinitialise)**. Il supprime les statistiques du préfixe, celles de la V1 comprises,
   puis réimporte l'historique depuis la V2, courbe de charge V1 incluse. Resélectionnez ensuite
   les nouvelles séries dans **Paramètres** > **Tableaux de bord** > **Énergie** de Home Assistant.
+  Avec un PDL en Tempo, vérifiez d'abord que la page **Tempo** du client affiche les couleurs : tant
+  que le calendrier est vide, cet export supprime les statistiques V1 sans importer ni la
+  consommation ni le coût du PDL, qui arrivent à l'import différentiel suivant la synchronisation.
 - **Garder les statistiques V1** : changez `statistic_id_prefix` (par exemple `myelectricaldata_v2`)
   avant le premier export. Les anciennes séries restent intactes et consultables ; ne sélectionnez
   pas les deux jeux comme sources du panneau Énergie, il additionnerait les périodes communes.
