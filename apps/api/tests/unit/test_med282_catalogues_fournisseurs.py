@@ -11,7 +11,6 @@ from sqlalchemy import Numeric
 
 from src.models import EnergyOffer
 from src.services.price_scrapers.base import OfferData
-from src.services.price_update_service import PriceUpdateService
 from tests.unit.med282_support import DECEMBRE, FEVRIER, debut_paris, ouvertes, ouvrir_banc, totaux
 
 
@@ -66,14 +65,12 @@ async def test_catalogue_du_fournisseur(monkeypatch, nom, hausse):
                         setattr(
                             offre, champ, float((Decimal(str(prix)) * Decimal("1.10")).quantize(Decimal("0.00001")))
                         )
-        async def lire(scraper):
-            scraper.unread = []
-            return lecture
-
-        monkeypatch.setattr(PriceUpdateService.SCRAPERS[nom], "scrape", lire)
+        banc.simuler(lecture)
         plan, rep = await banc.synchroniser()
         apres = await banc.photo()
         assert await banc.selection(pdl) == anciennes[0], "La sélection du PDL a changé"
+        assert [o["id"] for o in plan["offers_untracked"]] == [inconnue]
+        assert plan["offers_to_deactivate"] == []
         if not hausse:
             assert apres == avant, f"La lecture identique de {nom} a modifié energy_offers"
             assert plan.get("summary", {}).get("unchanged") == len(grilles)

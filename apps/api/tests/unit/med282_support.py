@@ -40,6 +40,10 @@ def lue(**champs):
     )
 
 
+def grille(identifiant, **champs):
+    return EnergyOffer(id=identifiant, **(lue(valid_from=FEVRIER).to_dict() | champs))
+
+
 class Cache(dict):
     """Redis en mémoire, que le test peut vider pour simuler l'expiration."""
 
@@ -66,13 +70,14 @@ class Banc:
         self.monkeypatch = monkeypatch
         self.urls_lues = []
 
-    def simuler(self, offres, non_lus=(), fournisseur=None, echec=None):
+    def simuler(self, offres, non_lus=(), fournisseur=None, echec=None, puissances_non_lues=()):
         """Enregistre les URL à la lecture effective, même si le service construit plusieurs scrapers."""
 
         class Scraper:
             def __init__(instance, scraper_urls=None):
                 instance.scraper_urls = scraper_urls
                 instance.unread = list(non_lus)
+                instance.unread_powers = set(puissances_non_lues)
                 instance.failure_reason = echec
 
             async def scrape(instance):
