@@ -64,7 +64,8 @@ location /api/ {
     proxy_read_timeout 300s;
     client_max_body_size 10m;
     # MED-288 : une erreur de proxy (niveau error) cite l'URL et le Referer entiers, code OAuth et jeton de
-    # réinitialisation compris, dans un format non réglable. Le 502 ou 504 reste dans le journal d'accès.
+    # réinitialisation compris, dans un format non réglable. Le journal d'accès garde le 502 ou 504 et sa cause (champs
+    # upstream_* de nginx.conf).
     error_log /var/log/nginx/error.log crit;
 }
 EOF

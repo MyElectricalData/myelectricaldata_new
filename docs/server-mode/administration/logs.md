@@ -75,7 +75,7 @@ Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un jour
 | Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`) et `DETAIL` d'une erreur PostgreSQL, qui cite la ligne refusée, remplacés par `***` |
 | Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `uvicorn` les cookies d'une connexion WebSocket, `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
 | Erreurs SQL | La requête sans ses valeurs (`hide_parameters`). Avec `DEBUG_SQL=true`, elles sont aussi masquées |
-| nginx (front, image client) | Journal d'accès : chemin sans ses paramètres, Referer remplacé par `-`. Proxy `/api` : erreurs au niveau `crit` seulement, car nginx y cite l'URL et le Referer entiers. Un backend injoignable se voit au 502 ou 504 du journal d'accès |
+| nginx (front, image client) | Journal d'accès : chemin sans ses paramètres, Referer remplacé par `-`. Proxy `/api` : erreurs au niveau `crit` seulement, car nginx y cite l'URL et le Referer entiers. La cause d'un backend muet (502, 504) se lit à la fin de la ligne d'accès : `upstream_addr`, `upstream_status`, `upstream_connect_time`, `upstream_response_time` ([dépannage](../../local-client/installation/docker.md#dépannage)) |
 | Console du navigateur | Ni mot de passe, ni jeton, ni code OAuth, même en mode debug |
 
 Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une valeur sensible revient, ou si un appel de journalisation cite une variable au nom sensible. Pour la console du navigateur : `apps/web/src/pages/__tests__/console-sans-secret.test.tsx`.

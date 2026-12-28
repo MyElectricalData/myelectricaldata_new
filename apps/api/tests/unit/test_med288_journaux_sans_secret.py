@@ -681,6 +681,17 @@ def test_erreurs_du_proxy_nginx():
     assert bloc and re.search(r"(?m)^\s*error_log\s+/var/log/nginx/error\.log\s+crit;", bloc[1])
 
 
+def test_cause_dun_backend_muet_au_journal_dacces():
+    """La cause n'étant plus au journal d'erreurs, le journal d'accès la porte, en fin de ligne et sans valeur sensible."""
+    config = re.sub(r"(?m)\s*#.*$", "", (RACINE / "apps/web/nginx.conf").read_text())
+    format_acces = re.search(r"\blog_format\s+med_sans_parametres\s+([^;]+);", config)
+    assert format_acces
+    ligne = "".join(re.findall(r"'([^']*)'", format_acces[1]))
+    champs = ("upstream_addr", "upstream_status", "upstream_connect_time", "upstream_response_time")
+    # En dernier : un outil qui lit les premiers champs par position n'est pas décalé
+    assert ligne.endswith(" " + " ".join(f'{c}="${c}"' for c in champs)), ligne
+
+
 # Homonymes sans rapport avec un secret : (fichier, identifiant). Une entrée devenue inutile fait échouer la garde.
 HOMONYMES = {
     # Code public d'un type d'offre tarifaire (BASE, HC_HP, TEMPO…)
