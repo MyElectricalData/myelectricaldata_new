@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.64.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.3...2.64.4) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-281 / dates des versions client relues avec leur fuseau sous SQLite ([632f19b](https://github.com/MyElectricalData/myelectricaldata_new/commit/632f19bb88e278b0c40c9ac7d3068e1066191f6d))
+* **api:** MED-281 / scraper EDF lit la grille Tarif Bleu du 01/08/2026 et refuse une ligne inattendue ([8d7a5e9](https://github.com/MyElectricalData/myelectricaldata_new/commit/8d7a5e9666e0ec084748196a563242159b7b943d))
+* **api:** MED-281 / scraper EDF refuse une option sans ligne ou une ligne réduite à sa puissance ([f26b125](https://github.com/MyElectricalData/myelectricaldata_new/commit/f26b1256d6709f657c368576aaed3117cd9ba9a4))
+
 ## [2.64.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.2...2.64.3) (2026-12-28)
 
 ### Bug Fixes

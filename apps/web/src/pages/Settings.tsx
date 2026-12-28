@@ -56,6 +56,14 @@ export default function Settings() {
         setOldPassword('')
         setNewPassword('')
         setConfirmPassword('')
+      } else {
+        // Refus rendu en HTTP 200 : onError n'est pas appelé.
+        // L'API répond en anglais à un ancien mot de passe faux : on traduit d'après le code
+        toast.error(
+          response.error?.code === 'INVALID_PASSWORD'
+            ? 'Le mot de passe actuel est incorrect'
+            : response.error?.message || 'Erreur lors du changement de mot de passe'
+        )
       }
     },
     onError: (error: any) => {
@@ -79,7 +87,8 @@ export default function Settings() {
       }
     },
     onError: (error: any) => {
-      toast.error(error?.message || 'Erreur lors de la régénération du secret')
+      // error.message est le texte anglais d'axios
+      toast.error(error?.response?.data?.error?.message || 'Erreur lors de la régénération du secret')
       setShowRegenerateConfirm(false)
     }
   })
