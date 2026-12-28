@@ -56,6 +56,9 @@ export default function Settings() {
         setOldPassword('')
         setNewPassword('')
         setConfirmPassword('')
+      } else {
+        // Refus rendu en HTTP 200 : onError n'est pas appelé
+        toast.error(response.error?.message || 'Erreur lors du changement de mot de passe')
       }
     },
     onError: (error: any) => {
