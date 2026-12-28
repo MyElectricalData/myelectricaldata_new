@@ -8,7 +8,7 @@ import pytest
 
 from src.services.offer_grids import PRICE_FIELDS, paris_day
 from src.services.price_update_service import PriceUpdateService
-from tests.grilles_pdf import grille_pdf
+from tests.grilles_pdf import grille_pdf, pages_pdf
 
 from .test_med283_grilles_reelles import (
     DOCUMENTS,
@@ -31,7 +31,7 @@ REECRITURES = {
 
 def lire(doc):
     classe = PriceUpdateService.SCRAPERS[doc["provider"]]
-    pages = classe.read_document(grille_pdf(doc["file"]))
+    pages = pages_pdf(classe.read_document, grille_pdf(doc["file"]))
     return classe, pages
 
 
@@ -75,6 +75,7 @@ def test_perte_de_ligne_ou_de_jeton(doc):
             for cle, valeurs in lus.items():
                 assert valeurs == attendus.get(cle), (cle, valeurs, attendus.get(cle))
             for nom, option, kva in attendus.keys() - lus.keys():
+                assert (nom, option, kva) in getattr(scraper, "unread_powers", ()), (nom, option, kva)
                 assert any(re.search(rf"(?<!\d){kva} kVA\b", t) for t in scraper.unread), (nom, option, kva)
         except AssertionError as erreur:
             erreurs.append(f"Ligne {i + 1}, suppression de {description} : {erreur}")
@@ -89,7 +90,11 @@ def test_note_sans_effet(doc):
     classe, pages = lire(doc)
     lignes = pages[page_ttc(doc)]
     motif = r"mon\s*logement" if doc["provider"] == "TotalEnergies" else r"notre\s*avenir"
-    index = next(i for i, ligne in enumerate(lignes) if re.search(motif, ligne, re.I))
+    if doc["file"] == "totalenergies_charge_heures.pdf":
+        motif = "Pensez à programmer votre chauffe-eau"
+    indices = [i for i, ligne in enumerate(lignes) if re.search(motif, ligne, re.I)]
+    assert indices, f"Note introuvable dans {doc['file']}"
+    index = indices[0]
     del lignes[index]
     assert prix_lus(classe().parse_document(pages)) == prix_attendus(doc)
 
@@ -99,8 +104,16 @@ def modifier_date(doc, remplacement=None):
     fichier = doc["file"]
     if fichier in REECRITURES:
         motif = REECRITURES[fichier][0]
-    elif fichier == "totalenergies_essentielle.pdf":
-        motif = r"1\s+déc\.?\s+2026"
+    elif doc["provider"] == "TotalEnergies":
+        jour = date.fromisoformat(doc["grid_date"])
+        mois = {11: "nov", 12: "déc"}[jour.month]
+        motif = rf"{jour.day}\s+{mois}\.?\s+{jour.year}"
+    elif doc["provider"] == "EDF":
+        motif = {
+            "2026-09-15": r"15 septembre 2026",
+            "2026-08-01": r"1 aout 2026",
+            "2026-10-01": r"1 octobre 2026",
+        }[doc["grid_date"]]
     else:
         motif = date.fromisoformat(doc["grid_date"]).strftime("%d/%m/%Y")
     page = page_ttc(doc)
@@ -191,6 +204,16 @@ INVERSIONS = [
     ("edf_zen_week_end.pdf", "Jour Éco Jour Éco Jour Sobriété Jour Sobriété", "Jour Sobriété Jour Sobriété Jour Éco Jour Éco"),
     ("totalenergies_essentielle.pdf", "Heures Pleines Heures Creuses", "Heures Creuses Heures Pleines"),
     ("totalenergies_verte_fixe.pdf", "HT TTC(1) HT TTC(1)", "TTC(1) HT TTC(1) HT"),
+    ("edf_vert_electrique.pdf", "Pleines Creuses", "Creuses Pleines"),
+    ("edf_zen_online.pdf", "Pleines Creuses", "Creuses Pleines"),
+    ("edf_zen_fixe.pdf", "Pleines Creuses", "Creuses Pleines"),
+    ("edf_zen_week_end_plus.pdf", "Pleines Creuses Pleines Creuses", "Creuses Pleines Creuses Pleines"),
+    ("totalenergies_fixe_2_ans.pdf", "HT TTC(2)", "TTC(2) HT"),
+    ("totalenergies_heures_eco.pdf", "Heures Pleines Heures Creuses", "Heures Creuses Heures Pleines"),
+    ("totalenergies_speciale.pdf", "HT TTC(1)", "TTC(1) HT"),
+    ("totalenergies_access.pdf", "HT TTC(1)", "TTC(1) HT"),
+    ("totalenergies_charge_heures.pdf", "Heures Creuses Heures Super Creuses", "Heures Super Creuses Heures Creuses"),
+    ("totalenergies_online.pdf", "HT TTC(1)", "TTC(1) HT"),
     ("mint_online_green.pdf", "HP HC", "HC HP"),
     ("mint_smart_green.pdf", "€ HTT € TTC", "€ TTC € HTT"),
     ("alterna_francaise.pdf", "Option Base Option Heures Creuses", "Option Heures Creuses Option Base"),
@@ -215,22 +238,24 @@ def test_colonnes_interverties(fichier, avant, apres):
 
 @PAR_DOCUMENT
 @pytest.mark.parametrize("facteur", ["0.01", "100"], ids=["centimes", "par-cent"])
-async def test_unite_des_prix_changee(doc, facteur, monkeypatch):
-    """Prix du kWh passés des euros aux centimes, ou l'inverse : aucun n'est plausible, aucun n'est rendu."""
-    classe, pages = lire(doc)
-    scraper = classe()
-    offres = scraper.parse_document(pages)
-    for offre in offres:
-        for champ in PRICE_FIELDS:
-            if champ != "subscription_price" and getattr(offre, champ) is not None:
-                setattr(offre, champ, float(Decimal(str(getattr(offre, champ))) * Decimal(facteur)))
+async def test_unite_des_prix_changee(doc, facteur, site, monkeypatch):
+    """Changer l'unité de tous les prix rend ce document inexploitable."""
+    site()
+    scraper = PriceUpdateService.SCRAPERS[doc["provider"]](scraper_urls=[doc["url"]])
+    analyser = scraper.parse_document
 
-    async def lues():
+    def prix_changes(pages):
+        offres = analyser(pages)
+        for offre in offres:
+            for champ in PRICE_FIELDS:
+                valeur = getattr(offre, champ)
+                if champ != "subscription_price" and valeur is not None:
+                    setattr(offre, champ, float(Decimal(str(valeur)) * Decimal(facteur)))
         return offres
 
-    monkeypatch.setattr(scraper, "fetch_offers", lues)
+    monkeypatch.setattr(scraper, "parse_document", prix_changes)
     assert await scraper.scrape() == []
-    assert "incohérents" in scraper.failure_reason
+    assert "incohérents" in (scraper.failure_reason or "")
 
 
 @pytest.mark.parametrize("suffixe", ["0", " puis", ""])

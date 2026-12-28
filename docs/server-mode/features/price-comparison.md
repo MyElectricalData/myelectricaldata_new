@@ -12,11 +12,11 @@ Le comparateur de tarifs permet de récupérer automatiquement les grilles tarif
 
 Lus automatiquement, à la demande d'un administrateur :
 
-- **EDF** - Tarif Bleu (réglementé) et Zen Week-End - 51 offres
-- **TotalEnergies** - Essentielle et Verte Fixe - 34 offres
+- **EDF** - Tarif Bleu (réglementé), Zen Week-End, Zen Week-End Plus, Vert électrique, Zen Online et Zen Fixe - 118 offres
+- **TotalEnergies** - dix offres, dont Essentielle, Verte Fixe et Standard Fixe - 616 offres
 - **Mint Énergie** - Online, Classic et Smart & Green - 51 offres
-- **Alterna** - Mon électricité française et Mon électricité du coin - 36 offres
-- **ALPIQ** - Électricité Sérénité - 15 offres
+- **Alterna** - Mon électricité française (fixe et indexée) et Mon électricité du coin - 54 offres
+- **ALPIQ** - Électricité Sérénité - 63 offres
 
 Enercoop, Priméo Énergie, Vattenfall, Ekwateur, Engie, Octopus et les autres fournisseurs sont tenus à jour par les
 contributions.
@@ -61,6 +61,7 @@ télécharge les documents, les lit et contrôle les prix ; chaque scraper n'éc
 class BasePriceScraper(ABC):
     DEFAULT_URLS: tuple[str, ...]
     unread: list[str]  # Documents et puissances non lus
+    unread_powers: set[tuple[str, str, int]]  # Puissances illisibles d'une grille lue : (nom, type, kVA)
 
     def parse_document(self, pages: list[list[str]]) -> List[OfferData]
     async def scrape(self) -> List[OfferData]
@@ -93,6 +94,7 @@ POST /api/admin/offers/apply?provider=EDF
 - Sans choix, seules les mises à jour de prix annoncées sont écrites.
 - Une nouvelle offre n'est créée que si sa clé est dans `create`.
 - Une offre absente du site n'est fermée que si son identifiant est dans `close`.
+- Une offre dont la grille n'a pas été lue est « non suivie » (`offers_untracked`) : elle ne peut pas être fermée.
 - Ce qui n'a pas pu être lu est nommé dans `unread`, sans bloquer le reste.
 - Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
 
@@ -230,7 +232,7 @@ Voir [Ajouter un fournisseur](../offers/README.md#ajouter-un-fournisseur).
 
 ## Limitations
 
-- **Mise en page des grilles** - Un document remanié est refusé tant que son lecteur n'est pas adapté
+- **Mise en page des grilles** - Un document remanié est refusé tant que son lecteur n'est pas adapté, les autres restent lus
 - **Tarifs dynamiques** - Certains fournisseurs ont des prix variables non capturés
 - **Zones tarifaires** - Pas de distinction géographique (à implémenter si nécessaire)
 

@@ -1,4 +1,5 @@
-"""Tests for EDF price scraper, sur les grilles publiques de 2026 (aucun appel réseau)"""
+"""Lecture des grilles publiques EDF de 2026."""
+
 import logging
 
 import pytest
@@ -179,13 +180,15 @@ async def test_rejette_ligne_inattendue(grilles_edf, originale, fautive, caplog)
     assert originale in grilles_edf[url].splitlines()
     grilles_edf[url] = grilles_edf[url].replace(originale, fautive)
     scraper = EDFPriceScraper()
-    with pytest.raises(Exception) as erreur:
-        await scraper.fetch_offers()
+    with pytest.raises(GrilleInattendueError) as erreur:
+        scraper.parse_document([grilles_edf[url].splitlines()])
     assert f"« {fautive} »" in str(erreur.value)
-    caplog.clear()
     with caplog.at_level(logging.ERROR):
-        assert await scraper.scrape() == []
+        assert await EDFPriceScraper(scraper_urls=[url]).scrape() == []
     assert any(r.levelno >= logging.ERROR for r in caplog.records)
+    offres = await scraper.scrape()
+    assert {offre.offer_url for offre in offres} == {EDFPriceScraper.ZEN_WEEKEND_URL}
+    assert any(f"« {fautive} »" in motif for motif in scraper.unread)
 
 
 async def test_intitule_base_renomme(grilles_edf):
@@ -209,8 +212,10 @@ async def test_rejette_option_sans_ligne(grilles_edf, grille, manquantes):
     grilles_edf[EDFPriceScraper.TARIFF_BLEU_URL] = ENTETE + grille
     scraper = EDFPriceScraper()
     with pytest.raises(GrilleInattendueError, match=f": {manquantes}$"):
-        await scraper.fetch_offers()
-    assert await scraper.scrape() == []
+        scraper.parse_document([(ENTETE + grille).splitlines()])
+    offres = await scraper.scrape()
+    assert {offre.offer_url for offre in offres} == {EDFPriceScraper.ZEN_WEEKEND_URL}
+    assert any(motif.endswith(f": {manquantes}") for motif in scraper.unread)
 
 
 def _pdf(lignes):

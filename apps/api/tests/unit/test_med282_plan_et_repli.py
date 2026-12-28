@@ -4,15 +4,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from src.models import EnergyOffer
 from src.services.offer_sync_plan import build_plan
 from src.services.price_scrapers import AlpiqScraper
 from src.services.price_scrapers.base import admin_reason
-from tests.unit.med282_support import DECEMBRE, FEVRIER, lue
-
-
-def grille(identifiant, **champs):
-    return EnergyOffer(id=identifiant, **(lue(valid_from=FEVRIER).to_dict() | champs))
+from tests.unit.med282_support import DECEMBRE, grille, lue
 
 
 def test_alias_tempo_a_cote_du_tarif_bleu_base():

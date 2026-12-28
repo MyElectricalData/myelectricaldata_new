@@ -1,7 +1,7 @@
 """Service for updating energy provider prices"""
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, UTC
-from typing import Any, Collection, Dict, List
+from typing import Any, Collection, Dict, List, Set, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 import inspect
@@ -32,16 +32,22 @@ INTERNAL_ERROR = "Erreur interne pendant la synchronisation : le détail est dan
 
 @dataclass
 class Reading:
-    """Prix lus chez un fournisseur ; `unread` nomme les documents et les puissances non lus."""
+    """
+    Prix lus chez un fournisseur
+
+    `unread` nomme pour l'admin les documents et les puissances non lus, `unread_powers` donne les secondes au plan.
+    """
 
     offers: List[OfferData]
     unread: List[str] = field(default_factory=list)
+    unread_powers: Set[Tuple[str, str, int]] = field(default_factory=set)
     failure_reason: str | None = None  # Lecture vide, jamais mise en cache
 
     def to_cache(self) -> Dict[str, Any]:
         return {
             "offers": [offer.to_dict(for_json=True) for offer in self.offers],
             "unread": self.unread,
+            "unread_powers": sorted(list(power) for power in self.unread_powers),
         }
 
     @classmethod
@@ -53,7 +59,8 @@ class Reading:
                 if values.get(name):
                     values[name] = datetime.fromisoformat(values[name])
             offers.append(OfferData(**values))
-        return cls(offers, cached["unread"])
+        unread_powers = {(name, offer_type, power) for name, offer_type, power in cached["unread_powers"]}
+        return cls(offers, cached["unread"], unread_powers)
 
 
 class SyncRefused(Exception):
@@ -127,7 +134,7 @@ class PriceUpdateService:
         """Lit les prix du fournisseur aux URL enregistrées en base (URL par défaut du scraper sinon)."""
         scraper = self.SCRAPERS[provider_name](scraper_urls=provider.scraper_urls if provider else None)  # type: ignore
         offers = await scraper.scrape()
-        return Reading(offers, scraper.unread, scraper.failure_reason)
+        return Reading(offers, scraper.unread, scraper.unread_powers, scraper.failure_reason)
 
     @staticmethod
     def _unreadable(provider_name: str, reason: str | None) -> str:
@@ -198,7 +205,12 @@ class PriceUpdateService:
 
         # Verrou AVANT de lire les grilles : une synchro concurrente voit le catalogue validé par la première
         provider = await self._find_provider(provider_name, lock=True)
-        plan = build_plan(provider_name, await self._open_offers(provider, lock=True), reading.offers)
+        plan = build_plan(
+            provider_name,
+            await self._open_offers(provider, lock=True),
+            reading.offers,
+            unread_powers=reading.unread_powers,
+        )
         if plan.fingerprint != fingerprint:
             raise SyncRefused(
                 "PREVIEW_STALE",
@@ -322,7 +334,11 @@ class PriceUpdateService:
 
         logger.info(f"Starting preview for {provider_name}")
         empty: Dict[str, Any] = {
-            "offers_to_create": [], "offers_to_update": [], "offers_to_deactivate": [], "conflicts": []
+            "offers_to_create": [],
+            "offers_to_update": [],
+            "offers_to_deactivate": [],
+            "offers_untracked": [],
+            "conflicts": [],
         }
 
         try:
@@ -332,7 +348,9 @@ class PriceUpdateService:
                 return {"success": False, "error": self._unreadable(provider_name, reading.failure_reason), **empty}
 
             current_offers = await self._open_offers(provider)
-            plan = build_plan(provider_name, current_offers, reading.offers)
+            plan = build_plan(
+                provider_name, current_offers, reading.offers, unread_powers=reading.unread_powers
+            )
             preview = self._describe(plan)
             logger.info(f"Preview for {provider_name}: {preview['summary']}")
             preview["summary"] |= {"total_current": len(current_offers), "total_scraped": len(reading.offers)}
@@ -385,11 +403,13 @@ class PriceUpdateService:
             ],
             "offers_to_update": updates,
             "offers_to_deactivate": [{"id": offer.id, **self._offer_to_dict(offer)} for offer in plan.absent],
+            "offers_untracked": [{"id": offer.id, **self._offer_to_dict(offer)} for offer in plan.untracked],
             "conflicts": [{**conflict.key._asdict(), "reason": conflict.reason} for conflict in plan.conflicts],
             "summary": {
                 "new": len(plan.creations),
                 "updated": len(plan.changes),
                 "deactivated": len(plan.absent),
+                "untracked": len(plan.untracked),
                 "unchanged": plan.unchanged,
                 "conflicts": len(plan.conflicts),
             },

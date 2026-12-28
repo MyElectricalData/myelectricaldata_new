@@ -2,7 +2,10 @@
 
 from pathlib import Path
 
+import httpx
 import pytest
+
+from tests.grilles_pdf import CATALOGUE, grille_pdf, pages_pdf
 from src.services.price_scrapers import base, safe_download
 from src.services.price_scrapers.edf_scraper import EDFPriceScraper
 
@@ -17,6 +20,8 @@ def grilles_edf(monkeypatch):
     }
 
     async def telecharger(url):
+        if url not in grilles:
+            raise safe_download.DocumentIndisponibleError("HTTP 404")
         return grilles[url].encode("utf-8")
 
     async def lire(_fonction, contenu):
@@ -25,3 +30,37 @@ def grilles_edf(monkeypatch):
     monkeypatch.setattr(safe_download, "download", telecharger)
     monkeypatch.setattr(base, "run_sync_in_process", lire)
     return grilles
+
+
+@pytest.fixture
+def site(monkeypatch):
+    def installer(pool=False):
+        async def lire(fonction, contenu):
+            return pages_pdf(fonction, contenu)
+
+        if not pool:
+            monkeypatch.setattr(base, "run_sync_in_process", lire)
+
+        reponses = {doc["url"]: (200, grille_pdf(doc["file"])) for doc in CATALOGUE["documents"]}
+        demandes = []
+
+        async def resoudre(host, port):
+            return ["93.184.215.14"]
+
+        async def hors_mock(transport, requete):
+            pytest.fail(f"Requête hors du site simulé : {requete.url.host}")
+
+        def servir(requete):
+            url = str(requete.url.copy_with(host=requete.headers["Host"]))
+            demandes.append(url)
+            statut, contenu = reponses.get(url, (404, b""))
+            return httpx.Response(statut, content=contenu, headers={"Content-Type": "application/pdf"})
+
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", hors_mock)
+        monkeypatch.setattr(safe_download, "resolve", resoudre)
+        monkeypatch.setattr(
+            safe_download, "new_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(servir))
+        )
+        return reponses, demandes
+
+    return installer

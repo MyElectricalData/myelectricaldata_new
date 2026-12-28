@@ -1,6 +1,6 @@
 """Base class for energy provider price scrapers"""
 from abc import ABC, abstractmethod
-from typing import List, Dict, Any, Callable, Iterable, TypeVar
+from typing import List, Dict, Any, Callable, Iterable, Sequence, TypeVar
 from datetime import datetime, UTC
 from concurrent.futures import ProcessPoolExecutor
 import multiprocessing
@@ -43,7 +43,7 @@ async def run_sync_in_process(func: Callable[..., T], *args: Any) -> T:
     return await loop.run_in_executor(pdf_executor, func, *args)
 
 
-# Puissances souscrites (kVA) du catalogue : les puissances intermédiaires d'une grille ne sont pas reprises
+# Puissances souscrites (kVA) d'une grille classique ; TotalEnergies et ALPIQ vendent aussi les intermédiaires
 STANDARD_POWERS = (3, 6, 9, 12, 15, 18, 24, 30, 36)
 
 # Prix qu'une offre lue doit porter, selon son type
@@ -68,6 +68,10 @@ class GrilleInattendueError(Exception):
 
     Un seul argument, le message, rédigé pour l'administrateur : l'erreur revient d'un autre processus (pickle).
     """
+
+
+class AucunDocumentLuError(Exception):
+    """Aucun document du fournisseur n'est exploitable ; le message nomme chacun d'eux et sa raison."""
 
 
 def document_name(url: str) -> str:
@@ -216,6 +220,8 @@ class BasePriceScraper(ABC):
 
     # Documents lus si aucune adresse n'est enregistrée en base
     DEFAULT_URLS: tuple[str, ...] = ()
+    # Puissances que le fournisseur peut vendre (kVA)
+    POWERS: Sequence[int] = STANDARD_POWERS
 
     def __init__(self, provider_name: str, scraper_urls: list[str] | None = None):
         self.provider_name = provider_name
@@ -223,6 +229,8 @@ class BasePriceScraper(ABC):
         self.logger = logging.getLogger(f"{__name__}.{self.__class__.__name__}")
         # Documents et puissances que la dernière lecture n'a pas pu lire, lisibles par un admin
         self.unread: list[str] = []
+        # Puissances manquantes d'une grille lue : (nom de l'offre, type, kVA). Leurs offres ne sont pas « absentes »
+        self.unread_powers: set[tuple[str, str, int]] = set()
         # Why scrape() returned nothing, readable by an admin
         self.failure_reason: str | None = None
 
@@ -239,59 +247,70 @@ class BasePriceScraper(ABC):
         """
         Offers of one document, recognized by its content and not by its URL
 
-        Powers that cannot be read are added to `unread`.
+        Powers that cannot be read are added to `unread` and `unread_powers`.
 
         Raises:
             GrilleInattendueError: If the document, its date or one of its price rows is not the expected one
         """
 
-    def _report_missing(self, offer: str, option: str, read: Iterable[int], expected: Iterable[int]) -> None:
-        """Nomme dans `unread` les puissances attendues d'une option qui n'ont pas été lues"""
+    def _report_missing(
+        self, offer: str, offer_type: str, option: str, read: Iterable[int], expected: Iterable[int]
+    ) -> None:
+        """Nomme les puissances attendues d'une option qui n'ont pas été lues ; `offer` et `offer_type` du catalogue"""
         missing = sorted(set(expected) - set(read))
         if missing:
             self.unread.append(f"{offer}, option {option} : {', '.join(f'{power} kVA' for power in missing)}")
+            self.unread_powers.update((offer, offer_type, power) for power in missing)
 
     async def fetch_offers(self) -> List[OfferData]:
         """
         Download and read every document of the provider
 
-        An unavailable document, or one that repeats the grid of another, is named in `unread` and the others are still
-        read. An unexpected one refuses the
-        whole reading: its layout changed, which must be looked at before anything is applied.
+        A document that is unavailable, unexpected, or that repeats the grid of another gives no offer at all: it is
+        named in `unread` and the others are still read.
 
         Raises:
-            GrilleInattendueError: If a document cannot be read safely
-            DocumentIndisponibleError: If no document is available
+            AucunDocumentLuError: If no document could be read
         """
         offers: List[OfferData] = []
         grids: set[tuple[str, str]] = set()
-        unavailable: List[str] = []
+        rejected: List[str] = []
+        unread: List[str] = []
+        unread_powers: set[tuple[str, str, int]] = set()
         for url in self.scraper_urls:
             name = document_name(url)
             try:
                 content = await safe_download.download(url)
             except (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError) as error:
                 self.logger.warning(f"{self.provider_name}: {name} not read: {error}")
-                unavailable.append(admin_reason(f"Document {name} non lu ({error})"))
+                rejected.append(admin_reason(f"Document {name} non lu ({error})"))
                 continue
+            # Ce que `parse_document` signale ne vaut que si le document est retenu
+            self.unread, self.unread_powers = [], set()
             try:
                 # Lecture du PDF dans un autre processus ; `parse_document` reste ici, `unread` y serait perdu
                 document_offers = self.parse_document(await run_sync_in_process(self.read_document, content))
+                if not await self.validate_data(document_offers):
+                    raise GrilleInattendueError("les tarifs lus sont incomplets ou incohérents")
             except GrilleInattendueError as error:
-                raise GrilleInattendueError(f"Document {name} refusé : {error}") from error
+                self.logger.warning(f"{self.provider_name}: {name} refused: {error}")
+                rejected.append(f"Document {name} refusé : {error}")
+                continue
             grid = {(offer.name, offer.offer_type) for offer in document_offers}
             if grid & grids:
                 # Le site sert la même grille à deux adresses : celle qui manque passerait pour retirée de la vente
                 self.logger.warning(f"{self.provider_name}: {name} repeats a grid already read")
-                unavailable.append(f"Document {name} non lu (même grille qu'un autre document)")
+                rejected.append(f"Document {name} non lu (même grille qu'un autre document)")
                 continue
             grids |= grid
             for offer in document_offers:
                 offer.offer_url = url
             offers.extend(document_offers)
-        if unavailable and len(unavailable) == len(self.scraper_urls):
-            raise safe_download.DocumentIndisponibleError(" | ".join(unavailable))
-        self.unread = unavailable + self.unread
+            unread += self.unread
+            unread_powers |= self.unread_powers
+        self.unread, self.unread_powers = rejected + unread, unread_powers
+        if not offers:
+            raise AucunDocumentLuError(" | ".join(rejected))
         return offers
 
     async def validate_data(self, offers: List[OfferData]) -> bool:
@@ -307,7 +326,7 @@ class BasePriceScraper(ABC):
         for offer in offers:
             label = f"{offer.name} {offer.offer_type} {offer.power_kva} kVA"
             fields = REQUIRED_PRICES.get(offer.offer_type)
-            if not offer.name or fields is None or offer.power_kva not in STANDARD_POWERS:
+            if not offer.name or fields is None or offer.power_kva not in self.POWERS:
                 self.logger.error(f"Invalid offer: {label}")
                 return False
             prices = {field: getattr(offer, field) for field in ("subscription_price", *fields)}
@@ -335,16 +354,10 @@ class BasePriceScraper(ABC):
         """
         self.failure_reason = None
         self.unread = []
+        self.unread_powers = set()
         try:
             self.logger.info(f"Starting price scraping for {self.provider_name}")
             offers = await self.fetch_offers()
-
-            if not offers:
-                self.logger.warning(f"No offers found for {self.provider_name}")
-                self.failure_reason = "aucun tarif reconnu dans les documents du fournisseur"
-                return []
-
-            self.logger.info(f"Found {len(offers)} offers for {self.provider_name}")
 
             if not await self.validate_data(offers):
                 self.logger.error(f"Data validation failed for {self.provider_name}")
