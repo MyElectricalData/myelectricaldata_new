@@ -52,11 +52,11 @@ class Reading:
 
 
 class SyncRefused(Exception):
-    """Synchronisation refusée sans aucune écriture ; `code` est rendu tel quel par l'API."""
+    """Synchronisation refusée sans aucune écriture ; `reason` est le code d'erreur rendu par l'API."""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, reason: str, message: str):
         super().__init__(message)
-        self.code = code
+        self.reason = reason
 
 
 class PriceUpdateService:
@@ -180,8 +180,8 @@ class PriceUpdateService:
             await self.db.commit()
         except SyncRefused as refusal:
             await self.db.rollback()
-            logger.warning(f"Update of {provider_name} refused ({refusal.code})")
-            return {"success": False, "code": refusal.code, "error": str(refusal)}
+            logger.warning(f"Update of {provider_name} refused ({refusal.reason})")
+            return {"success": False, "code": refusal.reason, "error": str(refusal)}
         except Exception as e:
             await self.db.rollback()
             logger.error(f"Error updating {provider_name}: {str(e)}", exc_info=True)
