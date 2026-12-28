@@ -71,15 +71,16 @@ Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un jour
 
 | Où | Protection |
 |----|------------|
-| Lignes d'accès (`uvicorn.access`) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key` et `password`, et chemin du webhook Slack remplacés par `***` |
-| Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`) remplacés par `***` |
-| Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
+| Lignes d'accès (`uvicorn.access`, et `uvicorn.error` pour les WebSocket) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key` et `password`, paramètres d'une URL passée en paramètre (`redirect=…`) et chemin du webhook Slack (`hooks.slack.com` ou l'hôte de `SLACK_WEBHOOK_URL`) remplacés par `***` |
+| Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`) et `DETAIL` d'une erreur PostgreSQL, qui cite la ligne refusée, remplacés par `***` |
+| Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `uvicorn` les cookies d'une connexion WebSocket, `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
 | Erreurs SQL | La requête sans ses valeurs (`hide_parameters`). Avec `DEBUG_SQL=true`, elles sont aussi masquées |
-| nginx (front, image client) | Chemin sans ses paramètres, Referer remplacé par `-` |
+| nginx (front, image client) | Journal d'accès : chemin sans ses paramètres, Referer remplacé par `-`. Proxy `/api` : erreurs au niveau `crit` seulement, car nginx y cite l'URL et le Referer entiers. Un backend injoignable se voit au 502 ou 504 du journal d'accès |
+| Console du navigateur | Ni mot de passe, ni jeton, ni code OAuth, même en mode debug |
 
-Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une valeur sensible revient, ou si un appel de journalisation cite une variable au nom sensible.
+Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une valeur sensible revient, ou si un appel de journalisation cite une variable au nom sensible. Pour la console du navigateur : `apps/web/src/pages/__tests__/console-sans-secret.test.tsx`.
 
-Restent hors de portée de ces protections : le journal d'**erreurs** de nginx, qui cite la requête entière quand le proxy `/api` échoue (format non réglable), et les journaux d'un ingress ou d'un proxy placé devant l'application, à configurer de son côté.
+Restent hors de portée de ces protections les journaux d'un ingress ou d'un proxy placé devant l'application, à configurer de son côté.
 
 ---
 

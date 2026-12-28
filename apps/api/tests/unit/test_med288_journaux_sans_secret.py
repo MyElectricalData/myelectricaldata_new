@@ -12,12 +12,14 @@ import re
 import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from time import perf_counter
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import httpx
 import pytest
+import uvicorn
 import websockets
 from fastapi import FastAPI
 from fastapi.responses import RedirectResponse
@@ -33,6 +35,8 @@ from src.models.database import Base, get_db, make_engine
 from src.routers import accounts, enedis, oauth
 from src.services import enedis_admission, enedis_quota, slack
 from src.services.exporters import victoriametrics
+
+from .postgres_reel import postgres_url  # noqa: F401
 
 RACINE = Path(__file__).resolve().parents[4]
 COURRIEL = "lectrice@example.com"
@@ -357,6 +361,21 @@ async def test_webhook_slack(statut, journalisation, monkeypatch):
     sans_fuite(journal, **segments)
 
 
+@pytest.mark.parametrize("hôte", ["hooks.slack-gov.com", "mattermost.test:8443"])
+async def test_webhook_autre_hôte(hôte, journalisation, monkeypatch):
+    """SLACK_WEBHOOK_URL accepte GovSlack et tout service compatible : leur chemin est un secret aussi."""
+    signature = "Y3p6Zn-signature"
+    url = f"https://{hôte}/hooks/{signature}"
+    monkeypatch.setattr(settings, "SLACK_WEBHOOK_URL", url)
+    service = slack.SlackService()
+    service.enabled = True
+    simuler_http(monkeypatch, slack, lambda r: httpx.Response(200))
+    assert await service.send_notification("essai")
+    journal = journalisation.tout()
+    ligne_utile(journal, "httpx", "POST", hôte, "200")
+    sans_fuite(journal, signature=signature)
+
+
 @pytest.mark.parametrize("émetteur", ["httpx", "uvicorn.access"])
 @pytest.mark.parametrize("clé", ["access_token", "token", "code", "state", "client_secret"])
 @pytest.mark.parametrize("encodé", [False, True], ids=["premier", "second-encodé"])
@@ -379,6 +398,26 @@ async def test_paramètre_sensible(émetteur, clé, encodé, journalisation):
     journal = journalisation.tout()
     ligne_utile(journal, émetteur, "GET", "/mesures", banal, "200")
     sans_fuite(journal, **{clé: valeur})
+
+
+@pytest.mark.parametrize("tours", [0, 1, 2], ids=["brut", "encodé", "encodé-deux-fois"])
+def test_url_imbriquée(tours, journalisation):
+    """/login?redirect=/oauth/callback?code=… : la clé visible est « redirect », pas « code »."""
+    code, retour = "K2w8Bd-code", "/oauth/callback?code=K2w8Bd-code"
+    for _ in range(tours):
+        retour = quote(retour, safe="")
+    accès(f"/login?lang=fr&redirect={retour}")
+    journal = journalisation.tout()
+    ligne_utile(journal, "uvicorn.access", "/login?lang=fr&redirect=")
+    assert code[:6] not in unquote(unquote(journal))
+
+
+def test_url_hostile_sans_exception():
+    """Une exception ou un temps quadratique dans le filtre toucherait la requête en cours."""
+    for motif in ("?a=", "%3F", "%25", "%2525", "&token=", "://"):
+        début = perf_counter()
+        logging_config.redact_url("/x?" + motif * 20_000)
+        assert perf_counter() - début < 1, motif
 
 
 @pytest.mark.parametrize("clé,valeur", [("postcode", "59000"), ("status_code", "7")])
@@ -477,9 +516,32 @@ async def test_jeton_home_assistant_websocket(journalisation):
     sans_fuite(journalisation.tout(), jeton=jeton)
 
 
+async def test_websocket_entrant_uvicorn(journalisation):
+    """uvicorn écrit la poignée de main (cookies à DEBUG, URL à INFO) sur uvicorn.error, même s'il la refuse."""
+    biscuit, jeton = "N5t9Wq-session", "C8r3Jm-accès"
+    serveur = uvicorn.Server(uvicorn.Config(FastAPI(), port=0, lifespan="off", log_config=None))
+    tâche = asyncio.create_task(serveur.serve())
+    try:
+        async with asyncio.timeout(5):
+            while not serveur.started:
+                await asyncio.sleep(0.01)
+        port = serveur.servers[0].sockets[0].getsockname()[1]
+        with pytest.raises(websockets.InvalidStatus):
+            await websockets.connect(
+                f"ws://127.0.0.1:{port}/flux?access_token={jeton}",
+                additional_headers={"Cookie": f"access_token={biscuit}"},
+            )
+    finally:
+        serveur.should_exit = True
+        await tâche
+    journal = journalisation.tout()
+    ligne_utile(journal, "uvicorn.error", "WebSocket /flux", "403")
+    sans_fuite(journal, biscuit=biscuit, jeton=jeton)
+
+
 def test_debug_réservé_à_l_application(journalisation):
     assert logging.getLogger("src.services.sync").isEnabledFor(logging.DEBUG)
-    for tiers in ("aiosqlite", "httpcore.http11", "websockets.client", "bibliothèque.inconnue"):
+    for tiers in ("aiosqlite", "uvicorn.error", "httpcore.http11", "websockets.client", "bibliothèque.inconnue"):
         assert not logging.getLogger(tiers).isEnabledFor(logging.DEBUG), tiers
         assert logging.getLogger(tiers).isEnabledFor(logging.WARNING), tiers
 
@@ -503,7 +565,7 @@ async def test_redirection_vers_la_connexion(journalisation, monkeypatch):
 
 def test_configuration_rejouée(journalisation):
     logging_config.setup_logging(debug_sql=False)
-    for nom in ("uvicorn.access", "httpx"):
+    for nom in ("uvicorn.access", "uvicorn.error", "httpx"):
         assert len(logging.getLogger(nom).filters) == 1, nom
 
 
@@ -537,6 +599,36 @@ async def test_paramètres_postgresql():
         assert moteur.sync_engine.hide_parameters, "PostgreSQL inclut les paramètres dans les exceptions"
     finally:
         await moteur.dispose()
+
+
+async def test_détail_postgresql(postgres_url, journalisation, monkeypatch):  # noqa: F811
+    """Le serveur recopie la ligne refusée dans DETAIL, que hide_parameters ne voit pas."""
+    secret, écrits = "D9k4Vx-client", []
+    monkeypatch.setattr(logging_config, "store_log_entry", lambda client, niveau, entrée: écrits.append(entrée))
+    valkey = logging_config.RedisLogHandler(SimpleNamespace(redis_client=object()), "redis://valkey.test:6379/0")
+    logging.getLogger().addHandler(valkey)
+    moteur = make_engine(postgres_url)
+    try:
+        async with moteur.connect() as connexion:
+            await connexion.execute(text("CREATE TEMP TABLE compte (secret text UNIQUE, email text NOT NULL)"))
+            await connexion.execute(text("INSERT INTO compte VALUES (:s, 'a')"), {"s": secret})
+            await connexion.commit()
+            for email, contrainte in ((None, "email"), ("b", "compte_secret_key")):
+                with pytest.raises(DBAPIError) as erreur:
+                    await connexion.execute(text("INSERT INTO compte VALUES (:s, :e)"), {"s": secret, "e": email})
+                await connexion.rollback()
+                assert secret in str(erreur.value)
+                logging.getLogger("src").error(f"Refus {contrainte} : {erreur.value}", exc_info=erreur.value)
+                logging.getLogger("src").error(f"Refus répr : {erreur.value.orig!r}")
+    finally:
+        await moteur.dispose()
+        valkey.flush()
+    journal = journalisation.tout()
+    ligne_utile(journal, "Refus", "compte_secret_key")
+    ligne_utile(journal, "violates not-null constraint")
+    ligne_utile(journal, "[SQL:", "INSERT INTO compte")
+    assert écrits
+    sans_fuite(journal + "\n" + "\n".join(écrits), secret=secret)
 
 
 async def test_requête_sqlite_réussie(moteur, journalisation):
@@ -580,6 +672,13 @@ def test_format_nginx():
         assert not variables & interdits, variables & interdits
         assert not [v for v in variables if v.startswith(("arg_", "cookie_"))]
         assert {"request_method", "status"} <= variables and variables & chemins
+
+
+def test_erreurs_du_proxy_nginx():
+    """nginx cite la requête et le Referer entiers dans ses erreurs de proxy (niveau error), sans format réglable."""
+    script = (RACINE / "apps/web/runtime-config.sh").read_text()
+    bloc = re.search(r"(?ms)^location /api/ \{(.*?)^\}", script)
+    assert bloc and re.search(r"(?m)^\s*error_log\s+/var/log/nginx/error\.log\s+crit;", bloc[1])
 
 
 # Homonymes sans rapport avec un secret : (fichier, identifiant). Une entrée devenue inutile fait échouer la garde.
