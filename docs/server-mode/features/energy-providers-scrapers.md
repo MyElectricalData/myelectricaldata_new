@@ -25,11 +25,11 @@ Le système de scraping automatique permet de maintenir à jour les tarifs des f
 
 | Fournisseur | Documents | Offres lues |
 |-------------|-----------|-------------|
-| **EDF** | Tarif Bleu, Zen Week-End | 51 |
-| **TotalEnergies** | Essentielle, Verte Fixe | 34 |
+| **EDF** | Tarif Bleu, Zen Week-End, Zen Week-End Plus, Vert électrique, Zen Online, Zen Fixe | 118 |
+| **TotalEnergies** | Essentielle, Online, Verte Fixe, Standard Fixe, Fixe 2 et 3 ans, Heures Eco, Spéciale, Access, Charge'Heures | 616 |
 | **Mint Énergie** | Online, Classic et Smart & Green | 51 |
-| **Alterna** | Mon électricité française, Mon électricité du coin | 36 |
-| **ALPIQ** | Électricité Sérénité | 15 |
+| **Alterna** | Mon électricité française (fixe, indexée), Mon électricité du coin | 54 |
+| **ALPIQ** | Électricité Sérénité | 63 |
 
 Les autres fournisseurs (Enercoop, Priméo Énergie, Vattenfall, Ekwateur, Engie, Octopus) n'ont pas de scraper : leurs
 offres sont tenues à jour par les contributions. Raisons, sources et règles de lecture :
@@ -42,7 +42,7 @@ offres sont tenues à jour par les contributions. Raisons, sources et règles de
 **`preview_provider_update(provider_name)`** (DRY RUN)
 - Lit les tarifs aux URLs de la base (`provider.scraper_urls`) SANS les sauvegarder
 - Compare aux seules grilles ouvertes du fournisseur (`offer_sync_plan.build_plan`)
-- Retourne `fingerprint`, `offers_to_create`, `offers_to_update`, `offers_to_deactivate` (absentes du site) et `conflicts`
+- Retourne `fingerprint`, `offers_to_create`, `offers_to_update`, `offers_to_deactivate` (absentes du site), `offers_untracked` (non suivies) et `conflicts`
 
 **`update_provider(provider_name, fingerprint, create, close)`**
 - Recalcule le même plan et refuse s'il ne correspond plus à l'empreinte de l'aperçu
@@ -76,8 +76,12 @@ Aucun prix n'est codé en dur (MED-283).
 |-----|-------|
 | Un document indisponible, les autres lus | aperçu « Lecture partielle », le document est nommé |
 | Une puissance absente ou illisible | aperçu « Lecture partielle », la puissance est nommée |
-| Date absente, ligne de prix inattendue, document inconnu | lecture du fournisseur refusée, cause affichée |
-| Aucun document disponible | lecture refusée, cause affichée |
+| Date absente, ligne de prix inattendue, prix incohérents, document inconnu | aperçu « Lecture partielle », le document est refusé, nommé avec sa cause, et les autres sont lus |
+| Aucun document exploitable | lecture refusée, cause affichée |
+
+Une offre ouverte n'est « absente du site » que si sa grille (nom et type) a été lue sans elle. Si sa grille ou sa
+puissance n'a pas été lue, elle est « non suivie » : montrée à part, jamais fermable, même par une requête directe
+(`INVALID_CHOICE`).
 
 ## API Endpoints
 
@@ -111,11 +115,12 @@ Permet d'éditer les URLs des scrapers:
 
 ### Modal de prévisualisation
 
-4 onglets avec compteurs:
+5 onglets avec compteurs:
 1. **Mises à jour** - avec diff des prix et date de début
 2. **Nouvelles offres** - cases décochées
 3. **Absentes du site** - cases décochées, elles restent ouvertes sinon
-4. **Conflits** - jamais appliqués
+4. **Non suivies** - grille ou puissance non lue, sans case, jamais modifiées
+5. **Conflits** - jamais appliqués
 
 Boutons:
 - Annuler
@@ -168,6 +173,6 @@ asyncio.run(test())
 
 `validate_data()`, commun à tous les scrapers, vérifie:
 - Prix > 0
-- Puissances valides (3, 6, 9, 12, 15, 18, 24, 30, 36 kVA)
+- Puissances valides (3, 6, 9, 12, 15, 18, 24, 30, 36 kVA ; toutes de 3 à 36 chez TotalEnergies et ALPIQ)
 - Prix en heures creuses jamais supérieur au prix en heures pleines
 - Champs requis présents

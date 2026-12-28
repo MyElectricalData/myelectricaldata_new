@@ -72,7 +72,8 @@ describe('Offres non suivies par la synchronisation', () => {
     ouvrirOnglet('Non suivies (2)')
     for (const offre of nonSuivies) {
       expect(screen.getByText(offre.name)).toBeVisible()
-      expect(screen.getByText(`${offre.power_kva} kVA`)).toBeVisible()
+      // Le filtre de la page propose aussi « 9 kVA » : seule la ligne de l'offre compte
+      expect(screen.getByText(`${offre.power_kva} kVA`, { selector: 'span' })).toBeVisible()
     }
     expect(casesDeLApercu()).toHaveLength(0)
   })

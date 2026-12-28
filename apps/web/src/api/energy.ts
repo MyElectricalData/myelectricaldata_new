@@ -219,7 +219,7 @@ export type UpdatedOfferChange = OfferChange & {
   changes: Record<string, { old: number; new: number }>
 }
 
-/** Offre ouverte absente du site : fermée seulement si son identifiant est envoyé. */
+/** Offre ouverte absente d'une grille lue : fermée seulement si son identifiant est envoyé. */
 export type AbsentOfferChange = OfferChange & { id: string }
 
 export interface OfferConflict {
@@ -235,6 +235,8 @@ export interface RefreshPreview {
   new_offers: NewOfferChange[]
   updated_offers: UpdatedOfferChange[]
   absent_offers: AbsentOfferChange[]
+  /** Offres ouvertes dont la grille ou la puissance n'a pas été lue : jamais fermables par la synchronisation. */
+  untracked_offers: AbsentOfferChange[]
   conflicts: OfferConflict[]
   last_update?: string
   /** Documents et puissances que la lecture n'a pas pu lire. */

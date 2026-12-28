@@ -26,18 +26,32 @@ const CONFLICT_REASONS: Record<OfferConflict['reason'], string> = {
 
 const EDF_DOCUMENTS = 'https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres'
 const TOTAL_DOCUMENTS = 'https://www.totalenergies.fr/fileadmin/Digital/Documents-contractuels/GT'
+const TOTAL_GROUP_DOCUMENTS = 'https://www.totalenergies.fr/fileadmin/Digital/Groupe/PDF/Documents_contractuels/Particuliers/Tarifs_TotalEnergies/fr'
 const MINT_DOCUMENTS = 'https://doc.mint-energie.com/MintEnergie'
 
 /** Offre lue à chaque adresse par défaut ; une adresse saisie à la main reste sans libellé. */
 const SCRAPER_URL_LABELS: Record<string, string> = {
   [`${EDF_DOCUMENTS}/Grille_prix_Tarif_Bleu.pdf`]: 'Tarif Bleu (réglementé)',
   [`${EDF_DOCUMENTS}/grille-prix-zen-week-end.pdf`]: 'Zen Week-End (marché)',
+  [`${EDF_DOCUMENTS}/grille-prix-zen-week-end-plus.pdf`]: 'Zen Week-End Plus (marché)',
+  [`${EDF_DOCUMENTS}/grille-prix-vert-electrique.pdf`]: 'Vert électrique (marché)',
+  [`${EDF_DOCUMENTS}/grille-prix-zen-online.pdf`]: 'Zen Online (marché)',
+  [`${EDF_DOCUMENTS}/Grille-prix-zen-fixe.pdf`]: 'Zen Fixe (marché)',
   [`${TOTAL_DOCUMENTS}/grille-tarifaire-offre-essentielle-souscrite-a-partir-du-03-03-2022-particuliers.pdf`]: 'Essentielle',
-  [`${TOTAL_DOCUMENTS}/grille-tarifaire-verte-fixe-particuliers.pdf`]: 'Verte Fixe',
+  [`${TOTAL_DOCUMENTS}/grille-tarifaire-online-particuliers.pdf`]: 'Online (ancienne offre)',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-verte-fixe-particuliers.pdf`]: 'Verte Fixe',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-standard-fixe-particuliers.pdf`]: 'Standard Fixe',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-fixe-2ans-particuliers.pdf`]: 'Fixe 2 ans',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-fixe-3ans-particuliers.pdf`]: 'Fixe 3 ans',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-heures-eco-particuliers.pdf`]: 'Heures Eco',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-speciale-particuliers.pdf`]: 'Spéciale',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-access-particuliers.pdf`]: 'Access',
+  [`${TOTAL_GROUP_DOCUMENTS}/grille-tarifaire-charge-heures-particuliers.pdf`]: "Charge'Heures",
   [`${MINT_DOCUMENTS}/MINT_ENERGIE_Fiche_Tarifs_21912_ONLINE_GREEN.pdf`]: 'Online & Green',
   [`${MINT_DOCUMENTS}/MINT_ENERGIE_Fiche_Tarifs_23012_CLASSIC_GREEN.pdf`]: 'Classic & Green',
   [`${MINT_DOCUMENTS}/MINT_ENERGIE_Fiche_Tarifs_23224_SMART_GREEN.pdf`]: 'Smart & Green',
-  'https://www.alterna-energie.fr/tarifs-electricite-francaise': 'Mon électricité française',
+  'https://www.alterna-energie.fr/tarifs-electricite-francaise': 'Mon électricité française fixe 1 an',
+  'https://www.alterna-energie.fr/tarifs-electricite-francaise-indexe': 'Mon électricité française indexée',
   'https://www.alterna-energie.fr/tarifs-electricite-locale': 'Mon électricité du coin',
   'https://particuliers.alpiq.fr/grille-tarifaire/particuliers/gtr_elec_part.pdf': 'Électricité Sérénité',
 }
@@ -110,7 +124,7 @@ export default function Offers() {
   // Preview modal state
   const [previewData, setPreviewData] = useState<RefreshPreview | null>(null)
   const [previewModalOpen, setPreviewModalOpen] = useState(false)
-  const [previewActiveTab, setPreviewActiveTab] = useState<'new' | 'updated' | 'absent' | 'conflicts'>('updated')
+  const [previewActiveTab, setPreviewActiveTab] = useState<'new' | 'updated' | 'absent' | 'untracked' | 'conflicts'>('updated')
   const [offersToCreate, setOffersToCreate] = useState<Set<string>>(new Set())
   const [offersToClose, setOffersToClose] = useState<Set<string>>(new Set())
   const [loadingPreview, setLoadingPreview] = useState<string | null>(null)
@@ -208,6 +222,7 @@ export default function Offers() {
             new_offers: preview.offers_to_create || [],
             updated_offers: preview.offers_to_update || [],
             absent_offers: preview.offers_to_deactivate || [],
+            untracked_offers: preview.offers_untracked || [],
             conflicts: preview.conflicts || [],
             last_update: (response.data as any).timestamp,
             unread: preview.unread || [],
@@ -224,8 +239,10 @@ export default function Offers() {
             setPreviewActiveTab('new')
           } else if (mappedData.absent_offers.length > 0) {
             setPreviewActiveTab('absent')
+          } else if (mappedData.conflicts.length > 0) {
+            setPreviewActiveTab('conflicts')
           } else {
-            setPreviewActiveTab(mappedData.conflicts.length > 0 ? 'conflicts' : 'updated')
+            setPreviewActiveTab(mappedData.untracked_offers.length > 0 ? 'untracked' : 'updated')
           }
         } else {
           toast.error('Données de prévisualisation invalides')
@@ -1965,8 +1982,8 @@ export default function Offers() {
                     <div>
                       <h4 className="font-semibold text-amber-800 dark:text-amber-200">Lecture partielle</h4>
                       <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                        Ces tarifs n’ont pas pu être lus. Leurs offres en base apparaissent « Absentes du site » : ne les
-                        fermez pas sans avoir vérifié.
+                        Ces tarifs n’ont pas pu être lus. Leurs offres en base sont rangées dans « Non suivies » et ne
+                        changent pas.
                       </p>
                       <ul className="mt-2 list-disc list-inside text-sm text-amber-700 dark:text-amber-300">
                         {previewData.unread.map((item) => (
@@ -1984,6 +2001,7 @@ export default function Offers() {
                   ['updated', 'Mises à jour', previewData.updated_offers.length],
                   ['new', 'Nouvelles offres', previewData.new_offers.length],
                   ['absent', 'Absentes du site', previewData.absent_offers.length],
+                  ['untracked', 'Non suivies', previewData.untracked_offers.length],
                   ['conflicts', 'Conflits', previewData.conflicts.length],
                 ] as const).map(([tab, label, count]) => (
                   <button
@@ -2276,7 +2294,7 @@ export default function Offers() {
                   {previewData.absent_offers && previewData.absent_offers.length > 0 ? (
                     <div className="space-y-3">
                       <p className="text-sm text-gray-600 dark:text-gray-400">
-                        Ces offres restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit, ou à la fin de leur premier jour si elles commencent plus tard. Une offre peut aussi manquer parce qu’un document du fournisseur n’a pas pu être lu : vérifiez avant de fermer.
+                        La grille de ces offres a été lue et elles n’y figurent plus. Elles restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit, ou à la fin de leur premier jour si elles commencent plus tard.
                       </p>
                       {previewData.absent_offers.map(currentOffer => {
                         const closing = offersToClose.has(currentOffer.id)
@@ -2451,6 +2469,34 @@ export default function Offers() {
                     </div>
                   )}
                 </div>
+              )}
+
+              {previewActiveTab === 'untracked' && (
+                previewData.untracked_offers.length > 0 ? (
+                  <div className="space-y-3">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">
+                      La synchronisation n’a pas lu la grille de ces offres, ou pas cette puissance : elle ne sait pas si elles sont encore vendues et n’y touche pas. Elles se tiennent à jour par les contributions ou à la main.
+                    </p>
+                    {previewData.untracked_offers.map(offer => (
+                      <div
+                        key={offer.id}
+                        className="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 rounded-lg p-4"
+                      >
+                        <h3 className="font-semibold text-gray-900 dark:text-white">{offer.name}</h3>
+                        <div className="flex items-center gap-3 mt-2 text-sm text-gray-600 dark:text-gray-400">
+                          <span className="px-2 py-1 bg-primary-100 dark:bg-primary-900/30 text-primary-800 dark:text-primary-300 rounded">
+                            {offer.offer_type}
+                          </span>
+                          {offer.power_kva && <span>{offer.power_kva} kVA</span>}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8 text-gray-500 dark:text-gray-400">
+                    Aucune offre non suivie
+                  </div>
+                )
               )}
 
               {previewActiveTab === 'conflicts' && (

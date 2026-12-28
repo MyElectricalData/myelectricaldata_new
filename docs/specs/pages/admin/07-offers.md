@@ -43,11 +43,12 @@ Section avec carte par fournisseur :
 
 ### Modal de previsualisation (FAIT)
 
-4 onglets avec compteurs (MED-282) :
+5 onglets avec compteurs (MED-282, MED-290) :
 
 - **Mises a jour** (fond bleu) : grilles ouvertes dont un prix change, avec diff des prix et date de debut. Seul onglet applique sans choix
 - **Nouvelles offres** (fond vert) : offres lues sans grille ouverte de memes nom, type et puissance, une case **decochee** par offre
-- **Absentes du site** : offres ouvertes que la lecture ne contient pas, une case **decochee** par offre ; elles restent ouvertes sauf si cochees
+- **Absentes du site** : offres ouvertes dont la grille (nom et type) a ete lue sans elles, une case **decochee** par offre ; elles restent ouvertes sauf si cochees
+- **Non suivies** : offres ouvertes dont la grille ou la puissance n'a pas ete lue, sans case, hors du total
 - **Conflits** (fond ambre) : motif en francais, jamais appliques
 
 Affichage :
@@ -56,7 +57,7 @@ Affichage :
 - Diff : Ancien prix -> Nouveau prix (+X.X% ou -X.X%)
 - Support tous types : BASE, HC/HP, TEMPO, SEASONAL, Week-end
 
-Encart « Lecture partielle » (MED-283) : nomme les documents et les puissances que la lecture n'a pas pu lire (`unread`). Le reste s'applique.
+Encart « Lecture partielle » (MED-283) : nomme les documents et les puissances que la lecture n'a pas pu lire (`unread`), et renvoie vers « Non suivies » pour leurs offres. Le reste s'applique.
 
 Barre de progression :
 
@@ -82,11 +83,12 @@ Apercu et application partagent le meme plan (`apps/api/src/services/offer_sync_
 | Prix en base absent de la lecture, un autre change   | Conflit `missing_price`                                                |
 | Plusieurs prix lus, ou plusieurs grilles ouvertes    | Conflit `duplicate_scraped` ou `duplicate_open`                        |
 | Aucune grille ouverte de ce nom                      | Creee seulement si cochee                                              |
-| Offre ouverte absente de la lecture                  | Close a la fin du jour seulement si cochee                             |
+| Offre ouverte absente d'une grille lue               | Close a la fin du jour seulement si cochee                             |
+| Offre ouverte dont la grille n'est pas lue           | Non suivie : jamais modifiee, fermeture refusee (`INVALID_CHOICE`)     |
 
 - Aucun PDL n'est deplace : un PDL garde la grille qu'il a choisie, meme close
 - EDF publie Tempo sous « Tarif Bleu » : le nom du catalogue « Tempo » est repris si la puissance y est ouverte sous ce nom, ou si aucune offre TEMPO ouverte ne s'appelle « Tarif Bleu »
-- Aucun prix n'est code en dur dans un scraper (MED-283) : une grille inattendue est refusee, une puissance non lue est nommee
+- Aucun prix n'est code en dur dans un scraper (MED-283) : un document inattendu est refuse sans arreter les autres, une puissance non lue est nommee
 - Une lecture impossible dit pourquoi (adresse introuvable, document illisible, grille refusee) ; le detail technique reste dans le journal du serveur
 
 ### Liste des offres (FAIT)
