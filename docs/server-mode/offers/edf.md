@@ -65,7 +65,7 @@ valeurs d'une ligne dit ce qu'elle porte :
 
 ### Garde-fou des grilles EDF
 
-Toute la lecture EDF échoue (`GrilleInattendueError`, aucune offre rendue, catalogue intact) si, dans l'une des deux grilles :
+Une grille EDF est refusée (`GrilleInattendueError`, aucun prix tiré de ce document, les autres sont lus) notamment si :
 
 - la date de la grille est absente ou illisible ;
 - une ligne de tarif a un autre nombre de valeurs ;
@@ -76,9 +76,9 @@ Toute la lecture EDF échoue (`GrilleInattendueError`, aucune offre rendue, cata
 La cause est affichée à l'écran d'administration. Si EDF a changé sa grille : relever la nouvelle dans les
 échantillons (étapes de [Ajouter un fournisseur](./README.md#ajouter-un-fournisseur)), puis adapter le lecteur.
 
-Une puissance absente du PDF, ou une grille introuvable ou refusée alors que les autres sont lues, est nommée dans
-l'aperçu (« Lecture partielle »). Ses offres y sont rangées dans « Non suivies » : elles restent ouvertes et ne peuvent
-pas être fermées par la synchronisation.
+Une grille refusée ou introuvable, comme une puissance absente du PDF, est nommée dans l'aperçu (« Lecture
+partielle »). Ses offres y sont rangées dans « Non suivies » : elles restent ouvertes et ne peuvent pas être fermées
+par la synchronisation. La lecture EDF n'échoue en entier que si aucun document n'est exploitable.
 
 ### Parsing PDF Zen Week-End
 
