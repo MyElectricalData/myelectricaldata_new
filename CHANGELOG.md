@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.68.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.67.0...2.68.0) (2026-12-28)
+
+### Features
+
+* **export:** séries Zen Flex par type de jour dans le panneau Énergie ([8512356](https://github.com/MyElectricalData/myelectricaldata_new/commit/8512356e6798c68e13eda1cb16350d4131f13f91)), closes [#291](https://github.com/MyElectricalData/myelectricaldata_new/issues/291)
+
+### Bug Fixes
+
+* **api:** MED-285 / export HA, activation des séries Zen Flex par type de jour sans heures en double ([64a00cb](https://github.com/MyElectricalData/myelectricaldata_new/commit/64a00cb5b4374be7b9dac2f528e1e315ae626690))
+* **api:** MED-285 / export HA, activation Zen Flex par type de jour après un import partiel ou sans coût total ([974221d](https://github.com/MyElectricalData/myelectricaldata_new/commit/974221dd4495c98e4a88f90d12f1b1698565c8c8))
+* **api:** MED-285 / export HA, historique de consommation perdu quand seule la production a un point de reprise ([345b73b](https://github.com/MyElectricalData/myelectricaldata_new/commit/345b73b005f392348d1fa5d93b39397109fc64d5))
+* **api:** MED-285 / export HA, jours sautés ou historique incomplet au changement de découpage Zen Flex ([8fcef75](https://github.com/MyElectricalData/myelectricaldata_new/commit/8fcef75519c918ed08b38215237ed3828b517781))
+* **web:** MED-285 / avertissements de l'export HA affichés (jours absents des calendriers Tempo et Zen Flex) ([b4d7ed1](https://github.com/MyElectricalData/myelectricaldata_new/commit/b4d7ed13456c03fe8a25fbf303baf7940c92f8eb))
+
 ## [2.67.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.66.0...2.67.0) (2026-12-28)
 
 ### Features

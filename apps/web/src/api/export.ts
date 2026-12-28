@@ -37,6 +37,8 @@ export interface HomeAssistantConfig {
   sync_delay_ms?: number
   chunk_size?: number
   incremental_import?: boolean
+  // Offre EDF Zen Flex : 6 séries type de jour × HC/HP au lieu de hc / hp (défaut : false)
+  energy_zen_flex_day_types?: boolean
   // Activation indépendante MQTT / Energy Dashboard
   mqtt_enabled?: boolean
   energy_enabled?: boolean
@@ -221,6 +223,8 @@ export interface HAStatisticsImportResponse {
   cost: number
   production: number
   errors: string[]
+  // Jours manquants des calendriers Tempo / Zen Flex
+  warnings?: string[]
 }
 
 export interface HAImportProgressEvent {
@@ -271,6 +275,7 @@ export interface ExportRunCompleteEvent {
     consumption: number
     cost: number
     production: number
+    warnings?: string[]
   }
   errors?: string[] | null
 }
