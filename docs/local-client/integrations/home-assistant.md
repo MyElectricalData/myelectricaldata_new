@@ -636,7 +636,7 @@ dans la base locale sont réimportées.
 
 ### Consommation Tempo entièrement en bleu
 
-Jusqu'à la version 2.68.0, un import lancé alors que le calendrier Tempo local était encore vide rangeait
+Jusqu'à la version 2.68.1, un import lancé alors que le calendrier Tempo local était encore vide rangeait
 toute la consommation dans les séries bleues, sans avertissement. Le coût était faux, et quelques heures
 pouvaient être comptées deux fois à l'import différentiel suivant, qui ne corrige jamais une heure déjà
 importée. Pour réparer :
