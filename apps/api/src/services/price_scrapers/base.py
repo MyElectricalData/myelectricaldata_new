@@ -266,20 +266,29 @@ class BasePriceScraper(ABC):
             self.unread.append(f"{offer}, option {option} : {', '.join(f'{power} kVA' for power in missing)}")
             self.unread_powers.update((offer, offer_type, power) for power in missing)
 
-    async def _read_documents(self) -> list[list[list[str]] | BaseException]:
+    async def _read_documents(self) -> list[list[list[str]] | str]:
         """
         Download and read the documents, a few at a time, in the order of `scraper_urls`
 
-        An error takes the place of its document: it never stops the others.
+        The reason why a document could not be read takes its place: it never stops the others. Any other failure
+        cancels what is still running.
         """
         slots = asyncio.Semaphore(PARALLEL_DOCUMENTS)
 
-        async def read(url: str) -> list[list[str]]:
+        async def read(url: str) -> list[list[str]] | str:
+            # Le motif et non l'erreur, dont la trace garderait le document en mémoire jusqu'au dernier lu
             async with slots:
-                # Lecture du PDF dans un autre processus ; `parse_document` reste dans celui-ci, `unread` y serait perdu
-                return await run_sync_in_process(self.read_document, await safe_download.download(url))
+                try:
+                    # Lecture du PDF dans un autre processus ; `parse_document` reste ici, `unread` y serait perdu
+                    return await run_sync_in_process(self.read_document, await safe_download.download(url))
+                except (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError) as error:
+                    return admin_reason(f"Document {document_name(url)} non lu ({error})")
+                except GrilleInattendueError as error:
+                    return f"Document {document_name(url)} refusé : {error}"
 
-        return await asyncio.gather(*(read(url) for url in self.scraper_urls), return_exceptions=True)
+        async with asyncio.TaskGroup() as group:
+            tasks = [group.create_task(read(url)) for url in self.scraper_urls]
+        return [task.result() for task in tasks]
 
     async def fetch_offers(self) -> List[OfferData]:
         """
@@ -299,15 +308,13 @@ class BasePriceScraper(ABC):
         # Le tri se fait un document après l'autre, dans l'ordre des adresses, quel que soit le premier lu
         for url, document in zip(self.scraper_urls, await self._read_documents(), strict=True):
             name = document_name(url)
-            if isinstance(document, (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError)):
-                self.logger.warning(f"{self.provider_name}: {name} not read: {document}")
-                rejected.append(admin_reason(f"Document {name} non lu ({document})"))
+            if isinstance(document, str):
+                self.logger.warning(f"{self.provider_name}: {document}")
+                rejected.append(document)
                 continue
             # Ce que `parse_document` signale ne vaut que si le document est retenu
             self.unread, self.unread_powers = [], set()
             try:
-                if isinstance(document, BaseException):
-                    raise document  # Grille refusée, ou panne qui fait échouer toute la lecture
                 document_offers = self.parse_document(document)
                 if not await self.validate_data(document_offers):
                     raise GrilleInattendueError("les tarifs lus sont incomplets ou incohérents")
