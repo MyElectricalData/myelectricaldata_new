@@ -581,6 +581,15 @@ def record_error(api: str) -> None:
     _stat(api, "network_error")
 
 
+def record_refusal(api: str, reason: str) -> None:
+    """Refus décidé avant le quota, file pleine ou appels en vol du compte (MED-280) : `refused_<raison>` seul.
+
+    Le routeur ne journalise plus les refus locaux, la synthèse en est donc la seule trace durable. Hors de
+    `short_circuit`, qui garde son sens d'avant : les appels évités par le quota horaire ou la pause.
+    """
+    _stat(api, f"refused_{reason}")
+
+
 async def snapshot() -> dict[str, dict[str, int]]:
     """Compteurs de l'heure courante par API, pour ce processus : statut HTTP, « short_circuit », admissions par
     classe (`admitted_recent`, `admitted_history`) et refus par raison (`refused_<raison>`, MED-190)."""

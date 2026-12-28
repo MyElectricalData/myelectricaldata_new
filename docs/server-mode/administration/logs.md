@@ -59,6 +59,12 @@ L'interface de logs permet de consulter l'activité du système et de diagnostiq
 
 Les logs applicatifs de la page `/admin/logs` viennent de listes Valkey plafonnées, une par niveau. Depuis MED-216, le handler n'y envoie plus les lignes d'accès HTTP (`uvicorn.access`) ni les niveaux INFO et inférieurs : aux rafales de clients ils coûtaient ~13 % du CPU de la passerelle. La liste INFO reste donc vide ; WARNING, ERROR et CRITICAL sont conservés. Les lignes d'accès et les INFO restent sur la sortie standard des pods (`kubectl logs`).
 
+### Refus Enedis de la passerelle (MED-280)
+
+Sur les routes de mesure (quotidien, courbe, puissance, batch), un refus décidé par la passerelle elle-même (plafond horaire, budget des courbes ou de l'historique, heures de pointe, file pleine, appels en vol du compte, pause après un 429) n'écrit plus de ligne par requête, ni dans `/admin/logs` ni sur la sortie standard. Une ligne par refus coûtait 10 % du CPU d'un refus, et la moitié des requêtes d'une rafale sont des refus.
+
+Il se lit dans la synthèse horaire `[ENEDIS STATS]` et dans la liste Valkey `enedis:stats:hourly` (voir [Cache Enedis](../features/cache.md)) ; la ligne `[ENEDIS QUEUE]`, qui regroupe les refus de la file, reste écrite. Un refus venu d'Enedis (403, 429) reste journalisé : après un 429, seuls les appels refusés pendant la pause qu'il déclenche sont silencieux.
+
 ---
 
 ## Interface de consultation

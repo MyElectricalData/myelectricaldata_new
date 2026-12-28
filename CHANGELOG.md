@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.64.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.2...2.64.3) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-280 / revue : refus de file comptés, batch sans alerte par refus, cache rendu par paquets ([90cebc5](https://github.com/MyElectricalData/myelectricaldata_new/commit/90cebc519d86d4aaabb9b268303a9fb1bd271adf))
+
+### Performance
+
+* **api:** MED-280 / lectures du cache Enedis groupées, refus locaux non journalisés ([266dcd8](https://github.com/MyElectricalData/myelectricaldata_new/commit/266dcd85a3dba95b440ad6c68b2b8515e114459a))
+* **api:** MED-280 / propriété du PDL et jeton global lus par colonnes ([7248627](https://github.com/MyElectricalData/myelectricaldata_new/commit/72486276451111360e5de9b8e72c10964688569d))
+
 ## [2.64.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.1...2.64.2) (2026-12-24)
 
 ### Bug Fixes

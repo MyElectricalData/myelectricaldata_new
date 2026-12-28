@@ -88,7 +88,10 @@ async def test_refus_file_ne_consomme_ni_http_ni_quota(valkey_url, monkeypatch):
             await adaptateur(http)._make_request("GET", QUOTIDIEN)
         assert refus.value.reason == "queue_full"
         assert not http.instants
-        assert await enedis_quota.snapshot() == avant
+        # Seul le refus est compté (MED-280) : ni admission, ni appel, ni compteur horaire
+        apres = await enedis_quota.snapshot()
+        assert apres["mesure_synchrone_auto"].pop("refused_queue_full") == 1
+        assert {api: famille for api, famille in apres.items() if famille} == avant
     finally:
         await client.aclose()
 
@@ -173,6 +176,8 @@ async def test_requete_authentifiee_transmet_son_utilisateur_au_plafond(monkeypa
     assert [r.reason for r in refus] == ["user_inflight"]  # le troisième appel de u1 seulement
     assert len(http.instants) == 3  # deux appels de u1 et celui de u2 : le refus n'a pas touché Enedis
     assert not any(isinstance(r, BaseException) for r in resultats_u2)  # u2 n'est pas gêné par u1
+    # Le routeur ne journalise plus ce refus (MED-280) : la synthèse horaire doit en garder la trace
+    assert (await enedis_quota.snapshot())["mesure_synchrone_auto"]["refused_user_inflight"] == 1
 
 
 @pytest.mark.parametrize("raison", ["queue_full", "user_inflight"])
