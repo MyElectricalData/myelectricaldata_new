@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.64.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.5...2.64.6) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-288 / aucun secret, jeton ni code dans les journaux ([1889b8c](https://github.com/MyElectricalData/myelectricaldata_new/commit/1889b8c6a35b0699afd2bd47e72125b89a5c0328))
+* **api:** MED-288 / fuites trouvées en revue : WebSocket, DETAIL PostgreSQL, URL imbriquée ([e1d212f](https://github.com/MyElectricalData/myelectricaldata_new/commit/e1d212f3704a90da9779e0dac0d978c52e0da631))
+* **api:** MED-288 / identifiants d'URL masqués dans toutes les lignes et les traces ([cb3d87e](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb3d87e601fd2876b2151460a0198fbf982ca7aa))
+* **web:** MED-288 / cause d'un backend muet au journal d'accès nginx ([156d0b5](https://github.com/MyElectricalData/myelectricaldata_new/commit/156d0b5bc5a8fb00ca650bb36f52632fe42dba9d))
+* **web:** MED-288 / journal d'accès nginx sans paramètres d'URL ni Referer ([e7f4850](https://github.com/MyElectricalData/myelectricaldata_new/commit/e7f485061ed9c2bb10df06c7fa20d33560967710))
+* **web:** MED-288 / ni mot de passe, ni jeton, ni code dans la console et les erreurs nginx ([0206c15](https://github.com/MyElectricalData/myelectricaldata_new/commit/0206c15eb3ab5a5cc459f4e6fbf37f11a40d5a82))
+
 ## [2.64.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.4...2.64.5) (2026-12-28)
 
 ### Bug Fixes
