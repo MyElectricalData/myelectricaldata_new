@@ -98,7 +98,7 @@ que si quelque chose les lit en tâche de fond :
 
 | Calendrier | Synchronisé si au moins un de ces lecteurs est actif |
 | --- | --- |
-| Tempo | export Home Assistant avec MQTT et le groupe **RTE Tempo** ou **EDF Tempo** coché ; export MQTT ; export VictoriaMetrics avec `export_tempo` ; PDL actif en option Tempo (coûts de l'Energy Dashboard) |
+| Tempo | export Home Assistant avec MQTT et le groupe **RTE Tempo** ou **EDF Tempo** coché ; export MQTT ; export VictoriaMetrics avec `export_tempo` ; PDL actif en option Tempo (Energy Dashboard) ; PDL en Tempo, même inactif, lu par un export Home Assistant activé |
 | Zen Flex | export Home Assistant avec MQTT et le groupe **EDF Zen Flex** coché ; export MQTT ; PDL actif sur une offre EDF Zen Flex |
 
 Sinon le passage est sauté sans appel à la passerelle (`[SCHEDULER] Tempo : aucun lecteur planifié` dans

@@ -112,8 +112,8 @@ capteurs EcoWatt et Linky ne sont pas concernés. Les cartes qui affichent la co
 peuvent avoir besoin des groupes Tempo.
 
 Décocher les trois groupes arrête aussi la synchronisation planifiée de ces calendriers avec la passerelle,
-si rien d'autre ne les lit (export MQTT ou VictoriaMetrics, PDL en Tempo ou sur l'offre Zen Flex, dont les
-coûts de l'Energy Dashboard ont besoin). Les pages du client se mettent alors à jour à leur ouverture :
+si rien d'autre ne les lit (export MQTT ou VictoriaMetrics, PDL en Tempo ou sur l'offre Zen Flex, dont
+l'Energy Dashboard a besoin). Les pages du client se mettent alors à jour à leur ouverture :
 voir [Calendriers à la demande](../configuration.md#scheduler).
 
 ### Préfixe de discovery personnalisé
@@ -476,7 +476,8 @@ de charge, qui était ignoré jusqu'ici dès qu'une courbe existait.
   présent dans la base locale, chaque série partant de 0. Un échec de la suppression n'interrompt pas
   l'import (avertissement dans les logs). Les séries de consommation et de coût d'un PDL en production
   seule ne sont pas supprimées : l'import ne les réécrit plus
-  (voir [PDL en production seule](#pdl-en-production-seule)).
+  (voir [PDL en production seule](#pdl-en-production-seule)). Celles d'un PDL Tempo ne le sont pas non plus
+  tant que le calendrier Tempo local est vide (voir ci-dessous).
 - **Différentiel (rapide)** : lit dans Home Assistant la dernière heure et la dernière somme de chaque
   série (consommation, coût et production, séparément), puis n'importe que les heures plus récentes,
   en prolongeant cette somme. Une série sans point sur les 30 derniers jours (Tempo rouge d'avril à
@@ -493,6 +494,13 @@ pour le coût Zen Flex, un jour absent du calendrier après son premier jour con
 pour la consommation Zen Flex exportée par type de jour, tout jour absent du calendrier depuis le lancement
 de l'offre. Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
 dans le résultat de l'import ; les jours antérieurs au calendrier sont aussi comptés en bleu.
+
+**Calendrier Tempo vide.** Juste après l'installation, le passage d'un PDL en Tempo ou une panne de la
+passerelle, le client peut ne connaître encore aucune couleur. Ni la consommation ni le coût du PDL Tempo ne
+sont alors importés, avec un avertissement dans le résultat de l'import (et dans les logs pour un export
+planifié) ; la production l'est normalement. L'historique de consommation et de coût déjà présent dans Home
+Assistant est conservé, même par un import Complet. Une fois le calendrier synchronisé, l'import différentiel
+suivant importe tout ce qui manque ; relancer un import Complet si l'historique doit être reconstruit.
 
 Limites du mode différentiel (un import **Complet** les rattrape) :
 
@@ -614,6 +622,20 @@ réimportait des heures déjà présentes (totaux annuels deux à trois fois tro
 touchées gardent ces valeurs : lancer **une fois** un import en mode **Complet (réinitialise)**, qui les
 supprime et les reconstruit, puis revenir au mode différentiel. Seules les heures encore présentes
 dans la base locale sont réimportées.
+
+### Consommation Tempo entièrement en bleu
+
+Jusqu'à la version 2.68.0, un import lancé alors que le calendrier Tempo local était encore vide rangeait
+toute la consommation dans les séries bleues, sans avertissement. Le coût était faux, et quelques heures
+pouvaient être comptées deux fois à l'import différentiel suivant, qui ne corrige jamais une heure déjà
+importée. Pour réparer :
+
+1. ouvrir la page **Tempo** du client et vérifier que les couleurs des jours passés s'affichent : tant que le
+   calendrier est vide, l'import conserve l'historique, donc aussi les valeurs fausses ;
+2. lancer **une fois** un import en mode **Complet (réinitialise)**, puis revenir au mode différentiel.
+
+L'import Complet reconstruit les séries depuis la base locale : un historique présent dans Home Assistant et
+absent de la base locale serait perdu.
 
 ### Consommation ou production divisée par deux (client sans courbe de charge)
 
