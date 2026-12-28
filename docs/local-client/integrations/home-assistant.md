@@ -501,12 +501,17 @@ passerelle, le client peut ne connaître encore aucune couleur. Ni la consommati
 sont alors importés, avec un avertissement dans le résultat de l'import (et dans les logs pour un export
 planifié) ; la production l'est normalement. L'historique de consommation et de coût déjà présent dans Home
 Assistant est conservé, même par un import Complet. Une fois le calendrier synchronisé, l'import différentiel
-suivant importe tout ce qui manque ; relancer un import Complet si l'historique doit être reconstruit.
+suivant importe tout ce qui manque si Home Assistant ne contient encore aucune consommation du PDL, ou déjà ses
+séries Tempo. Après un changement d'option (`base` ou `hc` / `hp` vers Tempo), un import **Complet** est
+nécessaire une fois le calendrier synchronisé : sinon l'historique reste dans les anciennes séries et le jour de
+reprise peut compter deux fois.
 
 La même protection vaut pour Zen Flex par type de jour (`energy_zen_flex_day_types`) quand le jour du premier
 relevé, postérieur au lancement de l'offre, manque au calendrier : l'import n'aurait rien écrit à la place de
 l'historique. Si le calendrier n'a qu'un trou plus loin, ou si la base contient des relevés antérieurs à
-l'offre, un import Complet efface puis réécrit les séries jusqu'au premier jour manquant.
+l'offre, un import Complet efface puis réécrit les séries jusqu'au premier jour manquant. Si l'option vient d'être
+activée, relancer là aussi un import **Complet** une fois le calendrier synchronisé : sinon l'historique reste
+dans `hc` / `hp`, sans les coûts qui n'avaient pas encore pu être calculés.
 
 Limites du mode différentiel (un import **Complet** les rattrape) :
 

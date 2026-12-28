@@ -4604,7 +4604,8 @@ class HomeAssistantExporter(BaseExporter):
     async def _pdls_without_calendar(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
         """PDL dont un import complet n'écrirait ni consommation ni coût, faute de calendrier local (MED-286)
 
-        - Tempo : aucune couleur connue (cf. _get_consumption_statistics_by_tariff) ;
+        - Tempo : aucune couleur connue (cf. _get_consumption_statistics_by_tariff). Un calendrier non vide mais
+          arrêté avant le premier relevé n'est pas traité ici : l'effacement reste entier ;
         - Zen Flex par type de jour : jour du premier relevé absent du calendrier. Un relevé d'avant l'offre
           (compté en Éco) ou un trou plus tard n'en font pas partie : l'import écrit alors une partie des heures,
           qui compteraient deux fois à côté d'un historique conservé.

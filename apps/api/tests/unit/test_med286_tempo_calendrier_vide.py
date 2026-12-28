@@ -306,3 +306,35 @@ async def test_cout_d_hier_du_capteur_mqtt(db, known):
     cost, kwh = result
     assert kwh == {f"{eve}_hc": 6, f"{today}_hp": 16, f"{today}_hc": 2}
     assert cost == pytest.approx(sum(kwh[tag] * PRICES[tag] for tag in kwh), abs=0.005)
+
+
+@pytest.mark.parametrize("before", ["BASE", "HC_HP"])
+async def test_passage_en_tempo_au_calendrier_vide(db, importer, before):
+    """L'ancien découpage reste jusqu'au calendrier ; l'import Complet demandé donne ensuite l'historique Tempo exact."""
+    pdl = await db.get(PDL, TEMPO)
+    pdl.selected_offer_id = before
+    await readings(db, DAYS[:4])
+    recorder = FakeRecorder()
+    await importer(recorder)
+    history = deepcopy(used(recorder))
+    assert history
+
+    pdl.selected_offer_id = "TEMPO"
+    await readings(db, DAYS[4:5])
+    await importer(recorder)
+    assert used(recorder) == history
+
+    await calendar(db)
+    await readings(db, DAYS[5:])
+    await importer(recorder, incremental=True)
+    full = await reference(importer, 6)
+    hours = {True: set(), False: set()}
+    for stat_id, rows in used(recorder).items():
+        if ":consumption_" in stat_id:
+            hours[stat_id in history].update(rows)
+    # Aucun trou ; seul le jour de reprise est dans les deux découpages (limite documentée du changement d'option)
+    assert hours[True] | hours[False] == full.rows[f"{PREFIX}:cost_{TEMPO}"].keys()
+    assert {h.astimezone(PARIS).date() for h in hours[True] & hours[False]} == {DAYS[3]}
+
+    await importer(recorder)
+    assert recorder.rows == full.rows
