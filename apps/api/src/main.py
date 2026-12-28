@@ -236,15 +236,16 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
             frontend_host = frontend_parsed.netloc
             frontend_scheme = frontend_parsed.scheme
 
+            # MED-288 : journalisée sans ses paramètres (/login?redirect=… porte le code OAuth)
             if settings.DEBUG:
-                logger.debug(f"[REDIRECT MIDDLEWARE] Original location: {location}")
+                logger.debug(f"[REDIRECT MIDDLEWARE] Original location: {location.partition('?')[0]}")
 
             # Handle relative redirects (like /pdl/ from FastAPI trailing slash)
             if location.startswith("/"):
                 # It's a relative redirect - prepend scheme and host
                 location = f"{frontend_scheme}://{frontend_host}{location}"
                 if settings.DEBUG:
-                    logger.debug(f"[REDIRECT MIDDLEWARE] Converted relative to absolute: {location}")
+                    logger.debug(f"[REDIRECT MIDDLEWARE] Converted relative to absolute: {location.partition('?')[0]}")
 
             # Force HTTPS if the frontend is HTTPS
             if frontend_scheme == "https":
@@ -252,7 +253,7 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
                 if location.startswith("http://"):
                     location = location.replace("http://", "https://", 1)
                     if settings.DEBUG:
-                        logger.debug(f"[REDIRECT MIDDLEWARE] Fixed protocol to HTTPS: {location}")
+                        logger.debug(f"[REDIRECT MIDDLEWARE] Fixed protocol to HTTPS: {location.partition('?')[0]}")
 
                 # Fix path - add /api prefix ONLY for API endpoints (not frontend routes like /dashboard)
                 if location.startswith(f"{frontend_scheme}://{frontend_host}/"):
@@ -270,17 +271,17 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
                     )
 
                     if settings.DEBUG:
-                        logger.debug(f"[REDIRECT MIDDLEWARE] Path: {path}")
+                        logger.debug(f"[REDIRECT MIDDLEWARE] Path: {path.partition('?')[0]}")
                         logger.debug(f"[REDIRECT MIDDLEWARE] Is frontend route: {is_frontend_route}")
                         logger.debug(f"[REDIRECT MIDDLEWARE] Starts with /api: {path.startswith('/api')}")
 
                     if path and not path.startswith("/api") and not is_frontend_route:
                         location = f"{frontend_scheme}://{frontend_host}/api{path}"
                         if settings.DEBUG:
-                            logger.debug(f"[REDIRECT MIDDLEWARE] Added /api prefix: {location}")
+                            logger.debug(f"[REDIRECT MIDDLEWARE] Added /api prefix: {location.partition('?')[0]}")
 
             if settings.DEBUG and location != original_location:
-                logger.debug(f"[REDIRECT MIDDLEWARE] Final location: {location}")
+                logger.debug(f"[REDIRECT MIDDLEWARE] Final location: {location.partition('?')[0]}")
 
             response.headers["location"] = location
 

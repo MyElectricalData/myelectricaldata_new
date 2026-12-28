@@ -109,7 +109,7 @@ async def signup(
             )
 
         # Verify captcha with Cloudflare
-        logger.debug(f"[CAPTCHA] Verifying token: {user_data.turnstile_token[:20]}...")
+        logger.debug("[CAPTCHA] Verifying token")
         async with httpx.AsyncClient() as client:
             try:
                 response = await client.post(
@@ -614,9 +614,6 @@ async def forgot_password(request: Request, db: AsyncSession = Depends(get_db, s
     # Send email with reset link
     reset_url = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
 
-    # In development mode, log the reset URL
-    logger.info(f"[FORGOT_PASSWORD] Reset URL: {reset_url}")
-
     try:
         await email_service.send_password_reset_email(user.email, reset_url)
         logger.info(f"[FORGOT_PASSWORD] Reset email sent to: {user.email}")
@@ -647,7 +644,7 @@ async def reset_password(request: Request, db: AsyncSession = Depends(get_db, sc
             error=ErrorDetail(code="INVALID_TOKEN", message="Invalid or expired reset token")
         )
 
-    logger.info(f"[RESET_PASSWORD] Attempting password reset with token: {token[:20]}...")
+    logger.info("[RESET_PASSWORD] Attempting password reset")
 
     # Find reset token
     result = await db.execute(

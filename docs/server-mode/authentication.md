@@ -133,10 +133,9 @@ ACCESS_TOKEN_EXPIRE_DAYS=30
 ```bash
 # Header Authorization
 Authorization: Bearer eyJhbGciOiJIUzI1NiIs...
-
-# Ou query parameter (déconseillé)
-GET /api/consumption?token=eyJhbGciOiJIUzI1NiIs...
 ```
+
+Ne jamais passer le jeton dans l'URL : il resterait dans l'historique du navigateur et dans les journaux des proxys traversés.
 
 ---
 
