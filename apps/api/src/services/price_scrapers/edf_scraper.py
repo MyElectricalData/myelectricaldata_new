@@ -19,8 +19,8 @@ NOMBRE = re.compile(r"\d+(?:[.,]\d+)?")
 class GrilleInattendueError(Exception):
     """La grille Tarif Bleu a une ligne de tarif illisible ou une option sans aucune ligne (MED-281).
 
-    Elle interrompt tout le scraping EDF : appliquer un résultat partiel désactiverait les offres
-    absentes. Un seul argument, le message : l'erreur revient du processus de lecture du PDF (pickle).
+    Elle interrompt tout le scraping EDF : un résultat partiel montrerait comme absentes du site
+    des offres seulement mal lues. Un seul argument, le message : l'erreur revient du processus de lecture du PDF (pickle).
     """
 
 

@@ -156,6 +156,9 @@ class VattenfallScraper(BasePriceScraper):
                     )
                 self.logger.info(f"Extracted {len(hc_hp_prices)} HC/HP offers from Vattenfall PDF")
 
+            # The prices above are constants, never values read in the PDF
+            self.flag_hardcoded_prices("prix non lus dans le PDF Vattenfall")
+
             return offers
 
         except Exception as e:

@@ -75,8 +75,8 @@ async def init_energy_providers():
             print(f"\n✅ Energy providers initialized!")
             print(f"  Created: {created_count}")
             print(f"  Updated: {existing_count}")
-            print(f"\nNext step: Run the price refresh endpoint to populate offers:")
-            print("  POST /api/admin/offers/refresh")
+            print(f"\nNext step: Preview then apply the offers of each provider:")
+            print("  Admin > Offres > Prévisualiser")
 
         except Exception as e:
             await db.rollback()

@@ -70,7 +70,7 @@ Exemples:
 - Téléchargement des 2 PDFs
 - Parsing avec `pdfplumber`
 - Pas de prix de repli : si la grille Tarif Bleu a une ligne inattendue ou une option vide, tout le scraping EDF
-  échoue (`GrilleInattendueError`, cause au journal du serveur) et le catalogue n'est pas touché. Détails et limites :
+  échoue (`GrilleInattendueError`, motif affiché à l'écran) et le catalogue n'est pas touché. Détails et limites :
   [EDF](../offers/edf.md)
 
 ### 2. Enercoop (`enercoop_scraper.py`)
@@ -243,25 +243,15 @@ Le simulateur traite ces deux types de manière identique pour le calcul des co�
 
 ### Méthodes principales
 
-**`update_provider(provider_name)`**
-- Récupère les URLs depuis la base de données (`provider.scraper_urls`)
-- Instancie le scraper avec ces URLs
-- Télécharge et parse les tarifs
-- Désactive les anciennes offres
-- Crée/Met à jour les nouvelles offres
-- Retourne le résultat avec compteurs
-
 **`preview_provider_update(provider_name)`** (DRY RUN)
-- Scrape les tarifs SANS les sauvegarder
-- Compare avec les offres actuelles en DB
-- Retourne les différences:
-  - `offers_to_create`: Nouvelles offres
-  - `offers_to_update`: Offres modifiées avec diff des prix
-  - `offers_to_deactivate`: Offres à désactiver
+- Lit les tarifs aux URLs de la base (`provider.scraper_urls`) SANS les sauvegarder
+- Compare aux seules grilles ouvertes du fournisseur (`offer_sync_plan.build_plan`)
+- Retourne `fingerprint`, `offers_to_create`, `offers_to_update`, `offers_to_deactivate` (absentes du site) et `conflicts`
 
-**`update_all_providers()`**
-- Exécute `update_provider()` pour tous les fournisseurs
-- Retourne un rapport global
+**`update_provider(provider_name, fingerprint, create, close)`**
+- Recalcule le même plan et refuse s'il ne correspond plus à l'empreinte de l'aperçu
+- Applique les mises à jour annoncées, crée et ferme les seules offres choisies
+- Une transaction par fournisseur : tout ou rien
 
 ### Gestion des URLs dynamiques
 
@@ -293,7 +283,7 @@ Tous les scrapers implémentent un système de fallback robuste:
 
 2. **En cas d'erreur**
    - Log de l'erreur (warning, pas error)
-   - Utilisation des données de fallback
+   - Utilisation des données de fallback, montrées dans l'aperçu mais jamais applicables
    - Données manuelles mises à jour régulièrement
 
 3. **Avantages**
@@ -310,7 +300,7 @@ Tous les scrapers implémentent un système de fallback robuste:
 
 ### Admin
 - `GET /admin/offers/preview?provider={name}` - Prévisualisation des changements
-- `POST /admin/offers/refresh?provider={name}` - Mise à jour immédiate
+- `POST /admin/offers/apply?provider={name}` - Application de l'aperçu (corps `fingerprint`, `create`, `close`)
 
 ## Interface Admin
 
@@ -322,7 +312,7 @@ Chaque carte affiche:
 - Nombre d'offres actives
 - Date de dernière mise à jour
 - **URLs des scrapers** avec labels descriptifs
-- Boutons: Modifier URLs, Prévisualiser, Rafraîchir
+- Boutons: Modifier URLs, Prévisualiser
 
 ### Modal de modification des URLs
 
@@ -333,10 +323,11 @@ Permet d'éditer les URLs des scrapers:
 
 ### Modal de prévisualisation
 
-3 onglets avec badges de comptage:
-1. **Nouvelles offres** (badge vert)
-2. **Mises à jour** (badge bleu) - avec diff des prix
-3. **Désactivations** (badge rouge)
+4 onglets avec compteurs:
+1. **Mises à jour** - avec diff des prix et date de début
+2. **Nouvelles offres** - cases décochées
+3. **Absentes du site** - cases décochées, elles restent ouvertes sinon
+4. **Conflits** - jamais appliqués
 
 Boutons:
 - Annuler
@@ -381,7 +372,7 @@ Lorsqu'un fournisseur change l'URL de sa grille tarifaire:
 1. Utiliser le bouton "Modifier les URLs" dans l'interface admin
 2. Mettre à jour l'URL
 3. Tester avec "Prévisualiser"
-4. Appliquer avec "Rafraîchir"
+4. Appliquer avec "Appliquer les changements" (impossible tant que des prix de secours sont utilisés)
 
 Alternativement, mise à jour SQL directe:
 ```sql
