@@ -129,13 +129,27 @@ def test_jour_choisi_distinct(avant, apres):
         classe().parse_document(pages)
 
 
+def rang(lignes, fin):
+    """Rang de la seule ligne finissant ainsi : le texte vertical de la marge peut la précéder."""
+    rangs = [i for i, ligne in enumerate(lignes) if re.fullmatch(rf"(?:\D+ )?{re.escape(fin)}", ligne)]
+    assert len(rangs) == 1, (fin, rangs)
+    return rangs[0]
+
+
 def test_prix_fusionne_deplace():
     classe, pages = grille_reconnue("edf_zen_fixe.pdf")
-    origine = "i 18 31,14 20,65 18 31,14"
-    destination = "e 24 39,14 24 39,14"
-    assert origine in pages[0] and destination in pages[0]
-    pages[0][pages[0].index(origine)] = "i 18 31,14 18 31,14"
-    pages[0][pages[0].index(destination)] = "e 24 39,14 20,65 24 39,14"
+    lignes = pages[0]
+    origine, destination = rang(lignes, "18 31,14 20,65 18 31,14"), rang(lignes, "24 39,14 24 39,14")
+    lignes[origine], lignes[destination] = "18 31,14 18 31,14", "24 39,14 20,65 24 39,14"
+    with pytest.raises(GrilleInattendueError):
+        classe().parse_document(pages)
+
+
+@pytest.mark.parametrize("prix", ["20,82", "22,31 16,50"])
+def test_prix_fusionne_perdu(prix):
+    """Sans lui, l'autre prix du tableau vaudrait à tort pour toutes les puissances."""
+    classe, pages = grille_reconnue("edf_zen_fixe.pdf")
+    del pages[0][rang(pages[0], prix)]
     with pytest.raises(GrilleInattendueError):
         classe().parse_document(pages)
 

@@ -169,7 +169,8 @@ async def test_apercu_ignore_les_grilles_closes_et_inactives(banc):
     await banc.offre(power_kva=9, valid_to=FEVRIER)
     await banc.offre(power_kva=12, is_active=False)
     banc.simuler([lue()])
-    assert (await banc.apercu()).get("offers_to_deactivate") == []
+    plan = await banc.apercu()
+    assert plan["offers_to_deactivate"] == plan["offers_untracked"] == []
 
 
 async def test_apercu_sans_ecriture(banc):
