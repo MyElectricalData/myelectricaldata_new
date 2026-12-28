@@ -32,7 +32,7 @@ export default function OAuthCallback() {
     const usagePointId = searchParams.get('usage_point_id')
     const code = searchParams.get('code')
 
-    logger.log('[OAuthCallback] useEffect triggered, params:', { success, error, consentError, code }, 'redirecting:', window.__OAUTH_REDIRECTING__)
+    logger.log('[OAuthCallback] useEffect triggered, params:', { success, error, consentError, code: code ? 'présent' : 'absent' }, 'redirecting:', window.__OAUTH_REDIRECTING__)
 
     if (success === 'true') {
       // Backend already processed - show success
