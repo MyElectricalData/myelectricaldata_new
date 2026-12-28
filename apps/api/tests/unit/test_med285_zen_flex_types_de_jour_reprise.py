@@ -454,6 +454,48 @@ async def test_desactivation_rattrape_hc_hp_et_cout_total(db, importer):
     assert len(switched.rows[TOTAL]) == 216
 
 
+async def test_activation_producteur_sans_cout_ne_saute_aucun_jour(db, importer):
+    """Production en avance et aucun coût dans HA (calendrier vide) : les six séries partent après hc / hp."""
+    recorder = FakeRecorder()
+    await readings(db, DAYS[:1])
+    (await db.get(PDL, "pdl")).has_production = True
+    for day in DAYS[:5]:
+        db.add(ProductionData(usage_point_id=PDL_ID, date=day, granularity=DataGranularity.DAILY, value=12000))
+    await db.commit()
+    await importer(recorder, split=False)
+    assert not recorder.rows.get(TOTAL)
+    before = deepcopy(recorder.rows)
+    await readings(db, DAYS[1:5])
+    await calendar(db, DAYS[:5])
+    await importer(recorder, incremental=True)
+    old = hourly(series(recorder, "consumption", PERIODS)).keys()
+    new = hourly(series(recorder, "consumption")).keys()
+    assert old == hourly({tag: before[f"{PREFIX}:consumption_{PDL_ID}_{tag}"] for tag in PERIODS}).keys()
+    assert not old & new
+    assert old | new == {midnight(FIRST) + timedelta(hours=h) for h in range(120)}
+    await importer(recorder, incremental=True)
+    assert importer.since[0] > midnight(DAYS[1])
+
+
+@pytest.mark.parametrize("production", [True, False], ids=["producteur", "sans_production"])
+async def test_desactivation_sans_hc_hp_anterieur_reconstruit_tout(db, importer, production):
+    """Premier import déjà en six séries : hc / hp, jamais écrites, reçoivent tout l'historique."""
+    recorder, classic = FakeRecorder(), FakeRecorder()
+    await readings(db, DAYS[:5], production=production)
+    await calendar(db, DAYS[:6])
+    await importer(recorder)
+    before = deepcopy(recorder.rows)
+    await readings(db, DAYS[5:6], production=production)
+    await importer(recorder, split=False, incremental=True)
+    await importer(classic, split=False)
+    for category in CATEGORIES:
+        assert series(recorder, category, PERIODS) == series(classic, category, PERIODS)
+        assert series(recorder, category) == {tag: before[f"{PREFIX}:{category}_{PDL_ID}_{tag}"] for tag in PRICES}
+    assert recorder.rows[TOTAL] == classic.rows[TOTAL]
+    await importer(recorder, split=False, incremental=True)
+    assert importer.since[0] is not None
+
+
 async def test_trou_du_calendrier_avertit_puis_reprend(db, importer):
     """Toutes les séries s'arrêtent avant le jour absent puis rattrapent le témoin."""
     await readings(db, DAYS[:3])

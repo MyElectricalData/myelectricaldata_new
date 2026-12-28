@@ -439,8 +439,9 @@ entier (0 h à 24 h), comme le prix. L'option est sans effet sur les PDL à une 
   heure exportée en `hc` et `hp`, sans l'historique antérieur ; un import **Complet** le reconstruit, mais supprime d'abord toutes les
   statistiques du préfixe, y compris celles qu'il ne sait pas réécrire.
 - Une fois l'option désactivée, `hc` et `hp` reprennent là où elles s'étaient arrêtées, donc rattrapent la
-  période exportée par type de jour, et les six séries restent telles quelles. Retirez alors ces dernières du panneau Énergie, sinon cette période y est
-  comptée deux fois.
+  période exportée par type de jour. Si elles n'ont jamais été alimentées (premier import déjà fait en six
+  séries), elles reçoivent tout l'historique. Les six séries restent telles quelles : retirez-les du panneau
+  Énergie, sinon cette période y est comptée deux fois.
 - Pour essayer les six séries sans toucher aux anciennes, changez d'abord `statistic_id_prefix` (par exemple
   `myelectricaldata_flex`) : l'import n'écrit et n'efface que les statistiques du préfixe configuré.
 

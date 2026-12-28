@@ -4487,6 +4487,10 @@ class HomeAssistantExporter(BaseExporter):
         Zen Flex encore inconnu à l'import complet) : tout est relu aussi, sinon la production, seule à avoir
         avancé, ferait perdre l'historique de consommation. Jamais pour un PDL production seule (`has_consumption`
         faux), dont les points de consommation sont écartés par l'appelant.
+        Aucune série de consommation du profil actuel dans HA, mais celles d'un autre découpage (premier import après
+        un changement) : la relecture ne part jamais après leur dernière heure, sinon une production plus avancée
+        ferait sauter les jours d'entre-deux. Option energy_zen_flex_day_types coupée sans que hc / hp aient jamais
+        existé : tout est relu, hc / hp reçoivent l'historique des six séries.
         None : tout l'historique est importé.
         """
         if not (last_consumption or last_cost or last_production):
@@ -4495,6 +4499,9 @@ class HomeAssistantExporter(BaseExporter):
             return None
         profile, _, _ = await self._get_pdl_contract_info(db, pdl)
         tags = self._profile_tariff_tags(profile)
+        first_switch = bool(last_consumption) and not tags & last_consumption.keys()
+        if first_switch and profile.zen_flex and tags == {"hc", "hp"} and ZEN_FLEX_SERIES.keys() & last_consumption.keys():
+            return None
         cost_points = [d for tag, d in last_cost.items() if tag in tags]
         if cost_points and last_total_cost is None:
             return None
@@ -4503,6 +4510,8 @@ class HomeAssistantExporter(BaseExporter):
             points.append(last_total_cost)
         if last_production is not None:
             points.append(last_production)
+        if points and first_switch:
+            points.append(max(last_consumption.values()))
         return min(points) if points else None
 
     async def clear_statistics(self, statistic_ids: list[str] | None = None) -> dict[str, Any]:
