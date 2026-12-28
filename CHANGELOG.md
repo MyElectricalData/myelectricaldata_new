@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.67.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.66.0...2.67.0) (2026-12-28)
+
+### Features
+
+* **api:** MED-283 / grilles des fournisseurs lues pour de vrai, six scrapers retirés, adresses internes refusées ([4a08558](https://github.com/MyElectricalData/myelectricaldata_new/commit/4a08558d857c0e905b70e8da0784fde789fd2080))
+* **api:** MED-283 / migration des adresses périmées d'Alterna et d'ALPIQ ([258ba43](https://github.com/MyElectricalData/myelectricaldata_new/commit/258ba43f5d635d77168a2c405667f0f100227027))
+* **web:** MED-283 / lecture partielle nommée et fournisseurs sans synchronisation listés à part ([739bf2b](https://github.com/MyElectricalData/myelectricaldata_new/commit/739bf2b86c4539c66f6782956806cad3f4723a71))
+
+### Bug Fixes
+
+* **api:** MED-283 / revue : colonnes, unité et dates contrôlées, grille servie deux fois nommée, réponse compressée refusée ([0070b1d](https://github.com/MyElectricalData/myelectricaldata_new/commit/0070b1d473d89771f8e92947962054cf3a2f1db4))
+* **api:** MED-283 / revue : migration des adresses par défaut verrouillée et étendue à EDF, TotalEnergies et Mint ([fab062b](https://github.com/MyElectricalData/myelectricaldata_new/commit/fab062b7b2d404cf2c77333c1e4aa85ed9e90f7d))
+
 ## [2.66.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.65.0...2.66.0) (2026-12-28)
 
 ### Features
