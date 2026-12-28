@@ -286,7 +286,7 @@ re.search(r'applicable\s+(?:au|du)\s+(\d{2})/(\d{2})/(\d{4})', text)
 
 ## ⚠️ Points d'attention
 
-1. **Toujours implémenter FALLBACK_PRICES** : Les PDFs peuvent changer d'URL ou de format
+1. **Toujours implémenter FALLBACK_PRICES** : Les PDFs peuvent changer d'URL ou de format. **Tout prix codé en dur doit être signalé** (`self.used_fallback = True` et `self.fallback_reason`, ou `self.flag_hardcoded_prices(raison)` si une partie seulement de la lecture est complétée), depuis le process principal et non dans `run_sync_in_thread` : sans ce signalement, la synchro admin appliquerait ces prix au catalogue
 2. **Prix TTC** : Les grilles tarifaires particuliers sont généralement en TTC
 3. **run_sync_in_thread** : pdfplumber est synchrone, l'exécuter dans un thread pool
 4. **Validation** : Vérifier 0 < prix < 1€/kWh pour les kWh, 0 < abo < 100€ pour abonnements

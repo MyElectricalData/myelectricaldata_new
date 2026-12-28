@@ -52,7 +52,8 @@ class SlackService:
             logger.error(f"[SLACK] HTTP error {e.response.status_code}: {e.response.text}")
             return False
         except Exception as e:
-            logger.error(f"[SLACK] Failed to send notification: {str(e)}")
+            # Type seul (MED-288) : le message d'une erreur réseau peut citer l'URL du webhook, qui est un secret
+            logger.error(f"[SLACK] Failed to send notification: {type(e).__name__}")
             return False
 
     async def send_contribution_notification(self, contribution: OfferContribution, contributor: User) -> bool:

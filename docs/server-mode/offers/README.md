@@ -82,9 +82,24 @@ AVANT `offer.offer_type`. Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche
 
 ## Mise a jour des tarifs
 
-Les tarifs sont mis a jour via l'endpoint admin : `POST /api/admin/offers/refresh`
+Les tarifs se mettent à jour un fournisseur à la fois, en deux temps (MED-282) :
 
-La mise a jour recupere automatiquement les derniers tarifs depuis les sources officielles de chaque fournisseur.
+```bash
+# 1. Aperçu, sans écriture : rend l'empreinte (fingerprint), les clés et les identifiants
+GET /api/admin/offers/preview?provider=EDF
+
+# 2. Application de cet aperçu
+POST /api/admin/offers/apply?provider=EDF
+{ "fingerprint": "...", "create": [], "close": [] }
+```
+
+- Sans choix, seules les mises à jour de prix annoncées sont écrites.
+- Une nouvelle offre n'est créée que si sa clé est dans `create`.
+- Une offre absente du site n'est fermée que si son identifiant est dans `close`.
+- Les prix de secours (`used_fallback`) sont montrés mais refusés à l'application.
+- Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
+
+Règles détaillées : `docs/specs/pages/admin/07-offers.md`.
 
 ## Utilisation
 

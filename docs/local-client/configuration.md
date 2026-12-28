@@ -218,6 +218,8 @@ DEBUG=true
 DEBUG_SQL=true
 ```
 
+Avec `DEBUG_SQL=true`, les requêtes s'affichent sans leurs paramètres (MED-288), et les lignes de résultat ne sont pas écrites : un jeton ou un secret lu en base n'arrive pas dans les journaux.
+
 Sans `DEBUG_SQL`, SQLAlchemy ne produit plus que ses avertissements et ses erreurs (MED-164) : à `DEBUG`, il fabriquait un enregistrement de log par requête, aussitôt jeté par le filtre, ce qui coûtait environ 6 % du temps actif de la passerelle en production.
 
 ---

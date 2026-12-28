@@ -5,12 +5,18 @@ import json
 import logging
 import os
 import queue
+import re
 import sys
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote_plus
 from zoneinfo import ZoneInfo
+
+import httpx
+
+from .config import settings
 
 if TYPE_CHECKING:
     from .services.cache import CacheService
@@ -73,6 +79,25 @@ def store_log_entry(
     pipe.execute()
 
 
+REDACTED = "***"
+_URL_CREDENTIALS = re.compile(r"(?<=://)[^\s/?#]+@")
+_POSTGRES_DETAIL = re.compile(r"(?<=DETAIL:)[^\n]+")
+
+
+def mask_text(text: str) -> str:
+    """Retire d'une ligne ou d'une trace ce qu'une exception recopie d'elle-même (MED-288).
+
+    Au formatage, donc pour tous les loggers : « utilisateur:motdepasse@ » des URL (les erreurs httpx citent l'URL
+    appelée, l'adresse d'un export peut porter ses identifiants) et le DETAIL de PostgreSQL, qui cite la ligne
+    refusée, client_secret compris, sans que hide_parameters la voie.
+    """
+    if "://" in text and "@" in text:
+        text = _URL_CREDENTIALS.sub(f"{REDACTED}@", text)
+    if "DETAIL:" in text:
+        text = _POSTGRES_DETAIL.sub(f"  {REDACTED}", text)
+    return text
+
+
 class LocalTimeFormatter(logging.Formatter):
     """Custom formatter that uses Europe/Paris timezone and centers the level name."""
 
@@ -96,7 +121,7 @@ class LocalTimeFormatter(logging.Formatter):
         right_padding = total_padding // 2  # Round down
 
         record.levelname = " " * left_padding + levelname + " " * right_padding
-        return super().format(record)
+        return mask_text(super().format(record))
 
 
 class SQLAlchemyFilter(logging.Filter):
@@ -120,6 +145,66 @@ class SQLAlchemyFilter(logging.Filter):
             return False
 
         return True
+
+
+# MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…)
+SENSITIVE_QUERY_KEYS = frozenset(
+    {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password"}
+)
+_SLACK_HOST = "hooks.slack.com"
+# « ? » d'une URL passée en paramètre, encodé ou non : /login?redirect=/oauth/callback%3Fcode%3D…
+_NESTED_QUERY = re.compile(r"(?:\?|%(?:25)*3f).*", re.IGNORECASE | re.DOTALL)
+
+
+def _redact_pair(pair: str) -> str:
+    key, equals, _ = pair.partition("=")
+    if equals and unquote_plus(key).lower() in SENSITIVE_QUERY_KEYS:
+        return f"{key}={REDACTED}"
+    return _NESTED_QUERY.sub(f"?{REDACTED}", pair)
+
+
+def _host(url: str) -> str:
+    """Hôte d'une URL, sans identifiants ni port (urlsplit lève sur une URL mal formée)."""
+    authority = url.partition("://")[2].partition("/")[0]
+    return authority.rpartition("@")[2].partition(":")[0].lower()
+
+
+def redact_url(url: str) -> str:
+    """URL (ou chemin) sans ses valeurs sensibles : paramètres et chemin d'un webhook Slack."""
+    base, question, query = url.partition("?")
+    scheme, separator, rest = base.partition("://")
+    if separator:
+        host, _, path = rest.partition("/")
+        if path and _host(base) in (_SLACK_HOST, _host(settings.SLACK_WEBHOOK_URL)):
+            base = f"{scheme}://{host}/{REDACTED}"  # le chemin du webhook EST le secret
+    if question:
+        query = "&".join(map(_redact_pair, query.split("&")))
+    return f"{base}{question}{query}"
+
+
+class UrlSecretsFilter(logging.Filter):
+    """Masque les valeurs sensibles des URL que uvicorn (accès HTTP et WebSocket) et httpx (appels sortants) écrivent.
+
+    Posé sur ces trois loggers seulement : aucune autre ligne ne paie son coût. Il ne doit jamais lever, une
+    exception ici remonterait à la requête en cours.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._redact(arg) for arg in record.args)
+        return True
+
+    @staticmethod
+    def _redact(arg: object) -> object:
+        if isinstance(arg, httpx.URL):
+            return redact_url(str(arg))
+        if isinstance(arg, str) and ("?" in arg or "://" in arg):
+            return redact_url(arg)
+        return arg
+
+
+# Une seule instance : addFilter ignore un filtre déjà posé, setup_logging peut donc être rappelé
+_URL_SECRETS_FILTER = UrlSecretsFilter()
 
 
 class RedisLogHandler(logging.Handler):
@@ -172,7 +257,7 @@ class RedisLogHandler(logging.Handler):
 
         try:
             # Filter out HTTP request logs for specific endpoints to avoid recursion
-            message = record.getMessage()
+            message = mask_text(record.getMessage())
             # Match HTTP method patterns like "GET /admin/logs", "POST /admin/logs", etc.
             http_patterns = [
                 'GET /admin/logs', 'POST /admin/logs', 'PUT /admin/logs', 'DELETE /admin/logs',
@@ -201,7 +286,7 @@ class RedisLogHandler(logging.Handler):
 
             # Add exception info if available
             if record.exc_info:
-                log_entry["exception"] = logging.Formatter().formatException(record.exc_info)
+                log_entry["exception"] = mask_text(logging.Formatter().formatException(record.exc_info))
 
             self._queue.put_nowait((original_levelname, json.dumps(log_entry)))
 
@@ -262,9 +347,10 @@ def setup_logging(debug_sql: bool = False, cache_service: "CacheService | None" 
     console_handler.setFormatter(formatter)
     console_handler.addFilter(sql_filter)
 
-    # Configure root logger
+    # MED-288 : INFO pour tout ce qui n'est pas listé dans app_loggers. À DEBUG, les bibliothèques écrivaient dans
+    # app.log les trames WebSocket (jeton Home Assistant), les en-têtes de réponse (cookies) et les paramètres SQL.
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.DEBUG)
+    root_logger.setLevel(logging.INFO)
 
     # Remove existing handlers to avoid duplicates
     root_logger.handlers.clear()
@@ -283,21 +369,26 @@ def setup_logging(debug_sql: bool = False, cache_service: "CacheService | None" 
         redis_handler.addFilter(sql_filter)
         root_logger.addHandler(redis_handler)
 
-    # Configure all application loggers to propagate to root
-    app_loggers = [
-        "src",
-        "uvicorn",
-        "uvicorn.access",
-        "uvicorn.error",
-        "fastapi",
-        "sqlalchemy",
-    ]
+    # Configure all application loggers to propagate to root. uvicorn reste à INFO (MED-288) : à DEBUG, uvicorn.error
+    # écrit la poignée de main WebSocket, cookie de session compris, même quand la connexion est refusée.
+    app_loggers = {
+        "src": logging.DEBUG,
+        "uvicorn": logging.INFO,
+        "uvicorn.access": logging.INFO,
+        "uvicorn.error": logging.INFO,
+        "fastapi": logging.DEBUG,
+        "sqlalchemy": logging.DEBUG,
+    }
 
-    for logger_name in app_loggers:
+    for logger_name, level in app_loggers.items():
         logger = logging.getLogger(logger_name)
         logger.handlers.clear()
-        logger.setLevel(logging.DEBUG)
+        logger.setLevel(level)
         logger.propagate = True
+
+    # uvicorn.error porte les lignes « WebSocket /chemin?… » que uvicorn.access ne voit pas
+    for logger_name in ("uvicorn.access", "uvicorn.error", "httpx"):
+        logging.getLogger(logger_name).addFilter(_URL_SECRETS_FILTER)
 
     # MED-164 : à DEBUG, SQLAlchemy fabrique un LogRecord par requête et par ligne de résultat, que
     # sql_filter jette ensuite (environ 6 % du temps actif de la boucle mesuré par py-spy en prod).

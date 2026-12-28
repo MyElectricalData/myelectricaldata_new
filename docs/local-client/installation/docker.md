@@ -248,6 +248,34 @@ Si l'interface ou l'API s'arrête, le conteneur s'arrête avec elle et Docker le
 
 Vérifier que `MED_CLIENT_ID` et `MED_CLIENT_SECRET` sont corrects dans `.env`, puis `docker compose -f docker-compose.client.yml up -d`.
 
+### Erreur 502 ou 504 sur `/api`
+
+Le journal d'accès de nginx dit pourquoi l'API n'a pas répondu, à la fin de la ligne :
+
+```bash
+# Image unique
+docker compose -f docker-compose.client.yml logs client | grep -E '" 50[0-9] '
+# Deux conteneurs (docker-compose.yml, docker-compose.sqlite.yml) : le service frontend
+docker compose -f docker-compose.sqlite.yml logs frontend | grep -E '" 50[0-9] '
+```
+
+```text
+"GET /api/pdl HTTP/1.1" 504 160 "-" "Mozilla/5.0" "-" upstream_addr="172.18.0.3:8000" upstream_status="504" upstream_connect_time="0.000" upstream_response_time="300.001"
+```
+
+`upstream_connect_time="-"` signifie que la connexion à l'API n'a jamais abouti ; un nombre, que l'API l'a acceptée.
+
+| Code | `upstream_addr` | `upstream_connect_time` | `upstream_response_time` | Cause |
+|------|-----------------|-------------------------|--------------------------|-------|
+| 502 | `-` | `-` | `-` | Nom du backend introuvable : conteneur `backend` arrêté ou `API_PROXY_URL` faux |
+| 502 | une adresse | `-` | `0.000` | Connexion refusée : l'API n'écoute pas (encore en démarrage, ou plantée) |
+| 504 | une adresse | `-` | environ 60 s | Délai de connexion dépassé : réseau entre les deux conteneurs |
+| 504 | une adresse | un nombre | environ 300 s | Délai de réponse dépassé : l'API traite la requête trop longtemps |
+| 502 | une adresse | un nombre | un nombre | L'API a coupé la connexion sans répondre (process arrêté en cours de requête) |
+| 500 ou autre | une adresse | un nombre | un nombre | Erreur renvoyée par l'API : lire ses logs |
+
+`upstream_status` reprend le code vu par nginx côté API. Les valeurs sensibles (paramètres d'URL, Referer) ne sont pas écrites, et la cause n'apparaît pas dans le journal d'erreurs de nginx, limité au niveau `crit` pour `/api`.
+
 ### Erreur 405 ou page d'accueil à la place de l'API
 
 Les appels `/api` doivent atteindre l'API. Avec `docker-compose.client.yml`, c'est interne au conteneur : mettre l'image à jour (`docker compose pull`). En deux conteneurs, vérifier que le service `frontend` a bien `API_PROXY_URL=http://backend:8000` et que l'image frontend est à jour.

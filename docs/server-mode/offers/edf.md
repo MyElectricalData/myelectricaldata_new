@@ -40,13 +40,30 @@ EDF est le fournisseur historique d'electricite en France. Le scraper recupere l
 3. Parse les sections "Option Base", "Option Heures Creuses", "Option Tempo"
 4. Extrait les prix en centimes et convertit en euros
 
-```python
-# Format PDF: "3 11,73 19,52" (power subscription price_centimes)
-match = re.match(r'^\s*(\d+)\s+([\d,\.]+)\s+([\d,\.]+)', line)
-power = int(match.group(1))  # 3
-subscription = float(match.group(2).replace(',', '.'))  # 11.73
-kwh_price = float(match.group(3).replace(',', '.')) / 100  # 0.1952
-```
+Les tableaux Base et Heures Creuses sont côte à côte et n'ont pas forcément les mêmes puissances. Le nombre de
+valeurs d'une ligne dit ce qu'elle porte :
+
+| Valeurs | Contenu | Exemple (grille du 01/08/2026) |
+|---------|---------|--------------------------------|
+| 3 | Base : puissance, abonnement, prix | `36 53,88 19,85` |
+| 4 | Heures Creuses : puissance, abonnement, HP, HC | `36 53,88 21,42 15,89` |
+| 7 | Base, puis Heures Creuses | `9 19,88 19,85 6 15,86 21,42 15,89` |
+| 8 | Tempo : puissance, abonnement, puis HC et HP bleu, blanc, rouge | `6 15,80 13,56 16,54 15,36 19,21 16,15 72,95` |
+
+### Garde-fou de la grille Tarif Bleu
+
+Tout le scraping EDF échoue (`GrilleInattendueError`, aucune offre rendue, catalogue intact) si :
+
+- une ligne de tarif a un autre nombre de valeurs ;
+- une puissance est inconnue ou en double ;
+- une option (Base, Heures Creuses, Tempo) n'a aucune ligne.
+
+Le motif s'affiche dans Admin > Offres. Si EDF a changé sa grille : ajouter son texte aux fixtures
+(`apps/api/tests/fixtures/edf_2026/`), puis adapter le lecteur.
+
+Non couvert : une puissance entièrement absente du PDF, ou un PDF Tarif Bleu introuvable ou illisible alors que
+celui de Zen Week-End est lu (résultat partiel). L'aperçu montre alors ces offres comme absentes du site : elles restent
+ouvertes tant que l'admin ne les coche pas.
 
 ### Parsing PDF Zen Week-End
 
@@ -58,7 +75,7 @@ Structure avec 2 tableaux cote a cote:
 
 3, 6, 9, 12, 15, 18, 24, 30, 36 kVA
 
-> **Note**: Option Heures Creuses et Tempo disponibles a partir de 6 kVA
+> **Note**: Option Heures Creuses disponible à partir de 3 kVA (grille du 01/08/2026), Tempo à partir de 6 kVA
 
 ## Historique des grilles reglementees
 
@@ -89,6 +106,8 @@ jour du changement (minuit), sans modifier les prix de l'ancienne : les jours pa
 chevauchement entre deux grilles fausse les jours concernes.
 
 ## Donnees de fallback
+
+Constantes `FALLBACK_PRICES` du scraper, jamais servies : un scraping EDF en échec ne rend aucune offre.
 
 Prix TTC mis a jour au 1er aout 2025 (-3.17% sur le kWh).
 

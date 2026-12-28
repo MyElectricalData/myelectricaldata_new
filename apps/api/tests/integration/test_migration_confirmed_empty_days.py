@@ -80,12 +80,13 @@ def test_downgrade_retire_table_et_conserve_les_autres(tmp_path):
     path = tmp_path / "client.db"
     url = f"sqlite+aiosqlite:///{path}"
     execute(url, "upgrade", "head")
+    execute(url, "downgrade", rev.revision)
     before = tables(path)
     assert TABLE in before
     execute(url, "downgrade", parent(rev))
     after = tables(path)
     assert TABLE not in after
-    assert before - {TABLE} <= after
+    assert after == before - {TABLE}
 
 
 def test_migration_genere_sql_postgresql_hors_ligne():

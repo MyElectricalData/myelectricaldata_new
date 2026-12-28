@@ -10,7 +10,7 @@ Le comparateur de tarifs permet de récupérer automatiquement les grilles tarif
 
 ## Fournisseurs Intégrés
 
-- **EDF** - Tarifs réglementés (Tarif Bleu) + Zen Week-End - 49 offres
+- **EDF** - Tarifs réglementés (Tarif Bleu) + Zen Week-End - 51 offres
 - **Enercoop** - Électricité 100% renouvelable et coopérative - 33 offres
 - **TotalEnergies** - Offres de marché (Verte Fixe, Online) - 34 offres
 - **Priméo Énergie** - Offre fixe avec -20% de réduction - 17 offres
@@ -97,24 +97,22 @@ Cette commande crée les 8 fournisseurs dans la base de données avec leurs URLs
 
 #### Via l'API
 
-**Mettre à jour tous les fournisseurs :**
+Les tarifs se mettent à jour un fournisseur à la fois, en deux temps (MED-282) :
 
 ```bash
-POST /api/admin/offers/refresh
+# 1. Aperçu, sans écriture : rend l'empreinte (fingerprint), les clés et les identifiants
+GET /api/admin/offers/preview?provider=EDF
+
+# 2. Application de cet aperçu
+POST /api/admin/offers/apply?provider=EDF
+{ "fingerprint": "...", "create": [], "close": [] }
 ```
 
-**Mettre à jour un fournisseur spécifique :**
-
-```bash
-POST /api/admin/offers/refresh?provider=EDF
-POST /api/admin/offers/refresh?provider=Enercoop
-POST /api/admin/offers/refresh?provider=TotalEnergies
-POST /api/admin/offers/refresh?provider=Priméo Énergie
-POST /api/admin/offers/refresh?provider=Engie
-POST /api/admin/offers/refresh?provider=ALPIQ
-POST /api/admin/offers/refresh?provider=Alterna
-POST /api/admin/offers/refresh?provider=Ekwateur
-```
+- Sans choix, seules les mises à jour de prix annoncées sont écrites.
+- Une nouvelle offre n'est créée que si sa clé est dans `create`.
+- Une offre absente du site n'est fermée que si son identifiant est dans `close`.
+- Les prix de secours (`used_fallback`) sont montrés mais refusés à l'application.
+- Un aperçu périmé est refusé (`PREVIEW_STALE`) : le relancer.
 
 **Réponse :**
 
@@ -122,29 +120,16 @@ POST /api/admin/offers/refresh?provider=Ekwateur
 {
   "success": true,
   "data": {
-    "message": "Updated 8 providers (0 failed)",
-    "providers_updated": 8,
-    "providers_failed": 0,
-    "total_offers_created": 236,
-    "total_offers_updated": 0,
-    "results": {
-      "EDF": {
-        "success": true,
-        "provider": "EDF",
-        "offers_created": 49,
-        "offers_updated": 0,
-        "total_offers": 49,
-        "updated_at": "2025-11-22T10:00:00Z"
-      },
-      "Ekwateur": {
-        "success": true,
-        "provider": "Ekwateur",
-        "offers_created": 18,
-        "offers_updated": 0,
-        "total_offers": 18,
-        "updated_at": "2025-11-22T10:05:00Z"
-      }
-    }
+    "message": "Successfully updated EDF (from cache)",
+    "result": {
+      "success": true,
+      "provider": "EDF",
+      "offers_created": 25,
+      "offers_updated": 0,
+      "offers_closed": 25,
+      "updated_at": "2026-12-24T10:00:00Z"
+    },
+    "used_cache": true
   }
 }
 ```
@@ -153,7 +138,7 @@ POST /api/admin/offers/refresh?provider=Ekwateur
 
 La page `/admin/offers` permet de :
 - Prévisualiser les changements avant application (bouton "Prévisualiser")
-- Rafraîchir les tarifs d'un fournisseur (bouton "Rafraîchir")
+- Appliquer l'aperçu, en cochant les offres à créer ou à fermer
 - Modifier les URLs des scrapers si nécessaire
 - Voir les dates des tarifs dans chaque tuile fournisseur
 
@@ -230,9 +215,10 @@ Par défaut, seuls les administrateurs ont accès à ces endpoints.
 
 Le système conserve un historique des tarifs :
 
-- **Nouvelles offres** → Créées avec `valid_from` = date du jour
-- **Offres existantes** → `valid_to` est défini lors de la mise à jour
-- **Offres inactives** → `is_active = false`
+- **Nouvelle grille** → `valid_from` = minuit (heure de Paris) du jour lu chez le fournisseur, du jour courant si la lecture n'est pas datée
+- **Grille remplacée** → `valid_to` = la veille à 23:59:59, elle reste `is_active`
+- **Offre absente du site et cochée** → `valid_to` = fin du jour, elle reste `is_active`
+- **Prix inchangés** → aucune écriture
 
 Cela permet de :
 - Comparer l'évolution des prix dans le temps
@@ -258,7 +244,7 @@ uv run pytest tests/services/test_price_scrapers/ -v
 
 ### Mise à Jour des Tarifs Statiques
 
-Lorsque les fournisseurs changent leurs tarifs, mettre à jour les constantes `FALLBACK_PRICES` dans chaque scraper :
+Les constantes `FALLBACK_PRICES` servent à l'aperçu quand un fournisseur est illisible : **elles ne sont jamais appliquées au catalogue**. Pour changer un tarif, réparer la lecture du scraper (ou passer par une contribution). Les constantes de secours sont dans chaque scraper :
 
 - `apps/api/src/services/price_scrapers/edf_scraper.py`
 - `apps/api/src/services/price_scrapers/enercoop_scraper.py`

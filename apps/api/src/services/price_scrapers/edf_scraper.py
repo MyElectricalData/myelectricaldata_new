@@ -8,6 +8,21 @@ from datetime import datetime, UTC
 
 from .base import BasePriceScraper, OfferData, run_sync_in_thread
 
+# Puissances souscrites (kVA) de la grille Tarif Bleu
+PUISSANCES = {3, 6, 9, 12, 15, 18, 24, 30, 36}
+
+# Ligne de tarif : une puissance entière suivie d'un abonnement décimal (« 6 15,86 … »)
+LIGNE_TARIF = re.compile(r"(?<!\S)\d+\s+\d+[.,]\d")
+NOMBRE = re.compile(r"\d+(?:[.,]\d+)?")
+
+
+class GrilleInattendueError(Exception):
+    """La grille Tarif Bleu a une ligne de tarif illisible ou une option sans aucune ligne (MED-281).
+
+    Elle interrompt tout le scraping EDF : un résultat partiel montrerait comme absentes du site
+    des offres seulement mal lues. Un seul argument, le message : l'erreur revient du processus de lecture du PDF (pickle).
+    """
+
 
 class EDFPriceScraper(BasePriceScraper):
     """Scraper for EDF regulated tariffs (Tarif Bleu) and market offers (Zen Week-End)"""
@@ -134,6 +149,7 @@ class EDFPriceScraper(BasePriceScraper):
             List[OfferData]: List of all EDF offers (Tarif Bleu + Zen Week-End)
 
         Raises:
+            GrilleInattendueError: If a Tarif Bleu row or option cannot be read (no partial result)
             Exception: If scraping fails for any reason
         """
         all_offers = []
@@ -161,6 +177,9 @@ class EDFPriceScraper(BasePriceScraper):
                             offer.offer_url = tarif_bleu_url
                         self.logger.info(f"Successfully scraped {len(tarif_bleu_offers)} Tarif Bleu offers from PDF")
                         all_offers.extend(tarif_bleu_offers)
+            except GrilleInattendueError as e:
+                self.logger.error(f"Scraping EDF interrompu : {e}")
+                raise
             except Exception as e:
                 error_msg = f"Erreur lors du scraping du Tarif Bleu : {str(e)}"
                 self.logger.error(error_msg, exc_info=True)
@@ -211,6 +230,9 @@ class EDFPriceScraper(BasePriceScraper):
 
         Returns:
             List[OfferData]: Extracted offers or empty list if parsing fails
+
+        Raises:
+            GrilleInattendueError: If a tariff row does not have the expected shape, or an option has no row
         """
         try:
             offers = []
@@ -221,8 +243,17 @@ class EDFPriceScraper(BasePriceScraper):
                 for page in pdf.pages:
                     text += page.extract_text() or ""
 
-                # Extract BASE prices (Option Base)
-                base_prices = self._extract_base_prices(text)
+                base_prices, hc_hp_prices = self._extract_base_and_hc_hp_prices(text)
+                tempo_prices = self._extract_tempo_prices(text)
+
+                options = {"Base": base_prices, "Heures Creuses": hc_hp_prices, "Tempo": tempo_prices}
+                missing = [option for option, prices in options.items() if not prices]
+                if missing:
+                    raise GrilleInattendueError(
+                        f"Option sans aucune ligne dans la grille Tarif Bleu : {', '.join(missing)}"
+                    )
+
+                # BASE prices (Option Base)
                 if base_prices:
                     for power, prices in base_prices.items():
                         offers.append(
@@ -237,8 +268,7 @@ class EDFPriceScraper(BasePriceScraper):
                             )
                         )
 
-                # Extract HC/HP prices (Option Heures Creuses)
-                hc_hp_prices = self._extract_hc_hp_prices(text)
+                # HC/HP prices (Option Heures Creuses)
                 if hc_hp_prices:
                     for power, prices in hc_hp_prices.items():
                         offers.append(
@@ -254,8 +284,7 @@ class EDFPriceScraper(BasePriceScraper):
                             )
                         )
 
-                # Extract TEMPO prices
-                tempo_prices = self._extract_tempo_prices(text)
+                # TEMPO prices (Option Tempo)
                 if tempo_prices:
                     for power, prices in tempo_prices.items():
                         offers.append(
@@ -277,145 +306,98 @@ class EDFPriceScraper(BasePriceScraper):
 
             return offers if offers else []
 
+        except GrilleInattendueError:
+            raise
         except Exception as e:
             self.logger.error(f"Error parsing PDF: {e}")
             return []
 
-    def _extract_base_prices(self, text: str) -> dict:
-        """Extract BASE tariff prices from PDF text"""
-        prices = {}
-        try:
-            # Look for "Option Base" section
-            lines = text.split('\n')
-            in_base_section = False
+    @staticmethod
+    def _read_row(line: str) -> list[float] | None:
+        """
+        Nombres d'une ligne de tarif, mots collés par l'extraction ignorés ; None si ce n'en est pas une
 
-            for line in lines:
-                # Detect Option Base section
-                if 'Option Base' in line:
-                    in_base_section = True
-                    continue
+        Une ligne faite uniquement de nombres en est toujours une, même réduite à sa puissance (« 36 »).
+        """
+        tokens = line.split()
+        numbers = [float(token.replace(',', '.')) for token in tokens if NOMBRE.fullmatch(token)]
+        only_numbers = bool(numbers) and len(numbers) == len(tokens)
+        return numbers if only_numbers or LIGNE_TARIF.search(line) else None
 
-                # Stop at next section
-                if in_base_section and ('Option Heures' in line or 'Option Tempo' in line):
-                    break
+    @staticmethod
+    def _add_row(prices: dict, values: list[float], keys: tuple[str, ...], line: str) -> None:
+        """
+        Add one table row (power, monthly subscription, then prices in cents) to prices
 
-                if in_base_section:
-                    # Match lines like: "3 11,73 19,52"
-                    # Format: power subscription price_centimes
-                    match = re.match(r'^\s*(\d+)\s+([\d,\.]+)\s+([\d,\.]+)', line)
-                    if match:
-                        power = int(match.group(1))
-                        if power in [3, 6, 9, 12, 15, 18, 24, 30, 36]:
-                            subscription = float(match.group(2).replace(',', '.'))
-                            # Prix en centimes, on divise par 100
-                            kwh_price_centimes = float(match.group(3).replace(',', '.'))
-                            kwh_price = kwh_price_centimes / 100
+        Une puissance inconnue ou déjà lue est refusée : une ligne HC/HP amputée d'un prix a autant
+        de valeurs qu'une ligne Base et écraserait le vrai prix Base.
+        """
+        power, subscription, *cents = values
+        if power not in PUISSANCES or power in prices:
+            raise GrilleInattendueError(f"Puissance inconnue ou en double dans la grille Tarif Bleu : « {line} »")
+        prices[int(power)] = {
+            "subscription": subscription,
+            **{key: value / 100 for key, value in zip(keys, cents, strict=True)},
+        }
 
-                            prices[power] = {
-                                "subscription": subscription,
-                                "kwh": kwh_price
-                            }
+    def _extract_base_and_hc_hp_prices(self, text: str) -> tuple[dict, dict]:
+        """
+        Extract BASE and HC/HP tariff prices from PDF text
 
-            return prices
-        except Exception as e:
-            self.logger.error(f"Error extracting BASE prices: {e}")
-            return {}
+        Les deux tableaux sont côte à côte et n'ont pas forcément les mêmes puissances. Le nombre de
+        valeurs d'une ligne dit ce qu'elle porte :
+          3 = Base                "36 53,88 19,85"
+          4 = Heures Creuses      "36 53,88 21,42 15,89"
+          7 = Base puis HC        "9 19,88 19,85 6 15,86 21,42 15,89"
+        Un seul des deux intitulés suffit à ouvrir la lecture : l'autre peut changer de libellé.
+        """
+        base_prices: dict = {}
+        hc_hp_prices: dict = {}
+        in_section = False
 
-    def _extract_hc_hp_prices(self, text: str) -> dict:
-        """Extract HC/HP tariff prices from PDF text"""
-        prices = {}
-        try:
-            lines = text.split('\n')
-            in_hc_section = False
+        for line in text.split('\n'):
+            if 'Option Base' in line or 'Option Heures Creuses' in line:
+                in_section = True
+                continue
+            if in_section and 'Option Tempo' in line:
+                break
+            values = self._read_row(line) if in_section else None
+            if values is None:
+                continue
+            if len(values) not in (3, 4, 7):
+                raise GrilleInattendueError(
+                    f"Ligne Base / Heures Creuses inattendue dans la grille Tarif Bleu : « {line} »"
+                )
+            if len(values) != 4:
+                self._add_row(base_prices, values[:3], ("kwh",), line)
+            if len(values) != 3:
+                self._add_row(hc_hp_prices, values[-4:], ("hp", "hc"), line)
 
-            for line in lines:
-                # Detect Option Heures Creuses section
-                if 'Option Heures Creuses' in line:
-                    in_hc_section = True
-                    continue
-
-                # Stop at next section
-                if in_hc_section and 'Option Tempo' in line:
-                    break
-
-                if in_hc_section:
-                    # Les lignes HC/HP sont dans un tableau avec BASE à gauche
-                    # Format: BASE_power BASE_abo BASE_prix HC_power HC_abo HC_hp HC_hc
-                    # Exemple: "6 15,47 19,52 6 15,74 20,81 16,35"
-                    # On cherche la partie HC (après les 3 premiers chiffres de BASE)
-                    parts = line.split()
-                    if len(parts) >= 7:
-                        try:
-                            # Les 3 premiers sont BASE, les 4 suivants sont HC_HP
-                            power = int(parts[3])
-                            if power in [6, 9, 12, 15, 18, 24, 30, 36]:
-                                subscription = float(parts[4].replace(',', '.'))
-                                hp_price_centimes = float(parts[5].replace(',', '.'))
-                                hc_price_centimes = float(parts[6].replace(',', '.'))
-
-                                prices[power] = {
-                                    "subscription": subscription,
-                                    "hp": hp_price_centimes / 100,
-                                    "hc": hc_price_centimes / 100
-                                }
-                        except (ValueError, IndexError):
-                            continue
-
-            return prices
-        except Exception as e:
-            self.logger.error(f"Error extracting HC/HP prices: {e}")
-            return {}
+        return base_prices, hc_hp_prices
 
     def _extract_tempo_prices(self, text: str) -> dict:
-        """Extract TEMPO tariff prices from PDF text"""
-        prices = {}
-        try:
-            lines = text.split('\n')
-            in_tempo_section = False
+        """Extract TEMPO tariff prices from PDF text (8 values per row)"""
+        prices: dict = {}
+        in_section = False
 
-            for line in lines:
-                # Detect Option Tempo section
-                if 'Option Tempo' in line:
-                    in_tempo_section = True
-                    continue
+        for line in text.split('\n'):
+            if 'Option Tempo' in line:
+                in_section = True
+                continue
+            # Stop at Majoration or end of section
+            if in_section and ('Majoration' in line or 'EDF SA' in line):
+                break
+            values = self._read_row(line) if in_section else None
+            if values is None:
+                continue
+            # Example: "6 15,80 13,56 16,54 15,36 19,21 16,15 72,95"
+            if len(values) != 8:
+                raise GrilleInattendueError(f"Ligne Tempo inattendue dans la grille Tarif Bleu : « {line} »")
+            self._add_row(
+                prices, values, ("blue_hc", "blue_hp", "white_hc", "white_hp", "red_hc", "red_hp"), line
+            )
 
-                # Stop at Majoration or end of section
-                if in_tempo_section and ('Majoration' in line or 'EDF SA' in line):
-                    break
-
-                if in_tempo_section:
-                    # Match lines like: "6 15,50 12,32 14,94 13,91 17,30 14,60 64,68"
-                    # Format: power subscription bleu_hc bleu_hp blanc_hc blanc_hp rouge_hc rouge_hp
-                    match = re.match(
-                        r'^\s*(\d+)\s+([\d,\.]+)\s+([\d,\.]+)\s+([\d,\.]+)\s+([\d,\.]+)\s+([\d,\.]+)\s+([\d,\.]+)\s+([\d,\.]+)',
-                        line
-                    )
-                    if match:
-                        power = int(match.group(1))
-                        if power in [6, 9, 12, 15, 18, 24, 30, 36]:
-                            subscription = float(match.group(2).replace(',', '.'))
-                            # Tous les prix sont en centimes
-                            blue_hc = float(match.group(3).replace(',', '.')) / 100
-                            blue_hp = float(match.group(4).replace(',', '.')) / 100
-                            white_hc = float(match.group(5).replace(',', '.')) / 100
-                            white_hp = float(match.group(6).replace(',', '.')) / 100
-                            red_hc = float(match.group(7).replace(',', '.')) / 100
-                            red_hp = float(match.group(8).replace(',', '.')) / 100
-
-                            prices[power] = {
-                                "subscription": subscription,
-                                "blue_hc": blue_hc,
-                                "blue_hp": blue_hp,
-                                "white_hc": white_hc,
-                                "white_hp": white_hp,
-                                "red_hc": red_hc,
-                                "red_hp": red_hp,
-                            }
-
-            return prices
-        except Exception as e:
-            self.logger.error(f"Error extracting TEMPO prices: {e}")
-            return {}
+        return prices
 
     def _parse_zen_weekend_pdf(self, pdf_content: bytes) -> List[OfferData]:
         """

@@ -37,7 +37,7 @@ La page `/admin/offers` affiche :
 | Nom | Nom du fournisseur |
 | Offres actives | Nombre d'offres actives |
 | Dernière MàJ | Date du dernier scraping |
-| Actions | Preview / Refresh / Edit |
+| Actions | Preview / Edit |
 
 ### Actions disponibles
 
@@ -50,19 +50,19 @@ Fournisseur → Actions → Preview
 Exécute le scraper en mode simulation :
 - Récupère les nouvelles offres
 - Compare avec les offres existantes
-- Affiche les différences (ajouts/modifications/suppressions)
+- Affiche les mises à jour, les nouvelles offres, les offres absentes du site et les conflits
 - **Ne modifie pas la base de données**
 
-#### Refresh
+#### Appliquer les changements
 
 ```
-Fournisseur → Actions → Refresh
+Aperçu → Appliquer les changements
 ```
 
-Exécute le scraper et applique les changements :
-- Met à jour les prix des offres existantes
-- Ajoute les nouvelles offres
-- Désactive les offres supprimées
+Applique exactement l'aperçu affiché :
+- Met à jour les prix des offres existantes (l'ancienne grille est close la veille)
+- Ajoute les nouvelles offres **cochées**
+- Ferme les offres absentes du site **cochées**, les autres restent ouvertes
 
 #### Edit URLs
 
@@ -189,22 +189,7 @@ class NewProviderScraper(BaseScraper):
 
 ## Mise à jour automatique
 
-Un job planifié met à jour les offres quotidiennement :
-
-```python
-# Exécuté à 2h du matin
-scheduler.add_job(
-    scraper_service.update_all_offers,
-    trigger=CronTrigger(hour=2, minute=0),
-)
-```
-
-### Désactiver la mise à jour automatique
-
-```bash
-# Variable d'environnement
-DISABLE_OFFER_SCRAPER=true
-```
+Aucune : les offres ne sont jamais mises à jour par une tâche planifiée. Un administrateur prévisualise puis applique les changements, un fournisseur à la fois.
 
 ---
 
@@ -253,7 +238,6 @@ GET /api/energy-providers
 ### Déclencher un refresh (admin)
 
 ```bash
-POST /api/admin/offers/refresh
-POST /api/admin/offers/refresh?provider=edf
-POST /api/admin/offers/preview  # DRY RUN
+GET /api/admin/offers/preview?provider=EDF    # DRY RUN, rend l'empreinte
+POST /api/admin/offers/apply?provider=EDF   # corps : fingerprint, create, close
 ```

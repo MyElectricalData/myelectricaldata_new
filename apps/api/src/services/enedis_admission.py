@@ -43,6 +43,8 @@ KEY = "enedis:admission:slots"
 PERIOD_MS = 1000
 # Valeur de ENEDIS_QUEUE_MAX_WAIT = 0 (file sans borne) et des appels `bounded=False` : une heure, jamais un refus
 UNBOUNDED_WAIT_SECONDS = 3600.0
+# Refus propres à l'admission et à la file, inconnus des compteurs d'enedis_quota (MED-280)
+REFUSAL_REASONS = frozenset({"queue_full", "user_inflight"})
 # Une ligne « Valkey indisponible » à l'entrée dans chaque sorte de panne, puis une par minute (avec le nombre d'admissions tues)
 FALLBACK_LOG_INTERVAL_SECONDS = 60.0
 _STORE_ERRORS = (RedisError, OSError)

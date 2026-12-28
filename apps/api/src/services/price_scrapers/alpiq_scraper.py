@@ -103,6 +103,7 @@ class AlpiqScraper(BasePriceScraper):
 
         # Return offers if we got any
         if all_offers:
+            self.flag_hardcoded_prices("abonnements non lus dans les PDF Alpiq")
             return all_offers
 
         # Use fallback data if scraping failed

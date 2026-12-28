@@ -206,25 +206,46 @@ export interface Contribution {
   messages?: ContributionMessage[]
 }
 
-export interface OfferChange {
-  offer_name: string
+/** Offre d'un aperçu de synchronisation, avec les prix propres à son type. */
+export type OfferChange = Partial<EnergyOffer> & Pick<EnergyOffer, 'name' | 'offer_type'>
+
+/** Offre lue sur le site sans grille ouverte : créée seulement si sa clé est envoyée. */
+export type NewOfferChange = OfferChange & { key: string }
+
+/** Grille ouverte dont un prix change : corrigée en place le même jour, remplacée sinon. */
+export type UpdatedOfferChange = OfferChange & {
+  id: string
+  action: 'correct' | 'replace'
+  changes: Record<string, { old: number; new: number }>
+}
+
+/** Offre ouverte absente du site : fermée seulement si son identifiant est envoyé. */
+export type AbsentOfferChange = OfferChange & { id: string }
+
+export interface OfferConflict {
+  name: string
   offer_type: string
-  power_kva?: number
-  old_price?: number
-  new_price: number
-  change_type: 'new' | 'update' | 'deactivate'
-  subscription_price?: number
+  power_kva?: number | null
+  reason: 'older_date' | 'missing_price' | 'duplicate_scraped' | 'duplicate_open'
 }
 
 export interface RefreshPreview {
   provider: string
-  new_offers: OfferChange[]
-  updated_offers: OfferChange[]
-  deactivated_offers: OfferChange[]
-  total_changes: number
+  fingerprint: string
+  new_offers: NewOfferChange[]
+  updated_offers: UpdatedOfferChange[]
+  absent_offers: AbsentOfferChange[]
+  conflicts: OfferConflict[]
   last_update?: string
   used_fallback?: boolean
-  fallback_reason?: string
+  fallback_reason?: string | null
+}
+
+/** Aperçu validé par l'admin (empreinte) et ses choix : clés à créer, identifiants à fermer. */
+export interface RefreshChoices {
+  fingerprint: string
+  create: string[]
+  close: string[]
 }
 
 export interface SyncStatus {
@@ -358,10 +379,9 @@ export const energyApi = {
     return apiClient.get('admin/offers/preview', params)
   },
 
-  refreshOffers: async (provider?: string) => {
-    // Provider is passed as query parameter, not body
-    const url = provider ? `admin/offers/refresh?provider=${encodeURIComponent(provider)}` : 'admin/offers/refresh'
-    return apiClient.post(url)
+  refreshOffers: async (provider: string, choices: RefreshChoices) => {
+    // Provider is passed as query parameter, choices in the body
+    return apiClient.post(`admin/offers/apply?provider=${encodeURIComponent(provider)}`, choices)
   },
 
   purgeProviderOffers: async (provider: string) => {

@@ -63,7 +63,7 @@ Le 5/s vers Enedis passe par une file FIFO ; depuis MED-174 son débit est le se
 
 Limite connue : la borne agit avant l'appel Enedis, pas pendant. La latence réelle d'Enedis (jusqu'au timeout httpx de 30 s) et l'attente dans uvicorn avant l'application restent hors budget. Les deux réglages de budget ne sont pas exposés dans le chart Helm (défauts du code, variables d'environnement).
 
-Mesure durable (les logs de prod tournent en moins de 2 h 30) : une ligne WARNING `[ENEDIS STATS]` par heure écoulée et par processus (par API : appels par statut HTTP, `short_circuit` = appels évités, `gateway_total` = compteur de l'heure), et `[ENEDIS 429]` avec les en-têtes de réponse et le corps du premier 429 de l'heure. La liste WARNING des logs Valkey garde 5000 lignes et tourne elle aussi en moins de 3 h : les synthèses du pic du matin (04-07 h UTC) étaient perdues avant 10 h Paris.
+Mesure durable (les logs de prod tournent en moins de 2 h 30) : une ligne WARNING `[ENEDIS STATS]` par heure écoulée et par processus (par API : appels par statut HTTP, `short_circuit` = appels évités par le quota ou une pause, `refused_queue_full` et `refused_user_inflight` = refus de la file et du plafond d'appels en vol, comptés à part depuis MED-280, `gateway_total` = compteur de l'heure), et `[ENEDIS 429]` avec les en-têtes de réponse et le corps du premier 429 de l'heure. La liste WARNING des logs Valkey garde 5000 lignes et tourne elle aussi en moins de 3 h : les synthèses du pic du matin (04-07 h UTC) étaient perdues avant 10 h Paris.
 
 **Synthèse horaire durable (MED-217).** À chaque changement d'heure, chaque processus pousse aussi sa synthèse dans la liste Valkey `enedis:stats:hourly` (LPUSH puis LTRIM à `STATS_HISTORY_MAX` = 672 entrées, environ 14 jours à 2 pods), la plus récente en tête. Une entrée est un JSON `{"hour", "host", "pid", "apis": {<api>: {<compteurs>, "gateway_total"}}}` ; `host` est le nom du pod (`pid` vaut 1 sur tous les pods). Une seule liste, réécrite chaque heure, reste récente pour l'éviction `allkeys-lru` de Valkey. Une panne Valkey à l'écriture est journalisée et n'arrête rien. La ligne `[ENEDIS STATS]` porte aussi `host=` et reste unique par processus et par heure : la bascule d'heure ne se dédouble plus quand plusieurs appels arrivent ensemble (course corrigée en MED-217).
 
@@ -91,6 +91,12 @@ Même avec plusieurs pods, un process par pod saturait son cœur aux rafales (re
 **Valkey indisponible (mode dégradé)** : chaque pod retombe sur un limiteur local de `ENEDIS_FALLBACK_RATE` appels par fenêtre. Limite connue, acceptée : à la bascule, les créneaux déjà réservés dans le seau partagé (jusqu'à 5 s d'avance) partent encore pendant que les pods accordent leur repli, d'où jusqu'à 8 appels reçus par Enedis en 1,0 s pendant UNE fenêtre (mesuré, 2 pods) ; en panne établie, 3 au plus. Par ailleurs, le quota par compte et par jour (`rate_limiter.increment_and_check`) lit Valkey sans garde : pendant la panne, les routes Enedis répondent 500 avant d'atteindre l'admission (hors périmètre de MED-174, antérieur).
 
 Preuve (banc `med174-proof`, Valkey et PostgreSQL réels, faux Enedis qui horodate la réception) : 3 pods, 1050 requêtes en 30 s, à vide et sous 12 boucles CPU, jamais plus de 5 appels reçus en 0,9 s ni en 1,0 s, attente maximale 5,1 s, compteur horaire égal aux appels reçus. La passerelle d'avant (1 pod) recevait 15 à 17 appels en 1,0 s dans le même scénario.
+
+### Lecture groupée des jours (MED-280)
+
+Les jours en cache d'une plage (`{préfixe}:{pdl}:{jour}`) et les marqueurs de jours rejetés se lisent par `MGET`, 32 clés au plus par commande (`MGET_BATCH`), et non plus un `GET` par jour : une courbe de 7 jours refusée faisait 15 allers-retours. Une valeur absente, illisible ou chiffrée avec une autre clé vaut un jour absent, sans toucher aux autres.
+
+**Contrainte de déploiement** : ces clés n'ont pas de hash tag, elles tombent donc dans des slots différents. Valkey doit rester en mode non cluster (serveur seul, réplication ou sentinel). En mode cluster, `MGET` échouerait en `CROSSSLOT` ; l'erreur est avalée comme une panne de lecture, et le cache Enedis serait toujours vide, sans aucune réponse 500 (seule trace : `[CACHE] lecture Valkey impossible`). Une ACL qui retire `mget` aurait le même effet.
 
 ### Activation par défaut (`use_cache`)
 

@@ -56,7 +56,7 @@ async def migrate():
             for url in alpiq_pdf_urls:
                 print(f"   - {url}")
             print("\nNext step: Run the price refresh for ALPIQ:")
-            print("  POST /api/admin/offers/refresh/ALPIQ")
+            print("  Admin > Offres > Prévisualiser")
 
         except Exception as e:
             await db.rollback()

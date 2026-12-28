@@ -181,6 +181,8 @@ class PrimeoEnergiePriceScraper(BasePriceScraper):
         kwh_match = re.search(r"0[,\.]163\d", text)
         if kwh_match:
             kwh_price = float(kwh_match.group(0).replace(",", "."))
+        else:
+            self.flag_hardcoded_prices("prix du kWh en base absent du PDF")
 
         # Find the TTC subscription table (second occurrence of "Abonnement")
         # The TTC table has values starting with "3 kVA11,74" (not "3 kVA8,51" which is HT)
@@ -231,9 +233,7 @@ class PrimeoEnergiePriceScraper(BasePriceScraper):
             30: 46.44,
             36: 54.29,
         }
-        for power in fallback:
-            if power not in subscription_mapping:
-                subscription_mapping[power] = fallback[power]
+        self._fill_missing_subscriptions(subscription_mapping, fallback)
 
         # Build the prices dict with TTC kWh price
         for power, subscription in subscription_mapping.items():
@@ -268,11 +268,15 @@ class PrimeoEnergiePriceScraper(BasePriceScraper):
         hp_match = re.search(r"0[,\.]173\d", text)
         if hp_match:
             hp_price = float(hp_match.group(0).replace(",", "."))
+        else:
+            self.flag_hardcoded_prices("prix du kWh en heures pleines absent du PDF")
 
         hc_price = 0.1380  # Default TTC
         hc_match = re.search(r"0[,\.]138\d", text)
         if hc_match:
             hc_price = float(hc_match.group(0).replace(",", "."))
+        else:
+            self.flag_hardcoded_prices("prix du kWh en heures creuses absent du PDF")
 
         # Split by 'kVA' and parse HC/HP section
         parts = text.split("kVA")
@@ -322,9 +326,7 @@ class PrimeoEnergiePriceScraper(BasePriceScraper):
             30: 47.02,
             36: 54.61,
         }
-        for power in fallback:
-            if power not in subscription_mapping:
-                subscription_mapping[power] = fallback[power]
+        self._fill_missing_subscriptions(subscription_mapping, fallback)
 
         # Build the prices dict (HC/HP is 6+ kVA only)
         for power, subscription in subscription_mapping.items():
@@ -335,6 +337,14 @@ class PrimeoEnergiePriceScraper(BasePriceScraper):
             }
 
         return prices
+
+    def _fill_missing_subscriptions(self, subscriptions: dict, fallback: dict) -> None:
+        """Complete the subscriptions missing from the PDF with hardcoded ones, flagged as fallback prices"""
+        missing = [power for power in fallback if power not in subscriptions]
+        if not missing:
+            return
+        subscriptions.update({power: fallback[power] for power in missing})
+        self.flag_hardcoded_prices(f"abonnement absent du PDF pour {', '.join(map(str, missing))} kVA")
 
     def _get_fallback_offers(self) -> List[OfferData]:
         """Generate offers from fallback pricing data"""

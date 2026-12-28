@@ -1,8 +1,8 @@
-import { useState, useEffect as React_useEffect } from 'react'
+import { useState, useRef, useEffect as React_useEffect } from 'react'
 import * as React from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Zap, Edit2, Trash2, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, CheckSquare, Square, X, Eye, RefreshCw, Loader2, AlertTriangle } from 'lucide-react'
-import { energyApi, type EnergyProvider, type EnergyOffer, type RefreshPreview, type SyncStatus } from '@/api/energy'
+import { energyApi, type EnergyProvider, type EnergyOffer, type OfferConflict, type RefreshChoices, type RefreshPreview, type SyncStatus } from '@/api/energy'
 import { usePermissions } from '@/hooks/usePermissions'
 import { toast } from '@/stores/notificationStore'
 import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
@@ -12,6 +12,23 @@ function parisDay(value?: string | null): string {
   if (!value) return ''
   if (value.length === 10) return value
   return new Date(value).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
+}
+
+/** Jour de Paris au format français (JJ/MM/AAAA). */
+const frenchParisDay = (value?: string | null): string => parisDay(value).split('-').reverse().join('/')
+
+const CONFLICT_REASONS: Record<OfferConflict['reason'], string> = {
+  older_date: 'La date lue sur le site est antérieure à celle de la grille en base.',
+  missing_price: 'Un prix de la grille en base est absent du site alors que d’autres ont changé.',
+  duplicate_scraped: 'Le site donne plusieurs prix différents pour cette offre.',
+  duplicate_open: 'Plusieurs grilles sont ouvertes en base pour cette offre.',
+}
+
+/** Copie d'un ensemble où `value` a été ajoutée, ou retirée si elle y était. */
+const toggled = (values: Set<string>, value: string): Set<string> => {
+  const next = new Set(values)
+  if (!next.delete(value)) next.add(value)
+  return next
 }
 
 type SortField = 'name' | 'offer_type' | 'subscription_price' | 'base_price'
@@ -75,9 +92,14 @@ export default function Offers() {
   // Preview modal state
   const [previewData, setPreviewData] = useState<RefreshPreview | null>(null)
   const [previewModalOpen, setPreviewModalOpen] = useState(false)
-  const [previewActiveTab, setPreviewActiveTab] = useState<'new' | 'updated' | 'deactivated'>('new')
+  const [previewActiveTab, setPreviewActiveTab] = useState<'new' | 'updated' | 'absent' | 'conflicts'>('updated')
+  const [offersToCreate, setOffersToCreate] = useState<Set<string>>(new Set())
+  const [offersToClose, setOffersToClose] = useState<Set<string>>(new Set())
   const [loadingPreview, setLoadingPreview] = useState<string | null>(null)
   const [refreshingProvider, setRefreshingProvider] = useState<string | null>(null)
+
+  // Changements réellement appliqués : les mises à jour, plus les seules offres cochées
+  const previewTotal = (previewData?.updated_offers.length ?? 0) + offersToCreate.size + offersToClose.size
 
   // Edit scraper URLs modal state
   const [editingScraperUrls, setEditingScraperUrls] = useState<EnergyProvider | null>(null)
@@ -146,8 +168,15 @@ export default function Offers() {
     setTimeout(() => setNotification(null), 5000)
   }
 
+  // Motif d'échec du dernier aperçu : il reste à l'écran jusqu'à ce que l'admin le ferme ou relance un aperçu
+  const previewFailureToast = useRef<string | null>(null)
+
   // Preview refresh handler
   const handlePreviewRefresh = async (providerId: string, providerName: string) => {
+    if (previewFailureToast.current) {
+      toast.dismiss(previewFailureToast.current)
+      previewFailureToast.current = null
+    }
     setLoadingPreview(providerId)
     try {
       const response = await energyApi.previewRefresh(providerName)
@@ -157,31 +186,36 @@ export default function Offers() {
         if (preview) {
           const mappedData: RefreshPreview = {
             provider: providerName,
+            fingerprint: preview.fingerprint,
             new_offers: preview.offers_to_create || [],
             updated_offers: preview.offers_to_update || [],
-            deactivated_offers: preview.offers_to_deactivate || [],
-            total_changes: (preview.offers_to_create?.length || 0) + (preview.offers_to_update?.length || 0) + (preview.offers_to_deactivate?.length || 0),
+            absent_offers: preview.offers_to_deactivate || [],
+            conflicts: preview.conflicts || [],
             last_update: (response.data as any).timestamp,
             used_fallback: preview.used_fallback || false,
             fallback_reason: preview.fallback_reason
           }
           setPreviewData(mappedData)
           setPreviewModalOpen(true)
-          // Auto-select first non-empty tab
-          if (mappedData.new_offers.length > 0) {
-            setPreviewActiveTab('new')
-          } else if (mappedData.updated_offers.length > 0) {
+          // Rien n'est créé ni fermé sans un choix fait sur CET aperçu
+          setOffersToCreate(new Set())
+          setOffersToClose(new Set())
+          // Auto-select first non-empty tab, changes applied without a choice first
+          if (mappedData.updated_offers.length > 0) {
             setPreviewActiveTab('updated')
-          } else if (mappedData.deactivated_offers.length > 0) {
-            setPreviewActiveTab('deactivated')
+          } else if (mappedData.new_offers.length > 0) {
+            setPreviewActiveTab('new')
+          } else if (mappedData.absent_offers.length > 0) {
+            setPreviewActiveTab('absent')
+          } else {
+            setPreviewActiveTab(mappedData.conflicts.length > 0 ? 'conflicts' : 'updated')
           }
         } else {
           toast.error('Données de prévisualisation invalides')
         }
       } else {
         // Extract error message from backend response
-        const errorMsg = response.error?.message || response.error || 'Impossible de charger la prévisualisation'
-        toast.error(`Erreur de scraping : ${errorMsg}`)
+        previewFailureToast.current = toast.error(response.error?.message || 'Impossible de charger la prévisualisation', { duration: 0 })
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Erreur lors de la prévisualisation'
@@ -191,15 +225,13 @@ export default function Offers() {
     }
   }
 
-  // Refresh offers handler
-  const handleRefreshOffers = async (providerId: string, providerName: string, fromPreview = false) => {
-    // Close preview modal immediately if coming from preview
+  // Applique l'aperçu affiché, avec les choix de l'admin
+  const handleRefreshOffers = async (providerId: string, providerName: string, choices: RefreshChoices) => {
+    // Close preview modal immediately
     // The sync progress modal will take over (triggered by refreshingProvider)
     // Note: We do NOT reset progress - syncStatus from backend keeps the current progress
-    if (fromPreview) {
-      setPreviewModalOpen(false)
-      setPreviewData(null)
-    }
+    setPreviewModalOpen(false)
+    setPreviewData(null)
 
     setRefreshingProvider(providerId)
 
@@ -207,14 +239,14 @@ export default function Offers() {
     refetchSyncStatus()
 
     try {
-      const response = await energyApi.refreshOffers(providerName)
+      const response = await energyApi.refreshOffers(providerName, choices)
 
       if (response.success) {
         await queryClient.invalidateQueries({ queryKey: ['energy-offers'] })
         await queryClient.invalidateQueries({ queryKey: ['energy-providers'] })
         toast.success(`Offres de ${providerName} rafraîchies avec succès`)
       } else {
-        toast.error('Échec du rafraîchissement des offres')
+        toast.error(response.error?.message || 'Échec du rafraîchissement des offres')
       }
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : 'Erreur lors du rafraîchissement'
@@ -1908,8 +1940,8 @@ export default function Offers() {
                         ⚠️ Données de secours utilisées
                       </h4>
                       <p className="text-sm text-amber-700 dark:text-amber-300 mt-1">
-                        Le téléchargement des tarifs a échoué. Les données affichées proviennent d'une sauvegarde manuelle
-                        et peuvent être obsolètes.
+                        Les tarifs du site n'ont pas pu être lus en entier. Des prix affichés proviennent d'une sauvegarde
+                        manuelle et peuvent être obsolètes : ils ne peuvent pas être appliqués.
                       </p>
                       {previewData.fallback_reason && (
                         <p className="text-xs text-amber-600 dark:text-amber-400 mt-2 font-mono bg-amber-100 dark:bg-amber-900/50 p-2 rounded">
@@ -1922,37 +1954,25 @@ export default function Offers() {
               )}
 
               {/* Tabs */}
-              <div className="flex gap-2 mt-4 border-b border-gray-300 dark:border-gray-700">
-                <button
-                  onClick={() => setPreviewActiveTab('new')}
-                  className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-                    previewActiveTab === 'new'
-                      ? 'border-primary-500 text-primary-600 dark:text-primary-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
-                  }`}
-                >
-                  Nouvelles offres ({previewData.new_offers?.length || 0})
-                </button>
-                <button
-                  onClick={() => setPreviewActiveTab('updated')}
-                  className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-                    previewActiveTab === 'updated'
-                      ? 'border-primary-500 text-primary-600 dark:text-primary-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
-                  }`}
-                >
-                  Mises à jour ({previewData.updated_offers?.length || 0})
-                </button>
-                <button
-                  onClick={() => setPreviewActiveTab('deactivated')}
-                  className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
-                    previewActiveTab === 'deactivated'
-                      ? 'border-primary-500 text-primary-600 dark:text-primary-400'
-                      : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
-                  }`}
-                >
-                  Désactivations ({previewData.deactivated_offers?.length || 0})
-                </button>
+              <div className="flex flex-wrap gap-2 mt-4 border-b border-gray-300 dark:border-gray-700">
+                {([
+                  ['updated', 'Mises à jour', previewData.updated_offers.length],
+                  ['new', 'Nouvelles offres', previewData.new_offers.length],
+                  ['absent', 'Absentes du site', previewData.absent_offers.length],
+                  ['conflicts', 'Conflits', previewData.conflicts.length],
+                ] as const).map(([tab, label, count]) => (
+                  <button
+                    key={tab}
+                    onClick={() => setPreviewActiveTab(tab)}
+                    className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors ${
+                      previewActiveTab === tab
+                        ? 'border-primary-500 text-primary-600 dark:text-primary-400'
+                        : 'border-transparent text-gray-500 hover:text-gray-700 dark:text-gray-400'
+                    }`}
+                  >
+                    {label} ({count})
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1962,12 +1982,23 @@ export default function Offers() {
                 <div>
                   {previewData.new_offers && previewData.new_offers.length > 0 ? (
                     <div className="space-y-3">
-                      {previewData.new_offers.map((offer: any, index) => (
+                      <p className="text-sm text-gray-600 dark:text-gray-400">
+                        Aucune grille ouverte n’a à la fois ce nom, ce type et cette puissance. Vérifiez qu’il ne s’agit pas d’une offre déjà au catalogue sous un autre nom, puis cochez les offres à créer.
+                      </p>
+                      {previewData.new_offers.map((offer: any) => (
                         <div
-                          key={index}
+                          key={offer.key}
                           className="bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 rounded-lg p-4"
                         >
-                          <div className="flex items-start justify-between">
+                          <div className="flex items-start justify-between gap-3">
+                            <input
+                              type="checkbox"
+                              checked={offersToCreate.has(offer.key)}
+                              onChange={() => setOffersToCreate(selection => toggled(selection, offer.key))}
+                              disabled={previewData.used_fallback}
+                              aria-label={`Créer ${offer.name}${offer.power_kva ? ` ${offer.power_kva} kVA` : ''}`}
+                              className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
+                            />
                             <div className="flex-1">
                               <h3 className="font-semibold text-gray-900 dark:text-white">
                                 {offer.name}
@@ -1981,7 +2012,7 @@ export default function Offers() {
                                 )}
                                 {offer.valid_from && (
                                   <span className="text-xs italic">
-                                    Tarif du {new Date(offer.valid_from).toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' })}
+                                    À partir du {frenchParisDay(offer.valid_from)}
                                   </span>
                                 )}
                               </div>
@@ -2117,9 +2148,9 @@ export default function Offers() {
                 <div>
                   {previewData.updated_offers && previewData.updated_offers.length > 0 ? (
                     <div className="space-y-4">
-                      {previewData.updated_offers.map((offer: any, index) => (
+                      {previewData.updated_offers.map(offer => (
                         <div
-                          key={index}
+                          key={offer.id}
                           className="bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg p-4"
                         >
                           <div className="mb-3">
@@ -2134,6 +2165,11 @@ export default function Offers() {
                                 <span>{offer.power_kva} kVA</span>
                               )}
                             </div>
+                            <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                              {offer.action === 'correct'
+                                ? `Correction de la grille du ${frenchParisDay(offer.valid_from)}`
+                                : `Nouvelle grille à partir du ${frenchParisDay(offer.valid_from)}, l’actuelle est close la veille`}
+                            </p>
                           </div>
 
                           {/* Changements détaillés */}
@@ -2142,7 +2178,7 @@ export default function Offers() {
                               <div className="text-xs font-semibold text-gray-700 dark:text-gray-300 mb-2">
                                 Changements détectés :
                               </div>
-                              {Object.entries(offer.changes).map(([field, change]: [string, any]) => {
+                              {Object.entries(offer.changes).map(([field, change]) => {
                                 const oldValue = change.old
                                 const newValue = change.new
 
@@ -2158,12 +2194,18 @@ export default function Offers() {
                                   'tempo_white_hp': 'Tempo Blanc HP',
                                   'tempo_red_hc': 'Tempo Rouge HC',
                                   'tempo_red_hp': 'Tempo Rouge HP',
-                                  'description': 'Description',
+                                  'base_price_weekend': 'Prix BASE week-end',
+                                  'hp_price_weekend': 'Prix HP week-end',
+                                  'hc_price_weekend': 'Prix HC week-end',
+                                  'hp_price_winter': 'Prix HP hiver',
+                                  'hc_price_winter': 'Prix HC hiver',
+                                  'hp_price_summer': 'Prix HP été',
+                                  'hc_price_summer': 'Prix HC été',
+                                  'peak_day_price': 'Prix jour de pointe',
                                 }
 
-                                // Check if it's a numeric field
-                                const isNumeric = typeof oldValue === 'number' && typeof newValue === 'number'
-                                const percentChange = isNumeric ? ((newValue - oldValue) / oldValue) * 100 : 0
+                                // Prix absent de la grille actuelle : pas de pourcentage
+                                const percentChange = oldValue ? ((newValue - oldValue) / oldValue) * 100 : 0
                                 const isIncrease = newValue > oldValue
 
                                 return (
@@ -2172,35 +2214,21 @@ export default function Offers() {
                                       {fieldNames[field] || field}
                                     </div>
                                     <div className="flex items-center gap-2">
-                                      {isNumeric ? (
-                                        <>
-                                          <span className="text-gray-500 dark:text-gray-400 line-through">
-                                            {formatPrice(oldValue, 5)} €
-                                          </span>
-                                          <span className="text-gray-400 dark:text-gray-600">→</span>
-                                          <span className="font-semibold text-blue-600 dark:text-blue-400">
-                                            {formatPrice(newValue, 5)} €
-                                          </span>
-                                          {Math.abs(percentChange) > 0.01 && (
-                                            <span className={`text-xs font-medium ${
-                                              isIncrease
-                                                ? 'text-red-600 dark:text-red-400'
-                                                : 'text-green-600 dark:text-green-400'
-                                            }`}>
-                                              {isIncrease ? '↗' : '↘'} {Math.abs(percentChange).toFixed(1)}%
-                                            </span>
-                                          )}
-                                        </>
-                                      ) : (
-                                        <>
-                                          <span className="text-gray-500 dark:text-gray-400 line-through text-xs">
-                                            {String(oldValue)}
-                                          </span>
-                                          <span className="text-gray-400 dark:text-gray-600">→</span>
-                                          <span className="font-semibold text-blue-600 dark:text-blue-400 text-xs">
-                                            {String(newValue)}
-                                          </span>
-                                        </>
+                                      <span className="text-gray-500 dark:text-gray-400 line-through">
+                                        {formatPrice(oldValue, 5)} €
+                                      </span>
+                                      <span className="text-gray-400 dark:text-gray-600">→</span>
+                                      <span className="font-semibold text-blue-600 dark:text-blue-400">
+                                        {formatPrice(newValue, 5)} €
+                                      </span>
+                                      {Math.abs(percentChange) > 0.01 && (
+                                        <span className={`text-xs font-medium ${
+                                          isIncrease
+                                            ? 'text-red-600 dark:text-red-400'
+                                            : 'text-green-600 dark:text-green-400'
+                                        }`}>
+                                          {isIncrease ? '↗' : '↘'} {Math.abs(percentChange).toFixed(1)}%
+                                        </span>
                                       )}
                                     </div>
                                   </div>
@@ -2219,23 +2247,37 @@ export default function Offers() {
                 </div>
               )}
 
-              {previewActiveTab === 'deactivated' && (
+              {previewActiveTab === 'absent' && (
                 <div>
-                  {previewData.deactivated_offers && previewData.deactivated_offers.length > 0 ? (
+                  {previewData.absent_offers && previewData.absent_offers.length > 0 ? (
                     <div className="space-y-3">
-                      {previewData.deactivated_offers.map((offer: any, index) => {
-                        // Extract current offer data
-                        const currentOffer = offer as any
+                      <p className="text-sm text-gray-600 dark:text-gray-400">
+                        Ces offres restent ouvertes, sauf celles que vous cochez : elles seront closes ce soir à minuit, ou à la fin de leur premier jour si elles commencent plus tard. Une offre peut aussi manquer parce qu’un document du fournisseur n’a pas pu être lu : vérifiez avant de fermer.
+                      </p>
+                      {previewData.absent_offers.map(currentOffer => {
+                        const closing = offersToClose.has(currentOffer.id)
 
                         return (
                           <div
-                            key={index}
-                            className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4"
+                            key={currentOffer.id}
+                            className={`border rounded-lg p-4 ${
+                              closing
+                                ? 'bg-red-50 dark:bg-red-900/20 border-red-200 dark:border-red-800'
+                                : 'bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-700'
+                            }`}
                           >
-                            <div className="flex items-start justify-between mb-3">
+                            <div className="flex items-start justify-between gap-3 mb-3">
+                              <input
+                                type="checkbox"
+                                checked={closing}
+                                onChange={() => setOffersToClose(selection => toggled(selection, currentOffer.id))}
+                                disabled={previewData.used_fallback}
+                                aria-label={`Fermer ${currentOffer.name}${currentOffer.power_kva ? ` ${currentOffer.power_kva} kVA` : ''}`}
+                                className="mt-1 w-4 h-4 text-primary-600 border-gray-300 rounded focus:ring-primary-500"
+                              />
                               <div className="flex-1">
                                 <h3 className="font-semibold text-gray-900 dark:text-white">
-                                  {currentOffer.name || currentOffer.offer_name}
+                                  {currentOffer.name}
                                 </h3>
                                 <div className="flex items-center gap-3 mt-2 text-sm text-gray-600 dark:text-gray-400">
                                   <span className="px-2 py-1 bg-primary-100 dark:bg-primary-900/30 text-primary-800 dark:text-primary-300 rounded">
@@ -2247,14 +2289,14 @@ export default function Offers() {
                                 </div>
                               </div>
                               <div className="text-right">
-                                <div className="text-sm text-red-600 dark:text-red-400 font-semibold">
-                                  Sera désactivée
+                                <div className={`text-sm font-semibold ${closing ? 'text-red-600 dark:text-red-400' : 'text-gray-600 dark:text-gray-400'}`}>
+                                  {closing ? 'Sera fermée' : 'Reste ouverte'}
                                 </div>
                               </div>
                             </div>
 
                             {/* Current offer details */}
-                            <div className="mt-3 pt-3 border-t border-red-200 dark:border-red-800">
+                            <div className="mt-3 pt-3 border-t border-gray-300 dark:border-gray-700">
                               <div className="text-sm text-gray-700 dark:text-gray-300">
                                 <div className="font-semibold mb-2">Tarifs actuels :</div>
                                 <div className="grid grid-cols-2 gap-2">
@@ -2382,10 +2424,39 @@ export default function Offers() {
                     </div>
                   ) : (
                     <div className="text-center py-8 text-gray-500 dark:text-gray-400">
-                      Aucune désactivation
+                      Aucune offre absente du site
                     </div>
                   )}
                 </div>
+              )}
+
+              {previewActiveTab === 'conflicts' && (
+                previewData.conflicts.length > 0 ? (
+                  <div className="space-y-3">
+                    <p className="text-sm text-gray-600 dark:text-gray-400">
+                      Rien ne sera écrit pour ces offres : elles sont à corriger à la main dans la liste des offres.
+                    </p>
+                    {previewData.conflicts.map((conflict, index) => (
+                      <div
+                        key={index}
+                        className="bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg p-4"
+                      >
+                        <h3 className="font-semibold text-gray-900 dark:text-white">{conflict.name}</h3>
+                        <div className="flex items-center gap-3 mt-2 text-sm text-gray-600 dark:text-gray-400">
+                          <span className="px-2 py-1 bg-primary-100 dark:bg-primary-900/30 text-primary-800 dark:text-primary-300 rounded">
+                            {conflict.offer_type}
+                          </span>
+                          {conflict.power_kva && <span>{conflict.power_kva} kVA</span>}
+                        </div>
+                        <p className="mt-2 text-sm text-amber-800 dark:text-amber-200">{CONFLICT_REASONS[conflict.reason]}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="text-center py-8 text-gray-500 dark:text-gray-400">
+                    Aucun conflit
+                  </div>
+                )
               )}
             </div>
 
@@ -2393,7 +2464,7 @@ export default function Offers() {
             <div className="p-6 border-t border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-gray-900">
               <div className="flex justify-between items-center">
                 <div className="text-sm text-gray-600 dark:text-gray-400">
-                  Total des changements : <span className="font-semibold">{previewData.total_changes}</span>
+                  Total des changements : <span className="font-semibold">{previewTotal}</span>
                 </div>
                 <div className="flex gap-3">
                   <button
@@ -2410,11 +2481,15 @@ export default function Offers() {
                     onClick={() => {
                       const provider = providersData?.find(p => p.name === previewData.provider)
                       if (provider) {
-                        handleRefreshOffers(provider.id, provider.name, true)
+                        handleRefreshOffers(provider.id, provider.name, {
+                          fingerprint: previewData.fingerprint,
+                          create: [...offersToCreate],
+                          close: [...offersToClose],
+                        })
                       }
                     }}
                     className="btn btn-primary flex items-center gap-2"
-                    disabled={refreshingProvider !== null}
+                    disabled={refreshingProvider !== null || previewData.used_fallback || previewTotal === 0}
                   >
                     {refreshingProvider ? (
                       <>

@@ -1,10 +1,11 @@
 """Contrat du modèle et de la persistance isolée MED-249."""
 from datetime import datetime, timedelta, timezone
 import pytest
-from sqlalchemy import event, select, String, DateTime, UniqueConstraint
+from sqlalchemy import event, select, String, UniqueConstraint
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from src.models import Base, User, UserClientVersion
+from src.models.base import TZDateTime
 from src.models import database
 from src.services import client_versions as cv
 
@@ -32,8 +33,13 @@ def test_structure():
     assert any(fk.target_fullname == 'users.id' and fk.ondelete == 'CASCADE' for fk in table.c.user_id.foreign_keys)
     for nom, taille in [('family', 64), ('version', 32), ('user_agent', 256)]:
         assert isinstance(table.c[nom].type, String) and table.c[nom].type.length == taille
-    assert all(isinstance(table.c[n].type, DateTime) and table.c[n].type.timezone for n in ('first_seen', 'last_seen'))
-    assert any(isinstance(c, UniqueConstraint) and {x.name for x in c.columns} == {'user_id', 'family'} for c in table.constraints)
+    for nom in ('first_seen', 'last_seen'):
+        assert isinstance(table.c[nom].type, TZDateTime)
+        assert table.c[nom].type.impl.timezone is True
+    assert any(
+        isinstance(c, UniqueConstraint) and {x.name for x in c.columns} == {'user_id', 'family'}
+        for c in table.constraints
+    )
 
 async def test_upsert_et_familles(contexte):
     session, user = contexte
@@ -81,3 +87,13 @@ async def test_erreur_base_oublie_le_throttle(monkeypatch):
     await cv.record_client_version('u', info)
     assert cv.should_record('u', info) is True  # écriture ratée : retentée au prochain appel
     cv.reset_throttle()
+
+async def test_relecture_conserve_le_fuseau(contexte):
+    session, user = contexte
+    instant = datetime(2026, 8, 1, 13, 45, tzinfo=timezone.utc)
+    await cv.record_client_version(user.id, cv.parse_client_ua('Client/1'), now=instant)
+    session.expunge_all()
+    ligne = (await session.scalars(select(UserClientVersion))).one()
+    for valeur in (ligne.first_seen, ligne.last_seen):
+        assert valeur.tzinfo is not None
+        assert valeur == instant

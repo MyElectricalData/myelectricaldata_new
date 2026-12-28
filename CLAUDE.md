@@ -233,6 +233,7 @@ User → Frontend (React) → Backend (FastAPI) → Adapter → Enedis API
 **Granular daily caching**: Each day is cached individually, not entire date ranges
 
 - Cache key pattern: `consumption:daily:{pdl}:{date}`
+- Reading several days: use `cached_days` (router) or `cache_service.get_many` (`MGET`, batches of 32), never a loop of `get` (MED-280). Requires a non-cluster Valkey
 - Encryption: User's `client_secret` as key (GDPR compliance)
 - TTL: 24 hours
 - Rate limiting: 50 req/day uncached, 1000 req/day cached per user
@@ -255,9 +256,9 @@ Key relationships:
 - **4 providers supported**: EDF, Enercoop, TotalEnergies, Priméo Énergie
 - **Dynamic URLs**: Scraper URLs stored in database (`scraper_urls` JSON field), editable via admin interface
 - **Provider logos**: Via Clearbit Logo API (`https://logo.clearbit.com/{domain}`)
-- **Fallback mechanism**: Manual pricing data if scraping fails
-- **Preview mode**: DRY RUN to compare current vs new offers before applying
-- **Admin interface**: `/admin/offers` with logo display, URL management, preview/refresh actions
+- **Fallback mechanism**: Manual pricing data if scraping fails, shown in the preview but never applied (flag every hardcoded price)
+- **Preview then apply**: the apply route only writes the previewed plan; new or missing offers need an explicit choice (`offer_sync_plan.py`)
+- **Admin interface**: `/admin/offers` with logo display, URL management, preview/apply actions
 
 **Scraper types**:
 

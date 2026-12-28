@@ -1,5 +1,44 @@
 # Changelog
 
+## [2.64.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.5...2.64.6) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-288 / aucun secret, jeton ni code dans les journaux ([1889b8c](https://github.com/MyElectricalData/myelectricaldata_new/commit/1889b8c6a35b0699afd2bd47e72125b89a5c0328))
+* **api:** MED-288 / fuites trouvées en revue : WebSocket, DETAIL PostgreSQL, URL imbriquée ([e1d212f](https://github.com/MyElectricalData/myelectricaldata_new/commit/e1d212f3704a90da9779e0dac0d978c52e0da631))
+* **api:** MED-288 / identifiants d'URL masqués dans toutes les lignes et les traces ([cb3d87e](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb3d87e601fd2876b2151460a0198fbf982ca7aa))
+* **web:** MED-288 / cause d'un backend muet au journal d'accès nginx ([156d0b5](https://github.com/MyElectricalData/myelectricaldata_new/commit/156d0b5bc5a8fb00ca650bb36f52632fe42dba9d))
+* **web:** MED-288 / journal d'accès nginx sans paramètres d'URL ni Referer ([e7f4850](https://github.com/MyElectricalData/myelectricaldata_new/commit/e7f485061ed9c2bb10df06c7fa20d33560967710))
+* **web:** MED-288 / ni mot de passe, ni jeton, ni code dans la console et les erreurs nginx ([0206c15](https://github.com/MyElectricalData/myelectricaldata_new/commit/0206c15eb3ab5a5cc459f4e6fbf37f11a40d5a82))
+
+## [2.64.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.4...2.64.5) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-287 / revue : un en-tête Basic en latin-1 est un mauvais secret, pas des identifiants absents ([e6554d9](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6554d924d64afa91460af7790ea476173d4add4))
+* **api:** MED-287 / un secret, un jeton ou un mot de passe hors norme ne donne plus d'erreur 500 ([d073ea8](https://github.com/MyElectricalData/myelectricaldata_new/commit/d073ea88fe45a486e3459dead31bf14ed5ddc609))
+* **web:** MED-287 / le refus d'un changement de mot de passe s'affiche dans les paramètres ([17c5258](https://github.com/MyElectricalData/myelectricaldata_new/commit/17c52588994099fdadec7f6413430b9f56087d73))
+* **web:** MED-287 / paramètres : ancien mot de passe faux et échec de régénération du secret annoncés en français ([6fdb448](https://github.com/MyElectricalData/myelectricaldata_new/commit/6fdb448f057baa3109e482135507a0080335d911))
+
+## [2.64.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.3...2.64.4) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-281 / dates des versions client relues avec leur fuseau sous SQLite ([632f19b](https://github.com/MyElectricalData/myelectricaldata_new/commit/632f19bb88e278b0c40c9ac7d3068e1066191f6d))
+* **api:** MED-281 / scraper EDF lit la grille Tarif Bleu du 01/08/2026 et refuse une ligne inattendue ([8d7a5e9](https://github.com/MyElectricalData/myelectricaldata_new/commit/8d7a5e9666e0ec084748196a563242159b7b943d))
+* **api:** MED-281 / scraper EDF refuse une option sans ligne ou une ligne réduite à sa puissance ([f26b125](https://github.com/MyElectricalData/myelectricaldata_new/commit/f26b1256d6709f657c368576aaed3117cd9ba9a4))
+
+## [2.64.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.2...2.64.3) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-280 / revue : refus de file comptés, batch sans alerte par refus, cache rendu par paquets ([90cebc5](https://github.com/MyElectricalData/myelectricaldata_new/commit/90cebc519d86d4aaabb9b268303a9fb1bd271adf))
+
+### Performance
+
+* **api:** MED-280 / lectures du cache Enedis groupées, refus locaux non journalisés ([266dcd8](https://github.com/MyElectricalData/myelectricaldata_new/commit/266dcd85a3dba95b440ad6c68b2b8515e114459a))
+* **api:** MED-280 / propriété du PDL et jeton global lus par colonnes ([7248627](https://github.com/MyElectricalData/myelectricaldata_new/commit/72486276451111360e5de9b8e72c10964688569d))
+
 ## [2.64.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.1...2.64.2) (2026-12-24)
 
 ### Bug Fixes
