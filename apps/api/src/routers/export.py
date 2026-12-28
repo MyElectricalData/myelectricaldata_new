@@ -73,6 +73,10 @@ class HomeAssistantConfig(BaseModel):
     ha_url: Optional[str] = Field(default=None, description="Home Assistant URL (e.g., http://homeassistant.local:8123)")
     ha_token: Optional[str] = Field(default=None, description="Long-lived access token for Home Assistant API")
     statistic_id_prefix: str = Field(default="myelectricaldata", description="Statistic ID prefix for Energy Dashboard")
+    energy_zen_flex_day_types: bool = Field(
+        default=False,
+        description="EDF Zen Flex offer: split consumption and cost statistics by day type (eco, sobriete, bonus) x hc/hp, 6 series instead of 2",
+    )
 
     # content-card-linky : prix pour le calcul des coûts
     kwh_price: float = Field(default=0.0, description="Prix kWh Base en EUR TTC (pour content-card-linky)")

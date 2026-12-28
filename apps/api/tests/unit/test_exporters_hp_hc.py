@@ -122,7 +122,7 @@ async def test_contract_info_zen_flex_profile_ignores_pricing_option(pricing_opt
     profile, _, _ = await make_exporter()._get_pdl_contract_info(
         fake_db_with_offer(pdl_with_offer(pricing_option), zen_flex), "123"
     )
-    assert profile == TariffProfile("HC_HP")
+    assert profile == TariffProfile("HC_HP", zen_flex=True)
 
 
 async def test_contract_info_other_offer_keeps_contract_ranges() -> None:

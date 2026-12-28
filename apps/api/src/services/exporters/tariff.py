@@ -131,11 +131,13 @@ class TariffProfile:
     family: BASE, HC_HP ou TEMPO
     weekend_offpeak: True si le samedi et le dimanche sont entièrement en heures creuses
     full_offpeak_days: jours de semaine (0=lundi … 6=dimanche) entièrement en heures creuses
+    zen_flex: True si l'offre choisie est EDF Zen Flex (type de jour lu dans le calendrier synchronisé)
     """
 
     family: TariffFamily
     weekend_offpeak: bool = False
     full_offpeak_days: frozenset[int] = frozenset()
+    zen_flex: bool = False
 
 
 class DetailedRecord(Protocol):

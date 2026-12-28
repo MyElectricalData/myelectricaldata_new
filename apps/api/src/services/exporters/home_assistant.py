@@ -47,6 +47,7 @@ from sqlalchemy import String, case, cast, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...models.zen_flex_day import ZenFlexDayType
+from ..edf_zen_flex import OFFER_START as ZEN_FLEX_OFFER_START
 from ..regulated_tariff import (
     REGULATED_NAME,
     REGULATED_PRICE_FIELDS,
@@ -199,6 +200,13 @@ def _day_price(offer: Any, tariff_tag: str, day: date, zen_flex_day: ZenFlexDayT
 # Zen Flex : libellés et icônes par type de jour (état « unknown » : mdi:help-circle, « Inconnu »)
 ZEN_FLEX_DAY_LABELS_FR = {"ECO": "Éco", "SOBRIETE": "Sobriété", "BONUS": "Bonus"}
 ZEN_FLEX_ICONS = {"ECO": "mdi:leaf", "SOBRIETE": "mdi:home-alert", "BONUS": "mdi:gift"}
+
+# Zen Flex : séries du panneau Énergie par type de jour (option energy_zen_flex_day_types), et leur nom affiché
+ZEN_FLEX_SERIES = {
+    f"{day_type.value.lower()}_{period}": f"Zen Flex {ZEN_FLEX_DAY_LABELS_FR[day_type.value]} {period.upper()}"
+    for day_type in ZenFlexDayType
+    for period in ("hc", "hp")
+}
 
 # Tempo quotas per season (EDF contract limits)
 TEMPO_QUOTAS = {
@@ -4406,9 +4414,17 @@ class HomeAssistantExporter(BaseExporter):
             continued.append({**stat, "sum": round(initial_sum + stat["sum"] - base, digits)})
         return continued
 
-    @staticmethod
-    def _profile_tariff_tags(profile: Any) -> set[str]:
+    def _zen_flex_by_day_type(self, profile: Any) -> bool:
+        """Six séries type de jour × HC/HP pour ce PDL ? Offre Zen Flex et option energy_zen_flex_day_types
+
+        Désactivée par défaut : les séries hc / hp déjà choisies dans le panneau Énergie restent alimentées.
+        """
+        return bool(profile.zen_flex and self.config.get("energy_zen_flex_day_types", False))
+
+    def _profile_tariff_tags(self, profile: Any) -> set[str]:
         """Séries de consommation (et de coût) du profil tarifaire actuel"""
+        if self._zen_flex_by_day_type(profile):
+            return set(ZEN_FLEX_SERIES)
         if profile.family == "TEMPO":
             return {f"{color}_{period}" for color in ("blue", "white", "red") for period in ("hc", "hp")}
         if profile.family == "HC_HP":
@@ -4678,6 +4694,7 @@ class HomeAssistantExporter(BaseExporter):
                     "white_hp": "TEMPO Blanc HP",
                     "red_hc": "TEMPO Rouge HC",
                     "red_hp": "TEMPO Rouge HP",
+                    **ZEN_FLEX_SERIES,
                 }
 
                 # Import statistics for each PDL
@@ -4959,6 +4976,7 @@ class HomeAssistantExporter(BaseExporter):
                     "white_hp": "Blanc HP",
                     "red_hc": "Rouge HC",
                     "red_hp": "Rouge HP",
+                    **ZEN_FLEX_SERIES,
                 }
 
                 for pdl_idx, pdl in enumerate(usage_point_ids):
@@ -5154,7 +5172,7 @@ class HomeAssistantExporter(BaseExporter):
         """Get consumption statistics grouped by tariff type for Energy Dashboard
 
         Returns statistics in the format expected by recorder/import_statistics,
-        separated by tariff (BASE, HC, HP, or TEMPO colors).
+        separated by tariff (BASE, HC, HP, TEMPO colors, or Zen Flex day types).
 
         Based on the original MyElectricalData implementation:
         https://github.com/MyElectricalData/myelectricaldata_import/blob/main/src/models/export_home_assistant_ws.py
@@ -5173,6 +5191,7 @@ class HomeAssistantExporter(BaseExporter):
             Dict of tariff_tag -> list of statistics records
             Example: {"base": [...], "hc": [...], "hp": [...]}
             or for TEMPO: {"blue_hc": [...], "blue_hp": [...], "white_hc": [...], ...}
+            or for Zen Flex (option energy_zen_flex_day_types): {"eco_hc": [...], "sobriete_hp": [...], ...}
         """
         from datetime import timedelta
         from zoneinfo import ZoneInfo
@@ -5262,6 +5281,18 @@ class HomeAssistantExporter(BaseExporter):
                 tempo_holes.add(date_str)
             return TempoColor.BLUE
 
+        # 3 bis. Zen Flex par type de jour : calendrier Éco / Sobriété / Bonus
+        zen_flex_by_day_type = self._zen_flex_by_day_type(profile)
+        zen_flex_days: dict[date, ZenFlexDayType] = {}
+        if zen_flex_by_day_type:
+            record_days = [record.date for record, *_ in records]
+            zen_flex_days = await self._get_zen_flex_days(db, min(record_days), max(record_days))
+
+        def zen_flex_day_type(day: date) -> ZenFlexDayType | None:
+            """Type du jour. Éco pour un jour antérieur au lancement de l'offre (historique, sans coût).
+            None pour un jour absent du calendrier depuis : pas encore synchronisé, l'export s'y arrête"""
+            return zen_flex_days.get(day) or (ZenFlexDayType.ECO if day < ZEN_FLEX_OFFER_START else None)
+
         # 4. Initialize stats buckets based on pricing option
         stats_by_tariff: dict[str, list[dict[str, Any]]] = {}
         cumulative_by_tariff: dict[str, float] = {}
@@ -5273,6 +5304,11 @@ class HomeAssistantExporter(BaseExporter):
                     key = f"{color}_{period}"
                     stats_by_tariff[key] = []
                     cumulative_by_tariff[key] = 0.0
+        elif zen_flex_by_day_type:
+            # 6 buckets: eco_hc, eco_hp, sobriete_hc, sobriete_hp, bonus_hc, bonus_hp
+            for key in ZEN_FLEX_SERIES:
+                stats_by_tariff[key] = []
+                cumulative_by_tariff[key] = 0.0
         elif profile.family == "HC_HP":
             # 2 buckets: hc, hp
             stats_by_tariff["hc"] = []
@@ -5287,7 +5323,7 @@ class HomeAssistantExporter(BaseExporter):
         # TEMPO : première heure (date, heure) dont la couleur n'est pas encore publiée (après le dernier
         # jour connu). L'export s'y arrête pour toutes les séries : l'heure n'est pas rangée en bleu par
         # défaut (elle serait recomptée dans sa vraie couleur ensuite), et aucune série ne la dépasse
-        # (elle serait perdue)
+        # (elle serait perdue). Même règle pour un jour Zen Flex absent du calendrier
         unknown_color_from: tuple[Any, int] | None = None
 
         # 7. Process each record
@@ -5337,6 +5373,15 @@ class HomeAssistantExporter(BaseExporter):
                 tariff_tag = f"{color_name}_{period}"
 
             elif profile.family == "HC_HP":
+                # Zen Flex par type de jour : jour civil entier, comme le prix du jour (cf. _day_price)
+                day_prefix = ""
+                if zen_flex_by_day_type:
+                    day_type = zen_flex_day_type(record.date)
+                    if day_type is None:
+                        if unknown_color_from is None or (record.date, 0) < unknown_color_from:
+                            unknown_color_from = (record.date, 0)
+                        continue
+                    day_prefix = f"{day_type.value.lower()}_"
                 # HC/HP : plages du contrat (week-end entier en HC pour les offres week-end).
                 # Créneau détaillé : réparti au prorata des minutes (plage 23h32-5h32 sur un pas de 30 min)
                 if use_detailed:
@@ -5344,7 +5389,7 @@ class HomeAssistantExporter(BaseExporter):
                     fraction = offpeak_fraction(record.date, hour * 60 + minute, minutes, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days)
                     for part_tag, part in (("hc", fraction), ("hp", 1 - fraction)):
                         if part > 0:
-                            key = (part_tag, record.date, hour, 0)
+                            key = (f"{day_prefix}{part_tag}", record.date, hour, 0)
                             hourly_aggregation[key] = hourly_aggregation.get(key, 0) + value_kwh * part
                     continue
                 tariff_tag = "hc" if is_offpeak(record.date, hour, minute, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days) else "hp"
@@ -5382,7 +5427,8 @@ class HomeAssistantExporter(BaseExporter):
                         h_color_name = h_color.value.lower() if hasattr(h_color, 'value') else str(h_color).lower()
                         h_tariff_tag = f"{h_color_name}_{h_period}"
                     elif profile.family == "HC_HP":
-                        h_tariff_tag = "hc" if is_offpeak(record.date, h, 0, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days) else "hp"
+                        h_period = "hc" if is_offpeak(record.date, h, 0, parsed_offpeak, profile.weekend_offpeak, profile.full_offpeak_days) else "hp"
+                        h_tariff_tag = f"{day_prefix}{h_period}"
                     else:
                         h_tariff_tag = "base"
 
@@ -5399,10 +5445,16 @@ class HomeAssistantExporter(BaseExporter):
                 f"{'…' if len(holes) > 5 else ''}), comptés en bleu"
             )
         if unknown_color_from is not None:
-            logger.warning(
-                f"[HA-WS] {pdl}: couleur Tempo inconnue le {unknown_color_from[0]} à {unknown_color_from[1]}h, "
-                "export arrêté avant cette heure (reprise au prochain import)"
-            )
+            if zen_flex_by_day_type:
+                self._warn(
+                    f"{pdl} : {unknown_color_from[0]} absent du calendrier Zen Flex, export de la consommation "
+                    "arrêté avant ce jour (reprise au prochain import)"
+                )
+            else:
+                logger.warning(
+                    f"[HA-WS] {pdl}: couleur Tempo inconnue le {unknown_color_from[0]} à {unknown_color_from[1]}h, "
+                    "export arrêté avant cette heure (reprise au prochain import)"
+                )
             sorted_keys = [k for k in sorted_keys if (k[1], k[2]) < unknown_color_from]
 
         for tariff_tag, record_date, hour, fold in sorted_keys:
@@ -5515,6 +5567,9 @@ class HomeAssistantExporter(BaseExporter):
                 return float(price) if price else None
         else:
             tags = ("hc", "hp") if family == "HC_HP" else ("base",)
+            if _is_zen_flex(offer):
+                # Séries par type de jour (option energy_zen_flex_day_types) : même prix du jour
+                tags = (*tags, *ZEN_FLEX_SERIES)
             # Zen Flex : type de chaque jour (Éco / Sobriété / Bonus) lu dans le calendrier synchronisé
             zen_flex_days: dict[date, ZenFlexDayType] = {}
             if _is_zen_flex(offer):
@@ -5527,7 +5582,8 @@ class HomeAssistantExporter(BaseExporter):
             def price_of(tariff_tag: str, day: date) -> float | None:
                 if tariff_tag not in tags:
                     return None
-                return _day_price(offer_of(day), tariff_tag, day, zen_flex_days.get(day))
+                # eco_hp, sobriete_hp, bonus_hp → hp : le type du jour vient du calendrier
+                return _day_price(offer_of(day), tariff_tag.rsplit("_", 1)[-1], day, zen_flex_days.get(day))
 
         # Calculate cost for each tariff bucket
         cost_by_tariff: dict[str, list[dict[str, Any]]] = {}
