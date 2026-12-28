@@ -1,10 +1,14 @@
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator, Callable
 
 from fastapi import Depends, FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from .middleware.trusted_host import TrustedHostExceptHealthMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -289,6 +293,19 @@ app.add_middleware(RequestStartMiddleware)
 
 
 # Exception handlers
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> Response:
+    """FastAPI's 422, also when the rejected input it echoes holds a lone surrogate (MED-287: it was a 500)"""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except UnicodeEncodeError:
+        return Response(
+            json.dumps({"detail": jsonable_encoder(exc.errors())}, ensure_ascii=True),
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            media_type="application/json",
+        )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handle all uncaught exceptions"""

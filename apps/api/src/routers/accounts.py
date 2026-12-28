@@ -24,6 +24,10 @@ from ..schemas import (
 from ..services import cache_service, email_service, rate_limiter
 from ..services.auth_cache import invalidate_user_auth
 from ..utils import (
+    PASSWORD_MAX_BYTES,
+    has_lone_surrogate,
+    is_searchable_text,
+    secrets_match,
     verify_password,
     get_password_hash,
     create_access_token,
@@ -34,6 +38,34 @@ from ..utils import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/accounts", tags=["Accounts"])
+
+
+def _refuse_new_password(password: str) -> Optional[APIResponse]:
+    """Refusal of a new password bcrypt cannot hash, None when it is acceptable (MED-287).
+
+    A success=false answer, not a 422: the web app shows its message. The text avoids the word
+    "password", which Signup.tsx replaces with its own wording.
+    """
+    if has_lone_surrogate(password):
+        return APIResponse(
+            success=False,
+            error=ErrorDetail(
+                code="PASSWORD_UNREADABLE",
+                message="Le mot de passe contient un caractère illisible. Choisissez un autre mot de passe.",
+            ),
+        )
+    if len(password.encode("utf-8")) > PASSWORD_MAX_BYTES:
+        return APIResponse(
+            success=False,
+            error=ErrorDetail(
+                code="PASSWORD_TOO_LONG",
+                message=(
+                    f"Le mot de passe dépasse la limite de {PASSWORD_MAX_BYTES} octets "
+                    "(un caractère accentué en compte 2). Choisissez un mot de passe plus court."
+                ),
+            ),
+        )
+    return None
 
 
 @router.post("/signup", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
@@ -64,6 +96,10 @@ async def signup(
     db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Create a new user account"""
+    # Before the captcha: a Turnstile token is single-use
+    if refusal := _refuse_new_password(user_data.password):
+        return refusal
+
     # Verify Turnstile captcha if enabled
     if settings.REQUIRE_CAPTCHA:
         if not user_data.turnstile_token:
@@ -255,11 +291,13 @@ async def get_token(
     if not client_id or not client_secret:
         raise HTTPException(status_code=422, detail="client_id and client_secret are required (provide in form data or Basic Auth header)")
 
-    # Find user by client_id
-    result = await db.execute(select(User).where(User.client_id == client_id))
-    user = result.scalar_one_or_none()
+    # Find user by client_id (MED-287: a NUL would make PostgreSQL raise)
+    user = None
+    if is_searchable_text(client_id):
+        result = await db.execute(select(User).where(User.client_id == client_id))
+        user = result.scalar_one_or_none()
 
-    if not user or not secrets.compare_digest(user.client_secret, client_secret):
+    if not user or not secrets_match(user.client_secret, client_secret):
         raise HTTPException(status_code=401, detail="Invalid client credentials")
 
     if not user.is_active:
@@ -390,8 +428,10 @@ async def verify_email(
 ) -> APIResponse:
     """Verify user email with token"""
     # Find verification token
-    result = await db.execute(select(EmailVerificationToken).where(EmailVerificationToken.token == token))
-    email_token = result.scalar_one_or_none()
+    email_token = None
+    if is_searchable_text(token):
+        result = await db.execute(select(EmailVerificationToken).where(EmailVerificationToken.token == token))
+        email_token = result.scalar_one_or_none()
 
     if not email_token:
         return APIResponse(
@@ -440,8 +480,10 @@ async def resend_verification(
 ) -> APIResponse:
     """Resend verification email"""
     # Find user
-    result = await db.execute(select(User).where(User.email == email))
-    user = result.scalar_one_or_none()
+    user = None
+    if is_searchable_text(email):
+        result = await db.execute(select(User).where(User.email == email))
+        user = result.scalar_one_or_none()
 
     if not user:
         # Don't reveal if email exists
@@ -530,6 +572,12 @@ async def forgot_password(request: Request, db: AsyncSession = Depends(get_db, s
     if not email:
         raise HTTPException(status_code=422, detail="Email is required")
 
+    if not is_searchable_text(email):  # same answer as an unknown email (MED-287)
+        return APIResponse(
+            success=True,
+            data={"message": "If the email exists, a password reset link has been sent."}
+        )
+
     logger.debug(f"[FORGOT_PASSWORD] Request for email: {email}")
 
     # Find user
@@ -592,6 +640,12 @@ async def reset_password(request: Request, db: AsyncSession = Depends(get_db, sc
     if not token or not new_password:
         raise HTTPException(status_code=422, detail="Token and new_password are required")
 
+    if not is_searchable_text(token):  # same answer as an unknown token (MED-287)
+        return APIResponse(
+            success=False,
+            error=ErrorDetail(code="INVALID_TOKEN", message="Invalid or expired reset token")
+        )
+
     logger.info(f"[RESET_PASSWORD] Attempting password reset with token: {token[:20]}...")
 
     # Find reset token
@@ -626,6 +680,10 @@ async def reset_password(request: Request, db: AsyncSession = Depends(get_db, sc
             success=False,
             error=ErrorDetail(code="USER_NOT_FOUND", message="User not found")
         )
+
+    # Before any write: the reset link stays usable after a refusal
+    if refusal := _refuse_new_password(new_password):
+        return refusal
 
     # Update password
     user_obj.hashed_password = get_password_hash(new_password)
@@ -697,6 +755,9 @@ async def update_password(
             success=False,
             error=ErrorDetail(code="INVALID_PASSWORD", message="Current password is incorrect")
         )
+
+    if refusal := _refuse_new_password(new_password):
+        return refusal
 
     # Update password
     current_user.hashed_password = get_password_hash(new_password)

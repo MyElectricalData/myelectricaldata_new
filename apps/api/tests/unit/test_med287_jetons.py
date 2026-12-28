@@ -103,13 +103,14 @@ def verifier_temoin(route, reponse):
         assert reponse.status_code == 401
     else:
         assert reponse.status_code == 200
-        if route == "forgot-password":
+        if route in ("forgot-password", "resend-verification"):
             assert reponse.json()["success"] is True
         else:
             assert reponse.json()["error"]["code"] == "INVALID_TOKEN"
 
 
-@pytest.mark.parametrize("route", ["client", "cookie", "verify-email", "reset-password", "forgot-password"])
+@pytest.mark.parametrize("route", ["client", "cookie", "verify-email", "reset-password", "forgot-password",
+                                   "resend-verification"])
 async def test_nul_avant_sql_et_cache(banc, route, monkeypatch):
     temoin = await demander(banc, route, "X")
     verifier_temoin(route, temoin)
@@ -134,6 +135,7 @@ async def test_nul_avant_sql_et_cache(banc, route, monkeypatch):
     ("verify-email", "accent"), ("verify-email", "nul"),
     ("reset-password", "accent"), ("reset-password", "nul"), ("reset-password", "surrogate"),
     ("forgot-password", "nul"), ("forgot-password", "surrogate"),
+    ("resend-verification", "nul"), ("resend-verification", "surrogate"),
 ])
 async def test_valeur_inconnue(banc, route, cas):
     valeur = {"accent": "Xé", "nul": "X\0", "surrogate": "X\ud800"}[cas]
