@@ -65,6 +65,21 @@ Sur les routes de mesure (quotidien, courbe, puissance, batch), un refus décid�
 
 Il se lit dans la synthèse horaire `[ENEDIS STATS]` et dans la liste Valkey `enedis:stats:hourly` (voir [Cache Enedis](../features/cache.md)) ; la ligne `[ENEDIS QUEUE]`, qui regroupe les refus de la file, reste écrite. Un refus venu d'Enedis (403, 429) reste journalisé : après un 429, seuls les appels refusés pendant la pause qu'il déclenche sont silencieux.
 
+### Valeurs sensibles jamais écrites (MED-288)
+
+Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un journal, même tronqué. Pour dire qu'une valeur est là, écrire « présent » ou « absent ».
+
+| Où | Protection |
+|----|------------|
+| Lignes d'accès (`uvicorn.access`) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key` et `password`, identifiants d'URL et chemin du webhook Slack remplacés par `***` |
+| Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
+| Erreurs SQL | La requête sans ses valeurs (`hide_parameters`). Avec `DEBUG_SQL=true`, elles sont aussi masquées |
+| nginx (front, image client) | Chemin sans ses paramètres, Referer remplacé par `-` |
+
+Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une valeur sensible revient, ou si un appel de journalisation cite une variable au nom sensible.
+
+Restent hors de portée de ces protections : le journal d'**erreurs** de nginx, qui cite la requête entière quand le proxy `/api` échoue (format non réglable), et les journaux d'un ingress ou d'un proxy placé devant l'application, à configurer de son côté.
+
 ---
 
 ## Interface de consultation
