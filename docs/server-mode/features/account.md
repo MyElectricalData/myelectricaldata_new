@@ -55,6 +55,14 @@ L'authentification utilise le standard OAuth2 Client Credentials avec deux méth
    - Header `Authorization: Basic {base64(client_id:client_secret)}`
    - Moins sécurisé mais utile pour les tests
 
+### Identifiants refusés
+
+`/accounts/token` répond `401 Invalid client credentials` pour tout identifiant ou secret faux, y compris quand il contient un accent, un espace invisible ou un octet nul (copier-coller abîmé). Le secret n'est jamais nettoyé avant la comparaison.
+
+### Mot de passe du compte
+
+8 caractères au minimum et **72 octets au maximum** (limite de bcrypt ; un caractère accentué compte 2 octets). Au-delà, l'inscription, le changement et la réinitialisation sont refusés avec un message qui le dit, sans tronquer le nouveau mot de passe. À la connexion, seuls les 72 premiers octets sont comparés, pour les comptes créés quand bcrypt tronquait en silence.
+
 ### Swagger UI
 
 Le Swagger (`/docs`) supporte OAuth2 Client Credentials nativement :

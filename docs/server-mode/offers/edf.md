@@ -64,7 +64,8 @@ La cause est affichée à l'écran d'administration. Si EDF a changé sa grille 
 échantillons (étapes de [Ajouter un fournisseur](./README.md#ajouter-un-fournisseur)), puis adapter le lecteur.
 
 Une puissance absente du PDF, ou une grille introuvable alors que l'autre est lue, est nommée dans l'aperçu
-(« Lecture partielle »).
+(« Lecture partielle »). Ses offres y apparaissent comme absentes du site : elles restent ouvertes tant que
+l'admin ne les coche pas.
 
 ### Parsing PDF Zen Week-End
 

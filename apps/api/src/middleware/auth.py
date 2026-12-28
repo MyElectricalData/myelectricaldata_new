@@ -1,4 +1,3 @@
-import secrets
 from typing import Optional
 
 from fastapi import Security, HTTPException, status, Depends, Request
@@ -16,7 +15,7 @@ from ..models.database import get_db
 from ..services import client_versions
 from ..services import auth_cache_stats
 from ..services.auth_cache import auth_cache_key, current_global_epoch, get_cached_user, get_shared_user, remember_user
-from ..utils import decode_access_token
+from ..utils import decode_access_token, is_searchable_text, secrets_match
 from ..config import settings
 from .access import DEMO_EMAIL, Principal, Requirement, can_access, guard
 import logging
@@ -85,6 +84,8 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     Writes (use_cache=False: any method but GET/HEAD) always read the row: a route that modifies the
     user from a cached copy could write back stale columns (sharing with admins, password).
     """
+    if not is_searchable_text(token):  # MED-287: no generated secret holds a NUL, and PostgreSQL raises on it
+        return None
     started = auth_cache_stats.start()  # MED-240 step 16: outcome counters, no Valkey access on this path
     key = auth_cache_key(token)
     cached = await get_cached_user(key) if use_cache else None
@@ -105,7 +106,7 @@ async def _active_user_by_client_secret(db: AsyncSession, token: str, use_cache:
     )
     user = result.scalars().first()
     await _release_auth_transaction(db, owned)
-    if user is not None and secrets.compare_digest(user.client_secret, token):
+    if user is not None and secrets_match(user.client_secret, token):
         await remember_user(key, user, global_epoch)
         auth_cache_stats.record("sql_found", started, write=not use_cache)
         return user

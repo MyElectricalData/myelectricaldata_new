@@ -283,6 +283,14 @@ docker compose -f docker-compose.server.yml --env-file apps/api/.env.docker logs
 # - ENEDIS_CLIENT_ID/SECRET manquants
 ```
 
+### Erreur 502 ou 504 sur `/api`
+
+La fin de chaque ligne du journal d'accès du frontend (`upstream_addr`, `upstream_status`, `upstream_connect_time`, `upstream_response_time`) donne la cause. Lecture des valeurs : [dépannage du client Docker](../../local-client/installation/docker.md#dépannage).
+
+```bash
+docker compose -f docker-compose.server.yml --env-file apps/api/.env.docker logs frontend | grep -E '" 50[0-9] '
+```
+
 ### Erreur de connexion à PostgreSQL
 
 ```bash

@@ -172,9 +172,6 @@ class EnedisAdapter:
         # Returns: {"access_token": str, "expires_in": int, ...}
         # Used for global machine-to-machine access
 
-    async def exchange_authorization_code(code: str, redirect_uri: str) -> dict
-        # For user-specific OAuth consent flow
-
     async def refresh_access_token(refresh_token: str) -> dict
 
     # Data endpoints
