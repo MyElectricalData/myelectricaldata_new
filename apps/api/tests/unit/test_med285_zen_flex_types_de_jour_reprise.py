@@ -477,6 +477,37 @@ async def test_activation_producteur_sans_cout_ne_saute_aucun_jour(db, importer)
     assert importer.since[0] > midnight(DAYS[1])
 
 
+@pytest.mark.parametrize("category", CATEGORIES)
+async def test_activation_apres_un_import_partiel_reprend_la_serie_en_retard(db, importer, category):
+    """hc arrêtée deux jours avant hp et le coût total (lots refusés par HA) : ses heures partent en six séries."""
+    recorder = FakeRecorder()
+    await readings(db, DAYS[:4], production=True)
+    await calendar(db, DAYS[:4])
+    await importer(recorder, split=False)
+    late = recorder.rows[f"{PREFIX}:{category}_{PDL_ID}_hc"]
+    for start in [start for start in late if start >= midnight(DAYS[1])]:
+        del late[start]
+    await importer(recorder, incremental=True)
+    old, new = (hourly(series(recorder, category, tags)).keys() for tags in (PERIODS, PRICES))
+    assert not old & new
+    assert old | new == {midnight(FIRST) + timedelta(hours=h) for h in range(96)}
+
+
+async def test_activation_sans_cout_total_le_reconstruit_en_entier(db, importer):
+    """Coûts hc / hp sans coût total (séries d'une ancienne version) : le total part du premier jour."""
+    recorder, classic = FakeRecorder(), FakeRecorder()
+    await readings(db, DAYS[:4], production=True)
+    await calendar(db, DAYS[:4])
+    await importer(classic, split=False)
+    await importer(recorder, split=False)
+    del recorder.rows[TOTAL], recorder.metadata[TOTAL]
+    before = deepcopy(recorder.rows)
+    await importer(recorder, incremental=True)
+    assert recorder.rows[TOTAL] == classic.rows[TOTAL]
+    assert not any(hourly(series(recorder, category)) for category in CATEGORIES)
+    assert {stat_id: recorder.rows[stat_id] for stat_id in before} == before
+
+
 @pytest.mark.parametrize("production", [True, False], ids=["producteur", "sans_production"])
 async def test_desactivation_sans_hc_hp_anterieur_reconstruit_tout(db, importer, production):
     """Premier import déjà en six séries : hc / hp, jamais écrites, reçoivent tout l'historique."""

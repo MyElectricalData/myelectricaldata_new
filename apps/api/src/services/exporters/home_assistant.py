@@ -4489,8 +4489,9 @@ class HomeAssistantExporter(BaseExporter):
         faux), dont les points de consommation sont écartés par l'appelant.
         Aucune série de consommation du profil actuel dans HA, mais celles d'un autre découpage (premier import après
         un changement) : la relecture ne part jamais après leur dernière heure, sinon une production plus avancée
-        ferait sauter les jours d'entre-deux. Option energy_zen_flex_day_types coupée sans que hc / hp aient jamais
-        existé : tout est relu, hc / hp reçoivent l'historique des six séries.
+        ferait sauter les jours d'entre-deux. Option energy_zen_flex_day_types :
+        - activée après hc / hp : chacune de ces deux séries compte, consommation et coût (cf. _resume_after_hc_hp) ;
+        - coupée sans que hc / hp aient jamais existé : tout est relu, elles reçoivent l'historique des six séries.
         None : tout l'historique est importé.
         """
         if not (last_consumption or last_cost or last_production):
@@ -4502,6 +4503,8 @@ class HomeAssistantExporter(BaseExporter):
         first_switch = bool(last_consumption) and not tags & last_consumption.keys()
         if first_switch and profile.zen_flex and tags == {"hc", "hp"} and ZEN_FLEX_SERIES.keys() & last_consumption.keys():
             return None
+        if first_switch and self._zen_flex_by_day_type(profile):
+            tags |= {"hc", "hp"}
         cost_points = [d for tag, d in last_cost.items() if tag in tags]
         if cost_points and last_total_cost is None:
             return None
