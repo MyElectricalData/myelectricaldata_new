@@ -24,6 +24,10 @@ _mp_context = multiprocessing.get_context("spawn")
 # This enables pdfminer to use multiple cores for faster parsing
 pdf_executor = ProcessPoolExecutor(max_workers=4, mp_context=_mp_context)
 
+# Documents d'un fournisseur lus en même temps. À trois, le pod de prod atteint sa limite de CPU et ralentit les
+# requêtes des clients (MED-290)
+PARALLEL_DOCUMENTS = 2
+
 T = TypeVar('T')
 
 
@@ -262,6 +266,21 @@ class BasePriceScraper(ABC):
             self.unread.append(f"{offer}, option {option} : {', '.join(f'{power} kVA' for power in missing)}")
             self.unread_powers.update((offer, offer_type, power) for power in missing)
 
+    async def _read_documents(self) -> list[list[list[str]] | BaseException]:
+        """
+        Download and read the documents, a few at a time, in the order of `scraper_urls`
+
+        An error takes the place of its document: it never stops the others.
+        """
+        slots = asyncio.Semaphore(PARALLEL_DOCUMENTS)
+
+        async def read(url: str) -> list[list[str]]:
+            async with slots:
+                # Lecture du PDF dans un autre processus ; `parse_document` reste dans celui-ci, `unread` y serait perdu
+                return await run_sync_in_process(self.read_document, await safe_download.download(url))
+
+        return await asyncio.gather(*(read(url) for url in self.scraper_urls), return_exceptions=True)
+
     async def fetch_offers(self) -> List[OfferData]:
         """
         Download and read every document of the provider
@@ -277,19 +296,19 @@ class BasePriceScraper(ABC):
         rejected: List[str] = []
         unread: List[str] = []
         unread_powers: set[tuple[str, str, int]] = set()
-        for url in self.scraper_urls:
+        # Le tri se fait un document après l'autre, dans l'ordre des adresses, quel que soit le premier lu
+        for url, document in zip(self.scraper_urls, await self._read_documents(), strict=True):
             name = document_name(url)
-            try:
-                content = await safe_download.download(url)
-            except (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError) as error:
-                self.logger.warning(f"{self.provider_name}: {name} not read: {error}")
-                rejected.append(admin_reason(f"Document {name} non lu ({error})"))
+            if isinstance(document, (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError)):
+                self.logger.warning(f"{self.provider_name}: {name} not read: {document}")
+                rejected.append(admin_reason(f"Document {name} non lu ({document})"))
                 continue
             # Ce que `parse_document` signale ne vaut que si le document est retenu
             self.unread, self.unread_powers = [], set()
             try:
-                # Lecture du PDF dans un autre processus ; `parse_document` reste ici, `unread` y serait perdu
-                document_offers = self.parse_document(await run_sync_in_process(self.read_document, content))
+                if isinstance(document, BaseException):
+                    raise document  # Grille refusée, ou panne qui fait échouer toute la lecture
+                document_offers = self.parse_document(document)
                 if not await self.validate_data(document_offers):
                     raise GrilleInattendueError("les tarifs lus sont incomplets ou incohérents")
             except GrilleInattendueError as error:
