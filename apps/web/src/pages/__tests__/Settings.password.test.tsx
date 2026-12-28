@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { toast } from '@/stores/notificationStore'
 import Settings from '../Settings'
 
-const { changePassword } = vi.hoisted(() => ({ changePassword: vi.fn() }))
+const { changePassword, regenerateSecret } = vi.hoisted(() => ({ changePassword: vi.fn(), regenerateSecret: vi.fn() }))
 
 vi.mock('@/hooks/useAuth', () => ({
   useAuth: () => ({ user: { id: '1', email: 'test@example.com' }, logout: vi.fn() }),
@@ -15,6 +15,7 @@ vi.mock('@/components/AnalysisPeriodSettings', () => ({ default: () => null }))
 vi.mock('@/api/auth', () => ({
   authApi: {
     changePassword,
+    regenerateSecret,
     getCredentials: vi.fn().mockResolvedValue({ success: false }),
     getUsageStats: vi.fn().mockResolvedValue({ success: false }),
   },
@@ -24,13 +25,17 @@ vi.mock('@/stores/notificationStore', () => ({ toast: { success: vi.fn(), error:
 const ancienMotDePasse = 'Ancien123!'
 const messageTropLong = 'Le mot de passe dépasse la limite de 72 octets (un caractère accentué en compte 2). Choisissez un mot de passe plus court.'
 
-async function soumettreChangement(nouveauMotDePasse = 'Nouveau123!') {
+function afficherParametres() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <MemoryRouter><Settings /></MemoryRouter>
     </QueryClientProvider>,
   )
+}
+
+async function soumettreChangement(nouveauMotDePasse = 'Nouveau123!') {
+  afficherParametres()
   const [ancien, nouveau, confirmation] = screen.getAllByPlaceholderText('••••••••')
   fireEvent.change(ancien, { target: { value: ancienMotDePasse } })
   fireEvent.change(nouveau, { target: { value: nouveauMotDePasse } })
@@ -56,15 +61,16 @@ describe('Changement de mot de passe', () => {
     expect(confirmation).toHaveValue(motDePasse)
   })
 
-  it('signale un ancien mot de passe incorrect', async () => {
+  it('signale en français un ancien mot de passe incorrect, d’après le code', async () => {
     changePassword.mockResolvedValueOnce({
       success: false,
-      error: { code: 'INVALID_PASSWORD', message: 'Current password is incorrect' },
+      // Le texte de l'API peut changer : seul le code décide
+      error: { code: 'INVALID_PASSWORD', message: 'Any server wording' },
     })
     await soumettreChangement()
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
-    expect(toast.error).toHaveBeenCalledWith(expect.stringMatching(/\S/))
+    expect(toast.error).toHaveBeenCalledWith('Le mot de passe actuel est incorrect')
   })
 
   it('affiche un message par défaut pour un refus sans détail', async () => {
@@ -86,5 +92,19 @@ describe('Changement de mot de passe', () => {
       expect(confirmation).toHaveValue('')
     })
     expect(toast.error).not.toHaveBeenCalled()
+  })
+})
+
+describe('Régénération du client_secret', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('n’affiche pas le texte anglais d’axios quand la requête échoue', async () => {
+    regenerateSecret.mockRejectedValueOnce(new Error('Request failed with status code 500'))
+    afficherParametres()
+    fireEvent.click(screen.getByRole('button', { name: /Régénérer le client_secret/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmer la régénération' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error).toHaveBeenCalledWith('Erreur lors de la régénération du secret')
   })
 })
