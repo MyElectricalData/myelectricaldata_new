@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.65.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.6...2.65.0) (2026-12-28)
+
+### Features
+
+* **web:** MED-282 / l'aperçu d'un fournisseur fait choisir les créations et les fermetures ([7ad1254](https://github.com/MyElectricalData/myelectricaldata_new/commit/7ad125419b87f5896affc8580b18b457c35a826a))
+
+### Bug Fixes
+
+* **api:** MED-282 / ALPIQ garde l'offre lisible quand l'autre ne l'est pas ([43b2ee6](https://github.com/MyElectricalData/myelectricaldata_new/commit/43b2ee6e632063d78de50cad856708e75c11ece4))
+* **api:** MED-282 / la synchro d'un fournisseur n'écrit que le plan prévisualisé ([a2ef716](https://github.com/MyElectricalData/myelectricaldata_new/commit/a2ef71623cce77113225150dcfc224e24f692a23))
+* **api:** MED-282 / message d'une lecture impossible valable pour tout nom de fournisseur ([a4491d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/a4491d479e197e8530f76e67f316e74c858ce8cf))
+* **api:** MED-282 / motif de refus d'une synchro nommé sans ressembler à un code OAuth ([2328ccf](https://github.com/MyElectricalData/myelectricaldata_new/commit/2328ccf60cf318e98cc14851f426efdae0a2aca8))
+* **api:** MED-282 / prix codés en dur signalés par ALPIQ, Priméo et Vattenfall ([777bd80](https://github.com/MyElectricalData/myelectricaldata_new/commit/777bd80d40906054976a1945c53a2a209b3f28d4))
+* **api:** MED-282 / revue : motifs de refus lisibles, verrou des grilles, prix en dur d'ALPIQ et Vattenfall refusés ([9ced6dd](https://github.com/MyElectricalData/myelectricaldata_new/commit/9ced6dd15304fa284fb629f7ee35446c4f57ccf7))
+* **web:** MED-282 / le motif d'un aperçu en échec disparaît à l'aperçu suivant ([df01923](https://github.com/MyElectricalData/myelectricaldata_new/commit/df019235b2d07dce8f10ecca1f3574a0383bc6eb))
+* **web:** MED-282 / libellé des nouvelles offres et historique documenté ([b79d3b1](https://github.com/MyElectricalData/myelectricaldata_new/commit/b79d3b12ec64ec99b886381229bc41bdc4bffe79))
+
+### Refactoring
+
+* **api:** MED-282 / règles de grille du catalogue dans un module de service ([011b778](https://github.com/MyElectricalData/myelectricaldata_new/commit/011b778f9f056532fe70ebfd80259a5462283fd1))
+
 ## [2.64.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.5...2.64.6) (2026-12-28)
 
 ### Bug Fixes
