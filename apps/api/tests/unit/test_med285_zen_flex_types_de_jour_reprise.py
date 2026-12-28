@@ -14,6 +14,7 @@ from src.models import Base
 from src.models.client_mode import ConsumptionData, DataGranularity, ProductionData
 from src.models.energy_provider import EnergyOffer, EnergyProvider
 from src.models.pdl import PDL
+from src.models.tempo_day import TempoColor, TempoDay
 from src.models.user import User
 from src.models.zen_flex_day import ZenFlexDay, ZenFlexDayType
 from src.services.exporters.home_assistant import HomeAssistantExporter
@@ -155,6 +156,13 @@ def importer(request, db, monkeypatch):
         )
         monkeypatch.setattr(exporter, "_ws_connect", recorder.connect)
         monkeypatch.setattr(exporter, "_now", lambda: datetime(2026, 11, 10, tzinfo=PARIS))
+        read_since, run.since = exporter._incremental_since, []
+
+        async def spy(*args, **kwargs):
+            run.since.append(await read_since(*args, **kwargs))
+            return run.since[-1]
+
+        monkeypatch.setattr(exporter, "_incremental_since", spy)
         result = await getattr(exporter, request.param)(db, [PDL_ID], incremental=incremental, sync_delay_ms=0)
         assert result["success"] and not result["errors"], result
         return result
@@ -261,6 +269,79 @@ async def test_reprise_producteur_calendrier_tardif(db, importer):
 async def test_reprise_calendrier_vide_sans_production(db, importer):
     """Sans production, le différentiel rattrape aussi toutes les séries."""
     await check_calendar_recovery(db, importer, production=False, known=())
+
+
+async def test_second_differentiel_apres_rattrapage_ne_relit_pas_tout(db, importer):
+    """L'historique rattrapé une fois, l'import suivant reprend au dernier point et n'écrit rien de plus."""
+    await readings(db, DAYS[:3], production=True)
+    recorder = FakeRecorder()
+    await importer(recorder)
+    await calendar(db, DAYS[:3])
+    await importer(recorder, incremental=True)
+    assert importer.since == [None]
+    caught_up = deepcopy(recorder.rows)
+    result = await importer(recorder, incremental=True)
+    assert importer.since[0] >= midnight(FIRST) + timedelta(hours=18)
+    assert (result["consumption"], result["cost"], result["production"]) == (0, 0, 0)
+    assert recorder.rows == caught_up
+
+
+@pytest.fixture
+async def tempo(db):
+    """PDL à l'offre Tempo, calendrier arrêté dix jours avant le premier relevé."""
+    prices = {f"tempo_{c}_{p}": 0.1 * n for n, (c, p) in enumerate(((c, p) for c in ("blue", "white", "red") for p in PERIODS), 1)}
+    db.add(EnergyOffer(id="tempo", provider_id="edf", name="Tempo", offer_type="TEMPO", power_kva=6, subscription_price=10, **prices))
+    await db.flush()
+    (await db.get(PDL, "pdl")).selected_offer_id = "tempo"
+    await colors(db, [FIRST - timedelta(days=10)])
+
+
+async def colors(db, days):
+    db.add_all(
+        [
+            TempoDay(id=d.isoformat(), date=datetime.combine(d, time.min, tzinfo=UTC), color=(*TempoColor,)[d.toordinal() % 3])
+            for d in days
+        ]
+    )
+    await db.commit()
+
+
+@pytest.mark.parametrize("production", [True, False], ids=["producteur", "sans_production"])
+async def test_reprise_tempo_calendrier_arrete_avant_la_consommation(db, importer, tempo, production):
+    """Tempo, option absente du sujet : même perte d'historique si aucune couleur n'est encore connue."""
+    await readings(db, DAYS[:3], production=production)
+    resumed, full = FakeRecorder(), FakeRecorder()
+    await importer(resumed, split=False)
+    assert not any(rows for stat_id, rows in resumed.rows.items() if stat_id != PRODUCTION)
+    await colors(db, [FIRST - timedelta(days=n) for n in range(9, 0, -1)] + list(DAYS[:3]))
+    await importer(resumed, split=False, incremental=True)
+    await importer(full, split=False)
+    assert len(full.rows[TOTAL]) == 72
+    assert resumed.rows == full.rows
+
+
+async def test_production_seule_ne_relit_pas_tout_malgre_d_anciens_releves(db, importer):
+    """PDL passé en production seule : ses anciens relevés de consommation ne forcent pas la relecture."""
+    await readings(db, DAYS[:3], production=True)
+    (await db.get(PDL, "pdl")).has_consumption = False
+    await db.commit()
+    recorder = FakeRecorder()
+    await importer(recorder, split=False)
+    assert set(recorder.rows) == {PRODUCTION}
+    await importer(recorder, split=False, incremental=True)
+    assert importer.since == [max(recorder.rows[PRODUCTION])]
+
+
+async def test_consommation_sans_donnee_locale_ne_relit_pas_tout(db, importer):
+    """Consommation active mais aucun relevé en base : la production reprend à son dernier point."""
+    pdl = await db.get(PDL, "pdl")
+    pdl.has_production = True
+    db.add(ProductionData(usage_point_id=PDL_ID, date=FIRST, granularity=DataGranularity.DAILY, value=12000))
+    await db.commit()
+    recorder = FakeRecorder()
+    await importer(recorder, split=False)
+    await importer(recorder, split=False, incremental=True)
+    assert importer.since == [max(recorder.rows[PRODUCTION])]
 
 
 async def activate(db, importer):

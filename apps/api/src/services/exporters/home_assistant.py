@@ -4431,6 +4431,14 @@ class HomeAssistantExporter(BaseExporter):
             return {"hc", "hp"}
         return {"base"}
 
+    @staticmethod
+    async def _has_consumption_records(db: AsyncSession, pdl: str) -> bool:
+        """Au moins un relevé de consommation du PDL en base ? Même à 0, il donne des heures à l'export"""
+        from ...models.client_mode import ConsumptionData
+
+        result = await db.execute(select(ConsumptionData.id).where(ConsumptionData.usage_point_id == pdl).limit(1))
+        return result.first() is not None
+
     async def _incremental_since(
         self,
         db: AsyncSession,
@@ -4439,6 +4447,7 @@ class HomeAssistantExporter(BaseExporter):
         last_cost: dict[str, datetime],
         last_production: datetime | None,
         last_total_cost: datetime | None = None,
+        has_consumption: bool = True,
     ) -> datetime | None:
         """Date de relecture de la base pour un PDL : le plus ancien point de reprise de SES séries
 
@@ -4446,9 +4455,15 @@ class HomeAssistantExporter(BaseExporter):
         série d'un ancien profil (hc/hp après un passage en Tempo) ne fait pas relire toute la base à
         chaque import. Des coûts par tarif sans coût total (séries d'avant ce coût, ou import du total
         en échec dès le premier) : tout l'historique est relu, pour que le total rattrape le sien.
+        Des relevés de consommation en base mais aucune heure dans HA, dans aucun découpage (calendrier Tempo ou
+        Zen Flex encore inconnu à l'import complet) : tout est relu aussi, sinon la production, seule à avoir
+        avancé, ferait perdre l'historique de consommation. Jamais pour un PDL production seule (`has_consumption`
+        faux), dont les points de consommation sont écartés par l'appelant.
         None : tout l'historique est importé.
         """
         if not (last_consumption or last_cost or last_production):
+            return None
+        if has_consumption and not last_consumption and await self._has_consumption_records(db, pdl):
             return None
         profile, _, _ = await self._get_pdl_contract_info(db, pdl)
         tags = self._profile_tariff_tags(profile)
@@ -4713,6 +4728,7 @@ class HomeAssistantExporter(BaseExporter):
                     pdl_since = await self._incremental_since(
                         db, pdl, last_consumption, last_cost, last_production,
                         self._total_cost_resume(prefix, pdl, last_dates_raw) if has_consumption else None,
+                        has_consumption=has_consumption,
                     )
 
                     # Get consumption data by tariff
@@ -4992,6 +5008,7 @@ class HomeAssistantExporter(BaseExporter):
                     pdl_since = await self._incremental_since(
                         db, pdl, last_consumption, last_cost, last_production,
                         self._total_cost_resume(prefix, pdl, last_dates_raw) if has_consumption else None,
+                        has_consumption=has_consumption,
                     )
 
                     # Callback de progression par chunk : affiche le nb importé / total en temps réel
