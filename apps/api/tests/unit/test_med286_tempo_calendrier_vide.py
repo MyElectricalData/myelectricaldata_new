@@ -338,3 +338,32 @@ async def test_passage_en_tempo_au_calendrier_vide(db, importer, before):
 
     await importer(recorder)
     assert recorder.rows == full.rows
+
+
+async def test_calendrier_rempli_pendant_l_import_complet(db, importer, monkeypatch):
+    """Synchro des couleurs entre l'effacement et la lecture : l'historique épargné n'est pas réécrit par-dessus."""
+    await readings(db, DAYS[:3])
+    await calendar(db)
+    recorder = FakeRecorder()
+    await importer(recorder)
+    history = deepcopy(used(recorder))
+    await forget_calendar(db)
+    await readings(db, DAYS[3:4])
+    clear = HomeAssistantExporter._clear_for_full_import
+
+    async def clear_then_sync(exporter, not_rewritten):
+        result = await clear(exporter, not_rewritten)
+        await calendar(db)
+        return result
+
+    with monkeypatch.context() as patch:
+        patch.setattr(HomeAssistantExporter, "_clear_for_full_import", clear_then_sync)
+        (warning,) = (await importer(recorder))["warnings"]
+    assert used(recorder) == history
+    assert len(production_of(recorder)) == 96
+    for word in ("calendrier", "conserv", "complet"):
+        assert word in warning.lower()
+
+    await importer(recorder, incremental=True)
+    full = await reference(importer, 4)
+    assert recorder.rows[f"{PREFIX}:cost_{TEMPO}"] == full.rows[f"{PREFIX}:cost_{TEMPO}"]

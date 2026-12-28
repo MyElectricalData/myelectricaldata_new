@@ -4629,6 +4629,20 @@ class HomeAssistantExporter(BaseExporter):
             waiting |= tempo_pdls
         return waiting
 
+    def _without_preserved(self, pdl: str, hours: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+        """Heures à importer pour un PDL dont l'historique vient d'être épargné : aucune (MED-286)
+
+        Le calendrier peut se remplir entre l'effacement et la lecture (synchro en parallèle) : écrire ces heures à
+        côté de l'historique conservé en compterait deux fois.
+        """
+        if not any(hours.values()):
+            return hours
+        self._warn(
+            f"{pdl} : calendrier synchronisé pendant l'import, ni consommation ni coût importés. L'historique déjà "
+            "présent dans Home Assistant est conservé. Relancer un import Complet"
+        )
+        return {}
+
     async def _clear_for_full_import(self, not_rewritten: set[str]) -> dict[str, Any]:
         """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
         de not_rewritten : l'import ne les réécrit pas, les effacer en détruirait l'historique
@@ -4729,12 +4743,13 @@ class HomeAssistantExporter(BaseExporter):
         # PDL production seule : ni séries de consommation ni coût importés (#234), et l'effacement d'un import
         # complet les épargne (l'historique que l'import ne réécrit plus)
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+        # PDL dont l'effacement a épargné l'historique, faute de calendrier : cf. _without_preserved
+        preserved: set[str] = set()
 
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
-            clear_result = await self._clear_for_full_import(
-                no_consumption | await self._pdls_without_calendar(db, usage_point_ids)
-            )
+            preserved = await self._pdls_without_calendar(db, usage_point_ids)
+            clear_result = await self._clear_for_full_import(no_consumption | preserved)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
 
@@ -4809,6 +4824,8 @@ class HomeAssistantExporter(BaseExporter):
                     consumption_hours = (
                         await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since) if has_consumption else {}
                     )
+                    if pdl in preserved:
+                        consumption_hours = self._without_preserved(pdl, consumption_hours)
                     consumption_by_tariff = {
                         tag: self._continue_series(stats, last_consumption.get(tag), init_consumption.get(tag, 0.0))
                         for tag, stats in consumption_hours.items()
@@ -5009,13 +5026,14 @@ class HomeAssistantExporter(BaseExporter):
         # PDL production seule : ni séries de consommation ni coût importés (#234), et l'effacement d'un import
         # complet les épargne (l'historique que l'import ne réécrit plus)
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
+        # PDL dont l'effacement a épargné l'historique, faute de calendrier : cf. _without_preserved
+        preserved: set[str] = set()
 
         # Step 1: Clear si demandé (disabled for incremental mode)
         if clear_first and not incremental:
             await emit_progress(current_step, total_steps, "Suppression des anciennes statistiques...")
-            clear_result = await self._clear_for_full_import(
-                no_consumption | await self._pdls_without_calendar(db, usage_point_ids)
-            )
+            preserved = await self._pdls_without_calendar(db, usage_point_ids)
+            clear_result = await self._clear_for_full_import(no_consumption | preserved)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
         elif incremental:
@@ -5110,6 +5128,8 @@ class HomeAssistantExporter(BaseExporter):
                     consumption_hours = (
                         await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since) if has_consumption else {}
                     )
+                    if pdl in preserved:
+                        consumption_hours = self._without_preserved(pdl, consumption_hours)
                     consumption_by_tariff = {
                         tag: self._continue_series(stats, last_consumption.get(tag), init_consumption.get(tag, 0.0))
                         for tag, stats in consumption_hours.items()
