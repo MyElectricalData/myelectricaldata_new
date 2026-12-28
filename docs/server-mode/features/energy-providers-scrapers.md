@@ -40,7 +40,7 @@ Exemples:
 
 | Fournisseur | Type de source | URLs | Nombre d'offres |
 |-------------|----------------|------|-----------------|
-| **EDF** | PDF × 2 | Tarif Bleu, Zen Week-End | 49 offres |
+| **EDF** | PDF × 2 | Tarif Bleu, Zen Week-End | 51 offres |
 | **Enercoop** | PDF | Grille tarifaire | 33 offres (5 types) |
 | **TotalEnergies** | PDF × 2 | Eco Electricité, Verte Fixe | 34 offres |
 | **Priméo Énergie** | PDF | Offre Fixe -20% | 17 offres |
@@ -49,7 +49,7 @@ Exemples:
 | **Alterna** | PDF × 3 | Locale, Française, VE | 34 offres |
 | **Ekwateur** | Web | Site web tarifs | 18 offres |
 
-**Total : ~253 offres**
+**Total : ~255 offres**
 
 ## Détails des Scrapers
 
@@ -61,15 +61,17 @@ Exemples:
 
 **Types d'offres**:
 - BASE (9 puissances: 3-36 kVA)
-- HC/HP (8 puissances: 6-36 kVA)
-- TEMPO (Bleu/Blanc/Rouge × HC/HP)
+- HC/HP (9 puissances: 3-36 kVA, le 3 kVA depuis la grille du 01/08/2026)
+- TEMPO (8 puissances: 6-36 kVA, Bleu/Blanc/Rouge × HC/HP)
 - EJP (Normal/Pointe)
 - WEEKEND (Semaine/Week-end × HC/HP)
 
 **Mécanisme**:
 - Téléchargement des 2 PDFs
-- Parsing avec `pdfminer`
-- Fallback sur données manuelles si échec
+- Parsing avec `pdfplumber`
+- Pas de prix de repli : si la grille Tarif Bleu a une ligne inattendue ou une option vide, tout le scraping EDF
+  échoue (`GrilleInattendueError`, cause au journal du serveur) et le catalogue n'est pas touché. Détails et limites :
+  [EDF](../offers/edf.md)
 
 ### 2. Enercoop (`enercoop_scraper.py`)
 

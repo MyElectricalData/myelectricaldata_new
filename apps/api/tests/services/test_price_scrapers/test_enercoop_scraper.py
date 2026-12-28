@@ -1,6 +1,17 @@
-"""Tests for Enercoop price scraper"""
+"""Tests for Enercoop price scraper, PDF introuvable simulé (aucun appel réseau)"""
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
 import pytest
+from src.services.price_scrapers import enercoop_scraper
 from src.services.price_scrapers.enercoop_scraper import EnercoopPriceScraper
+
+
+@pytest.fixture(autouse=True)
+def reponse_introuvable(monkeypatch):
+    client = AsyncMock()
+    client.__aenter__.return_value.get.return_value = SimpleNamespace(status_code=404)
+    monkeypatch.setattr(enercoop_scraper, "httpx", SimpleNamespace(AsyncClient=MagicMock(return_value=client)))
 
 
 @pytest.mark.asyncio
@@ -8,6 +19,10 @@ async def test_enercoop_scraper_fallback_offers():
     """Test that Enercoop scraper returns fallback offers"""
     scraper = EnercoopPriceScraper()
     offers = await scraper.scrape()
+
+    # Prix de repli servis et signalés
+    assert scraper.used_fallback is True
+    assert "404" in scraper.fallback_reason
 
     # Should have offers for BASE and HC_HP
     assert len(offers) > 0
@@ -23,7 +38,9 @@ async def test_enercoop_scraper_fallback_offers():
     # Validate a BASE offer
     base_6kva = next((o for o in base_offers if o.power_kva == 6), None)
     assert base_6kva is not None
-    assert "Enercoop" in base_6kva.name or "Particuliers" in base_6kva.name
+    assert base_6kva.name == "Basic Watt"
+    prix = scraper.FALLBACK_PRICES["BASE"][6]
+    assert (base_6kva.subscription_price, base_6kva.base_price) == (prix["subscription"], prix["kwh"])
     assert base_6kva.subscription_price > 0
     assert base_6kva.base_price is not None
     assert base_6kva.base_price > 0
