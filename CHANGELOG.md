@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.64.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.4...2.64.5) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-287 / revue : un en-tête Basic en latin-1 est un mauvais secret, pas des identifiants absents ([e6554d9](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6554d924d64afa91460af7790ea476173d4add4))
+* **api:** MED-287 / un secret, un jeton ou un mot de passe hors norme ne donne plus d'erreur 500 ([d073ea8](https://github.com/MyElectricalData/myelectricaldata_new/commit/d073ea88fe45a486e3459dead31bf14ed5ddc609))
+* **web:** MED-287 / le refus d'un changement de mot de passe s'affiche dans les paramètres ([17c5258](https://github.com/MyElectricalData/myelectricaldata_new/commit/17c52588994099fdadec7f6413430b9f56087d73))
+* **web:** MED-287 / paramètres : ancien mot de passe faux et échec de régénération du secret annoncés en français ([6fdb448](https://github.com/MyElectricalData/myelectricaldata_new/commit/6fdb448f057baa3109e482135507a0080335d911))
+
 ## [2.64.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.3...2.64.4) (2026-12-28)
 
 ### Bug Fixes
