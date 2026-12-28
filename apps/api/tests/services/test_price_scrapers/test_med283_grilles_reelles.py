@@ -2,7 +2,6 @@
 
 from decimal import Decimal
 
-import httpx
 import pytest
 
 from src.services.offer_grids import paris_day
@@ -52,39 +51,9 @@ def verifier_offres(offres, documents):
         assert paris_day(offre.valid_from).isoformat() == doc["grid_date"]
 
 
-@pytest.fixture
-def site(monkeypatch):
-    def installer():
-        from src.services.price_scrapers import safe_download
-
-        reponses = {doc["url"]: (200, grille_pdf(doc["file"])) for doc in DOCUMENTS}
-        demandes = []
-
-        async def resoudre(host, port):
-            return ["93.184.215.14"]
-
-        async def hors_mock(transport, requete):
-            pytest.fail(f"Requête hors du site simulé : {requete.url.host}")
-
-        def servir(requete):
-            url = str(requete.url.copy_with(host=requete.headers["Host"]))
-            demandes.append(url)
-            statut, contenu = reponses.get(url, (404, b""))
-            return httpx.Response(statut, content=contenu, headers={"Content-Type": "application/pdf"})
-
-        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", hors_mock)
-        monkeypatch.setattr(safe_download, "resolve", resoudre)
-        monkeypatch.setattr(
-            safe_download, "new_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(servir))
-        )
-        return reponses, demandes
-
-    return installer
-
-
 @pytest.mark.parametrize("nom", FOURNISSEURS)
 async def test_grilles_par_defaut(site, nom):
-    site()
+    site(pool=True)
     documents = documents_de(nom)
     scraper = PriceUpdateService.SCRAPERS[nom]()
     verifier_offres(await scraper.scrape(), documents)

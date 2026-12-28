@@ -105,6 +105,16 @@ def grille_pdf(nom):
     return fabriquer_pdf(json.loads((DOSSIER / nom).with_suffix(".json").read_text(encoding="utf-8")))
 
 
+@cache
+def _lecture_pdf(fonction, contenu):
+    return fonction(contenu)
+
+
+def pages_pdf(fonction, contenu):
+    """Chaque altération reçoit ses propres lignes, même si le PDF a déjà été lu."""
+    return [page.copy() for page in _lecture_pdf(fonction, contenu)]
+
+
 if __name__ == "__main__":
     source = Path(sys.argv[1]).expanduser()
     pages = relever_positions(source.read_bytes(), int(sys.argv[2]) if len(sys.argv) > 2 else 0)
