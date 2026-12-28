@@ -35,8 +35,8 @@ EDF est le fournisseur historique d'electricite en France. Le scraper recupere l
 
 ### Parsing PDF Tarif Bleu
 
-1. Telecharge le PDF via `httpx`
-2. Extrait le texte avec `pdfplumber`
+1. Lit la date de la grille dans le document (« Applicable au 1er août 2026 ») : sans elle, la grille est refusée
+2. Lit le texte ligne par ligne, d'après la position des caractères
 3. Parse les sections "Option Base", "Option Heures Creuses", "Option Tempo"
 4. Extrait les prix en centimes et convertit en euros
 
@@ -50,26 +50,31 @@ valeurs d'une ligne dit ce qu'elle porte :
 | 7 | Base, puis Heures Creuses | `9 19,88 19,85 6 15,86 21,42 15,89` |
 | 8 | Tempo : puissance, abonnement, puis HC et HP bleu, blanc, rouge | `6 15,80 13,56 16,54 15,36 19,21 16,15 72,95` |
 
-### Garde-fou de la grille Tarif Bleu
+### Garde-fou des grilles EDF
 
-Tout le scraping EDF échoue (`GrilleInattendueError`, aucune offre rendue, catalogue intact) si :
+Toute la lecture EDF échoue (`GrilleInattendueError`, aucune offre rendue, catalogue intact) si, dans l'une des deux grilles :
 
+- la date de la grille est absente ou illisible ;
 - une ligne de tarif a un autre nombre de valeurs ;
 - une puissance est inconnue ou en double ;
-- une option (Base, Heures Creuses, Tempo) n'a aucune ligne.
+- une option n'a aucune ligne ;
+- les intitulés des colonnes (heures pleines et creuses, couleurs, jours) ont changé d'ordre.
 
-Le motif s'affiche dans Admin > Offres. Si EDF a changé sa grille : ajouter son texte aux fixtures
-(`apps/api/tests/fixtures/edf_2026/`), puis adapter le lecteur.
+La cause est affichée à l'écran d'administration. Si EDF a changé sa grille : relever la nouvelle dans les
+échantillons (étapes de [Ajouter un fournisseur](./README.md#ajouter-un-fournisseur)), puis adapter le lecteur.
 
-Non couvert : une puissance entièrement absente du PDF, ou un PDF Tarif Bleu introuvable ou illisible alors que
-celui de Zen Week-End est lu (résultat partiel). L'aperçu montre alors ces offres comme absentes du site : elles restent
-ouvertes tant que l'admin ne les coche pas.
+Une puissance absente du PDF, ou une grille introuvable alors que l'autre est lue, est nommée dans l'aperçu
+(« Lecture partielle »). Ses offres y apparaissent comme absentes du site : elles restent ouvertes tant que
+l'admin ne les coche pas.
 
 ### Parsing PDF Zen Week-End
 
 Structure avec 2 tableaux cote a cote:
 - Option Week-End: `power subscription heures_semaine weekend`
 - Option HC/HP+WE: `power subscription hp_sem hc_sem hp_we hc_we`
+- Option Flex, à la suite: `power subscription hc_eco hp_eco hc_sobriete hp_sobriete`
+
+Date : « Applicable à compter du 15 septembre 2026 ».
 
 ## Puissances supportees
 
@@ -105,44 +110,11 @@ Aucune migration n'est a ecrire. Cloturer l'ancienne grille la veille (23:59:59,
 jour du changement (minuit), sans modifier les prix de l'ancienne : les jours passes gardent ainsi leur prix. Un trou ou un
 chevauchement entre deux grilles fausse les jours concernes.
 
-## Donnees de fallback
-
-Constantes `FALLBACK_PRICES` du scraper, jamais servies : un scraping EDF en échec ne rend aucune offre.
-
-Prix TTC mis a jour au 1er aout 2025 (-3.17% sur le kWh).
-
-### BASE (exemple 6 kVA)
-
-| Champ | Valeur |
-|-------|--------|
-| Abonnement | 12.44 EUR/mois |
-| Prix kWh | 0.1952 EUR |
-
-### HC/HP (exemple 6 kVA)
-
-| Champ | Valeur |
-|-------|--------|
-| Abonnement | 16.13 EUR/mois |
-| Prix HP | 0.2068 EUR |
-| Prix HC | 0.1586 EUR |
-
-### TEMPO (exemple 6 kVA)
-
-| Champ | Valeur |
-|-------|--------|
-| Abonnement | 12.94 EUR/mois |
-| Bleu HC | 0.1296 EUR |
-| Bleu HP | 0.1609 EUR |
-| Blanc HC | 0.1486 EUR |
-| Blanc HP | 0.1894 EUR |
-| Rouge HC | 0.1568 EUR |
-| Rouge HP | 0.7562 EUR |
-
 ## Validation
 
 - Tous les champs requis presents
 - Prix de souscription > 0
-- Prix kWh dans plages attendues
+- Prix en heures creuses jamais superieur au prix en heures pleines
 - Puissance dans [3, 6, 9, 12, 15, 18, 24, 30, 36]
 
 ## Notes

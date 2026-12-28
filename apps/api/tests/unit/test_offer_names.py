@@ -10,40 +10,16 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from src.routers import energy_offers
-from src.services.price_scrapers import edf_scraper
 from src.services.price_scrapers.edf_scraper import EDFPriceScraper
-
-
-class _FakePdf:
-    pages: list = []
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
+from tests.grilles_pdf import grille_pdf
 
 
 @pytest.fixture
-def zen_offers(monkeypatch):
-    """Offres Zen Week-End construites par le scraper, sans PDF ni réseau."""
-    monkeypatch.setattr(edf_scraper.pdfplumber, "open", lambda *_: _FakePdf())
+def zen_offers():
+    """Offres Zen Week-End 6 kVA lues par le scraper dans la vraie grille, sans réseau."""
     scraper = EDFPriceScraper()
-    monkeypatch.setattr(
-        scraper, "_extract_zen_weekend_prices",
-        lambda _: {6: {"subscription": 15.0, "semaine": 0.25, "weekend": 0.18}},
-    )
-    monkeypatch.setattr(
-        scraper, "_extract_zen_hc_weekend_prices",
-        lambda _: {6: {"subscription": 15.5, "hp_semaine": 0.27, "hc_semaine": 0.20,
-                       "hp_weekend": 0.19, "hc_weekend": 0.17}},
-    )
-    monkeypatch.setattr(
-        scraper, "_extract_zen_flex_prices",
-        lambda _: {6: {"subscription": 14.0, "hc_eco": 0.16, "hp_eco": 0.21,
-                       "hc_sobriete": 0.20, "hp_sobriete": 0.70}},
-    )
-    return scraper._parse_zen_weekend_pdf(b"%PDF")
+    offers = scraper.parse_document(scraper.read_document(grille_pdf("edf_zen_week_end.pdf")))
+    return [offer for offer in offers if offer.power_kva == 6]
 
 
 def test_zen_weekend_trois_options(zen_offers):
@@ -77,7 +53,7 @@ def test_zen_flex_du_scraper_reconnue_par_is_zen_flex_offer(zen_offers):
 
 
 def test_zen_weekend_puissance_dans_power_kva(zen_offers):
-    assert all(o.power_kva == 6 for o in zen_offers)
+    assert zen_offers
     assert not any("kVA" in o.name for o in zen_offers)
 
 

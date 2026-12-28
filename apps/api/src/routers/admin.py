@@ -49,12 +49,12 @@ async def _get_redis_client() -> redis.Redis:  # type: ignore[return-value]
 
 
 def _scraped_offers_key(provider: str) -> str:
-    # « v2 » : lecture avec son indicateur de repli. Un pod d'avant MED-282 ne doit ni lire ni fournir cette entrée.
-    return f"scraped_offers:v2:{provider}"
+    # Numéro de la forme de l'entrée : un pod d'une autre version ne doit ni la lire ni la fournir (MED-282, MED-283)
+    return f"scraped_offers:v3:{provider}"
 
 
 async def _cache_scraped_offers(provider: str, reading: dict[str, Any]) -> None:
-    """Cache la lecture des tarifs (offres et indicateur de repli) pour éviter un double scraping"""
+    """Cache la lecture des tarifs (offres et éléments non lus) pour éviter un double scraping"""
     try:
         client = await _get_redis_client()
         await client.setex(_scraped_offers_key(provider), SCRAPED_OFFERS_CACHE_TTL, json.dumps(reading))
@@ -1023,8 +1023,7 @@ def _preview_payload(preview: dict[str, Any]) -> dict[str, Any]:
         "offers_to_update": preview.get("offers_to_update", []),
         "offers_to_deactivate": preview.get("offers_to_deactivate", []),
         "conflicts": preview.get("conflicts", []),
-        "used_fallback": preview.get("used_fallback", False),
-        "fallback_reason": preview.get("fallback_reason"),
+        "unread": preview.get("unread", []),
         "summary": {
             "total_offers": summary.get("total_scraped", 0),
             **{name: summary.get(name, 0) for name in ("new", "updated", "deactivated", "unchanged", "conflicts")},
@@ -1045,7 +1044,7 @@ class OffersRefreshRequest(BaseModel):
 
 @router.get("/offers/preview", response_model=APIResponse)
 async def preview_offers_update(
-    provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). If not specified, all providers will be previewed."),
+    provider: Optional[str] = Query(None, description="Provider name (EDF, TotalEnergies, Alterna...). If not specified, all providers will be previewed."),
     current_user: User = Depends(require_permission('offers')),
     db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
@@ -1156,7 +1155,7 @@ async def preview_offers_update(
 
 @router.post("/offers/apply", response_model=APIResponse)
 async def apply_offers_preview(
-    provider: Optional[str] = Query(None, description="Provider name (EDF, Enercoop, TotalEnergies). Required: providers are updated one at a time."),
+    provider: Optional[str] = Query(None, description="Provider name (EDF, TotalEnergies, Alterna...). Required: providers are updated one at a time."),
     request: Optional[OffersRefreshRequest] = Body(None),
     current_user: User = Depends(require_permission('offers')),
     db: AsyncSession = Depends(get_db, scope="function")
@@ -1167,8 +1166,7 @@ async def apply_offers_preview(
     Only the plan shown by `GET /admin/offers/preview` is applied: price changes, plus the new offers
     and the closures the admin selected. Refused without any write, with an error code:
     PREVIEW_REQUIRED (no fingerprint or no provider), PREVIEW_STALE (catalog or prices changed since
-    the preview), READ_FAILED (nothing could be read), FALLBACK_PRICES (hardcoded prices),
-    INVALID_CHOICE (choice outside the preview).
+    the preview), READ_FAILED (nothing could be read), INVALID_CHOICE (choice outside the preview).
 
     Not named /offers/refresh on purpose: that former route closed every offer and ignored the body, so
     a pod still running it (rollout, rollback) must answer 404 to the current screen.
@@ -1281,7 +1279,7 @@ async def apply_offers_preview(
 
 @router.delete("/offers/purge", response_model=APIResponse)
 async def purge_provider_offers(
-    provider: str = Query(..., description="Provider name to purge (EDF, Enercoop, TotalEnergies)"),
+    provider: str = Query(..., description="Provider name to purge (EDF, TotalEnergies, Alterna...)"),
     current_user: User = Depends(require_permission('offers.delete')),
     db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
@@ -1494,7 +1492,7 @@ async def list_providers(
         for scraper_name in PriceUpdateService.SCRAPERS.keys():
             if scraper_name not in existing_names:
                 logger.info(f"Auto-creating missing provider: {scraper_name}")
-            # Call for ALL scrapers to also update existing providers with missing URLs
+            # Call for ALL scrapers to also complete existing providers without website
             await service._get_or_create_provider(scraper_name)
 
         await db.commit()

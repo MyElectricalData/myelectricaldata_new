@@ -66,14 +66,13 @@ class Banc:
         self.monkeypatch = monkeypatch
         self.urls_lues = []
 
-    def simuler(self, offres, repli=False, fournisseur=None, echec=None):
+    def simuler(self, offres, non_lus=(), fournisseur=None, echec=None):
         """Enregistre les URL à la lecture effective, même si le service construit plusieurs scrapers."""
 
         class Scraper:
             def __init__(instance, scraper_urls=None):
                 instance.scraper_urls = scraper_urls
-                instance.used_fallback = repli
-                instance.fallback_reason = "HTTP 503" if repli else None
+                instance.unread = list(non_lus)
                 instance.failure_reason = echec
 
             async def scrape(instance):

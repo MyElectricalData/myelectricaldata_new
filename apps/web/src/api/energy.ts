@@ -237,8 +237,8 @@ export interface RefreshPreview {
   absent_offers: AbsentOfferChange[]
   conflicts: OfferConflict[]
   last_update?: string
-  used_fallback?: boolean
-  fallback_reason?: string | null
+  /** Documents et puissances que la lecture n'a pas pu lire. */
+  unread: string[]
 }
 
 /** Aperçu validé par l'admin (empreinte) et ses choix : clés à créer, identifiants à fermer. */

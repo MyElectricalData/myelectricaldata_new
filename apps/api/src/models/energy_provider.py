@@ -21,7 +21,8 @@ class EnergyProvider(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     logo_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     website: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    scraper_urls: Mapped[list | None] = mapped_column(JSON, nullable=True)  # List of URLs used by the scraper
+    # Adresses lues par le scraper ; NULL (SQL, pas le null de JSON) = celles du code
+    scraper_urls: Mapped[list | None] = mapped_column(JSON(none_as_null=True), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=lambda: datetime.now(UTC), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(

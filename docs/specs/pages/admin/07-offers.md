@@ -32,12 +32,12 @@ Fichier : `apps/web/src/pages/Admin/Offers.tsx`
 
 Section avec carte par fournisseur :
 
-- **9 fournisseurs** : EDF, Enercoop, TotalEnergies, Primeo, Engie, ALPIQ, Alterna, Ekwateur, Octopus
-- **~254 offres energetiques** au total
+- **5 fournisseurs synchronisables** : EDF, TotalEnergies, Mint Energie, Alterna, ALPIQ
+- Zone « Fournisseurs sans synchronisation » : les autres, tenus a jour par les contributions, sans bouton (MED-283)
 - Logo via Clearbit Logo API
 - Nombre d'offres actives
 - Date du tarif
-- URLs des scrapers editables
+- URLs des scrapers editables, une adresse interne est refusee (`INVALID_URL`)
 - Bouton "Previsualiser" (icone Eye)
 - Bouton "Purger" (icone Trash2, rouge)
 
@@ -56,6 +56,8 @@ Affichage :
 - Diff : Ancien prix -> Nouveau prix (+X.X% ou -X.X%)
 - Support tous types : BASE, HC/HP, TEMPO, SEASONAL, Week-end
 
+Encart « Lecture partielle » (MED-283) : nomme les documents et les puissances que la lecture n'a pas pu lire (`unread`). Le reste s'applique.
+
 Barre de progression :
 
 - Demarrage (10%) -> API (60%) -> Cache (80%) -> Termine (100%)
@@ -63,7 +65,7 @@ Barre de progression :
 Actions :
 
 - Bouton "Annuler"
-- Bouton "Appliquer les changements", desactive si le total vaut 0 ou si les prix sont des prix de secours
+- Bouton "Appliquer les changements", desactive si le total vaut 0
 
 Le total compte les mises a jour et les seules offres cochees. Les choix sont remis a zero a chaque apercu.
 
@@ -84,7 +86,7 @@ Apercu et application partagent le meme plan (`apps/api/src/services/offer_sync_
 
 - Aucun PDL n'est deplace : un PDL garde la grille qu'il a choisie, meme close
 - EDF publie Tempo sous « Tarif Bleu » : le nom du catalogue « Tempo » est repris si la puissance y est ouverte sous ce nom, ou si aucune offre TEMPO ouverte ne s'appelle « Tarif Bleu »
-- Un prix code en dur dans un scraper (`used_fallback`) est montre mais jamais applicable. ALPIQ (abonnements) et Vattenfall (tous les prix) le sont toujours : leur synchronisation est refusee tant que leur scraper ne lit pas ces prix
+- Aucun prix n'est code en dur dans un scraper (MED-283) : une grille inattendue est refusee, une puissance non lue est nommee
 - Une lecture impossible dit pourquoi (adresse introuvable, document illisible, grille refusee) ; le detail technique reste dans le journal du serveur
 
 ### Liste des offres (FAIT)
@@ -142,6 +144,7 @@ Modal avec formulaire :
 | `/admin/offers/apply` | POST    | Application de l'apercu, un fournisseur a la fois |
 | `/admin/offers/purge`   | DELETE  | Suppression offres fournisseur |
 | `/energy/providers`     | GET     | Liste fournisseurs             |
+| `/energy/providers/{id}` | PUT    | Nom, site, URLs des scrapers   |
 | `/energy/offers`        | GET     | Liste offres                   |
 | `/energy/offers/{id}`   | PUT     | Mise a jour offre              |
 | `/energy/offers/{id}`   | DELETE  | Suppression offre              |
@@ -153,7 +156,6 @@ Corps de `POST /admin/offers/apply?provider=X` : `{ "fingerprint": "...", "creat
 | `PREVIEW_REQUIRED` | Pas d'empreinte d'apercu, ou pas de fournisseur               |
 | `PREVIEW_STALE`    | Catalogue ou prix lus changes depuis l'apercu                 |
 | `READ_FAILED`      | Aucun tarif lu, le message en donne la cause                  |
-| `FALLBACK_PRICES`  | Prix de secours, le message en donne la cause                 |
 | `INVALID_CHOICE`   | Cle ou identifiant absent de l'apercu                         |
 
 ## Notes

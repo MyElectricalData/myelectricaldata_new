@@ -38,8 +38,7 @@ const apercu = {
     { ...tarif, id: 'tarif-e', name: 'Estuaire' },
   ],
   conflicts: [{ name: 'Forêt', offer_type: 'BASE', power_kva: 9, reason: 'older_date' }],
-  used_fallback: false,
-  fallback_reason: null as string | null,
+  unread: [] as string[],
 }
 
 function simulerApercu(modifications: Partial<typeof apercu> = {}) {
@@ -162,14 +161,6 @@ describe('Synchronisation des offres du fournisseur', () => {
     fireEvent.click(caseOffre('Créer Brise 6 kVA'))
     expect(bouton(appliquer)).toBeEnabled()
     fireEvent.click(caseOffre('Créer Brise 6 kVA'))
-    expect(bouton(appliquer)).toBeDisabled()
-  })
-
-  it('désactive l’application de données de secours même avec une mise à jour', async () => {
-    simulerApercu({ used_fallback: true, fallback_reason: 'Grille indisponible' })
-    await ouvrirApercu()
-    cliquer(misesAJour)
-    expect(screen.getByText('Clairière')).toBeVisible()
     expect(bouton(appliquer)).toBeDisabled()
   })
 

@@ -14,14 +14,16 @@ L'interface d'administration des offres permet de gérer les fournisseurs d'éne
 
 ## Fournisseurs supportés
 
-| Fournisseur | Offres | Scraper |
-|-------------|--------|---------|
-| **EDF** | ~40 offres | PDF |
-| **Enercoop** | ~20 offres | PDF |
-| **TotalEnergies** | ~35 offres | PDF |
-| **Priméo Énergie** | ~38 offres | PDF |
+| Fournisseur | Offres lues | Source |
+|-------------|-------------|--------|
+| **EDF** | 51 | 2 PDF |
+| **TotalEnergies** | 34 | 2 PDF |
+| **Mint Énergie** | 51 | 3 PDF |
+| **Alterna** | 36 | 2 PDF |
+| **ALPIQ** | 15 | 1 PDF |
 
-Total : **~133 offres** actives
+Les autres fournisseurs apparaissent sous « Fournisseurs sans synchronisation » : leurs tarifs sont tenus à jour par les
+contributions. Leurs offres restent proposées comme les autres.
 
 ---
 
@@ -51,6 +53,8 @@ Exécute le scraper en mode simulation :
 - Récupère les nouvelles offres
 - Compare avec les offres existantes
 - Affiche les mises à jour, les nouvelles offres, les offres absentes du site et les conflits
+- Signale une « Lecture partielle » et nomme les documents ou les puissances non lus. Leurs offres apparaissent alors
+  « Absentes du site » : ne pas les fermer sans vérifier
 - **Ne modifie pas la base de données**
 
 #### Appliquer les changements
@@ -70,9 +74,8 @@ Applique exactement l'aperçu affiché :
 Fournisseur → Actions → Edit
 ```
 
-Modifier les URLs de scraping :
-- URL PDF des grilles tarifaires
-- URL de fallback si PDF indisponible
+Modifier les adresses des grilles tarifaires. Une adresse interne, ou qui n'est pas en `http(s)`, est refusée et rien n'est
+enregistré.
 
 ---
 
@@ -114,23 +117,20 @@ Modifier les URLs de scraping :
 
 ### Fonctionnement
 
-1. **Téléchargement** du PDF depuis l'URL configurée
-2. **Extraction** du texte via PyPDF2
-3. **Parsing** des tableaux de prix
-4. **Normalisation** des données
-5. **Comparaison** avec les offres existantes
-6. **Mise à jour** de la base de données
+1. **Téléchargement** des documents publics du fournisseur
+2. **Lecture** de la date et des prix, ligne par ligne
+3. **Refus** de toute la lecture si une ligne de prix ou la date est inattendue
+4. **Comparaison** avec les grilles ouvertes
+
+Aucun prix n'est codé en dur. Règles de lecture : [documentation des scrapers](../offers/README.md).
 
 ### URLs configurables
 
-Chaque fournisseur a des URLs stockées en base :
+`scraper_urls` est une liste d'adresses, vide tant que personne ne modifie celles du code :
 
 ```json
 {
-  "scraper_urls": {
-    "pdf": "https://example.com/grille-tarifaire.pdf",
-    "fallback": "https://example.com/prix-page.html"
-  }
+  "scraper_urls": ["https://example.com/grille-tarifaire.pdf"]
 }
 ```
 
@@ -152,70 +152,13 @@ Informations tracées :
 
 ## Ajouter un fournisseur
 
-### Via l'interface
-
-```
-Admin → Offers → Ajouter un fournisseur
-```
-
-Champs requis :
-- **Nom** : Nom du fournisseur
-- **Slug** : Identifiant unique (ex: `edf`, `enercoop`)
-- **Site web** : URL du site officiel
-- **URLs scraper** : URLs des grilles tarifaires
-
-### Via le code
-
-```python
-# apps/api/src/services/scrapers/new_provider.py
-
-class NewProviderScraper(BaseScraper):
-    """Scraper pour le nouveau fournisseur"""
-
-    async def scrape(self) -> list[EnergyOffer]:
-        # 1. Télécharger le PDF
-        pdf_content = await self.download_pdf(self.config.pdf_url)
-
-        # 2. Extraire le texte
-        text = self.extract_text(pdf_content)
-
-        # 3. Parser les offres
-        offers = self.parse_offers(text)
-
-        return offers
-```
+Voir [Ajouter un fournisseur](../offers/README.md#ajouter-un-fournisseur).
 
 ---
 
 ## Mise à jour automatique
 
 Aucune : les offres ne sont jamais mises à jour par une tâche planifiée. Un administrateur prévisualise puis applique les changements, un fournisseur à la fois.
-
----
-
-## Fallback manuel
-
-Si le scraping échoue, des données de fallback sont disponibles :
-
-```python
-# apps/api/src/services/scrapers/fallback_data.py
-
-EDF_FALLBACK = [
-    {
-        "name": "Tarif Bleu Option Base",
-        "pricing_type": "BASE",
-        "prices": {"base": 0.2516},
-        "subscription_price": 12.44,
-    },
-    # ...
-]
-```
-
-Pour forcer l'utilisation du fallback :
-
-```
-Fournisseur → Actions → Use Fallback
-```
 
 ---
 
