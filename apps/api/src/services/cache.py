@@ -44,6 +44,10 @@ SCAN_COUNT = 1000
 # Clés par commande DEL, pour ne pas accumuler tout le résultat en mémoire.
 DELETE_BATCH = 1000
 
+# Clés par commande MGET (MED-280) : une plage de deux ans de courbes ferait sinon une réponse de plusieurs Mo,
+# déchiffrée sans rendre la main à la boucle.
+MGET_BATCH = 32
+
 _GLOB_CHARS = "*?[\\"
 K = TypeVar("K", bound=Hashable)
 
@@ -156,6 +160,34 @@ class CacheService:
             return cast(dict[str, Any], json.loads(decrypted_data.decode()))
         except Exception:
             return None
+
+    async def get_many(self, keys: list[str], encryption_key: str) -> list[Optional[dict[str, Any]]]:
+        """`get` de plusieurs clés, dans l'ordre, par paquets de MGET_BATCH (MED-280).
+
+        Une lecture par jour coûtait 15 allers-retours à une courbe de 7 jours refusée, soit un tiers du CPU de la
+        requête pendant les rafales. Même contrat que `get`, clé par clé : une valeur absente, illisible ou
+        chiffrée avec une autre clé vaut None sans toucher aux autres ; Valkey en panne vaut None pour le paquet.
+        """
+        values: list[Optional[dict[str, Any]]] = [None] * len(keys)
+        if not self.redis_client:
+            return values
+
+        cipher: Optional[Fernet] = None
+        for offset in range(0, len(keys), MGET_BATCH):
+            try:
+                batch = await self.redis_client.mget(keys[offset : offset + MGET_BATCH])
+            except Exception as e:
+                self.warn_valkey("lecture", e)
+                continue
+            for index, encrypted_data in enumerate(batch, offset):
+                if not encrypted_data:
+                    continue
+                try:
+                    cipher = cipher or self._get_cipher(encryption_key)
+                    values[index] = json.loads(cipher.decrypt(encrypted_data).decode())
+                except Exception:
+                    continue
+        return values
 
     async def set(self, key: str, value: dict[str, Any], encryption_key: str, ttl: Optional[int] = None) -> bool:
         """Encrypt and cache value"""

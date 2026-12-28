@@ -43,7 +43,7 @@ def faux_pdl(has_consumption: bool, has_production: bool) -> SimpleNamespace:
 
 def fausse_base(pdl: SimpleNamespace) -> MagicMock:
     base = MagicMock()
-    base.execute = AsyncMock(return_value=MagicMock(scalar_one_or_none=MagicMock(return_value=pdl)))
+    base.execute = AsyncMock(return_value=MagicMock(**{f"{lecture}.return_value": pdl for lecture in ("scalar_one_or_none", "one_or_none")}))
     base.commit = AsyncMock()
     base.refresh = AsyncMock()
     return base

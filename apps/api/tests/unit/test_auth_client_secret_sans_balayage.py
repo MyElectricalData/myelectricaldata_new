@@ -86,7 +86,7 @@ async def test_jwt_valide_sans_comparaison_de_secret(donnees, variante, monkeypa
     def comparaison_interdite(*args):
         pytest.fail("Le JWT ne doit pas déclencher de comparaison de secret client")
 
-    monkeypatch.setattr(auth.secrets, "compare_digest", comparaison_interdite)
+    monkeypatch.setattr(secrets, "compare_digest", comparaison_interdite)
     assert (await _authentifier(variante, session, token)).id == identifiant
 
 
@@ -120,7 +120,7 @@ async def test_nombre_utilisateurs_charges(donnees, variante, connu):
 async def test_nombre_comparaisons_secret(donnees, variante, monkeypatch):
     """Une authentification effectue au plus une comparaison de secret."""
     session, identifiant, secret = donnees
-    original = auth.secrets.compare_digest
+    original = secrets.compare_digest
     appels = 0
 
     def compter(*args):
@@ -128,6 +128,6 @@ async def test_nombre_comparaisons_secret(donnees, variante, monkeypatch):
         appels += 1
         return original(*args)
 
-    monkeypatch.setattr(auth.secrets, "compare_digest", compter)
+    monkeypatch.setattr(secrets, "compare_digest", compter)
     assert (await _authentifier(variante, session, secret)).id == identifiant
     assert appels <= 1, f"{appels} comparaisons de secrets, maximum attendu : 1"

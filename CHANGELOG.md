@@ -1,5 +1,93 @@
 # Changelog
 
+## [2.67.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.66.0...2.67.0) (2026-12-28)
+
+### Features
+
+* **api:** MED-283 / grilles des fournisseurs lues pour de vrai, six scrapers retirés, adresses internes refusées ([4a08558](https://github.com/MyElectricalData/myelectricaldata_new/commit/4a08558d857c0e905b70e8da0784fde789fd2080))
+* **api:** MED-283 / migration des adresses périmées d'Alterna et d'ALPIQ ([258ba43](https://github.com/MyElectricalData/myelectricaldata_new/commit/258ba43f5d635d77168a2c405667f0f100227027))
+* **web:** MED-283 / lecture partielle nommée et fournisseurs sans synchronisation listés à part ([739bf2b](https://github.com/MyElectricalData/myelectricaldata_new/commit/739bf2b86c4539c66f6782956806cad3f4723a71))
+
+### Bug Fixes
+
+* **api:** MED-283 / revue : colonnes, unité et dates contrôlées, grille servie deux fois nommée, réponse compressée refusée ([0070b1d](https://github.com/MyElectricalData/myelectricaldata_new/commit/0070b1d473d89771f8e92947962054cf3a2f1db4))
+* **api:** MED-283 / revue : migration des adresses par défaut verrouillée et étendue à EDF, TotalEnergies et Mint ([fab062b](https://github.com/MyElectricalData/myelectricaldata_new/commit/fab062b7b2d404cf2c77333c1e4aa85ed9e90f7d))
+
+## [2.66.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.65.0...2.66.0) (2026-12-28)
+
+### Features
+
+* **api:** MED-284 / coûts exportés vers Home Assistant à la grille réglementée en vigueur chaque jour ([f14195d](https://github.com/MyElectricalData/myelectricaldata_new/commit/f14195d0f64cebe640d708c2c842c11925e05a69))
+* **api:** MED-284 / historique des tarifs réglementés d'EDF au catalogue, août 2023 à juillet 2026 ([519e457](https://github.com/MyElectricalData/myelectricaldata_new/commit/519e457b62ec25406a88dca9928b1a9ea94d29ca))
+* **web:** MED-284 / calcul des coûts jour par jour aux grilles réglementées en vigueur ([f2026e7](https://github.com/MyElectricalData/myelectricaldata_new/commit/f2026e7e748bcb4d36ab97e4ee0592fdf36e0baa))
+* **web:** MED-284 / carte au prix en vigueur, taxes du mois consommé et jours sans grille signalés ([ed4462d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ed4462dba6b6c8d100847d9feb3b3467bcfcbc7b))
+
+### Bug Fixes
+
+* **api:** MED-284 / la synchro du client efface une date de validité devenue nulle sur la passerelle ([27bdb83](https://github.com/MyElectricalData/myelectricaldata_new/commit/27bdb83999afc0f01dd658b9bc2c211442ffac18))
+* **api:** MED-284 / revue : Base 18 à 36 kVA historisée, période d'août 2025 ajoutée si absente ([cd65ddd](https://github.com/MyElectricalData/myelectricaldata_new/commit/cd65ddd363cdf6a8cb67f4cb430077cc2e0658de))
+* **web:** MED-284 / à début égal, la grille réglementée qui finit le plus tard l'emporte ([3a6d23b](https://github.com/MyElectricalData/myelectricaldata_new/commit/3a6d23b1e305ab2d26300664d5ff1bf3139b6d95))
+
+## [2.65.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.6...2.65.0) (2026-12-28)
+
+### Features
+
+* **web:** MED-282 / l'aperçu d'un fournisseur fait choisir les créations et les fermetures ([7ad1254](https://github.com/MyElectricalData/myelectricaldata_new/commit/7ad125419b87f5896affc8580b18b457c35a826a))
+
+### Bug Fixes
+
+* **api:** MED-282 / ALPIQ garde l'offre lisible quand l'autre ne l'est pas ([43b2ee6](https://github.com/MyElectricalData/myelectricaldata_new/commit/43b2ee6e632063d78de50cad856708e75c11ece4))
+* **api:** MED-282 / la synchro d'un fournisseur n'écrit que le plan prévisualisé ([a2ef716](https://github.com/MyElectricalData/myelectricaldata_new/commit/a2ef71623cce77113225150dcfc224e24f692a23))
+* **api:** MED-282 / message d'une lecture impossible valable pour tout nom de fournisseur ([a4491d4](https://github.com/MyElectricalData/myelectricaldata_new/commit/a4491d479e197e8530f76e67f316e74c858ce8cf))
+* **api:** MED-282 / motif de refus d'une synchro nommé sans ressembler à un code OAuth ([2328ccf](https://github.com/MyElectricalData/myelectricaldata_new/commit/2328ccf60cf318e98cc14851f426efdae0a2aca8))
+* **api:** MED-282 / prix codés en dur signalés par ALPIQ, Priméo et Vattenfall ([777bd80](https://github.com/MyElectricalData/myelectricaldata_new/commit/777bd80d40906054976a1945c53a2a209b3f28d4))
+* **api:** MED-282 / revue : motifs de refus lisibles, verrou des grilles, prix en dur d'ALPIQ et Vattenfall refusés ([9ced6dd](https://github.com/MyElectricalData/myelectricaldata_new/commit/9ced6dd15304fa284fb629f7ee35446c4f57ccf7))
+* **web:** MED-282 / le motif d'un aperçu en échec disparaît à l'aperçu suivant ([df01923](https://github.com/MyElectricalData/myelectricaldata_new/commit/df019235b2d07dce8f10ecca1f3574a0383bc6eb))
+* **web:** MED-282 / libellé des nouvelles offres et historique documenté ([b79d3b1](https://github.com/MyElectricalData/myelectricaldata_new/commit/b79d3b12ec64ec99b886381229bc41bdc4bffe79))
+
+### Refactoring
+
+* **api:** MED-282 / règles de grille du catalogue dans un module de service ([011b778](https://github.com/MyElectricalData/myelectricaldata_new/commit/011b778f9f056532fe70ebfd80259a5462283fd1))
+
+## [2.64.6](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.5...2.64.6) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-288 / aucun secret, jeton ni code dans les journaux ([1889b8c](https://github.com/MyElectricalData/myelectricaldata_new/commit/1889b8c6a35b0699afd2bd47e72125b89a5c0328))
+* **api:** MED-288 / fuites trouvées en revue : WebSocket, DETAIL PostgreSQL, URL imbriquée ([e1d212f](https://github.com/MyElectricalData/myelectricaldata_new/commit/e1d212f3704a90da9779e0dac0d978c52e0da631))
+* **api:** MED-288 / identifiants d'URL masqués dans toutes les lignes et les traces ([cb3d87e](https://github.com/MyElectricalData/myelectricaldata_new/commit/cb3d87e601fd2876b2151460a0198fbf982ca7aa))
+* **web:** MED-288 / cause d'un backend muet au journal d'accès nginx ([156d0b5](https://github.com/MyElectricalData/myelectricaldata_new/commit/156d0b5bc5a8fb00ca650bb36f52632fe42dba9d))
+* **web:** MED-288 / journal d'accès nginx sans paramètres d'URL ni Referer ([e7f4850](https://github.com/MyElectricalData/myelectricaldata_new/commit/e7f485061ed9c2bb10df06c7fa20d33560967710))
+* **web:** MED-288 / ni mot de passe, ni jeton, ni code dans la console et les erreurs nginx ([0206c15](https://github.com/MyElectricalData/myelectricaldata_new/commit/0206c15eb3ab5a5cc459f4e6fbf37f11a40d5a82))
+
+## [2.64.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.4...2.64.5) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-287 / revue : un en-tête Basic en latin-1 est un mauvais secret, pas des identifiants absents ([e6554d9](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6554d924d64afa91460af7790ea476173d4add4))
+* **api:** MED-287 / un secret, un jeton ou un mot de passe hors norme ne donne plus d'erreur 500 ([d073ea8](https://github.com/MyElectricalData/myelectricaldata_new/commit/d073ea88fe45a486e3459dead31bf14ed5ddc609))
+* **web:** MED-287 / le refus d'un changement de mot de passe s'affiche dans les paramètres ([17c5258](https://github.com/MyElectricalData/myelectricaldata_new/commit/17c52588994099fdadec7f6413430b9f56087d73))
+* **web:** MED-287 / paramètres : ancien mot de passe faux et échec de régénération du secret annoncés en français ([6fdb448](https://github.com/MyElectricalData/myelectricaldata_new/commit/6fdb448f057baa3109e482135507a0080335d911))
+
+## [2.64.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.3...2.64.4) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-281 / dates des versions client relues avec leur fuseau sous SQLite ([632f19b](https://github.com/MyElectricalData/myelectricaldata_new/commit/632f19bb88e278b0c40c9ac7d3068e1066191f6d))
+* **api:** MED-281 / scraper EDF lit la grille Tarif Bleu du 01/08/2026 et refuse une ligne inattendue ([8d7a5e9](https://github.com/MyElectricalData/myelectricaldata_new/commit/8d7a5e9666e0ec084748196a563242159b7b943d))
+* **api:** MED-281 / scraper EDF refuse une option sans ligne ou une ligne réduite à sa puissance ([f26b125](https://github.com/MyElectricalData/myelectricaldata_new/commit/f26b1256d6709f657c368576aaed3117cd9ba9a4))
+
+## [2.64.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.2...2.64.3) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-280 / revue : refus de file comptés, batch sans alerte par refus, cache rendu par paquets ([90cebc5](https://github.com/MyElectricalData/myelectricaldata_new/commit/90cebc519d86d4aaabb9b268303a9fb1bd271adf))
+
+### Performance
+
+* **api:** MED-280 / lectures du cache Enedis groupées, refus locaux non journalisés ([266dcd8](https://github.com/MyElectricalData/myelectricaldata_new/commit/266dcd85a3dba95b440ad6c68b2b8515e114459a))
+* **api:** MED-280 / propriété du PDL et jeton global lus par colonnes ([7248627](https://github.com/MyElectricalData/myelectricaldata_new/commit/72486276451111360e5de9b8e72c10964688569d))
+
 ## [2.64.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.1...2.64.2) (2026-12-24)
 
 ### Bug Fixes

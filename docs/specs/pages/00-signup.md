@@ -41,7 +41,7 @@ Page permettant aux **nouveaux utilisateurs de créer un compte** et d'obtenir l
 - **Email** : Adresse email de l'utilisateur
   - Validation du format email
   - Vérification de l'unicité (email non déjà utilisé)
-- **Mot de passe** : Minimum 8 caractères
+- **Mot de passe** : Minimum 8 caractères, maximum 72 octets (un caractère accentué en compte 2)
   - Bouton pour afficher/masquer le mot de passe
   - Indicateur de force du mot de passe
 - **Confirmation du mot de passe**
@@ -101,6 +101,7 @@ Page permettant aux **nouveaux utilisateurs de créer un compte** et d'obtenir l
 - Email déjà utilisé
 - Mots de passe ne correspondent pas
 - Mot de passe trop court (< 8 caractères)
+- Mot de passe trop long (plus de 72 octets)
 - Erreur Turnstile
 - Erreur serveur
 

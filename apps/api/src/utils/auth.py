@@ -6,13 +6,43 @@ from jose import JWTError, jwt
 from ..config import settings
 
 
+# bcrypt ignores what follows; bcrypt >= 5 raises ValueError beyond it instead of truncating
+PASSWORD_MAX_BYTES = 72
+
+
+def secrets_match(expected: str, received: str) -> bool:
+    """Compare two secrets in constant time, whatever characters the client sent.
+
+    MED-287: compare_digest raises TypeError on a non-ASCII str, hence the bytes. The received value is
+    not cleaned: a badly pasted secret stays refused. surrogatepass: a lone surrogate must not raise.
+    """
+    return secrets.compare_digest(expected.encode("utf-8", "surrogatepass"), received.encode("utf-8", "surrogatepass"))
+
+
+def is_searchable_text(value: str) -> bool:
+    """False when PostgreSQL would reject the value (NUL, lone surrogate): it cannot match any row.
+
+    MED-287: check it before the query, whose error would carry the received value into the logs.
+    """
+    return "\0" not in value and not has_lone_surrogate(value)
+
+
+def has_lone_surrogate(value: str) -> bool:
+    """True when the value cannot be encoded in UTF-8 (JSON accepts an isolated \\ud800)"""
+    return any("\ud800" <= char <= "\udfff" for char in value)
+
+
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against a hash"""
-    return bcrypt.checkpw(plain_password.encode('utf-8'), hashed_password.encode('utf-8'))
+    """Verify a password against a hash.
+
+    Truncated here only: accounts created with bcrypt < 5 and a longer password can still log in (MED-287).
+    """
+    received = plain_password.encode("utf-8", "surrogatepass")[:PASSWORD_MAX_BYTES]
+    return bcrypt.checkpw(received, hashed_password.encode('utf-8'))
 
 
 def get_password_hash(password: str) -> str:
-    """Hash a password"""
+    """Hash a password, never truncated: callers refuse more than PASSWORD_MAX_BYTES beforehand"""
     return bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
 
 

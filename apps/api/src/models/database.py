@@ -8,7 +8,10 @@ from ..config.sqlite import BUSY_TIMEOUT_MS, apply_sqlite_pragmas, is_sqlite_url
 
 
 def make_engine(url: str) -> AsyncEngine:
-    """Moteur de la base : PostgreSQL tel quel, SQLite avec son dossier et ses PRAGMA (MED-65)."""
+    """Moteur de la base : PostgreSQL tel quel, SQLite avec son dossier et ses PRAGMA (MED-65).
+
+    `hide_parameters` (MED-288) : les erreurs SQL gardent la requête mais pas ses valeurs (jetons, mots de passe).
+    """
     if not is_sqlite_url(url):
         # Pool dimensionné explicitement (MED-115) : une attente de connexion courte échoue vite
         # au lieu de bloquer 30 s, pre_ping écarte les connexions coupées par PostgreSQL.
@@ -20,9 +23,13 @@ def make_engine(url: str) -> AsyncEngine:
             pool_timeout=settings.DB_POOL_TIMEOUT,
             pool_recycle=settings.DB_POOL_RECYCLE,
             pool_pre_ping=True,
+            hide_parameters=True,
         )
     sqlite_engine = create_async_engine(
-        url, echo=settings.DEBUG_SQL, connect_args={"timeout": BUSY_TIMEOUT_MS / 1000}
+        url,
+        echo=settings.DEBUG_SQL,
+        connect_args={"timeout": BUSY_TIMEOUT_MS / 1000},
+        hide_parameters=True,
     )
     # Dossier créé à la première connexion, pas à l'import : aucun effet de bord sans usage de la base
     event.listen(sqlite_engine.sync_engine, "do_connect", lambda *_: prepare_sqlite_file(url))

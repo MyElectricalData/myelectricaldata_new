@@ -144,8 +144,8 @@ async def oauth_callback(
 
     logger.info("=" * 60)
     logger.debug("[OAUTH CALLBACK] ===== DEBUT CALLBACK ENEDIS =====")
-    logger.debug(f"[OAUTH CALLBACK] Code recu: {code[:20]}..." if code else "[OAUTH CALLBACK] Pas de code")
-    logger.debug(f"[OAUTH CALLBACK] State recu: {state}")
+    logger.debug(f"[OAUTH CALLBACK] Code: {'present' if code else 'absent'}")
+    logger.debug(f"[OAUTH CALLBACK] State: {'present' if state else 'absent'}")
     logger.debug(f"[OAUTH CALLBACK] Usage Point ID recu: {usage_point_id}")
     logger.debug(f"[OAUTH CALLBACK] Autorisation ID recue: {autorisation_id}")
     logger.debug(f"[OAUTH CALLBACK] Frontend URL: {frontend_url}")
@@ -278,7 +278,7 @@ async def oauth_callback(
     except httpx.HTTPStatusError as e:
         # Handle HTTP errors from Enedis API
         logger.error(f"[OAUTH CALLBACK] ERREUR HTTP: {e.response.status_code}")
-        logger.debug(f"[OAUTH CALLBACK] Response body: {e.response.text}")
+        logger.debug(f"[OAUTH CALLBACK] Response body: {len(e.response.content)} octets")
         error_msg = f"Enedis API error: {e.response.status_code}"
         if e.response.status_code == 500:
             error_msg = "invalid_authorization_code"

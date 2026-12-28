@@ -1,10 +1,14 @@
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncGenerator, Callable
 
 from fastapi import Depends, FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from .middleware.trusted_host import TrustedHostExceptHealthMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -232,15 +236,16 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
             frontend_host = frontend_parsed.netloc
             frontend_scheme = frontend_parsed.scheme
 
+            # MED-288 : journalisée sans ses paramètres (/login?redirect=… porte le code OAuth)
             if settings.DEBUG:
-                logger.debug(f"[REDIRECT MIDDLEWARE] Original location: {location}")
+                logger.debug(f"[REDIRECT MIDDLEWARE] Original location: {location.partition('?')[0]}")
 
             # Handle relative redirects (like /pdl/ from FastAPI trailing slash)
             if location.startswith("/"):
                 # It's a relative redirect - prepend scheme and host
                 location = f"{frontend_scheme}://{frontend_host}{location}"
                 if settings.DEBUG:
-                    logger.debug(f"[REDIRECT MIDDLEWARE] Converted relative to absolute: {location}")
+                    logger.debug(f"[REDIRECT MIDDLEWARE] Converted relative to absolute: {location.partition('?')[0]}")
 
             # Force HTTPS if the frontend is HTTPS
             if frontend_scheme == "https":
@@ -248,7 +253,7 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
                 if location.startswith("http://"):
                     location = location.replace("http://", "https://", 1)
                     if settings.DEBUG:
-                        logger.debug(f"[REDIRECT MIDDLEWARE] Fixed protocol to HTTPS: {location}")
+                        logger.debug(f"[REDIRECT MIDDLEWARE] Fixed protocol to HTTPS: {location.partition('?')[0]}")
 
                 # Fix path - add /api prefix ONLY for API endpoints (not frontend routes like /dashboard)
                 if location.startswith(f"{frontend_scheme}://{frontend_host}/"):
@@ -266,17 +271,17 @@ async def fix_redirect_urls(request: Request, call_next: Callable) -> Response:
                     )
 
                     if settings.DEBUG:
-                        logger.debug(f"[REDIRECT MIDDLEWARE] Path: {path}")
+                        logger.debug(f"[REDIRECT MIDDLEWARE] Path: {path.partition('?')[0]}")
                         logger.debug(f"[REDIRECT MIDDLEWARE] Is frontend route: {is_frontend_route}")
                         logger.debug(f"[REDIRECT MIDDLEWARE] Starts with /api: {path.startswith('/api')}")
 
                     if path and not path.startswith("/api") and not is_frontend_route:
                         location = f"{frontend_scheme}://{frontend_host}/api{path}"
                         if settings.DEBUG:
-                            logger.debug(f"[REDIRECT MIDDLEWARE] Added /api prefix: {location}")
+                            logger.debug(f"[REDIRECT MIDDLEWARE] Added /api prefix: {location.partition('?')[0]}")
 
             if settings.DEBUG and location != original_location:
-                logger.debug(f"[REDIRECT MIDDLEWARE] Final location: {location}")
+                logger.debug(f"[REDIRECT MIDDLEWARE] Final location: {location.partition('?')[0]}")
 
             response.headers["location"] = location
 
@@ -289,6 +294,19 @@ app.add_middleware(RequestStartMiddleware)
 
 
 # Exception handlers
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> Response:
+    """FastAPI's 422, also when the rejected input it echoes holds a lone surrogate (MED-287: it was a 500)"""
+    try:
+        return await request_validation_exception_handler(request, exc)
+    except UnicodeEncodeError:
+        return Response(
+            json.dumps({"detail": jsonable_encoder(exc.errors())}, ensure_ascii=True),
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            media_type="application/json",
+        )
+
+
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Handle all uncaught exceptions"""
