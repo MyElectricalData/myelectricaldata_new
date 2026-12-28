@@ -161,6 +161,8 @@ en base : changer celles du code suffit, sauf pour une liste modifiée à la mai
   est nommée « non lue » dans l'aperçu.
 - Un document refusé ne rend aucun prix et n'arrête pas les autres. Ses offres deviennent « non suivies », jamais
   « absentes » (MED-290). La lecture n'échoue que si aucun document n'est exploitable.
+- Les documents d'un fournisseur sont lus deux à la fois (`PARALLEL_DOCUMENTS`), puis triés dans l'ordre des adresses :
+  l'ordre d'arrivée ne change rien au résultat. L'aperçu doit tenir sous le délai du proxy (60 s par défaut).
 - Le nom rendu est celui du catalogue : sous un autre nom, une offre connue serait proposée en création.
 
 ### Prix en cellule fusionnée (Mint, ALPIQ, Zen Fixe)
