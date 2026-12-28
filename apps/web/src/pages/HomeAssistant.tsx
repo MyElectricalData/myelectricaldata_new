@@ -1598,6 +1598,7 @@ export default function HomeAssistant() {
                       toast.success(
                         `Import réussi : ${result.consumption} conso, ${result.cost} coût, ${result.production} prod`
                       )
+                      result.warnings?.forEach((warning) => toast.warning(warning, { duration: 0 }))
                     } else {
                       toast.error(result.message || 'Erreur lors de l\'import')
                     }
@@ -1792,6 +1793,14 @@ export default function HomeAssistant() {
                       <span>Coût: {runComplete.energy_dashboard.cost}</span>
                       <span>Prod: {runComplete.energy_dashboard.production}</span>
                     </div>
+                  </div>
+                )}
+                {(runComplete.energy_dashboard?.warnings ?? []).length > 0 && (
+                  <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm">
+                    <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Avertissements :</p>
+                    {runComplete.energy_dashboard?.warnings?.map((warning, i) => (
+                      <p key={i} className="text-amber-600 dark:text-amber-400 text-xs">{warning}</p>
+                    ))}
                   </div>
                 )}
                 {runComplete.errors && runComplete.errors.length > 0 && (

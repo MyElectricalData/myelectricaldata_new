@@ -223,6 +223,8 @@ export interface HAStatisticsImportResponse {
   cost: number
   production: number
   errors: string[]
+  // Jours manquants des calendriers Tempo / Zen Flex
+  warnings?: string[]
 }
 
 export interface HAImportProgressEvent {
@@ -273,6 +275,7 @@ export interface ExportRunCompleteEvent {
     consumption: number
     cost: number
     production: number
+    warnings?: string[]
   }
   errors?: string[] | null
 }
