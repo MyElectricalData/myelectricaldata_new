@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.68.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.1...2.68.2) (2026-12-28)
+
+### Bug Fixes
+
+* **export:** MED-286 / calendrier Tempo vide, export Home Assistant arrêté au lieu d'être rangé en bleu ([23ef07f](https://github.com/MyElectricalData/myelectricaldata_new/commit/23ef07fc877d04671698fff89587c8673cd13117))
+* **export:** MED-286 / import Complet, historique épargné non réécrit si le calendrier se remplit pendant l'import ([4f9eb2a](https://github.com/MyElectricalData/myelectricaldata_new/commit/4f9eb2a2e2234d5109eacd58d532285cb0c0c985))
+* **export:** MED-286 / Zen Flex par type de jour, historique conservé à l'import Complet sans calendrier ([f42c2fe](https://github.com/MyElectricalData/myelectricaldata_new/commit/f42c2fee6f1e609c0f32af078707d9bb58943ea0))
+* **export:** MED-286 / Zen Flex, calendrier synchronisé pour un PDL inactif encore exporté vers Home Assistant ([50c5254](https://github.com/MyElectricalData/myelectricaldata_new/commit/50c52540ee150b188661af15fd11b796a3c7c1ee))
+
 ## [2.68.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.0...2.68.1) (2026-12-28)
 
 ### Bug Fixes
