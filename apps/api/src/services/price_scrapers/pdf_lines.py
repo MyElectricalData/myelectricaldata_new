@@ -43,7 +43,8 @@ def _join(chars: list[LTChar]) -> str:
 def read_lines(content: bytes, left_margin: float = 0) -> list[list[str]]:
     """Lignes non vides de chaque page, de haut en bas, sans les caractères qui commencent avant `left_margin` (points)"""
     pages = []
-    for page in extract_pages(io.BytesIO(content), laparams=LAParams(all_texts=True)):
+    # Sans `boxes_flow`, pdfminer ne regroupe pas le texte en blocs : la moitié du calcul, pour un ordre refait ici
+    for page in extract_pages(io.BytesIO(content), laparams=LAParams(all_texts=True, boxes_flow=None)):
         rows: list[tuple[float, list[LTChar]]] = []
         chars_read = (char for char in _characters(page) if char.x0 >= left_margin)
         for char in sorted(chars_read, key=_height, reverse=True):
