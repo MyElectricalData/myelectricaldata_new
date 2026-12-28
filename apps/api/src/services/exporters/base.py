@@ -200,7 +200,7 @@ class BaseExporter(ABC):
                 if offer.hc_schedules:
                     logger.warning(f"[EXPORT] PDL {pdl} : hc_schedules illisible ({offer.hc_schedules!r}), grille Zen Flex EDF")
                 offpeak_ranges = ZEN_FLEX_OFFPEAK_RANGES
-            profile = tariff_profile("ZEN_FLEX")
+            profile = dataclasses.replace(tariff_profile("ZEN_FLEX"), zen_flex=True)
 
         if profile.family == "TEMPO" and not offpeak_ranges:
             offpeak_ranges = list(DEFAULT_OFFPEAK_RANGES)

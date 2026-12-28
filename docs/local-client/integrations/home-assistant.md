@@ -71,6 +71,7 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 | `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques. Facultatifs si seul MQTT Discovery est utilisé |
 | `mqtt_enabled`, `energy_enabled` | `true` | Interrupteurs « Activer MQTT Discovery » et « Activer Energy Dashboard » de la page |
 | `statistic_id_prefix` | `myelectricaldata` | Préfixe des statistiques du panneau Énergie |
+| `energy_zen_flex_day_types` | `false` | Offre EDF Zen Flex : six séries type de jour × HC/HP dans le panneau Énergie au lieu de `hc` et `hp` (voir [Zen Flex par type de jour](#zen-flex-par-type-de-jour)). Case « EDF Zen Flex : une série par type de jour » |
 
 ### Panneau Énergie sans broker MQTT
 
@@ -382,7 +383,7 @@ bord > Énergie :
 
 | Statistique | Description |
 |-------------|-------------|
-| `<prefix>:consumption_<pdl>_<série>` | Consommation par série (`base`, `hc`/`hp`, ou les 6 séries Tempo) |
+| `<prefix>:consumption_<pdl>_<série>` | Consommation par série (`base`, `hc`/`hp`, les 6 séries Tempo ou, en option, les 6 séries Zen Flex) |
 | `<prefix>:cost_<pdl>_<série>` | Coût de la série, en EUR |
 | `<prefix>:cost_<pdl>` | Coût total, toutes séries confondues, en EUR (entité « coûts totaux » du panneau Énergie) |
 | `<prefix>:production_<pdl>` | Production |
@@ -421,6 +422,29 @@ nouveaux jours sont justes et les anciens gardent leur ancien prix. Pour les cor
 possible, jamais obligatoire. Il efface d'abord les statistiques du préfixe et ne reconstruit que l'historique présent
 dans la base locale : ne le lancez que si celle-ci couvre toute la période à garder.
 
+### Zen Flex par type de jour
+
+Par défaut, un PDL à l'offre EDF Zen Flex est exporté en deux séries, `hc` et `hp`. Avec l'option
+`energy_zen_flex_day_types`, il l'est en six séries de consommation et six de coût, comme Tempo :
+`eco_hc`, `eco_hp`, `sobriete_hc`, `sobriete_hp`, `bonus_hc`, `bonus_hp`. Le type vaut pour le jour civil
+entier (0 h à 24 h), comme le prix. L'option est sans effet sur les PDL à une autre offre.
+
+- Les jours antérieurs au lancement de l'offre (novembre 2023) sont rangés en Éco, sans coût.
+- L'export de la consommation et du coût s'arrête avant un jour absent du calendrier synchronisé, avec un
+  avertissement dans le résultat de l'import. Il reprend, sans rien perdre, à l'import qui suit l'arrivée de ce
+  jour. Si un jour manque durablement, décochez l'option : la consommation en attente part alors dans `hc` et
+  `hp`, qui ne dépendent pas du calendrier, au prochain import différentiel. Le coût, lui, attend ce jour.
+- Une fois l'option activée, les séries `hc` et `hp` ne sont plus alimentées : sélectionnez les six
+  nouvelles séries dans le panneau Énergie. En mode différentiel, elles démarrent juste après la dernière
+  heure exportée en `hc` et `hp`, sans l'historique antérieur ; un import **Complet** le reconstruit, mais supprime d'abord toutes les
+  statistiques du préfixe, y compris celles qu'il ne sait pas réécrire.
+- Une fois l'option désactivée, `hc` et `hp` reprennent là où elles s'étaient arrêtées, donc rattrapent la
+  période exportée par type de jour. Si elles n'ont jamais été alimentées (premier import déjà fait en six
+  séries), elles reçoivent tout l'historique. Les six séries restent telles quelles : retirez-les du panneau
+  Énergie, sinon cette période y est comptée deux fois.
+- Pour essayer les six séries sans toucher aux anciennes, changez d'abord `statistic_id_prefix` (par exemple
+  `myelectricaldata_flex`) : l'import n'écrit et n'efface que les statistiques du préfixe configuré.
+
 ### Courbe de charge ou relevé quotidien, jour par jour
 
 Chaque jour exporté (consommation et production) vient de la courbe de charge quand elle couvre la
@@ -458,13 +482,16 @@ de charge, qui était ignoré jusqu'ici dès qu'une courbe existait.
   en prolongeant cette somme. Une série sans point sur les 30 derniers jours (Tempo rouge d'avril à
   octobre, PDL dont la synchronisation s'est arrêtée) est retrouvée sur l'historique mensuel de Home
   Assistant. Sans aucune statistique existante pour les PDL importés, l'import différentiel devient un
-  import complet, sans aucune suppression. Si la lecture des statistiques échoue, l'import
+  import complet, sans aucune suppression. Si aucune heure de consommation d'un PDL n'est encore dans Home
+  Assistant alors que la base locale contient ses relevés (calendrier Tempo ou Zen Flex pas encore synchronisé
+  au premier import), tout son historique de consommation est importé. Si la lecture des statistiques échoue, l'import
   différentiel s'arrête en erreur, sans rien écrire.
 
 L'export s'arrête à la première heure qu'il ne sait pas encore classer, et la reprend à l'import
 suivant : un jour Tempo postérieur au dernier jour connu du calendrier (couleur pas encore publiée),
-ou, pour le coût Zen Flex, un jour absent du calendrier après son premier jour connu (rattrapage en
-cours). Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
+pour le coût Zen Flex, un jour absent du calendrier après son premier jour connu (rattrapage en cours) ou,
+pour la consommation Zen Flex exportée par type de jour, tout jour absent du calendrier depuis le lancement
+de l'offre. Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
 dans le résultat de l'import ; les jours antérieurs au calendrier sont aussi comptés en bleu.
 
 Limites du mode différentiel (un import **Complet** les rattrape) :
@@ -475,9 +502,13 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   la consommation) commence à la date de reprise des autres séries du PDL, sans l'historique antérieur ;
   c'est aussi le cas quand l'option tarifaire du PDL change (par exemple un PDL exporté en `BASE`
   faute d'option, qui passe en Tempo ou en HC/HP une fois l'offre sélectionnée) : les nouvelles
-  séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Seul un import
-  Complet reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques
-  du préfixe ;
+  séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Cette date n'est
+  jamais postérieure à la dernière heure de consommation exportée avec l'ancienne option : aucun jour
+  n'est sauté, même quand la production est plus avancée. Le jour de reprise peut alors figurer à la
+  fois dans les anciennes et les nouvelles séries (sauf à l'activation de Zen Flex par type de jour),
+  donc compter deux fois si les deux restent dans le panneau Énergie. Seul un import Complet
+  reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques du
+  préfixe ;
 - un jour exporté depuis le relevé quotidien (courbe pas encore disponible) n'est pas réécrit quand
   sa courbe arrive plus tard : le cumul reste juste, seul le découpage HC/HP ou Tempo de ce jour reste
   approché ;

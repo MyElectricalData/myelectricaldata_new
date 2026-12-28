@@ -323,6 +323,8 @@ export default function HomeAssistant() {
   const [chunkSize, setChunkSize] = useState(2000)
   const [incrementalImport, setIncrementalImport] = useState(true)
   const [energyIntervalMinutes, setEnergyIntervalMinutes] = useState<number | null>(null)
+  // Offre EDF Zen Flex : 6 séries type de jour × HC/HP au lieu de hc / hp
+  const [energyZenFlexDayTypes, setEnergyZenFlexDayTypes] = useState(false)
 
   // Run export modal state
   const [runModalOpen, setRunModalOpen] = useState(false)
@@ -484,6 +486,7 @@ export default function HomeAssistant() {
         setChunkSize(cfg.chunk_size ?? 2000)
         setIncrementalImport(cfg.incremental_import ?? true)
         setEnergyIntervalMinutes(cfg.energy_interval_minutes ?? null)
+        setEnergyZenFlexDayTypes(cfg.energy_zen_flex_day_types ?? false)
       }
     } catch {
       toast.error('Erreur lors du chargement de la configuration')
@@ -518,6 +521,7 @@ export default function HomeAssistant() {
         chunk_size: chunkSize,
         incremental_import: incrementalImport,
         energy_interval_minutes: energyIntervalMinutes,
+        energy_zen_flex_day_types: energyZenFlexDayTypes,
       }
 
       if (existingConfig) {
@@ -1108,6 +1112,24 @@ export default function HomeAssistant() {
                         </p>
                       </div>
                     </div>
+                    <div className="flex items-start gap-2 mt-4">
+                      <input
+                        type="checkbox"
+                        id="energy-zen-flex-day-types"
+                        checked={energyZenFlexDayTypes}
+                        onChange={(e) => setEnergyZenFlexDayTypes(e.target.checked)}
+                        className="mt-0.5 rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
+                      />
+                      <label htmlFor="energy-zen-flex-day-types" className="text-sm text-gray-700 dark:text-gray-300">
+                        EDF Zen Flex : une série par type de jour
+                        <span className="block text-xs text-gray-500 dark:text-gray-400">
+                          Avec l'offre Zen Flex sélectionnée sur le PDL, six séries (Éco, Sobriété, Bonus × HC/HP)
+                          remplacent les séries HC et HP, qui ne sont plus alimentées. Choisissez ensuite les nouvelles
+                          séries dans le tableau Énergie. En mode Différentiel, elles démarrent après la dernière heure
+                          exportée en HC ou HP ; le mode Complet reconstruit leur historique, mais supprime d'abord toutes les statistiques du préfixe.
+                        </span>
+                      </label>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -1576,6 +1598,7 @@ export default function HomeAssistant() {
                       toast.success(
                         `Import réussi : ${result.consumption} conso, ${result.cost} coût, ${result.production} prod`
                       )
+                      result.warnings?.forEach((warning) => toast.warning(warning, { duration: 0 }))
                     } else {
                       toast.error(result.message || 'Erreur lors de l\'import')
                     }
@@ -1770,6 +1793,14 @@ export default function HomeAssistant() {
                       <span>Coût: {runComplete.energy_dashboard.cost}</span>
                       <span>Prod: {runComplete.energy_dashboard.production}</span>
                     </div>
+                  </div>
+                )}
+                {(runComplete.energy_dashboard?.warnings ?? []).length > 0 && (
+                  <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm">
+                    <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Avertissements :</p>
+                    {runComplete.energy_dashboard?.warnings?.map((warning, i) => (
+                      <p key={i} className="text-amber-600 dark:text-amber-400 text-xs">{warning}</p>
+                    ))}
                   </div>
                 )}
                 {runComplete.errors && runComplete.errors.length > 0 && (
