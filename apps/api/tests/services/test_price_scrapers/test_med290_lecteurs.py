@@ -161,6 +161,15 @@ def test_access_sans_entetes():
         classe().parse_document(pages)
 
 
+def test_heures_eco_base_distincte_du_tarif_reglemente():
+    """En Base, rien ne dit laquelle des deux colonnes est l'offre : à prix différents, la grille est refusée."""
+    classe, pages = grille_reconnue("totalenergies_heures_eco.pdf")
+    avant = "3 kVA 9,22 12,13 0,1361 0,2001 0,1361 0,2001"
+    pages[0] = remplacer("\n".join(pages[0]), avant, "3 kVA 9,22 12,13 0,1261 0,1881 0,1361 0,2001").splitlines()
+    with pytest.raises(GrilleInattendueError, match="tarif réglementé"):
+        classe().parse_document(pages)
+
+
 @pytest.mark.parametrize("deux", [False, True], ids=["aucune", "deux"])
 @pytest.mark.parametrize("fichier", ["alterna_francaise.pdf", "alterna_indexee.pdf"])
 def test_alterna_nature_ambigue(fichier, deux):

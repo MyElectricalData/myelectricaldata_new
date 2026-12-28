@@ -33,6 +33,7 @@ class Offer(NamedTuple):
     description: str
     columns: Columns
     headings: tuple[str, ...] = ()  # Propres à cette grille
+    base_order_unknown: bool = False  # Aucun intitulé ne dit, en Base, laquelle des deux colonnes est l'offre
 
 
 # Le prix de l'offre seul
@@ -94,6 +95,8 @@ class TotalEnergiesPriceScraper(BasePriceScraper):
         "Heures Eco": Offer(
             "Heures Eco Electricité", f"Offre Heures Eco {INDEXED}", AFTER_REGULATED,
             ("Tarifs Réglementés Offre Heures Eco Tarifs Réglementés Offre Heures Eco$",),
+            # En Base, les deux intitulés sont sur des lignes différentes : leur ordre ne se lit pas
+            base_order_unknown=True,
         ),
         "Spéciale": Offer(
             "Spéciale Electricité", f"Offre Spéciale {INDEXED}", AFTER_REGULATED,
@@ -143,6 +146,11 @@ class TotalEnergiesPriceScraper(BasePriceScraper):
                 prices = [values[1], *(values[rank] for rank in ranks)]
                 if None in prices:
                     raise unexpected(line)
+                if base and offer.base_order_unknown and prices[1] != values[AFTER_REGULATED.base - 2]:
+                    raise GrilleInattendueError(
+                        f"le prix Base n'est plus celui du tarif réglementé ({power} kVA), et rien ne dit laquelle des"
+                        " deux colonnes est celle de l'offre"
+                    )
                 offers[option, power] = OfferData(
                     name=offer.name,
                     offer_type=option,

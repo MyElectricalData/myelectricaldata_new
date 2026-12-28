@@ -48,4 +48,6 @@ Toutes les puissances sont reprises, y compris les intermédiaires réservées a
 | Heures Eco, Spéciale, Access | 6 : abonnement HT, TTC, tarif réglementé HT, TTC, prix HT, **TTC** | 10 : abonnement, puis HP et HC de même forme |
 | Charge'Heures | aucune | 8 : abonnement, puis HP, HC et Heures Super Creuses HT et TTC |
 
+- Heures Eco, option Base : les intitulés ne disent pas laquelle des deux colonnes est l'offre. Elles portent
+  aujourd'hui le même prix ; si elles diffèrent un jour, la grille est refusée et l'offre passe en « Non suivies ».
 - Le prix des Heures Super Creuses de Charge'Heures n'est pas repris : le catalogue ne sait pas le représenter.
