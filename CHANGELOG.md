@@ -1,5 +1,20 @@
 # Changelog
 
+## [2.66.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.65.0...2.66.0) (2026-12-28)
+
+### Features
+
+* **api:** MED-284 / coûts exportés vers Home Assistant à la grille réglementée en vigueur chaque jour ([f14195d](https://github.com/MyElectricalData/myelectricaldata_new/commit/f14195d0f64cebe640d708c2c842c11925e05a69))
+* **api:** MED-284 / historique des tarifs réglementés d'EDF au catalogue, août 2023 à juillet 2026 ([519e457](https://github.com/MyElectricalData/myelectricaldata_new/commit/519e457b62ec25406a88dca9928b1a9ea94d29ca))
+* **web:** MED-284 / calcul des coûts jour par jour aux grilles réglementées en vigueur ([f2026e7](https://github.com/MyElectricalData/myelectricaldata_new/commit/f2026e7e748bcb4d36ab97e4ee0592fdf36e0baa))
+* **web:** MED-284 / carte au prix en vigueur, taxes du mois consommé et jours sans grille signalés ([ed4462d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ed4462dba6b6c8d100847d9feb3b3467bcfcbc7b))
+
+### Bug Fixes
+
+* **api:** MED-284 / la synchro du client efface une date de validité devenue nulle sur la passerelle ([27bdb83](https://github.com/MyElectricalData/myelectricaldata_new/commit/27bdb83999afc0f01dd658b9bc2c211442ffac18))
+* **api:** MED-284 / revue : Base 18 à 36 kVA historisée, période d'août 2025 ajoutée si absente ([cd65ddd](https://github.com/MyElectricalData/myelectricaldata_new/commit/cd65ddd363cdf6a8cb67f4cb430077cc2e0658de))
+* **web:** MED-284 / à début égal, la grille réglementée qui finit le plus tard l'emporte ([3a6d23b](https://github.com/MyElectricalData/myelectricaldata_new/commit/3a6d23b1e305ab2d26300664d5ff1bf3139b6d95))
+
 ## [2.65.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.6...2.65.0) (2026-12-28)
 
 ### Features
