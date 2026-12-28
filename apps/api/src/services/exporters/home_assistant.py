@@ -5413,8 +5413,8 @@ class HomeAssistantExporter(BaseExporter):
             cumulative_by_tariff["base"] = 0.0
 
         # TEMPO : première heure (date, heure) dont la couleur n'est pas encore publiée (après le dernier
-        # jour connu, ou dès la première heure si le calendrier est vide). L'export s'y arrête pour toutes les séries : l'heure n'est pas rangée en bleu par
-        # défaut (elle serait recomptée dans sa vraie couleur ensuite), et aucune série ne la dépasse
+        # jour connu, ou dès la première heure si le calendrier est vide). L'export s'y arrête pour toutes
+        # les séries : l'heure n'est pas rangée en bleu par défaut (elle serait recomptée dans sa vraie couleur ensuite), et aucune série ne la dépasse
         # (elle serait perdue). Même règle pour un jour Zen Flex absent du calendrier
         unknown_color_from: tuple[Any, int] | None = None
 

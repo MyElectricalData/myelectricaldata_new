@@ -2,8 +2,8 @@
 
 Mode client : les jobs planifiés ne synchronisent un calendrier depuis la passerelle que si un
 lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo
-ou en Zen Flex, PDL Tempo inactif encore exporté vers Home Assistant). Les pages du client (Tempo, Zen Flex, Simulateur, Conso en euros) lisent la base
-locale par GET /tempo/days et /zen-flex/days : ces routes appellent refresh_for_read, qui rattrape
+ou en Zen Flex, PDL Tempo inactif encore exporté vers Home Assistant). Les pages du client (Tempo,
+Zen Flex, Simulateur, Conso en euros) lisent la base locale par GET /tempo/days et /zen-flex/days : ces routes appellent refresh_for_read, qui rattrape
 le calendrier au plus une fois par heure, en tâche de fond, et ne fait attendre la page que
 READ_REFRESH_WAIT secondes au plus (le Simulateur calcule une seule fois sur la réponse).
 
