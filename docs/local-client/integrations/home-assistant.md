@@ -502,9 +502,13 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   la consommation) commence à la date de reprise des autres séries du PDL, sans l'historique antérieur ;
   c'est aussi le cas quand l'option tarifaire du PDL change (par exemple un PDL exporté en `BASE`
   faute d'option, qui passe en Tempo ou en HC/HP une fois l'offre sélectionnée) : les nouvelles
-  séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Seul un import
-  Complet reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques
-  du préfixe ;
+  séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Cette date n'est
+  jamais postérieure à la dernière heure de consommation exportée avec l'ancienne option : aucun jour
+  n'est sauté, même quand la production est plus avancée. Le jour de reprise peut alors figurer à la
+  fois dans les anciennes et les nouvelles séries (sauf à l'activation de Zen Flex par type de jour),
+  donc compter deux fois si les deux restent dans le panneau Énergie. Seul un import Complet
+  reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques du
+  préfixe ;
 - un jour exporté depuis le relevé quotidien (courbe pas encore disponible) n'est pas réécrit quand
   sa courbe arrive plus tard : le cumul reste juste, seul le découpage HC/HP ou Tempo de ce jour reste
   approché ;
