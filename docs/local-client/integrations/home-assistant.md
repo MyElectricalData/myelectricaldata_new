@@ -477,7 +477,8 @@ de charge, qui était ignoré jusqu'ici dès qu'une courbe existait.
   l'import (avertissement dans les logs). Les séries de consommation et de coût d'un PDL en production
   seule ne sont pas supprimées : l'import ne les réécrit plus
   (voir [PDL en production seule](#pdl-en-production-seule)). Celles d'un PDL Tempo ne le sont pas non plus
-  tant que le calendrier Tempo local est vide (voir ci-dessous).
+  tant que le calendrier Tempo local est vide, ni celles d'un PDL Zen Flex exporté par type de jour dont le
+  premier relevé manque au calendrier (voir ci-dessous).
 - **Différentiel (rapide)** : lit dans Home Assistant la dernière heure et la dernière somme de chaque
   série (consommation, coût et production, séparément), puis n'importe que les heures plus récentes,
   en prolongeant cette somme. Une série sans point sur les 30 derniers jours (Tempo rouge d'avril à
@@ -501,6 +502,11 @@ sont alors importés, avec un avertissement dans le résultat de l'import (et da
 planifié) ; la production l'est normalement. L'historique de consommation et de coût déjà présent dans Home
 Assistant est conservé, même par un import Complet. Une fois le calendrier synchronisé, l'import différentiel
 suivant importe tout ce qui manque ; relancer un import Complet si l'historique doit être reconstruit.
+
+La même protection vaut pour Zen Flex par type de jour (`energy_zen_flex_day_types`) quand le jour du premier
+relevé, postérieur au lancement de l'offre, manque au calendrier : l'import n'aurait rien écrit à la place de
+l'historique. Si le calendrier n'a qu'un trou plus loin, ou si la base contient des relevés antérieurs à
+l'offre, un import Complet efface puis réécrit les séries jusqu'au premier jour manquant.
 
 Limites du mode différentiel (un import **Complet** les rattrape) :
 

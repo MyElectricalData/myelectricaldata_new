@@ -4601,27 +4601,39 @@ class HomeAssistantExporter(BaseExporter):
                 "message": f"Erreur: {str(e)}",
             }
 
-    async def _tempo_pdls_without_calendar(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
-        """PDL exportés en Tempo alors que le calendrier local ne connaît aucune couleur (MED-286)
+    async def _pdls_without_calendar(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
+        """PDL dont un import complet n'écrirait ni consommation ni coût, faute de calendrier local (MED-286)
 
-        L'import n'écrit alors ni leur consommation ni leur coût (cf. _get_consumption_statistics_by_tariff).
+        - Tempo : aucune couleur connue (cf. _get_consumption_statistics_by_tariff) ;
+        - Zen Flex par type de jour : jour du premier relevé absent du calendrier. Un relevé d'avant l'offre
+          (compté en Éco) ou un trou plus tard n'en font pas partie : l'import écrit alors une partie des heures,
+          qui compteraient deux fois à côté d'un historique conservé.
         """
+        from ...models.client_mode import ConsumptionData
         from ...models.tempo_day import TempoDay
 
-        tempo_pdls = {
-            pdl for pdl in usage_point_ids if (await self._get_pdl_contract_info(db, pdl))[0].family == "TEMPO"
-        }
-        if not tempo_pdls:
-            return set()
-        known = await db.execute(select(TempoDay.id).limit(1))
-        return set() if known.first() is not None else tempo_pdls
+        tempo_pdls: set[str] = set()
+        waiting: set[str] = set()
+        for pdl in usage_point_ids:
+            profile, _, _ = await self._get_pdl_contract_info(db, pdl)
+            if profile.family == "TEMPO":
+                tempo_pdls.add(pdl)
+            elif self._zen_flex_by_day_type(profile):
+                first = (
+                    await db.execute(select(func.min(ConsumptionData.date)).where(ConsumptionData.usage_point_id == pdl))
+                ).scalar()
+                if first and first >= ZEN_FLEX_OFFER_START and not await self._get_zen_flex_days(db, first, first):
+                    waiting.add(pdl)
+        if tempo_pdls and (await db.execute(select(TempoDay.id).limit(1))).first() is None:
+            waiting |= tempo_pdls
+        return waiting
 
     async def _clear_for_full_import(self, not_rewritten: set[str]) -> dict[str, Any]:
         """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
         de not_rewritten : l'import ne les réécrit pas, les effacer en détruirait l'historique
 
-        not_rewritten : PDL production seule (#234) et PDL Tempo au calendrier vide (MED-286). Sans aucun
-        des deux, c'est l'effacement du préfixe entier.
+        not_rewritten : PDL production seule (#234) et PDL sans calendrier Tempo ou Zen Flex (MED-286). Sans
+        aucun des deux, c'est l'effacement du préfixe entier.
         """
         if not not_rewritten:
             return await self.clear_statistics()
@@ -4720,7 +4732,7 @@ class HomeAssistantExporter(BaseExporter):
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
             clear_result = await self._clear_for_full_import(
-                no_consumption | await self._tempo_pdls_without_calendar(db, usage_point_ids)
+                no_consumption | await self._pdls_without_calendar(db, usage_point_ids)
             )
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
@@ -5001,7 +5013,7 @@ class HomeAssistantExporter(BaseExporter):
         if clear_first and not incremental:
             await emit_progress(current_step, total_steps, "Suppression des anciennes statistiques...")
             clear_result = await self._clear_for_full_import(
-                no_consumption | await self._tempo_pdls_without_calendar(db, usage_point_ids)
+                no_consumption | await self._pdls_without_calendar(db, usage_point_ids)
             )
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
@@ -5525,10 +5537,14 @@ class HomeAssistantExporter(BaseExporter):
                 f"{'…' if len(holes) > 5 else ''}), comptés en bleu"
             )
         if unknown_color_from is not None:
+            sorted_keys = [k for k in sorted_keys if (k[1], k[2]) < unknown_color_from]
             if zen_flex_by_day_type:
                 self._warn(
                     f"{pdl} : {unknown_color_from[0]} absent du calendrier Zen Flex, export de la consommation "
                     "arrêté avant ce jour (reprise au prochain import)"
+                    + ("" if sorted_keys or since_date else
+                       ". L'historique déjà présent dans Home Assistant est conservé. Relancer un import Complet une "
+                       "fois le calendrier Zen Flex synchronisé")
                 )
             elif not tempo_colors:
                 self._warn(
@@ -5540,7 +5556,6 @@ class HomeAssistantExporter(BaseExporter):
                     f"[HA-WS] {pdl}: couleur Tempo inconnue le {unknown_color_from[0]} à {unknown_color_from[1]}h, "
                     "export arrêté avant cette heure (reprise au prochain import)"
                 )
-            sorted_keys = [k for k in sorted_keys if (k[1], k[2]) < unknown_color_from]
 
         for tariff_tag, record_date, hour, fold in sorted_keys:
             value_kwh = hourly_aggregation[(tariff_tag, record_date, hour, fold)]
