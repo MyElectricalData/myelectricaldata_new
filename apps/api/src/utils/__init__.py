@@ -1,4 +1,8 @@
 from .auth import (
+    PASSWORD_MAX_BYTES,
+    has_lone_surrogate,
+    is_searchable_text,
+    secrets_match,
     verify_password,
     get_password_hash,
     create_access_token,
@@ -9,6 +13,10 @@ from .auth import (
 )
 
 __all__ = [
+    "PASSWORD_MAX_BYTES",
+    "has_lone_surrogate",
+    "is_searchable_text",
+    "secrets_match",
     "verify_password",
     "get_password_hash",
     "create_access_token",
