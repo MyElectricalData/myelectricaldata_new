@@ -10,7 +10,7 @@ ROW = re.compile(rf"(\d+) ({DECIMAL}) ({DECIMAL}) ({DECIMAL}) ({DECIMAL}) ({DECI
 
 class AlternaScraper(BasePriceScraper):
     """
-    Scraper for the two fixed-price offers of Alterna
+    Scraper for the two fixed-price offers and the indexed offer of Alterna
 
     The URLs are the stable ones of the website, which redirect to the current PDF. Each PDF has a page without taxes,
     then one with taxes: only the second one is read.
@@ -19,8 +19,21 @@ class AlternaScraper(BasePriceScraper):
     DEFAULT_URLS = (
         "https://www.alterna-energie.fr/tarifs-electricite-francaise",
         "https://www.alterna-energie.fr/tarifs-electricite-locale",
+        "https://www.alterna-energie.fr/tarifs-electricite-francaise-indexe",
     )
-    OFFERS = ("Mon électricité française", "Mon électricité du coin")
+
+    # Titre et nature du document -> nom et description au catalogue. Les offres fixe et indexée ont le même titre, et
+    # parfois les mêmes prix : seule la ligne qui donne leur nature les distingue.
+    FIXED, INDEXED = "Offre à prix fixe", "Offre indexée"
+    OFFERS = {
+        ("Mon électricité française", FIXED): (
+            "Mon électricité française fixe 1 an", "Offre à prix fixe pendant 1 an",
+        ),
+        ("Mon électricité française", INDEXED): (
+            "Mon électricité française indexée", "Offre indexée sur le tarif réglementé",
+        ),
+        ("Mon électricité du coin", FIXED): ("Mon électricité du coin", "Offre à prix fixe pendant 1 an"),
+    }
 
     def __init__(self, scraper_urls: list[str] | None = None):
         super().__init__("Alterna", scraper_urls)
@@ -30,12 +43,18 @@ class AlternaScraper(BasePriceScraper):
         if len(with_taxes) != 1:
             raise GrilleInattendueError("page des tarifs TTC, et sa date, introuvable")
         lines = with_taxes[0]
-        names = [name for name in self.OFFERS if name in lines[:3]]
-        # L'offre indexée porte le même nom que l'offre à prix fixe
-        if len(names) != 1 or not any(line.startswith("Offre à prix fixe") for line in lines):
-            raise GrilleInattendueError("offre à prix fixe d'Alterna non reconnue")
-        name = names[0]
-        valid_from = find_day(lines, "Tarifs TTC - applicables au")
+        titles = {title for title, _ in self.OFFERS if title in lines[:3]}
+        kinds = {kind for kind in (self.FIXED, self.INDEXED) if any(line.startswith(kind) for line in lines)}
+        offer = self.OFFERS.get((*titles, *kinds)) if len(titles) == len(kinds) == 1 else None
+        if offer is None:
+            raise GrilleInattendueError("offre d'Alterna non reconnue, ou ni fixe ni indexée")
+        name, description = offer
+        # La date peut être seule sur la ligne suivante
+        introduction = "Tarifs TTC - applicables au"
+        valid_from = find_day(
+            [f"{line} {following}" if line == introduction else line for line, following in zip(lines, [*lines[1:], ""])],
+            introduction,
+        )
 
         require_headings(
             lines,
@@ -59,7 +78,7 @@ class AlternaScraper(BasePriceScraper):
                 OfferData(
                     name=name,
                     offer_type="BASE",
-                    description=f"Offre à prix fixe pendant 1 an - Option Base - {power} kVA",
+                    description=f"{description} - Option Base - {power} kVA",
                     subscription_price=base_subscription,
                     base_price=base,
                     power_kva=power,
@@ -68,7 +87,7 @@ class AlternaScraper(BasePriceScraper):
                 OfferData(
                     name=name,
                     offer_type="HC_HP",
-                    description=f"Offre à prix fixe pendant 1 an - Option Heures Creuses - {power} kVA",
+                    description=f"{description} - Option Heures Creuses - {power} kVA",
                     subscription_price=subscription,
                     hp_price=peak,
                     hc_price=off_peak,
@@ -78,5 +97,6 @@ class AlternaScraper(BasePriceScraper):
             ]
         if not offers:
             raise GrilleInattendueError("aucune ligne de prix")
-        self._report_missing(name, "Base et Heures Creuses", powers, STANDARD_POWERS)
+        self._report_missing(name, "BASE", "Base", powers, STANDARD_POWERS)
+        self._report_missing(name, "HC_HP", "Heures Creuses", powers, STANDARD_POWERS)
         return offers

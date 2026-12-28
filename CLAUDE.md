@@ -256,15 +256,15 @@ Key relationships:
 - **5 providers read from their public PDFs**: EDF, TotalEnergies, Mint Énergie, Alterna, ALPIQ (the others rely on contributions)
 - **Dynamic URLs**: `scraper_urls` JSON field, editable via admin interface; NULL = the scraper's `DEFAULT_URLS`
 - **Provider logos**: Via Clearbit Logo API (`https://logo.clearbit.com/{domain}`)
-- **No hardcoded price**: an unexpected grid refuses the whole reading, a missing document or power is named in `unread`
+- **No hardcoded price**: an unexpected document is refused on its own, the others are read; what is missing is named in `unread`
 - **Single download point** (`safe_download.py`): public IP required at every hop, internal addresses refused
-- **Preview then apply**: the apply route only writes the previewed plan; new or missing offers need an explicit choice (`offer_sync_plan.py`)
+- **Preview then apply**: the apply route only writes the previewed plan; new or missing offers need an explicit choice, an offer whose grid was not read is « non suivie » and cannot be closed (`offer_sync_plan.py`)
 - **Admin interface**: `/admin/offers` with logo display, URL management, preview/apply actions
 
 **Scraper types**:
 
 - PDF parsing, line by line from the characters' position; no hardcoded price
-- 187 offers read across 5 providers
+- 902 offers read across 5 providers
 
 See `docs/server-mode/features/energy-providers-scrapers.md` for detailed documentation.
 

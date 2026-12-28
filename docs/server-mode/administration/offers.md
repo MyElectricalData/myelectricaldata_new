@@ -16,11 +16,11 @@ L'interface d'administration des offres permet de gérer les fournisseurs d'éne
 
 | Fournisseur | Offres lues | Source |
 |-------------|-------------|--------|
-| **EDF** | 51 | 2 PDF |
-| **TotalEnergies** | 34 | 2 PDF |
+| **EDF** | 118 | 6 PDF |
+| **TotalEnergies** | 616 | 10 PDF |
 | **Mint Énergie** | 51 | 3 PDF |
-| **Alterna** | 36 | 2 PDF |
-| **ALPIQ** | 15 | 1 PDF |
+| **Alterna** | 54 | 3 PDF |
+| **ALPIQ** | 63 | 1 PDF |
 
 Les autres fournisseurs apparaissent sous « Fournisseurs sans synchronisation » : leurs tarifs sont tenus à jour par les
 contributions. Leurs offres restent proposées comme les autres.
@@ -52,9 +52,11 @@ Fournisseur → Actions → Preview
 Exécute le scraper en mode simulation :
 - Récupère les nouvelles offres
 - Compare avec les offres existantes
-- Affiche les mises à jour, les nouvelles offres, les offres absentes du site et les conflits
-- Signale une « Lecture partielle » et nomme les documents ou les puissances non lus. Leurs offres apparaissent alors
-  « Absentes du site » : ne pas les fermer sans vérifier
+- Affiche les mises à jour, les nouvelles offres, les offres absentes du site, les offres non suivies et les conflits
+- Signale une « Lecture partielle » et nomme les documents ou les puissances non lus. Leurs offres apparaissent
+  dans « Non suivies »
+- « Absentes du site » : la grille a été lue sans elles. « Non suivies » : leur grille ou leur puissance n'a pas été lue,
+  elles ne peuvent pas être fermées ici
 - **Ne modifie pas la base de données**
 
 #### Appliquer les changements

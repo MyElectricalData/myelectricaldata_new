@@ -70,13 +70,23 @@ async def test_synchro_invalide_preserve_le_catalogue(catalogue, grille_invalide
     )
     requete = select(*champs).order_by(EnergyOffer.id)
     avant = (await catalogue.execute(requete)).all()
-    resultat = await PriceUpdateService(catalogue).update_provider("EDF")
+    service = PriceUpdateService(catalogue)
+    apercu = await service.preview_provider_update("EDF")
+    assert apercu["success"] is True
+    resultat = await service.update_provider("EDF", fingerprint=apercu["fingerprint"], close=[avant[0].id])
     apres = (await catalogue.execute(requete)).all()
     assert resultat["success"] is False
+    assert resultat.get("code") == "INVALID_CHOICE"
     assert apres == avant
 
 
 async def test_apercu_invalide_sans_desactivation(catalogue, grille_invalide):
     apercu = await PriceUpdateService(catalogue).preview_provider_update("EDF")
-    assert apercu["success"] is False
+    assert apercu["success"] is True
+    assert apercu["offers_to_update"] == []
+    offres = (await catalogue.scalars(select(EnergyOffer))).all()
+    assert {(o["id"], o["name"], o["offer_type"], o["power_kva"]) for o in apercu.get("offers_untracked", [])} == {
+        (o.id, o.name, o.offer_type, o.power_kva) for o in offres
+    }
+    assert apercu["summary"].get("untracked") == len(offres)
     assert apercu["offers_to_deactivate"] == []

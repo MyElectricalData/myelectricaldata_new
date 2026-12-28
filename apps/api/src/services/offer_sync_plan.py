@@ -1,7 +1,8 @@
 """Plan de synchronisation d'un fournisseur : une seule logique pour l'aperçu et pour l'application (MED-282).
 
 `build_plan` compare les prix lus par le scraper aux seules grilles OUVERTES du fournisseur et n'écrit rien.
-Une offre absente de la lecture ou un nom inconnu du catalogue n'y sont que proposés : l'admin choisit.
+Une offre absente d'une grille lue ou un nom inconnu du catalogue n'y sont que proposés : l'admin choisit.
+Une offre dont la grille n'a pas été lue est « non suivie » : montrée, jamais fermable (MED-290).
 """
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -9,7 +10,7 @@ from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 import hashlib
 import json
-from typing import Literal, NamedTuple, Sequence
+from typing import Iterable, Literal, NamedTuple, Sequence
 
 from ..models import EnergyOffer
 from .offer_grids import PRICE_FIELDS, paris_day, to_price
@@ -70,7 +71,8 @@ class SyncPlan:
     fingerprint: str
     creations: list[Creation] = field(default_factory=list)
     changes: list[Change] = field(default_factory=list)
-    absent: list[EnergyOffer] = field(default_factory=list)
+    absent: list[EnergyOffer] = field(default_factory=list)  # Leur grille est lue, sans elles
+    untracked: list[EnergyOffer] = field(default_factory=list)  # Leur grille ou leur puissance n'est pas lue
     conflicts: list[Conflict] = field(default_factory=list)
     unchanged: int = 0
 
@@ -91,7 +93,11 @@ def _offer_key(offer: EnergyOffer) -> OfferKey:
     return OfferKey(offer.name, offer.offer_type, offer.power_kva)
 
 
-def _fingerprint(open_offers: Sequence[EnergyOffer], readings: dict[OfferKey, list[tuple[OfferData, date]]]) -> str:
+def _fingerprint(
+    open_offers: Sequence[EnergyOffer],
+    readings: dict[OfferKey, list[tuple[OfferData, date]]],
+    unread: set[OfferKey],
+) -> str:
     """Empreinte de ce que l'admin a vu : grilles ouvertes et tout ce qui serait écrit, sans horodatage ni ordre."""
 
     def prices(source: EnergyOffer | OfferData) -> dict[str, str]:
@@ -110,6 +116,7 @@ def _fingerprint(open_offers: Sequence[EnergyOffer], readings: dict[OfferKey, li
             for key, group in readings.items()
             for scraped, day in group
         ),
+        sorted(map(str, unread)),
     ]
     return hashlib.sha256(json.dumps(content).encode()).hexdigest()
 
@@ -119,11 +126,13 @@ def build_plan(
     open_offers: Sequence[EnergyOffer],
     scraped_offers: Sequence[OfferData],
     now: datetime | None = None,
+    unread_powers: Iterable[tuple[str, str, int]] = (),
 ) -> SyncPlan:
     """Compare la lecture aux grilles ouvertes (is_active, sans valid_to) du fournisseur, sans rien modifier.
 
     Les grilles closes n'ont pas à être passées : l'historique n'entre jamais dans la comparaison.
     Une lecture sans date commence aujourd'hui, une grille en base sans date est réputée antérieure.
+    `unread_powers` : (nom, type, kVA) que la grille lue porte peut-être, mais qui n'ont pas pu être lus.
     """
     today = paris_day(now or datetime.now(UTC))
     open_by_key: dict[OfferKey, list[EnergyOffer]] = defaultdict(list)
@@ -131,18 +140,23 @@ def build_plan(
         open_by_key[_offer_key(offer)].append(offer)
     open_names = {(key.name, key.offer_type) for key in open_by_key}
 
-    readings: dict[OfferKey, list[tuple[OfferData, date]]] = defaultdict(list)
-    for scraped in scraped_offers:
-        key = OfferKey(scraped.name, scraped.offer_type, scraped.power_kva)
+    def catalogue_key(key: OfferKey) -> OfferKey:
         alias = NAME_ALIASES.get((provider_name, key.offer_type, key.name))
         if alias and key not in open_by_key:
             renamed = key._replace(name=alias)
             if renamed in open_by_key or (key.name, key.offer_type) not in open_names:
-                key = renamed
+                return renamed
+        return key
+
+    readings: dict[OfferKey, list[tuple[OfferData, date]]] = defaultdict(list)
+    for scraped in scraped_offers:
+        key = catalogue_key(OfferKey(scraped.name, scraped.offer_type, scraped.power_kva))
         day = paris_day(scraped.valid_from) if scraped.valid_from else today
         readings[key].append((scraped, day))
 
-    plan = SyncPlan(fingerprint=_fingerprint(open_offers, readings))
+    unread = {catalogue_key(OfferKey(*power)) for power in unread_powers}
+
+    plan = SyncPlan(fingerprint=_fingerprint(open_offers, readings, unread))
     for key, group in readings.items():
         candidates = open_by_key.get(key, [])
         scraped, day = min(group, key=lambda reading: reading[1])
@@ -171,5 +185,11 @@ def build_plan(
         else:
             plan.changes.append(Change(offer, scraped, day, "correct" if day == old_day else "replace", changed))
 
-    plan.absent = [offer for offer in open_offers if _offer_key(offer) not in readings]
+    grids_read = {(key.name, key.offer_type) for key in readings}
+    for offer in open_offers:
+        key = _offer_key(offer)
+        if key in readings:
+            continue
+        absent = (key.name, key.offer_type) in grids_read and key not in unread
+        (plan.absent if absent else plan.untracked).append(offer)
     return plan

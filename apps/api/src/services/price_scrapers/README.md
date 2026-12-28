@@ -14,10 +14,14 @@ and reading rules of each one: `docs/server-mode/offers/`.
 ## Rules
 
 - **No hardcoded price**: a price is returned only if it was read in a document.
-- **Refuse when in doubt**: raise `GrilleInattendueError` for a missing date or an unexpected price row. It refuses the
-  whole provider, and its message is shown to the admin (in French).
+- **Refuse when in doubt**: raise `GrilleInattendueError` for a missing date or an unexpected price row. It refuses that
+  document only, the others are still read, and its message is shown to the admin (in French). Any other exception stops
+  the whole provider.
 - **Check the column headings** (`require_headings()`): a price is read by its rank in the row.
-- **Name what is missing**: `unread` lists unavailable or repeated documents and unread powers (`_report_missing()`).
+- **Name what is missing**: `unread` lists unavailable, refused or repeated documents and unread powers
+  (`_report_missing()`). `unread_powers` gives the latter to the plan: an offer is « absente » only if its grid was read
+  without it, everything else is « non suivie » and cannot be closed.
+- **Use the catalogue's names**: an offer read under another name would be proposed as a new one.
 - **Recognize a document by its content**, never by the position of its URL.
 - `read_document()` runs in another process, `parse_document()` in the server's: a state set in the former is lost.
 - Never import an HTTP client in a scraper: use `safe_download`.

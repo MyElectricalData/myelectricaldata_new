@@ -42,8 +42,9 @@ async def test_inconnue_reste_ouverte(banc):
     avant = await banc.photo()
     banc.simuler([lue()])
     plan, rep = await banc.synchroniser()
-    assert (await banc.photo()).get(inconnue) == avant[inconnue], "La fermeture exige une case cochée"
-    assert [o.get("id") for o in plan.get("offers_to_deactivate", [])] == [inconnue]
+    assert (await banc.photo()).get(inconnue) == avant[inconnue], "La grille non suivie reste ouverte"
+    assert [o.get("id") for o in plan["offers_untracked"]] == [inconnue]
+    assert plan["offers_to_deactivate"] == []
     totaux(rep)
 
 
@@ -165,10 +166,11 @@ async def test_historiques_clos_intacts_et_sans_blocage(banc, nombre):
 
 async def test_apercu_ignore_les_grilles_closes_et_inactives(banc):
     await banc.offre()
-    await banc.offre(name="Zen", valid_to=FEVRIER)
-    await banc.offre(name="Ancienne", is_active=False)
+    await banc.offre(power_kva=9, valid_to=FEVRIER)
+    await banc.offre(power_kva=12, is_active=False)
     banc.simuler([lue()])
-    assert (await banc.apercu()).get("offers_to_deactivate") == []
+    plan = await banc.apercu()
+    assert plan["offers_to_deactivate"] == plan["offers_untracked"] == []
 
 
 async def test_apercu_sans_ecriture(banc):
@@ -194,7 +196,7 @@ async def test_creation_sur_choix_explicite(banc, cocher):
 
 
 async def test_absente_cochee_fermee_en_fin_de_jour(banc):
-    ancienne = await banc.offre(name="Retirée")
+    ancienne = await banc.offre(power_kva=9)
     pdl = await banc.pdl(ancienne)
     banc.simuler([lue()])
     jour = datetime.now(PARIS).date()
@@ -209,7 +211,7 @@ async def test_absente_cochee_fermee_en_fin_de_jour(banc):
 
 async def test_absente_a_date_future_jamais_close_avant_son_debut(banc):
     debut = debut_paris(datetime.now(UTC) + timedelta(days=10))
-    future = await banc.offre(name="Grille à venir", valid_from=debut)
+    future = await banc.offre(power_kva=9, valid_from=debut)
     banc.simuler([lue()])
     _, rep = await banc.synchroniser(fermer=[future])
     fermee = (await banc.photo())[future]
@@ -300,7 +302,7 @@ async def test_apercu_et_relecture_utilisent_les_url_du_fournisseur(banc):
 @pytest.mark.parametrize("choix", ["cle_inconnue", "autre_fournisseur", "presente", "deja_close"])
 async def test_choix_hors_plan_refuse_en_bloc(banc, choix):
     presente = await banc.offre()
-    absente = await banc.offre(name="Case valide")
+    absente = await banc.offre(power_kva=9)
     fermee = await banc.offre(name="Retirée", valid_to=FEVRIER)
     async with banc.sessions.begin() as db:
         autre = EnergyProvider(name="Autre")
@@ -342,14 +344,15 @@ async def test_alias_tarif_bleu_limite_a_tempo_edf(monkeypatch, fournisseur, typ
         plan, rep = await banc.synchroniser()
         assert await banc.photo() == avant, "Aucune création ou clôture cochée"
         assert [o.get("name") for o in plan.get("offers_to_create", [])] == ([] if alias else ["Tarif Bleu"])
-        assert [o.get("id") for o in plan.get("offers_to_deactivate", [])] == ([] if alias else [ancienne])
+        assert plan["offers_to_deactivate"] == []
+        assert [o["id"] for o in plan.get("offers_untracked", [])] == ([] if alias else [ancienne])
         assert plan.get("summary", {}).get("unchanged") == int(alias)
         totaux(rep)
 
 
 async def test_panne_au_commit_annule_tout(banc):
     await banc.offre()
-    absente = await banc.offre(name="Retirée")
+    absente = await banc.offre(power_kva=9)
     avant = await banc.photo()
     banc.simuler([lue(base_price=0.24), lue(name="Nouvelle")])
     plan = await banc.apercu()

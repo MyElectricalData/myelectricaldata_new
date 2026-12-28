@@ -40,12 +40,13 @@ def _join(chars: list[LTChar]) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def read_lines(content: bytes) -> list[list[str]]:
-    """Lignes non vides de chaque page, de haut en bas"""
+def read_lines(content: bytes, left_margin: float = 0) -> list[list[str]]:
+    """Lignes non vides de chaque page, de haut en bas, sans les caractères qui commencent avant `left_margin` (points)"""
     pages = []
     for page in extract_pages(io.BytesIO(content), laparams=LAParams(all_texts=True)):
         rows: list[tuple[float, list[LTChar]]] = []
-        for char in sorted(_characters(page), key=_height, reverse=True):
+        chars_read = (char for char in _characters(page) if char.x0 >= left_margin)
+        for char in sorted(chars_read, key=_height, reverse=True):
             if rows and rows[-1][0] - _height(char) < SAME_LINE:
                 rows[-1][1].append(char)
             else:

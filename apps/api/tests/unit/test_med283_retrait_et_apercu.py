@@ -61,6 +61,7 @@ def test_interface_scraper(nom):
             [
                 "https://www.alterna-energie.fr/tarifs-electricite-francaise",
                 "https://www.alterna-energie.fr/tarifs-electricite-locale",
+                "https://www.alterna-energie.fr/tarifs-electricite-francaise-indexe",
             ],
         ),
         ("ALPIQ", ["https://particuliers.alpiq.fr/grille-tarifaire/particuliers/gtr_elec_part.pdf"]),
@@ -184,10 +185,11 @@ async def test_lecture_partielle(banc, monkeypatch, expire):
         return [lue()]
 
     monkeypatch.setattr(PriceUpdateService.SCRAPERS["EDF"], "scrape", lire)
-    absente = await banc.offre(name=non_lues[0])
+    non_suivie = await banc.offre(name=non_lues[0])
     avant = await banc.photo()
     plan = await banc.apercu()
-    assert [o["id"] for o in plan["offers_to_deactivate"]] == [absente]
+    assert [o["id"] for o in plan["offers_untracked"]] == [non_suivie]
+    assert plan["offers_to_deactivate"] == []
     assert banc.cache
     if expire:
         banc.cache.clear()
@@ -195,7 +197,7 @@ async def test_lecture_partielle(banc, monkeypatch, expire):
     rep = await banc.appliquer(choix)
     totaux(rep, creees=1)
     assert len(lectures) == (2 if expire else 1)
-    assert (await banc.photo())[absente] == avant[absente]
+    assert (await banc.photo())[non_suivie] == avant[non_suivie]
     assert plan.get("unread") == non_lues
     assert {"used_fallback", "fallback_reason"}.isdisjoint(plan)
     assert len(restaurations) == (0 if expire else 1)

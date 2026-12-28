@@ -9,7 +9,6 @@ from sqlalchemy import JSON, insert, null, select, text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.models import EnergyOffer, EnergyProvider
-from src.services.price_update_service import PriceUpdateService
 from tests.integration.test_med284_migration_tarifs_reglementes import alembic, scripts, url_base as base_de_test
 from tests.unit.postgres_reel import postgres_url  # noqa: F401
 
@@ -25,6 +24,18 @@ ALTERNA = [LOCALE, FRANCAISE, VE]
 ALPIQ = [STABLE, GENERAL]
 HELLOWATT = ["https://www.hellowatt.fr/fournisseurs/alpiq/electricite"]
 PERSO = ["https://example.org/b", "https://example.org/a"]
+EDF = "https://particulier.edf.fr/content/dam/2-Actifs/Documents/Offres"
+TOTALENERGIES = "https://www.totalenergies.fr/fileadmin/Digital/Documents-contractuels/GT"
+MINT = "https://doc.mint-energie.com/MintEnergie/MINT_ENERGIE_Fiche_Tarifs"
+# Défauts du code avant la migration : figés, ceux d'aujourd'hui ont changé (MED-290)
+ANCIENS_DEFAUTS = {
+    "EDF": [f"{EDF}/Grille_prix_Tarif_Bleu.pdf", f"{EDF}/grille-prix-zen-week-end.pdf"],
+    "TotalEnergies": [
+        f"{TOTALENERGIES}/grille-tarifaire-offre-essentielle-souscrite-a-partir-du-03-03-2022-particuliers.pdf",
+        f"{TOTALENERGIES}/grille-tarifaire-verte-fixe-particuliers.pdf",
+    ],
+    "Mint Énergie": [f"{MINT}_21912_ONLINE_GREEN.pdf", f"{MINT}_23012_CLASSIC_GREEN.pdf", f"{MINT}_23224_SMART_GREEN.pdf"],
+}
 TEMOINS = ["Enercoop", "Priméo Énergie", "Vattenfall", "Ekwateur", "Engie", "Octopus", "EDF"]
 
 
@@ -166,10 +177,10 @@ async def test_mode_client(base):
     assert await photo(base) == avant
 
 
-@pytest.mark.parametrize("nom", ["EDF", "TotalEnergies", "Mint Énergie"])
+@pytest.mark.parametrize("nom", ANCIENS_DEFAUTS)
 async def test_defauts_encore_bons_liberes(base, nom):
     """Figés en base, ils survivraient à leur prochain changement dans le code."""
-    defaut = PriceUpdateService.get_default_scraper_urls(nom)
+    defaut = ANCIENS_DEFAUTS[nom]
     await semer(base, {nom: defaut, "Témoin": defaut})
     origine = await photo(base)
     alembic(base, "upgrade", revision().revision)
@@ -181,7 +192,7 @@ async def test_defauts_encore_bons_liberes(base, nom):
 async def test_page_commerciale_totalenergies(base):
     """L'ancien défaut sans aucun prix est libéré ; une liste réordonnée à la main ne l'est pas."""
     page = ["https://totalenergies.fr/particuliers/electricite-gaz/offres/electricite"]
-    await semer(base, {"TotalEnergies": page, "EDF": PriceUpdateService.get_default_scraper_urls("EDF")[::-1]})
+    await semer(base, {"TotalEnergies": page, "EDF": ANCIENS_DEFAUTS["EDF"][::-1]})
     origine = await photo(base)
     alembic(base, "upgrade", revision().revision)
     attendu = {"TotalEnergies": None, "EDF": origine[0]["EDF"]["scraper_urls"]}
