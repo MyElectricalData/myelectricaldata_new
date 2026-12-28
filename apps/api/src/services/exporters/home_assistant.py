@@ -4601,13 +4601,29 @@ class HomeAssistantExporter(BaseExporter):
                 "message": f"Erreur: {str(e)}",
             }
 
-    async def _clear_for_full_import(self, no_consumption: set[str]) -> dict[str, Any]:
-        """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
-        production seule (#234) : l'import ne les réécrit plus, les effacer en détruirait l'historique
+    async def _tempo_pdls_without_calendar(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
+        """PDL exportés en Tempo alors que le calendrier local ne connaît aucune couleur (MED-286)
 
-        Sans PDL production seule, c'est l'effacement du préfixe d'avant, tel quel.
+        L'import n'écrit alors ni leur consommation ni leur coût (cf. _get_consumption_statistics_by_tariff).
         """
-        if not no_consumption:
+        from ...models.tempo_day import TempoDay
+
+        tempo_pdls = {
+            pdl for pdl in usage_point_ids if (await self._get_pdl_contract_info(db, pdl))[0].family == "TEMPO"
+        }
+        if not tempo_pdls:
+            return set()
+        known = await db.execute(select(TempoDay.id).limit(1))
+        return set() if known.first() is not None else tempo_pdls
+
+    async def _clear_for_full_import(self, not_rewritten: set[str]) -> dict[str, Any]:
+        """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
+        de not_rewritten : l'import ne les réécrit pas, les effacer en détruirait l'historique
+
+        not_rewritten : PDL production seule (#234) et PDL Tempo au calendrier vide (MED-286). Sans aucun
+        des deux, c'est l'effacement du préfixe entier.
+        """
+        if not not_rewritten:
             return await self.clear_statistics()
         prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
         listing = await self.list_statistics(prefix)
@@ -4616,7 +4632,7 @@ class HomeAssistantExporter(BaseExporter):
         # Motif des séries d'un PDL : celui de _statistic_belongs_to (consommation et coût par tarif, coût total,
         # production). Seule la production de ces PDL est effacée, l'import la réécrit ; le reste est épargné.
         # Une liste vide est sans effet (clear_statistics n'efface le préfixe entier que pour None)
-        pdls = list(no_consumption)
+        pdls = list(not_rewritten)
         rewritten = {f"{prefix}:production_{pdl}" for pdl in pdls}
         return await self.clear_statistics(
             [
@@ -4703,7 +4719,9 @@ class HomeAssistantExporter(BaseExporter):
 
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
-            clear_result = await self._clear_for_full_import(no_consumption)
+            clear_result = await self._clear_for_full_import(
+                no_consumption | await self._tempo_pdls_without_calendar(db, usage_point_ids)
+            )
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
 
@@ -4982,7 +5000,9 @@ class HomeAssistantExporter(BaseExporter):
         # Step 1: Clear si demandé (disabled for incremental mode)
         if clear_first and not incremental:
             await emit_progress(current_step, total_steps, "Suppression des anciennes statistiques...")
-            clear_result = await self._clear_for_full_import(no_consumption)
+            clear_result = await self._clear_for_full_import(
+                no_consumption | await self._tempo_pdls_without_calendar(db, usage_point_ids)
+            )
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
         elif incremental:
@@ -5328,13 +5348,14 @@ class HomeAssistantExporter(BaseExporter):
 
         def tempo_color(tempo_date: Any) -> Any:
             """Couleur du jour. None pour un jour postérieur au dernier jour connu (pas encore publié :
-            l'export s'y arrête). Bleu, comme avant, pour un jour antérieur au calendrier (historique) ou
+            l'export s'y arrête) et pour tous les jours d'un calendrier vide (pas encore synchronisé : rien
+            n'est exporté, MED-286). Bleu, comme avant, pour un jour antérieur au calendrier (historique) ou
             manquant en son milieu (jamais rattrapé : client éteint, la synchro ne relit que la saison
             courante), avec un avertissement dans ce second cas"""
             date_str = tempo_date.strftime("%Y-%m-%d")
             if date_str in tempo_colors:
                 return tempo_colors[date_str]
-            if last_known_tempo is not None and date_str > last_known_tempo:
+            if last_known_tempo is None or date_str > last_known_tempo:
                 return None
             if first_known_tempo is not None and date_str > first_known_tempo:
                 tempo_holes.add(date_str)
@@ -5380,7 +5401,7 @@ class HomeAssistantExporter(BaseExporter):
             cumulative_by_tariff["base"] = 0.0
 
         # TEMPO : première heure (date, heure) dont la couleur n'est pas encore publiée (après le dernier
-        # jour connu). L'export s'y arrête pour toutes les séries : l'heure n'est pas rangée en bleu par
+        # jour connu, ou dès la première heure si le calendrier est vide). L'export s'y arrête pour toutes les séries : l'heure n'est pas rangée en bleu par
         # défaut (elle serait recomptée dans sa vraie couleur ensuite), et aucune série ne la dépasse
         # (elle serait perdue). Même règle pour un jour Zen Flex absent du calendrier
         unknown_color_from: tuple[Any, int] | None = None
@@ -5508,6 +5529,11 @@ class HomeAssistantExporter(BaseExporter):
                 self._warn(
                     f"{pdl} : {unknown_color_from[0]} absent du calendrier Zen Flex, export de la consommation "
                     "arrêté avant ce jour (reprise au prochain import)"
+                )
+            elif not tempo_colors:
+                self._warn(
+                    f"{pdl} : calendrier Tempo vide, ni consommation ni coût importés. L'historique déjà présent dans "
+                    "Home Assistant est conservé. Relancer un import Complet une fois le calendrier Tempo synchronisé"
                 )
             else:
                 logger.warning(
