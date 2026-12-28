@@ -239,15 +239,22 @@ class EnedisAdapter:
         """
         from ..services import enedis_quota
 
-        user = enedis_admission.current_user.get() if enedis_quota.api_of(url) is not None else None
-        async with enedis_admission.user_slot(user):
-            if method.upper() == "GET" and data is None and json is None:
-                result = await enedis_admission.coalesce(
-                    _coalesce_key(method, url, headers, params),
-                    lambda: self._admitted_request(method, url, headers, data, params, json, bounded),
-                )
-                return copy.deepcopy(result)
-            return await self._admitted_request(method, url, headers, data, params, json, bounded)
+        api = enedis_quota.api_of(url)
+        user = enedis_admission.current_user.get() if api is not None else None
+        try:
+            async with enedis_admission.user_slot(user):
+                if method.upper() == "GET" and data is None and json is None:
+                    result = await enedis_admission.coalesce(
+                        _coalesce_key(method, url, headers, params),
+                        lambda: self._admitted_request(method, url, headers, data, params, json, bounded),
+                    )
+                    return copy.deepcopy(result)
+                return await self._admitted_request(method, url, headers, data, params, json, bounded)
+        except EnedisRateLimited as refusal:
+            # Les autres raisons viennent d'enedis_quota, qui les a déjà comptées
+            if api is not None and refusal.reason in enedis_admission.REFUSAL_REASONS:
+                enedis_quota.record_refusal(api, refusal.reason)
+            raise
 
     async def _admitted_request(
         self,

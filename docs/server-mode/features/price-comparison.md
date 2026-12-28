@@ -10,7 +10,7 @@ Le comparateur de tarifs permet de récupérer automatiquement les grilles tarif
 
 ## Fournisseurs Intégrés
 
-- **EDF** - Tarifs réglementés (Tarif Bleu) + Zen Week-End - 49 offres
+- **EDF** - Tarifs réglementés (Tarif Bleu) + Zen Week-End - 51 offres
 - **Enercoop** - Électricité 100% renouvelable et coopérative - 33 offres
 - **TotalEnergies** - Offres de marché (Verte Fixe, Online) - 34 offres
 - **Priméo Énergie** - Offre fixe avec -20% de réduction - 17 offres

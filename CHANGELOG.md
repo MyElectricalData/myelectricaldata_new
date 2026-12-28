@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.64.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.3...2.64.4) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-281 / dates des versions client relues avec leur fuseau sous SQLite ([632f19b](https://github.com/MyElectricalData/myelectricaldata_new/commit/632f19bb88e278b0c40c9ac7d3068e1066191f6d))
+* **api:** MED-281 / scraper EDF lit la grille Tarif Bleu du 01/08/2026 et refuse une ligne inattendue ([8d7a5e9](https://github.com/MyElectricalData/myelectricaldata_new/commit/8d7a5e9666e0ec084748196a563242159b7b943d))
+* **api:** MED-281 / scraper EDF refuse une option sans ligne ou une ligne réduite à sa puissance ([f26b125](https://github.com/MyElectricalData/myelectricaldata_new/commit/f26b1256d6709f657c368576aaed3117cd9ba9a4))
+
+## [2.64.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.2...2.64.3) (2026-12-28)
+
+### Bug Fixes
+
+* **api:** MED-280 / revue : refus de file comptés, batch sans alerte par refus, cache rendu par paquets ([90cebc5](https://github.com/MyElectricalData/myelectricaldata_new/commit/90cebc519d86d4aaabb9b268303a9fb1bd271adf))
+
+### Performance
+
+* **api:** MED-280 / lectures du cache Enedis groupées, refus locaux non journalisés ([266dcd8](https://github.com/MyElectricalData/myelectricaldata_new/commit/266dcd85a3dba95b440ad6c68b2b8515e114459a))
+* **api:** MED-280 / propriété du PDL et jeton global lus par colonnes ([7248627](https://github.com/MyElectricalData/myelectricaldata_new/commit/72486276451111360e5de9b8e72c10964688569d))
+
 ## [2.64.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.64.1...2.64.2) (2026-12-24)
 
 ### Bug Fixes

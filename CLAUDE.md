@@ -233,6 +233,7 @@ User → Frontend (React) → Backend (FastAPI) → Adapter → Enedis API
 **Granular daily caching**: Each day is cached individually, not entire date ranges
 
 - Cache key pattern: `consumption:daily:{pdl}:{date}`
+- Reading several days: use `cached_days` (router) or `cache_service.get_many` (`MGET`, batches of 32), never a loop of `get` (MED-280). Requires a non-cluster Valkey
 - Encryption: User's `client_secret` as key (GDPR compliance)
 - TTL: 24 hours
 - Rate limiting: 50 req/day uncached, 1000 req/day cached per user

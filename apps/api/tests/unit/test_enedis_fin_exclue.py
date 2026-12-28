@@ -137,6 +137,9 @@ class FakeCache:
     async def get(self, key: str, encryption_key: str) -> Any:
         return self.store.get(key)
 
+    async def get_many(self, keys: list[str], encryption_key: str) -> list[Any]:
+        return [await self.get(key, encryption_key) for key in keys]
+
     async def set(self, key: str, value: Any, encryption_key: str, ttl: int | None = None) -> bool:
         self.store[key] = value
         self.ttls[key] = ttl
