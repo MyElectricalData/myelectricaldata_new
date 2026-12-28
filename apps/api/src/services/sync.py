@@ -2441,23 +2441,19 @@ class SyncService:
             except (ValueError, TypeError):
                 pass
 
-        if remote_data.get("valid_from"):
+        # Période de validité : une date nulle côté passerelle s'efface ici aussi (offre rouverte, historique
+        # retiré) ; un champ absent de la réponse ou illisible laisse la date locale (MED-284)
+        for field in ("valid_from", "valid_to"):
+            if field not in remote_data:
+                continue
+            remote_value = remote_data[field]
             try:
-                remote_date = datetime.fromisoformat(remote_data["valid_from"].replace("Z", "+00:00"))
-                if offer.valid_from != remote_date:
-                    offer.valid_from = remote_date
-                    changed = True
-            except (ValueError, TypeError):
-                pass
-
-        if remote_data.get("valid_to"):
-            try:
-                remote_date = datetime.fromisoformat(remote_data["valid_to"].replace("Z", "+00:00"))
-                if offer.valid_to != remote_date:
-                    offer.valid_to = remote_date
-                    changed = True
-            except (ValueError, TypeError):
-                pass
+                remote_date = datetime.fromisoformat(remote_value.replace("Z", "+00:00")) if remote_value else None
+            except (ValueError, TypeError, AttributeError):
+                continue
+            if getattr(offer, field) != remote_date:
+                setattr(offer, field, remote_date)
+                changed = True
 
         return changed
 

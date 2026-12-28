@@ -20,6 +20,7 @@ import { useConsumptionDetailCache } from './hooks/useConsumptionDetailCache'
 import { useEuroOffers } from './hooks/useEuroOffers'
 import { EuroCostCards } from './components/EuroCostCards'
 import { TempoUncoloredNotice } from './components/TempoUncoloredNotice'
+import { RegulatedGridNotice } from './components/RegulatedGridNotice'
 import { EuroYearlyChart } from './components/EuroYearlyChart'
 import { EuroMonthlyBreakdown } from './components/EuroMonthlyBreakdown'
 import { OfferPricingCard } from './components/OfferPricingCard'
@@ -90,10 +91,15 @@ export default function ConsumptionEuro() {
     comparisonOfferWithProvider,
     compatibleOffers,
     isSelectedOfferClosed,
+    regulatedGrids,
+    offerInForce,
   } = useEuroOffers({ selectedOfferId: selectedPDLDetails?.selected_offer_id, comparisonOfferId })
 
   // The offer used for calculations (comparison if selected, otherwise the PDL's main offer)
   const displayOffer = comparisonOfferWithProvider || selectedOfferWithProvider
+  // Tarif réglementé (MED-284) : chaque jour est chiffré avec sa grille, la carte montre les prix d'aujourd'hui.
+  // displayOffer reste l'offre du calcul : ses prix servent aux jours sans grille connue
+  const isRegulated = regulatedGrids.length > 0
 
   // Relevés détaillés du cache, suivis par abonnement (MED-181) : un « Récupérer » lancé à tout moment
   // affiche les coûts sans changer de page, un removeQueries les retire
@@ -165,7 +171,8 @@ export default function ConsumptionEuro() {
     selectedPDL,
     selectedPDLDetails,
     selectedOffer: displayOffer,
-    hcHpCalculationTrigger
+    hcHpCalculationTrigger,
+    regulatedGrids
   })
 
   const hasOffer = !!selectedOfferWithProvider
@@ -273,7 +280,8 @@ export default function ConsumptionEuro() {
         <AnimatedSection isVisible={true} delay={0}>
           <div className="mb-6 relative z-20">
             <OfferPricingCard
-              selectedOffer={displayOffer}
+              selectedOffer={offerInForce ?? displayOffer}
+              isRegulated={isRegulated}
               isComparison={!!comparisonOfferId}
               originalOffer={selectedOfferWithProvider}
               compatibleOffers={compatibleOffers}
@@ -290,6 +298,11 @@ export default function ConsumptionEuro() {
       {/* Tempo (MED-273) : jours sans couleur exclus, signalés au-dessus des sections repliables, toutes concernées */}
       {hasDataInCache && hasOffer && hasCostData && (
         <TempoUncoloredNotice yearlyCosts={yearlyCosts} />
+      )}
+
+      {/* Tarif réglementé (MED-284) : jours chiffrés sans grille connue */}
+      {hasDataInCache && hasOffer && hasCostData && (
+        <RegulatedGridNotice yearlyCosts={yearlyCosts} />
       )}
 
       {/* Statistics Section */}
@@ -334,7 +347,7 @@ export default function ConsumptionEuro() {
             <div className="px-6 pb-6">
               <EuroCostCards
                 yearlyCosts={yearlyCosts}
-                selectedOffer={displayOffer}
+                selectedOffer={offerInForce ?? displayOffer}
                 isLoading={isLoadingOffers}
               />
             </div>
@@ -432,6 +445,7 @@ export default function ConsumptionEuro() {
                 yearlyCosts={yearlyCosts}
                 isDarkMode={isDarkMode}
                 selectedOffer={displayOffer}
+                isRegulated={isRegulated}
               />
             </div>
           )}

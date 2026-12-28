@@ -75,6 +75,11 @@ export interface YearlyCost {
   tempoUncoloredDays?: number
   tempoUncoloredFirstDay?: string
   tempoUncoloredLastDay?: string
+  // Tarif réglementé (MED-284) : jours chiffrés sans grille connue, au prix de l'offre choisie, avec le premier et le
+  // dernier (YYYY-MM-DD) ; posé à 0 pour toute période au tarif réglementé
+  unknownGridDays?: number
+  unknownGridFirstDay?: string
+  unknownGridLastDay?: string
 }
 
 // Chart data point for cost visualization

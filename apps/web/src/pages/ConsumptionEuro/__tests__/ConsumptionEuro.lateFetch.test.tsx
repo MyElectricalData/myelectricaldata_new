@@ -41,6 +41,8 @@ vi.mock('../hooks/useEuroOffers', () => ({
     comparisonOfferWithProvider: null,
     compatibleOffers: [],
     isSelectedOfferClosed: false,
+    regulatedGrids: [],
+    offerInForce: null,
   }),
 }))
 vi.mock('@/stores/notificationStore', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))

@@ -26,16 +26,17 @@ PRICE_FIELDS = (
 def offer(offer_type: str, name: str | None = None, **prices: str) -> SimpleNamespace:
     fields: dict[str, Any] = dict.fromkeys(PRICE_FIELDS)
     fields.update({k: Decimal(v) for k, v in prices.items()})
-    return SimpleNamespace(name=name or f"Offre {offer_type}", offer_type=offer_type, **fields)
+    return SimpleNamespace(name=name or f"Offre {offer_type}", offer_type=offer_type, provider_id="p", power_kva=6, **fields)
 
 
 def fake_db(offer_row: SimpleNamespace) -> MagicMock:
-    """execute() rend le PDL (avec offre choisie) puis l'offre, ordre de _get_cost_statistics_by_tariff"""
+    """execute() rend le PDL (avec offre choisie), l'offre, puis ses grilles réglementées (aucune ici, MED-284)"""
     results = []
     for row in (SimpleNamespace(selected_offer_id="offre-1"), offer_row):
         result = MagicMock()
         result.scalar_one_or_none.return_value = row
         results.append(result)
+    results.append(MagicMock(**{"scalars.return_value.all.return_value": []}))
     db = MagicMock()
     db.execute = AsyncMock(side_effect=results)
     return db

@@ -110,6 +110,8 @@ elles ne les redemandent plus à la passerelle pendant ce délai.
 
 **Mode client** : Les offres tarifaires sont configurées localement ou récupérées depuis l'API.
 
+**Tarif réglementé** (Tarif Bleu et Tempo d'EDF) : chaque jour est calculé au prix en vigueur ce jour-là, abonnement compris, sans changer d'offre quand le tarif évolue. Les jours dont le prix manque au catalogue sont signalés et comptés au prix de l'offre choisie. Les autres offres gardent le même prix sur toute la période.
+
 Si votre contrat n'est pas dans la liste (grille tarifaire souscrite avant la grille actuelle, offre locale…), utilisez, sur la carte du PDL du tableau de bord, le lien **« Mon offre n'est pas dans la liste : saisir mes prix »** : option Base ou Heures Creuses / Pleines, puissance, abonnement en €/mois et prix du kWh TTC, tels qu'ils figurent sur votre facture. L'offre est enregistrée localement, sélectionnée sur le PDL et conservée lors des synchronisations avec la passerelle. Elle sert à la page Consommation (€), au simulateur et aux exports (dont les coûts envoyés à Home Assistant).
 
 #### Heures creuses saisonnières

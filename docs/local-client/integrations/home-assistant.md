@@ -174,7 +174,7 @@ L'identifiant suggéré passe par `default_entity_id` (Home Assistant 2025.10 et
 | `sensor.myelectricaldata_linky_{pdl}_consumption_last30day` | kWh | Total des 30 derniers jours |
 | `sensor.myelectricaldata_linky_{pdl}_production` | kWh | Production de la veille, historique en attributs |
 | `sensor.myelectricaldata_linky_{pdl}_production_last{7,14,30}day` | kWh | Totaux de production |
-| `sensor.myelectricaldata_linky_{pdl}_cost` | EUR | Coût de la veille, selon l'offre sélectionnée sur le PDL |
+| `sensor.myelectricaldata_linky_{pdl}_cost` | EUR | Coût de la veille, selon l'offre sélectionnée sur le PDL (tarif réglementé : [prix en vigueur ce jour-là](#tarif-réglementé-le-prix-de-chaque-jour)) |
 | `sensor.myelectricaldata_linky_{pdl}_cost_{tarif}` | EUR | Coût de la veille par tarif (`hp`, `hc`), uniquement avec le détail horaire de la veille |
 | `sensor.myelectricaldata_linky_{pdl}_max_power` | VA | Puissance maximale atteinte (jour le plus récent des 31 derniers), historique en attributs |
 | `binary_sensor.myelectricaldata_linky_{pdl}_max_power_over` | - | Allumé quand cette puissance dépasse la puissance souscrite (absent sans puissance souscrite connue) |
@@ -320,8 +320,9 @@ Enedis. Si l'offre définit ses propres plages (`hc_schedules`), ce sont elles q
 | `sensor.myelectricaldata_tempo_color_current` | `BLUE` / `WHITE` / `RED` | Couleur en vigueur, de 6 h à 6 h |
 | `sensor.myelectricaldata_tempo_price_{couleur}_{hc,hp}` | EUR/kWh | Prix Tempo (ex. `price_red_hp`) |
 
-Les prix `tempo_price_*` suivent, dans cet ordre : l'offre Tempo sélectionnée sur un PDL exporté, puis
-l'offre EDF Tempo en vigueur du catalogue (offre active, `valid_from` passé, `valid_to` absent ou futur,
+Les prix `tempo_price_*` suivent, dans cet ordre : l'offre Tempo sélectionnée sur un PDL exporté (pour le
+Tempo d'EDF, la grille en vigueur aujourd'hui, même si le PDL est resté sur une ancienne), puis
+l'offre EDF Tempo en vigueur du catalogue (`valid_from` passé, `valid_to` absent ou futur,
 les six prix renseignés), puis, en dernier repli, la grille réglementée codée dans l'application. L'attribut
 `source` des capteurs le dit : `selected_offer`, `regulated_offer` (avec `offer_name`) ou `default`. Un
 PDL Tempo sans offre sélectionnée publie donc la grille EDF du catalogue, plus une grille figée.
@@ -402,6 +403,24 @@ Le coût utilise l'offre sélectionnée sur le PDL :
   sans coût plutôt qu'avec un coût faux ;
 - autres offres : prix unique de la série.
 
+#### Tarif réglementé : le prix de chaque jour
+
+Pour le **Tarif Bleu** d'EDF (Base, Heures Creuses) et **Tempo**, chaque jour est compté au prix en vigueur ce
+jour-là, sans rien changer au PDL quand le tarif évolue. Le client suit les grilles successives du catalogue, de
+même option et de même puissance que l'offre sélectionnée. La règle vaut pour les statistiques du panneau Énergie,
+les capteurs de coût, les coûts de la carte Linky et les prix Tempo publiés.
+
+- Le prix change à minuit, heure de Paris. Pour Tempo, la couleur suit la journée de 6 h à 6 h : le 1er août à 3 h,
+  c'est la couleur du 31 juillet au prix du 1er août.
+- Un jour dont la grille manque au catalogue est compté au prix de l'offre sélectionnée.
+- Les offres de marché et les offres saisies à la main ne changent pas : leur prix vaut pour tous les jours.
+- L'abonnement n'est pas exporté vers Home Assistant.
+
+**Coûts déjà importés.** L'import différentiel ne réécrit jamais une heure déjà présente : après la mise à jour, les
+nouveaux jours sont justes et les anciens gardent leur ancien prix. Pour les corriger, un import **Complet** est
+possible, jamais obligatoire. Il efface d'abord les statistiques du préfixe et ne reconstruit que l'historique présent
+dans la base locale : ne le lancez que si celle-ci couvre toute la période à garder.
+
 ### Courbe de charge ou relevé quotidien, jour par jour
 
 Chaque jour exporté (consommation et production) vient de la courbe de charge quand elle couvre la
@@ -451,7 +470,7 @@ dans le résultat de l'import ; les jours antérieurs au calendrier sont aussi c
 Limites du mode différentiel (un import **Complet** les rattrape) :
 
 - une heure déjà importée n'est jamais réécrite : une correction d'Enedis sur des données déjà
-  exportées (relevés quotidiens de J-1 ou J-2) n'est pas reprise ;
+  exportées (relevés quotidiens de J-1 ou J-2) n'est pas reprise, un coût calculé avec un ancien prix non plus ;
 - une série qui apparaît après coup (offre choisie plus tard pour le coût, production démarrée après
   la consommation) commence à la date de reprise des autres séries du PDL, sans l'historique antérieur ;
   c'est aussi le cas quand l'option tarifaire du PDL change (par exemple un PDL exporté en `BASE`

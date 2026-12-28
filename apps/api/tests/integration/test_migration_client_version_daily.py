@@ -36,10 +36,12 @@ def tables(path):
 
 
 def test_une_tete_et_parent():
-    assert len(scripts().get_heads()) == 1
+    heads = scripts().get_heads()
+    assert len(heads) == 1
     rev = revision()
     assert rev.down_revision == "f7b3d9e1a5c2"
-    assert scripts().get_heads() == [rev.revision]
+    # La tête change à chaque nouvelle migration : seule compte sa filiation.
+    assert rev.revision in {r.revision for r in scripts().iterate_revisions(heads[0], "base")}
 
 
 def test_upgrade_downgrade_upgrade(tmp_path):

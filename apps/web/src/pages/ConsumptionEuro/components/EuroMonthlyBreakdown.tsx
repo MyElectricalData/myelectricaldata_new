@@ -12,6 +12,7 @@ import { ChevronDown, ChevronUp, Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { SelectedOfferWithProvider, YearlyCost } from '../types/euro.types'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
+import { regulatedGridExportFields } from './regulatedGridExport'
 import { offerPriceMonth, sumTaxBreakdown } from '@/utils/electricityTaxes'
 import { EuroTaxBreakdown } from './EuroTaxBreakdown'
 
@@ -20,6 +21,8 @@ interface EuroMonthlyBreakdownProps {
   isDarkMode: boolean
   /** Offre dont les prix ont servi au calcul : date les taux de taxes */
   selectedOffer?: SelectedOfferWithProvider | null
+  /** Tarif réglementé (MED-284) : chaque mois est aux prix, donc aux taux de taxes, en vigueur ce mois-là */
+  isRegulated?: boolean
 }
 
 // Format currency
@@ -46,8 +49,8 @@ const MONTH_NAMES = [
   'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
 ]
 
-export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer }: EuroMonthlyBreakdownProps) {
-  const priceMonth = offerPriceMonth(selectedOffer)
+export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, isRegulated = false }: EuroMonthlyBreakdownProps) {
+  const priceMonth = isRegulated ? undefined : offerPriceMonth(selectedOffer)
   const [expandedYear, setExpandedYear] = useState<string | null>(yearlyCosts[0]?.year || null)
 
   const handleExportBreakdown = () => {
@@ -65,6 +68,7 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer }:
       taxes: sumTaxBreakdown(year.months, priceMonth),
       // Tempo (MED-273) : jours sans couleur, exclus des totaux
       ...tempoUncoloredExportFields(year),
+      ...regulatedGridExportFields(year),
       months: year.months.map(m => ({
         month: m.month,
         monthLabel: m.monthLabel,
