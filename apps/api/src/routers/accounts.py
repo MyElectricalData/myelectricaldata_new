@@ -269,7 +269,8 @@ async def get_token(
             import base64
             try:
                 encoded = auth_header.split(' ')[1]
-                decoded = base64.b64decode(encoded).decode('utf-8')
+                # MED-287: a Latin-1 header is a wrong secret (401), not missing credentials (422)
+                decoded = base64.b64decode(encoded).decode('utf-8', errors='replace')
                 client_id, client_secret = decoded.split(':', 1)
             except Exception:
                 pass  # Invalid Basic Auth format, will try form data next

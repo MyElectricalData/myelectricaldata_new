@@ -29,7 +29,8 @@ it("affiche le refus de longueur du serveur à l'inscription", async () => {
     </QueryClientProvider>,
   )
   const email = 'alice@example.com'
-  const password = 'é'.repeat(37)
+  // 73 octets, avec majuscule, minuscule et chiffre : sinon l'API répond 422 avant ce refus
+  const password = 'Aa1' + 'é'.repeat(35)
   fireEvent.change(screen.getByLabelText('Email'), { target: { value: email } })
   fireEvent.change(screen.getByLabelText('Mot de passe'), { target: { value: password } })
   fireEvent.change(screen.getByLabelText('Confirmer le mot de passe'), { target: { value: password } })

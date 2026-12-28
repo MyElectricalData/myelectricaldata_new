@@ -49,6 +49,16 @@ async def test_client_inconnu(banc, identifiant):
     meme_reponse(await jeton(banc, "formulaire", identifiant), temoin)
 
 
+@pytest.mark.parametrize("identifiants", [f"{CLIENT}:\xe9", f"{CLIENT}:{SECRET}\xa0", "inconnu\xe9:X"],
+                         ids=["secret", "suffixe-insecable", "client"])
+async def test_basic_latin1(banc, identifiants):
+    """Un client HTTP peut encoder l'en-tête Basic en latin-1 : mauvais secret, pas identifiants absents."""
+    temoin = await jeton(banc, "basic", secret="incorrect")
+    assert temoin.status_code == 401
+    valeur = base64.b64encode(identifiants.encode("latin-1"))
+    meme_reponse(await banc.http.post("/accounts/token", headers=[(b"authorization", b"Basic " + valeur)]), temoin)
+
+
 async def test_comparaison_en_octets(banc, monkeypatch):
     temoin = await jeton(banc, "formulaire", secret="incorrect")
     assert temoin.status_code == 401
