@@ -382,6 +382,64 @@ async def test_activation_fige_hc_hp_sans_chevauchement(db, importer):
     )
 
 
+async def typed(db, day, day_type):
+    db.add(ZenFlexDay(id=day.isoformat(), date=day, day_type=day_type))
+    await db.commit()
+
+
+def curve(day, hours):
+    return [
+        ConsumptionData(
+            usage_point_id=PDL_ID,
+            date=day,
+            granularity=DataGranularity.DETAILED,
+            interval_start=f"{hour:02d}:{minute:02d}",
+            value=1000,
+            raw_data={"p": "PT30M"},
+        )
+        for hour in hours
+        for minute in (0, 30)
+    ]
+
+
+async def test_activation_en_cours_de_journee_sans_double_compte_ensuite(db, importer):
+    """Bascule à 20 h un jour Éco : eco_hp, encore sans point, ne reprend pas les heures pleines de la journée."""
+    recorder = FakeRecorder()
+    for day in DAYS[:2]:
+        await typed(db, day, ZenFlexDayType.ECO)
+    db.add_all(curve(DAYS[0], range(20)))
+    await db.commit()
+    await importer(recorder, split=False)
+    db.add_all(curve(DAYS[0], range(20, 24)))
+    await db.commit()
+    await importer(recorder, incremental=True)
+    assert not series(recorder, "consumption")["eco_hp"]
+    db.add_all(curve(DAYS[1], range(24)))
+    await db.commit()
+    await importer(recorder, incremental=True)
+    for category in CATEGORIES:
+        old, new = (hourly(series(recorder, category, tags)).keys() for tags in (PERIODS, PRICES))
+        assert not old & new
+        assert old | new == {midnight(FIRST) + timedelta(hours=h) for h in range(48)}
+        assert min(new) == midnight(FIRST) + timedelta(hours=20)
+
+
+async def test_reactivation_rattrape_un_type_de_jour_jamais_vu(db, importer):
+    """Option coupée pendant le premier jour Bonus puis réactivée : les six séries retrouvent ce jour."""
+    recorder = FakeRecorder()
+    eco, bonus, since = ZenFlexDayType.ECO, ZenFlexDayType.BONUS, []
+    for day, day_type, split in zip(DAYS, (eco, eco, eco, bonus, bonus), (False, True, True, False, True)):
+        await typed(db, day, day_type)
+        await readings(db, [day])
+        await importer(recorder, split=split, incremental=day != FIRST)
+        since += importer.since
+    for category in CATEGORIES:
+        new = hourly(series(recorder, category)).keys()
+        assert new == {midnight(DAYS[1]) + timedelta(hours=h) for h in range(96)}
+    # Troisième import (indice 2) : relecture depuis les points Éco, pas depuis l'activation à cause des types jamais vus.
+    assert since[2] >= midnight(DAYS[1])
+
+
 async def test_desactivation_rattrape_hc_hp_et_cout_total(db, importer):
     """Après désactivation, chaque série historique retrouve ses heures et ses cumuls."""
     switched, _ = await activate(db, importer)

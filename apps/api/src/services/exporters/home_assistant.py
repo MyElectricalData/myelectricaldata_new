@@ -4431,6 +4431,34 @@ class HomeAssistantExporter(BaseExporter):
             return {"hc", "hp"}
         return {"base"}
 
+    async def _resume_after_hc_hp(
+        self, db: AsyncSession, pdl: str, *last_dates: dict[str, datetime]
+    ) -> tuple[dict[str, datetime], ...]:
+        """Points de reprise (consommation, coût) où une série Zen Flex par type de jour reprend après hc / hp
+
+        La base est relue depuis le début du jour de reprise : sans ce plancher, une série encore sans point
+        réécrirait les heures de ce jour déjà exportées en hc / hp avant l'activation de l'option. Option coupée
+        puis réactivée, hc / hp a rattrapé la période d'avant : le plancher est alors la dernière heure des
+        séries par type de jour, pour qu'un type apparu entre-temps retrouve ses heures.
+        À appliquer APRÈS _incremental_since : ce ne sont pas des heures écrites, elles ne datent pas la relecture.
+        """
+        if not self.config.get("energy_zen_flex_day_types", False):
+            return last_dates
+        profile, _, _ = await self._get_pdl_contract_info(db, pdl)
+        if not self._zen_flex_by_day_type(profile):
+            return last_dates
+
+        def with_floors(points: dict[str, datetime]) -> dict[str, datetime]:
+            by_day_type = [point for tag, point in points.items() if tag in ZEN_FLEX_SERIES]
+            floors = {
+                tag: min([points[period], max(by_day_type)]) if by_day_type else points[period]
+                for tag in ZEN_FLEX_SERIES
+                if (period := tag.rsplit("_", 1)[-1]) in points
+            }
+            return {**floors, **points}
+
+        return tuple(with_floors(points) for points in last_dates)
+
     @staticmethod
     async def _has_consumption_records(db: AsyncSession, pdl: str) -> bool:
         """Au moins un relevé de consommation du PDL en base ? Même à 0, il donne des heures à l'export"""
@@ -4730,6 +4758,7 @@ class HomeAssistantExporter(BaseExporter):
                         self._total_cost_resume(prefix, pdl, last_dates_raw) if has_consumption else None,
                         has_consumption=has_consumption,
                     )
+                    last_consumption, last_cost = await self._resume_after_hc_hp(db, pdl, last_consumption, last_cost)
 
                     # Get consumption data by tariff
                     logger.info(f"[HA-WS] Getting consumption data for PDL {pdl}" + (f" (since {pdl_since})" if pdl_since else ""))
@@ -5010,6 +5039,7 @@ class HomeAssistantExporter(BaseExporter):
                         self._total_cost_resume(prefix, pdl, last_dates_raw) if has_consumption else None,
                         has_consumption=has_consumption,
                     )
+                    last_consumption, last_cost = await self._resume_after_hc_hp(db, pdl, last_consumption, last_cost)
 
                     # Callback de progression par chunk : affiche le nb importé / total en temps réel
                     async def make_chunk_cb(category: str, label: str):
