@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.68.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.0...2.68.1) (2026-12-28)
+
+### Bug Fixes
+
+* **offers:** MED-290 / Heures Eco en Base refusée si son prix quitte le tarif réglementé ([7125018](https://github.com/MyElectricalData/myelectricaldata_new/commit/7125018c7bc7068ff0a5972454d878102cca45a6))
+* **offers:** MED-290 / une offre non lue n'est plus dite absente, 902 offres lues ([e9a0710](https://github.com/MyElectricalData/myelectricaldata_new/commit/e9a07106fb8967bb2e1518637c9d719c5aef2a5b))
+* **web:** MED-290 / onglet « Non suivies » dans l'aperçu des tarifs ([2280e3b](https://github.com/MyElectricalData/myelectricaldata_new/commit/2280e3baf6008149e6a4a2aa3f309a3997112f51))
+
 ## [2.68.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.67.0...2.68.0) (2026-12-28)
 
 ### Features
