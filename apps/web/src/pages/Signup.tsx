@@ -83,7 +83,7 @@ export default function Signup() {
           window.turnstile.render(`#${widgetId}`, {
             sitekey: TURNSTILE_SITE_KEY,
             callback: (token: string) => {
-              logger.log('[TURNSTILE] Token received:', token.substring(0, 20) + '...')
+              logger.log('[TURNSTILE] Token received')
               setTurnstileToken(token)
               setTurnstileError(false)
             },
@@ -133,7 +133,8 @@ export default function Signup() {
         }
       },
       onError: (error: any) => {
-        console.error('[SIGNUP] Error:', error)
+        // Message seul (MED-288) : l'erreur axios entière porte le formulaire, mot de passe compris
+        console.error('[SIGNUP] Error:', error?.message)
       }
     })
   }

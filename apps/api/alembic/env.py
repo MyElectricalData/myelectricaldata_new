@@ -124,6 +124,7 @@ async def run_async_migrations() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        hide_parameters=True,  # MED-288 : pas de valeurs dans les erreurs d'une migration
     )
 
     async with connectable.connect() as connection:

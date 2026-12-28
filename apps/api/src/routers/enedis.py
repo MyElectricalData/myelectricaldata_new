@@ -1038,10 +1038,7 @@ async def _await_global_token_renewal(renewal: "asyncio.Task[dict[str, Any]]", l
                 logger.warning(f"[TOKEN] Renouvellement du jeton global refusé : {e}")
             return TokenError(TokenError.ENEDIS_UNAVAILABLE, refusal=e)
         if leader:
-            logger.error(f"[TOKEN ERROR] Failed to get client credentials token: {str(e)}")
-            import traceback
-
-            traceback.print_exc()
+            logger.error(f"[TOKEN ERROR] Failed to get client credentials token: {str(e)}", exc_info=True)
         return TokenError(TokenError.ENEDIS_UNAVAILABLE)
 
     # Le jeton est écrit en base par la tâche partagée elle-même (_renew_global_token)
