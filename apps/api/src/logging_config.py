@@ -10,7 +10,10 @@ import threading
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import unquote_plus
 from zoneinfo import ZoneInfo
+
+import httpx
 
 if TYPE_CHECKING:
     from .services.cache import CacheService
@@ -120,6 +123,61 @@ class SQLAlchemyFilter(logging.Filter):
             return False
 
         return True
+
+
+# MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…)
+SENSITIVE_QUERY_KEYS = frozenset(
+    {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password"}
+)
+REDACTED = "***"
+_SLACK_HOST = "hooks.slack.com"
+
+
+def _redact_pair(pair: str) -> str:
+    key, equals, _ = pair.partition("=")
+    return f"{key}={REDACTED}" if equals and unquote_plus(key).lower() in SENSITIVE_QUERY_KEYS else pair
+
+
+def redact_url(url: str) -> str:
+    """URL (ou chemin) sans ses valeurs sensibles : paramètres, identifiants, chemin d'un webhook Slack."""
+    base, question, query = url.partition("?")
+    scheme, separator, rest = base.partition("://")
+    if separator:
+        authority, slash, path = rest.partition("/")
+        host = authority.rpartition("@")[2]
+        if host != authority:
+            authority = f"{REDACTED}@{host}"
+        if path and host == _SLACK_HOST:
+            path = REDACTED  # le chemin du webhook EST le secret
+        base = f"{scheme}://{authority}{slash}{path}"
+    if question:
+        query = "&".join(map(_redact_pair, query.split("&")))
+    return f"{base}{question}{query}"
+
+
+class UrlSecretsFilter(logging.Filter):
+    """Masque les valeurs sensibles des URL que uvicorn (lignes d'accès) et httpx (appels sortants) journalisent.
+
+    Posé sur ces deux loggers seulement : aucune autre ligne ne paie son coût. Il ne doit jamais lever, une
+    exception ici remonterait à la requête en cours.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, tuple):
+            record.args = tuple(self._redact(arg) for arg in record.args)
+        return True
+
+    @staticmethod
+    def _redact(arg: object) -> object:
+        if isinstance(arg, httpx.URL):
+            return redact_url(str(arg))  # str() rend le mot de passe en clair, seul repr() le masque
+        if isinstance(arg, str) and ("?" in arg or "://" in arg):
+            return redact_url(arg)
+        return arg
+
+
+# Une seule instance : addFilter ignore un filtre déjà posé, setup_logging peut donc être rappelé
+_URL_SECRETS_FILTER = UrlSecretsFilter()
 
 
 class RedisLogHandler(logging.Handler):
@@ -262,9 +320,10 @@ def setup_logging(debug_sql: bool = False, cache_service: "CacheService | None" 
     console_handler.setFormatter(formatter)
     console_handler.addFilter(sql_filter)
 
-    # Configure root logger
+    # MED-288 : INFO pour tout ce qui n'est pas listé dans app_loggers. À DEBUG, les bibliothèques écrivaient dans
+    # app.log les trames WebSocket (jeton Home Assistant), les en-têtes de réponse (cookies) et les paramètres SQL.
     root_logger = logging.getLogger()
-    root_logger.setLevel(logging.DEBUG)
+    root_logger.setLevel(logging.INFO)
 
     # Remove existing handlers to avoid duplicates
     root_logger.handlers.clear()
@@ -298,6 +357,9 @@ def setup_logging(debug_sql: bool = False, cache_service: "CacheService | None" 
         logger.handlers.clear()
         logger.setLevel(logging.DEBUG)
         logger.propagate = True
+
+    for logger_name in ("uvicorn.access", "httpx"):
+        logging.getLogger(logger_name).addFilter(_URL_SECRETS_FILTER)
 
     # MED-164 : à DEBUG, SQLAlchemy fabrique un LogRecord par requête et par ligne de résultat, que
     # sql_filter jette ensuite (environ 6 % du temps actif de la boucle mesuré par py-spy en prod).

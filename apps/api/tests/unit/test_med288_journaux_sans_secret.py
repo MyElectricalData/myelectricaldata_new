@@ -18,7 +18,9 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import httpx
 import pytest
+import websockets
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -355,7 +357,7 @@ async def test_webhook_slack(statut, journalisation, monkeypatch):
 
 
 @pytest.mark.parametrize("émetteur", ["httpx", "uvicorn.access"])
-@pytest.mark.parametrize("clé", ["access_token", "token", "code", "state"])
+@pytest.mark.parametrize("clé", ["access_token", "token", "code", "state", "client_secret"])
 @pytest.mark.parametrize("encodé", [False, True], ids=["premier", "second-encodé"])
 async def test_paramètre_sensible(émetteur, clé, encodé, journalisation):
     valeur = "H9v2Qa-confidentiel"
@@ -397,6 +399,70 @@ async def test_identifiants_url(journalisation):
     journal = journalisation.tout()
     ligne_utile(journal, "httpx", "GET", "hote.test/", "200")
     sans_fuite(journal, passe=passe)
+
+
+async def test_entêtes_de_réponse_httpcore(journalisation):
+    """Un vrai aller-retour HTTP : MockTransport contourne httpcore, qui écrit les en-têtes reçus à DEBUG."""
+    biscuit = "W5c8Rn-session"
+
+    async def servir(lecteur, sortie):
+        await lecteur.readuntil(b"\r\n\r\n")
+        sortie.write(f"HTTP/1.1 200 OK\r\nSet-Cookie: s={biscuit}\r\nContent-Length: 0\r\n\r\n".encode())
+        await sortie.drain()
+        sortie.close()
+
+    async with await asyncio.start_server(servir, "127.0.0.1", 0) as serveur:
+        async with CLIENT_HTTP(trust_env=False) as client:
+            réponse = await client.get(f"http://127.0.0.1:{serveur.sockets[0].getsockname()[1]}/")
+    assert réponse.cookies["s"] == biscuit
+    journal = journalisation.tout()
+    ligne_utile(journal, "httpx", "GET", "200")
+    sans_fuite(journal, biscuit=biscuit)
+
+
+async def test_jeton_home_assistant_websocket(journalisation):
+    """L'export Home Assistant envoie son jeton longue durée dans une trame, écrite à DEBUG par websockets."""
+    jeton, reçus = "G6j3Yb-longue-durée", []
+
+    async def recevoir(ws):
+        reçus.append(json.loads(await ws.recv()))
+
+    async with websockets.serve(recevoir, "127.0.0.1", 0) as serveur:
+        async with websockets.connect(f"ws://127.0.0.1:{serveur.sockets[0].getsockname()[1]}/") as ws:
+            await ws.send(json.dumps({"type": "auth", "access_token": jeton}))
+            await ws.wait_closed()
+    assert reçus == [{"type": "auth", "access_token": jeton}]
+    sans_fuite(journalisation.tout(), jeton=jeton)
+
+
+def test_debug_réservé_à_l_application(journalisation):
+    assert logging.getLogger("src.services.sync").isEnabledFor(logging.DEBUG)
+    for tiers in ("aiosqlite", "httpcore.http11", "websockets.client", "bibliothèque.inconnue"):
+        assert not logging.getLogger(tiers).isEnabledFor(logging.DEBUG), tiers
+        assert logging.getLogger(tiers).isEnabledFor(logging.WARNING), tiers
+
+
+async def test_redirection_vers_la_connexion(journalisation, monkeypatch):
+    """Le middleware de redirection voit passer /login?redirect=/oauth/callback?code=…"""
+    from src import main
+
+    monkeypatch.setattr(settings, "DEBUG", True)
+    monkeypatch.setattr(settings, "FRONTEND_URL", "https://front.test")
+    code = "P3s7Lx-code"
+    cible = f"/login?redirect=%2Foauth%2Fcallback%3Fcode%3D{code}"
+    réponse = await main.fix_redirect_urls(
+        SimpleNamespace(), AsyncMock(return_value=RedirectResponse(url=cible))
+    )
+    assert réponse.headers["location"] == "https://front.test" + cible
+    journal = journalisation.tout()
+    ligne_utile(journal, "[REDIRECT MIDDLEWARE]", "https://front.test/login")
+    sans_fuite(journal, code=code)
+
+
+def test_configuration_rejouée(journalisation):
+    logging_config.setup_logging(debug_sql=False)
+    for nom in ("uvicorn.access", "httpx"):
+        assert len(logging.getLogger(nom).filters) == 1, nom
 
 
 @pytest.mark.parametrize("arguments", [None, ("bref",)])

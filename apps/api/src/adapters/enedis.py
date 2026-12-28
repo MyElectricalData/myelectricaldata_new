@@ -315,29 +315,16 @@ class EnedisAdapter:
         if settings.DEBUG:
             logger.debug("=" * 80)
             logger.debug(f"[ENEDIS API REQUEST] {method} {url}")
-            logger.debug("[ENEDIS API REQUEST] Headers:")
-            if headers:
-                for key, value in headers.items():
-                    if key.lower() == "authorization":
-                        # Mask token but show format
-                        if value.startswith("Bearer "):
-                            logger.debug(f"  {key}: Bearer {value[7:27]}...")
-                        elif value.startswith("Basic "):
-                            logger.debug(f"  {key}: Basic {value[6:26]}...")
-                        else:
-                            logger.debug(f"  {key}: {value[:20]}...")
-                    else:
-                        logger.debug(f"  {key}: {value}")
-            else:
-                logger.debug("  (no headers)")
+            # MED-288 : noms seuls, les valeurs portent le client_secret et les jetons
+            logger.debug(f"[ENEDIS API REQUEST] Headers: {list(headers or {})}")
 
             if params:
                 logger.debug(f"[ENEDIS API REQUEST] Query params: {params}")
 
             if data:
-                logger.debug(f"[ENEDIS API REQUEST] Body data: {data}")
+                logger.debug(f"[ENEDIS API REQUEST] Body data fields: {list(data)}")
             if json:
-                logger.debug(f"[ENEDIS API REQUEST] Body JSON: {json}")
+                logger.debug(f"[ENEDIS API REQUEST] Body JSON fields: {list(json)}")
             logger.debug("=" * 80)
 
         client = await self.get_client()
@@ -372,8 +359,8 @@ class EnedisAdapter:
                 setattr(e, "retry_at", retry_at)
             if settings.DEBUG:
                 logger.error(f"[ENEDIS API ERROR] HTTP {e.response.status_code}")
-                logger.debug(f"[ENEDIS API ERROR] Response headers: {dict(e.response.headers)}")
-                logger.debug(f"[ENEDIS API ERROR] Response body: {e.response.text}")
+                logger.debug(f"[ENEDIS API ERROR] Response headers: {list(e.response.headers)}")
+                logger.debug(f"[ENEDIS API ERROR] Response body: {len(e.response.content)} bytes")
                 logger.debug("=" * 80)
 
             # Parse JSON error from Enedis (e.g., ADAM-ERR0123)
@@ -399,30 +386,6 @@ class EnedisAdapter:
                 logger.error(f"[ENEDIS API ERROR] {type(e).__name__}: {str(e)}")
                 logger.info("=" * 80)
             raise
-
-    async def exchange_authorization_code(self, code: str, redirect_uri: str) -> dict[str, Any]:
-        """Exchange authorization code for access token"""
-        url = f"{self.base_url}/oauth2/v3/token"
-
-        headers = {"Content-Type": "application/x-www-form-urlencoded"}
-
-        data = {
-            "grant_type": "authorization_code",
-            "code": code,
-            "client_id": self.client_id,
-            "client_secret": self.client_secret,
-            "redirect_uri": redirect_uri,
-        }
-
-        logger.info("[ENEDIS] ===== REQUETE TOKEN EXCHANGE =====")
-        logger.info(f"[ENEDIS] URL: {url}")
-        logger.debug(f"[ENEDIS] client_id: {self.client_id}")
-        logger.info(f"[ENEDIS] client_secret: {self.client_secret[:10]}...")
-        logger.info(f"[ENEDIS] redirect_uri: {redirect_uri}")
-        logger.info(f"[ENEDIS] code: {code[:20]}...")
-        logger.info("=" * 60)
-
-        return await self._make_request("POST", url, headers=headers, data=data)
 
     async def get_client_credentials_token(self, bounded: bool = True) -> dict[str, Any]:
         """Get access token using client credentials flow (machine-to-machine)
