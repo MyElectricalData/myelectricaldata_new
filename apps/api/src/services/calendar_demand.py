@@ -2,10 +2,11 @@
 
 Mode client : les jobs planifiés ne synchronisent un calendrier depuis la passerelle que si un
 lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo
-ou en Zen Flex, PDL Tempo inactif encore exporté vers Home Assistant). Les pages du client (Tempo,
-Zen Flex, Simulateur, Conso en euros) lisent la base locale par GET /tempo/days et /zen-flex/days : ces routes appellent refresh_for_read, qui rattrape
-le calendrier au plus une fois par heure, en tâche de fond, et ne fait attendre la page que
-READ_REFRESH_WAIT secondes au plus (le Simulateur calcule une seule fois sur la réponse).
+ou en Zen Flex, même inactif s'il est encore exporté vers Home Assistant). Les pages du client
+(Tempo, Zen Flex, Simulateur, Conso en euros) lisent la base locale par GET /tempo/days et
+/zen-flex/days : ces routes appellent refresh_for_read, qui rattrape le calendrier au plus une fois
+par heure, en tâche de fond, et ne fait attendre la page que READ_REFRESH_WAIT secondes au plus (le
+Simulateur calcule une seule fois sur la réponse).
 
 Les options absentes d'une config valent true, comme dans les exporteurs : une config ancienne
 garde ses calendriers.
@@ -65,13 +66,13 @@ async def _active_pdl_offers(db: AsyncSession) -> list[tuple[str | None, str | N
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-async def _tempo_pdl_exported_to_home_assistant(db: AsyncSession) -> bool:
-    """Un export Home Assistant activé lit-il un PDL Tempo, même inactif ? (MED-286)
+async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: CalendarKind) -> bool:
+    """Un export Home Assistant activé lit-il un PDL en Tempo (ou en Zen Flex), même inactif ? (MED-286)
 
-    Sans aucune couleur connue, l'export d'un PDL Tempo s'arrête : sans cette règle, un PDL inactif encore
-    exporté resterait bloqué. Mêmes PDL que l'export planifié (ceux de la config, sinon ceux qui ont des
-    relevés) et même option que l'exporteur (cf. _get_pdl_contract_info) : celle du PDL, sinon le type de
-    l'offre choisie, sinon le contrat local.
+    Sans couleur ni type de jour connu, l'export d'un tel PDL s'arrête : sans cette règle, un PDL inactif
+    encore exporté resterait bloqué. Mêmes PDL que l'export planifié (ceux de la config, sinon ceux qui ont
+    des relevés) et même tarif que l'exporteur (cf. _get_pdl_contract_info) : pour Tempo, l'option du PDL,
+    sinon le type de l'offre choisie, sinon le contrat local ; pour Zen Flex, l'offre choisie seule.
     """
     rows = (await db.execute(
         select(ExportConfig.config, ExportConfig.usage_point_ids)
@@ -85,25 +86,31 @@ async def _tempo_pdl_exported_to_home_assistant(db: AsyncSession) -> bool:
     if not selections:
         return False
     pdls = (await db.execute(
-        select(PDL.usage_point_id, PDL.pricing_option, EnergyOffer.offer_type, ContractData.pricing_option)
+        select(
+            PDL.usage_point_id, PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name, ContractData.pricing_option
+        )
         .outerjoin(EnergyOffer, EnergyOffer.id == PDL.selected_offer_id)
         .outerjoin(ContractData, ContractData.usage_point_id == PDL.usage_point_id)
         .where(PDL.has_consumption.is_not(False))
     )).all()
-    tempo = {
+    readers = {
         pdl
-        for pdl, option, offer_type, contract_option in pdls
-        if tempo_prices_apply(option or offer_type or contract_option, offer_type)
+        for pdl, option, offer_type, offer_name, contract_option in pdls
+        if (
+            tempo_prices_apply(option or offer_type or contract_option, offer_type)
+            if kind == "tempo"
+            else is_zen_flex_offer(offer_type, offer_name)
+        )
     }
-    if not tempo:
+    if not readers:
         return False
-    if any(tempo.intersection(selected) for selected in selections if selected):
+    if any(readers.intersection(selected) for selected in selections if selected):
         return True
     if all(selections):
         return False
-    # Export de tous les PDL : ceux qui ont des relevés, cherchés pour les seuls PDL Tempo
+    # Export de tous les PDL : ceux qui ont des relevés, cherchés pour les seuls PDL concernés
     found = await db.execute(
-        select(ConsumptionData.id).where(ConsumptionData.usage_point_id.in_(tempo)).limit(1)
+        select(ConsumptionData.id).where(ConsumptionData.usage_point_id.in_(readers)).limit(1)
     )
     return found.first() is not None
 
@@ -127,7 +134,7 @@ async def tempo_needed(db: AsyncSession) -> bool:
         for pricing_option, offer_type, _ in await _active_pdl_offers(db)
     ):
         return True
-    return await _tempo_pdl_exported_to_home_assistant(db)
+    return await _calendar_pdl_exported_to_home_assistant(db, "tempo")
 
 
 async def zen_flex_needed(db: AsyncSession) -> bool:
@@ -139,9 +146,9 @@ async def zen_flex_needed(db: AsyncSession) -> bool:
         elif export_type == ExportType.MQTT:
             return True
     # Prix d'un PDL en Zen Flex : l'exporteur se fie à l'offre choisie, quelle que soit l'option
-    return any(
-        is_zen_flex_offer(offer_type, name) for _, offer_type, name in await _active_pdl_offers(db)
-    )
+    if any(is_zen_flex_offer(offer_type, name) for _, offer_type, name in await _active_pdl_offers(db)):
+        return True
+    return await _calendar_pdl_exported_to_home_assistant(db, "zen_flex")
 
 
 async def _up_to_date(db: AsyncSession, kind: CalendarKind, today: date) -> bool:

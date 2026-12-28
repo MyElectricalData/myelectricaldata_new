@@ -1,7 +1,7 @@
-"""Synchro du calendrier Tempo pour un PDL inactif qu'un export Home Assistant lit encore (MED-286).
+"""Synchro des calendriers Tempo et Zen Flex pour un PDL inactif qu'un export Home Assistant lit encore (MED-286).
 
-Sans couleur, l'export d'un PDL Tempo s'arrête : la synchro planifiée doit donc suivre les PDL réellement
-exportés, sinon la consommation d'un PDL inactif resterait bloquée.
+Sans couleur ni type de jour, l'export d'un PDL Tempo ou Zen Flex s'arrête : la synchro planifiée doit donc
+suivre les PDL réellement exportés, sinon la consommation d'un PDL inactif resterait bloquée.
 """
 
 from datetime import date
@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.models import PDL, Base, EnergyOffer, EnergyProvider, ExportConfig, ExportType, User
 from src.models.client_mode import ConsumptionData, ContractData, DataGranularity
-from src.services.calendar_demand import tempo_needed
+from src.services.calendar_demand import tempo_needed, zen_flex_needed
 from src.services.exporters.home_assistant import HomeAssistantExporter
 
 PRM, OTHER = "99999999999991", "99999999999992"
@@ -72,6 +72,19 @@ async def test_pdl_inactif(sessions, case, expected):
     async with sessions() as db:
         await fill(db, **case)
         assert await tempo_needed(db) is expected
+
+
+@pytest.mark.parametrize("selected,expected", [
+    pytest.param([PRM], True, id="pdl_choisi_dans_l_export"),
+    pytest.param([OTHER], False, id="autre_pdl_choisi"),
+])
+async def test_pdl_inactif_zen_flex(sessions, selected, expected):
+    """Même règle pour Zen Flex, sur l'offre choisie seule. Capteurs Zen Flex coupés : ils suffiraient à demander."""
+    async with sessions() as db:
+        await fill(
+            db, option="BASE", offer="ZEN_FLEX", usage_point_ids=selected, config={**ENERGY, "export_zen_flex": False}
+        )
+        assert await zen_flex_needed(db) is expected
 
 
 @pytest.mark.parametrize("active", [True, False], ids=["actif", "inactif"])
