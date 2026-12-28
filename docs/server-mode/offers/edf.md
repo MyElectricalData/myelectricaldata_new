@@ -58,11 +58,12 @@ Tout le scraping EDF échoue (`GrilleInattendueError`, aucune offre rendue, cata
 - une puissance est inconnue ou en double ;
 - une option (Base, Heures Creuses, Tempo) n'a aucune ligne.
 
-La cause est au journal du serveur. Si EDF a changé sa grille : ajouter son texte aux fixtures
+Le motif s'affiche dans Admin > Offres. Si EDF a changé sa grille : ajouter son texte aux fixtures
 (`apps/api/tests/fixtures/edf_2026/`), puis adapter le lecteur.
 
 Non couvert : une puissance entièrement absente du PDF, ou un PDF Tarif Bleu introuvable ou illisible alors que
-celui de Zen Week-End est lu (résultat partiel). L'aperçu montre alors ces offres comme à désactiver.
+celui de Zen Week-End est lu (résultat partiel). L'aperçu montre alors ces offres comme absentes du site : elles restent
+ouvertes tant que l'admin ne les coche pas.
 
 ### Parsing PDF Zen Week-End
 

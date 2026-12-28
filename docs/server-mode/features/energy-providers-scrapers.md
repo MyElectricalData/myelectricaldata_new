@@ -70,7 +70,7 @@ Exemples:
 - Téléchargement des 2 PDFs
 - Parsing avec `pdfplumber`
 - Pas de prix de repli : si la grille Tarif Bleu a une ligne inattendue ou une option vide, tout le scraping EDF
-  échoue (`GrilleInattendueError`, cause au journal du serveur) et le catalogue n'est pas touché. Détails et limites :
+  échoue (`GrilleInattendueError`, motif affiché à l'écran) et le catalogue n'est pas touché. Détails et limites :
   [EDF](../offers/edf.md)
 
 ### 2. Enercoop (`enercoop_scraper.py`)
