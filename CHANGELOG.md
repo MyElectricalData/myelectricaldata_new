@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.68.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.3...2.68.4) (2026-12-29)
+
+### Bug Fixes
+
+* **exports:** MED-293 / corrections de la revue sur la bascule de séries et le retrait d'offre ([f14f359](https://github.com/MyElectricalData/myelectricaldata_new/commit/f14f35931aa180bb13a198f7f23a0ad08beb2c63))
+* **exports:** MED-293 / l'offre choisie dans le client décide des exports ([c2ee35d](https://github.com/MyElectricalData/myelectricaldata_new/commit/c2ee35daba1418ab9f0ce5e9d4d8b57c43f3caca))
+* **exports:** MED-293 / séries du panneau Énergie changées, sans heure en double ([2b66f76](https://github.com/MyElectricalData/myelectricaldata_new/commit/2b66f768d1acafd98c6c322c35cc20e19c839e1d))
+* **web:** MED-293 / heures creuses de l'offre choisie dans les pages de consommation ([3eaad4e](https://github.com/MyElectricalData/myelectricaldata_new/commit/3eaad4e36b44d0707052de127658d7f754517a29))
+
 ## [2.68.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.2...2.68.3) (2026-12-28)
 
 ### Bug Fixes
