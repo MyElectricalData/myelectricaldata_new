@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.70.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.69.0...2.70.0) (2026-12-29)
+
+### Features
+
+* **mqtt:** jours Zen Flex restants dans l'export MQTT générique ([092609b](https://github.com/MyElectricalData/myelectricaldata_new/commit/092609b9bebac2f2607dbbc9ea2c5576071030a9))
+* **zen-flex:** jours Sobriété et Éco restants, comptés par année civile ([f3f8838](https://github.com/MyElectricalData/myelectricaldata_new/commit/f3f8838274bb24cea511b2aeb3fb319c85263fba))
+
+### Bug Fixes
+
+* **export:** MED-296 / jours Tempo restants alignés dans MQTT et VictoriaMetrics, demain déduit ([#298](https://github.com/MyElectricalData/myelectricaldata_new/issues/298)) ([2667750](https://github.com/MyElectricalData/myelectricaldata_new/commit/2667750cb0da8361e7a74e56bf336c4d785892a1))
+* **web:** MED-296 / demain Zen Flex déduit dès son annonce, légende Tempo à 301 jours bleus ([fe11220](https://github.com/MyElectricalData/myelectricaldata_new/commit/fe112202cf774224d554cbd75b5a26f1267ee3d1))
+
 ## [2.69.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.5...2.69.0) (2026-12-29)
 
 ### Features
