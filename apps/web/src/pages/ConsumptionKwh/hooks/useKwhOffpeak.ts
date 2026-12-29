@@ -1,6 +1,5 @@
 import { useMemo } from 'react'
-import { effectiveOffpeakHours, ignoresPdlSeasons, type OffpeakConfig } from '@/utils/offpeakHours'
-import { isZenFlexOffer } from '@/utils/zenFlex'
+import { effectiveOffpeakHours, ignoresPdlSeasons, isBasePricing, type OffpeakConfig } from '@/utils/offpeakHours'
 import { useSelectedOffer } from './useSelectedOffer'
 
 interface KwhPdlDetails {
@@ -12,8 +11,8 @@ interface KwhPdlDetails {
 /**
  * Heures creuses de la page Consommation kWh (MED-237), une seule source pour le déclencheur HC/HP,
  * les blocs de répartition et la courbe :
- * - offpeakHours : grille de l'offre Zen Flex choisie, sinon repli Tempo, sinon plages du PDL ;
- * - curveOffpeakHours : rien à tracer en Base, sauf offre Zen Flex (sa grille s'applique quand même) ;
+ * - offpeakHours : grille de l'offre Zen Flex ou Tempo choisie, sinon repli Tempo, sinon plages du PDL ;
+ * - curveOffpeakHours : rien à tracer en Base, sauf offre choisie à plusieurs périodes (MED-293) ;
  * - ignoreSeasons : grille fixée par le fournisseur (Tempo ou Zen Flex).
  */
 export function useKwhOffpeak(selectedPDLDetails: KwhPdlDetails | null | undefined) {
@@ -23,11 +22,10 @@ export function useKwhOffpeak(selectedPDLDetails: KwhPdlDetails | null | undefin
 
   return useMemo(() => {
     const offpeakHours = effectiveOffpeakHours(pdlOffpeak ?? null, pricingOption, selectedOffer) as OffpeakConfig | null
-    const isZenFlex = isZenFlexOffer(selectedOffer)
     return {
       selectedOffer,
       offpeakHours,
-      curveOffpeakHours: pricingOption === 'BASE' && !isZenFlex ? undefined : offpeakHours ?? undefined,
+      curveOffpeakHours: isBasePricing(pricingOption, selectedOffer) ? undefined : offpeakHours ?? undefined,
       ignoreSeasons: ignoresPdlSeasons(pricingOption, selectedOffer),
     }
   }, [pdlOffpeak, pricingOption, selectedOffer])

@@ -470,6 +470,7 @@ class SyncScheduler:
             MQTTExporter,
             VictoriaMetricsExporter,
         )
+        from .services.exporters.home_assistant import store_series_changes
         from .services.exporters.victoriametrics import store_export_state
 
         logger.info(f"[SCHEDULER] Running export: {config.name} ({config.export_type.value}) [mqtt={run_mqtt}, energy={run_energy}]")
@@ -497,6 +498,7 @@ class SyncScheduler:
                 )
                 # Statistiques importées dans l'Energy Dashboard (sinon « 0 records » même en cas de succès)
                 energy_results = ha_results.get("energy_dashboard") or {}
+                await store_series_changes(db, config, energy_results.get("series_changes"))
                 total_exported += (
                     energy_results.get("consumption", 0)
                     + energy_results.get("cost", 0)

@@ -64,7 +64,7 @@ async def fill(db, *, option, offer=None, active=False, contract=None, reading=T
         {"option": "TEMPO", "config": {**ENERGY, "mqtt_enabled": False, "energy_enabled": False}}, False, id="export_sans_partie_active"
     ),
     pytest.param({"option": "TEMPO", "export": VM, "config": {"export_tempo": False}}, False, id="export_victoriametrics"),
-    pytest.param({"option": "BASE", "offer": "TEMPO"}, False, id="option_base_prioritaire"),
+    pytest.param({"option": "BASE", "offer": "TEMPO"}, True, id="offre_tempo_sur_base"),
     pytest.param({"option": "HC_HP"}, False, id="hors_tempo"),
 ])
 async def test_pdl_inactif(sessions, case, expected):

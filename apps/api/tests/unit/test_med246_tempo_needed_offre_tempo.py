@@ -3,8 +3,8 @@
 La carte Linky compte les coûts d'une offre Tempo choisie au prix de la couleur du jour, même si la
 passerelle donne l'option HC_HP au PDL : le client doit alors synchroniser les couleurs Tempo, sans
 quoi les coûts restent à -1 quand les capteurs Tempo de Home Assistant sont coupés.
-Une option BASE garde la priorité (test option_base_prioritaire de MED-211) : sans heures creuses,
-la carte ne calcule pas de coût Tempo.
+Depuis MED-293 (#294), c'est vrai aussi d'une option BASE : l'offre choisie décide. Une offre Base garde une
+option Tempo, dont les séries par couleur ont encore besoin du calendrier.
 """
 
 import pytest
@@ -29,6 +29,9 @@ async def sessions():
 @pytest.mark.parametrize("option,offre,attendu", [
     pytest.param("HC_HP", "TEMPO", True, id="cas_a_option_hc_hp_offre_tempo"),
     pytest.param("HC_HP", "HC_HP", False, id="option_hc_hp_offre_hc_hp"),
+    pytest.param("BASE", "TEMPO", True, id="base_offre_tempo"),
+    pytest.param("TEMPO", "BASE", True, id="tempo_offre_base"),
+    pytest.param("TEMPO", "HC_HP", False, id="tempo_offre_hc_hp"),
     pytest.param(None, "TEMPO", True, id="sans_option_offre_tempo"),
 ])
 async def test_tempo_needed_offre_tempo_choisie(sessions, ha_config, option, offre, attendu) -> None:

@@ -34,7 +34,7 @@ describe('heures creuses Zen Flex', () => {
   it.each(['2026-01-15', '2026-01-17', '2026-01-18'])('résout la grille EDF le %s', day => {
     expect(offpeakRangesResolver(ZEN_FLEX_DEFAULT_OFFPEAK, { ignoreSeasons: true })(day)).toEqual(ZEN_FLEX_OFFPEAK_RANGES)
   })
-  it.each([undefined, null, { offer_type: 'BASE' }, { offer_type: 'TEMPO' }])('préserve les règles existantes pour une offre non Zen Flex : %j', offer => {
+  it.each([undefined, null, { offer_type: 'BASE' }])('préserve les règles existantes sans offre ou avec une offre Base : %j', offer => {
     const before = structuredClone({ config, offer })
     expect(effectiveOffpeakHours(config, 'HC_HP', offer)).toBe(config)
     expect(effectiveOffpeakHours(config, 'TEMPO', offer)).toBe(config)

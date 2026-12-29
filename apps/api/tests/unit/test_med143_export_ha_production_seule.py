@@ -487,6 +487,8 @@ async def test_ed_import_complet_sans_pdl_production_seule_efface_comme_avant(
         await exporter.import_statistics(db, [WITNESS], clear_first=True, incremental=False)
 
     exporter.clear_statistics.assert_awaited_once_with()  # type: ignore[attr-defined]
+    # Une seule lecture, pour l'avertissement de changement de séries (MED-293) : elle ne filtre pas l'effacement
+    exporter.get_last_statistic_dates.assert_awaited_once()  # type: ignore[attr-defined]
     exporter.list_statistics.assert_not_awaited()  # type: ignore[attr-defined]
 
 

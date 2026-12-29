@@ -1,11 +1,11 @@
 """Carte Linky (linky-card) : coûts d'un PDL dont l'offre CHOISIE est Tempo (issue #280, MED-246)
 
 Cas A : la passerelle donne l'option HC_HP au PDL, mais l'offre choisie dans le client est EDF Tempo
-(6 prix couleur × HC/HP, ni hc_price ni hp_price). Le profil reste HC_HP (option du PDL lue avant
-l'offre), les prix Tempo n'étaient jamais chargés et les prix HC/HP de l'offre valaient 0 :
+(6 prix couleur × HC/HP, ni hc_price ni hp_price). Le profil suivait l'option du PDL,
+les prix Tempo n'étaient jamais chargés et les prix HC/HP de l'offre valaient 0 :
 dailyweek_cost, dailyweek_costHC et dailyweek_costHP restaient à -1 sur toute la période.
-Pour les coûts de la carte, l'offre Tempo choisie impose ses prix par couleur, et la contradiction
-entre l'offre et l'option du PDL est signalée au log.
+Depuis MED-293 (#294), l'offre choisie décide pour tout l'export, sans avertissement de contradiction :
+profil, prix par couleur et heures creuses de 22 h à 6 h.
 
 Cas B : profil Tempo sans couleur connue : -1 voulu (un prix sans couleur serait faux).
 
@@ -148,11 +148,11 @@ async def test_cas_a_option_hc_hp_offre_tempo_choisie_couts_tempo(db: AsyncSessi
     assert attrs["daily_cost"] == 0.7
 
 
-async def test_cas_a_avertit_contradiction_offre_option(db: AsyncSession, caplog: pytest.LogCaptureFixture) -> None:
+async def test_offre_tempo_decide_sans_avertissement(db: AsyncSession, caplog: pytest.LogCaptureFixture) -> None:
     await setup(db, "HC_HP", tempo_offer(), COLORS)
     with caplog.at_level(logging.WARNING, logger="src.services.exporters"):
         await export(db)
-    assert any("TEMPO" in message and "HC_HP" in message for message in pdl_warnings(caplog))
+    assert not any("mais option tarifaire" in message for message in pdl_warnings(caplog))
 
 
 async def test_option_tempo_offre_tempo_vrai_chemin(db: AsyncSession) -> None:

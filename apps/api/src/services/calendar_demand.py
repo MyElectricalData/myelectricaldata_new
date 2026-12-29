@@ -28,7 +28,8 @@ from ..models.database import async_session_maker
 from ..models.tempo_day import TempoDay
 from ..models.zen_flex_day import ZenFlexDay
 from .edf_zen_flex import OFFER_START
-from .exporters.tariff import is_zen_flex_offer, tempo_prices_apply
+from .custom_offers import is_custom_provider
+from .exporters.tariff import effective_option, is_tempo, is_zen_flex_offer
 
 logger = logging.getLogger(__name__)
 
@@ -57,13 +58,16 @@ async def _enabled_exports(db: AsyncSession) -> list[tuple[ExportType, dict[str,
 
 
 async def _active_pdl_offers(db: AsyncSession) -> list[tuple[str | None, str | None, str | None]]:
-    """(pricing_option, offer_type, nom de l'offre) de chaque PDL actif"""
+    """(option effective, offer_type, nom de l'offre) de chaque PDL actif"""
     rows = (await db.execute(
-        select(PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name)
+        select(PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name, EnergyOffer.provider_id)
         .outerjoin(EnergyOffer, EnergyOffer.id == PDL.selected_offer_id)
         .where(PDL.is_active.is_(True))
     )).all()
-    return [(row[0], row[1], row[2]) for row in rows]
+    return [
+        (effective_option(option, offer_type, custom_offer=is_custom_provider(provider_id)), offer_type, name)
+        for option, offer_type, name, provider_id in rows
+    ]
 
 
 async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: CalendarKind) -> bool:
@@ -71,8 +75,8 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
 
     Sans couleur ni type de jour connu, l'export d'un tel PDL s'arrête : sans cette règle, un PDL inactif
     encore exporté resterait bloqué. Mêmes PDL que l'export planifié (ceux de la config, sinon ceux qui ont
-    des relevés) et même tarif que l'exporteur (cf. _get_pdl_contract_info) : pour Tempo, l'option du PDL,
-    sinon le type de l'offre choisie, sinon le contrat local ; pour Zen Flex, l'offre choisie seule.
+    des relevés) et même tarif que l'exporteur (cf. _get_pdl_contract_info) : pour Tempo, l'option effective
+    (tariff.effective_option) ; pour Zen Flex, l'offre choisie seule.
     """
     rows = (await db.execute(
         select(ExportConfig.config, ExportConfig.usage_point_ids)
@@ -87,7 +91,8 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
         return False
     pdls = (await db.execute(
         select(
-            PDL.usage_point_id, PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name, ContractData.pricing_option
+            PDL.usage_point_id, PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name,
+            EnergyOffer.provider_id, ContractData.pricing_option
         )
         .outerjoin(EnergyOffer, EnergyOffer.id == PDL.selected_offer_id)
         .outerjoin(ContractData, ContractData.usage_point_id == PDL.usage_point_id)
@@ -95,9 +100,11 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
     )).all()
     readers = {
         pdl
-        for pdl, option, offer_type, offer_name, contract_option in pdls
+        for pdl, option, offer_type, offer_name, provider_id, contract_option in pdls
         if (
-            tempo_prices_apply(option or offer_type or contract_option, offer_type)
+            is_tempo(effective_option(
+                option, offer_type, contract_option, custom_offer=is_custom_provider(provider_id)
+            ))
             if kind == "tempo"
             else is_zen_flex_offer(offer_type, offer_name)
         )
@@ -127,12 +134,8 @@ async def tempo_needed(db: AsyncSession) -> bool:
             return True
         elif export_type == ExportType.VICTORIAMETRICS and config.get("export_tempo", True):
             return True
-    # Coûts (Energy Dashboard, statistiques, carte Linky) : option Tempo, ou offre choisie Tempo sur un
-    # PDL sans option ou à option HC/HP (issue #280), même règle que la carte Linky
-    if any(
-        tempo_prices_apply(pricing_option, offer_type)
-        for pricing_option, offer_type, _ in await _active_pdl_offers(db)
-    ):
+    # Séries et coûts (Energy Dashboard, statistiques, carte Linky) : option effective Tempo, comme les exports
+    if any(is_tempo(option) for option, _, _ in await _active_pdl_offers(db)):
         return True
     return await _calendar_pdl_exported_to_home_assistant(db, "tempo")
 

@@ -6,7 +6,7 @@ import { ModernButton } from './ModernButton'
 import { BaseEstimateNotice } from './BaseEstimateNotice'
 import { TempoDefaultOffpeakNotice } from './TempoDefaultOffpeakNotice'
 import { ZenFlexOffpeakNotice } from './ZenFlexOffpeakNotice'
-import { effectiveOffpeakHours, hasOffpeakRanges, isTempoOffpeakFallback } from '@/utils/offpeakHours'
+import { effectiveOffpeakHours, hasOffpeakRanges, isBasePricing as isBasePricingOf, isTempoOffpeakFallback, isTempoOption } from '@/utils/offpeakHours'
 import { isZenFlexOffer } from '@/utils/zenFlex'
 import type { HcHpDistributionProps, HcHpPeriodData } from '../types/consumption.types'
 
@@ -34,10 +34,12 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
   // Offre Zen Flex choisie : grille EDF 13h-18h et 20h-8h, quelles que soient l'option et les plages
   // Enedis du PDL, sans mention d'estimation Base ni de repli Tempo (MED-237)
   const isZenFlex = isZenFlexOffer(selectedOffer)
-  const isBasePricing = !isZenFlex && selectedPDLDetails?.pricing_option === 'BASE'
+  // L'offre choisie l'emporte sur l'option du PDL, comme dans les exports (MED-293, #294)
+  const isBasePricing = isBasePricingOf(selectedPDLDetails?.pricing_option, selectedOffer)
+  const isTempoOffer = isTempoOption(selectedOffer?.offer_type)
   // Tempo sans plage remontée par Enedis ni saisie : 22h-6h, signalé par une mention (MED-236, #274)
   const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
-  const isTempoFallback = !isZenFlex && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
+  const isTempoFallback = !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
   if (hcHpByYear.length === 0 || !offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))) {
     return null
@@ -62,7 +64,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
       </h3>
 
       {isBasePricing && <BaseEstimateNotice />}
-      {isTempoFallback && <TempoDefaultOffpeakNotice />}
+      {(isTempoFallback || isTempoOffer) && <TempoDefaultOffpeakNotice offerChosen={isTempoOffer} />}
       {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
 
       {/* Tabs and export button - responsive layout */}

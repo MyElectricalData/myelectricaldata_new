@@ -64,3 +64,12 @@ describe('MonthlyHcHp : PDL en Base (MED-231)', () => {
     expect(screen.queryByText(ESTIMATION)).toBeNull()
   })
 })
+
+describe('MonthlyHcHp : offre choisie sur une option BASE (MED-293, #294)', () => {
+  it.each([['TEMPO', true], ['HC_HP', false]])('offre %s : répartition réelle, sans mention d estimation', (offer_type, tempo) => {
+    render(<MonthlyHcHp monthlyHcHpByYear={monthlyHcHpByYear as any} isDarkMode={false} selectedPDLDetails={{ pricing_option: 'BASE', offpeak_hours: { ranges: ['23:00-07:00'] } } as any} selectedOffer={{ offer_type }} />)
+    expect(screen.getByText('Consommation HC/HP par mois')).toBeTruthy()
+    expect(screen.queryByText(ESTIMATION)).toBeNull()
+    expect(screen.queryAllByText(/heures creuses de l'offre Tempo choisie/)).toHaveLength(tempo ? 1 : 0)
+  })
+})

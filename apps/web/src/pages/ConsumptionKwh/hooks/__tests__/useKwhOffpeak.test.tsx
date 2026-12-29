@@ -10,8 +10,9 @@ import { TEMPO_DEFAULT_OFFPEAK, ZEN_FLEX_DEFAULT_OFFPEAK } from '@/utils/offpeak
 // { selectedOffer, offpeakHours, curveOffpeakHours, ignoreSeasons } avec
 //  - selectedOffer : offre de selected_offer_id lue dans le catalogue AVEC historique (offres closes comprises), sinon null ;
 //  - offpeakHours : effectiveOffpeakHours(offpeak_hours, pricing_option, selectedOffer) ;
-//  - curveOffpeakHours : undefined pour une option BASE SANS offre Zen Flex, sinon offpeakHours (la courbe ne trace pas de zone HC en Base) ;
-//  - ignoreSeasons : vrai pour une option Tempo ou une offre Zen Flex.
+//  - curveOffpeakHours : undefined pour une option BASE, sauf offre choisie à heures creuses (Zen Flex, Tempo, HC/HP :
+//    MED-293), sinon offpeakHours (la courbe ne trace pas de zone HC en Base) ;
+//  - ignoreSeasons : vrai pour une option Tempo, une offre Tempo choisie ou une offre Zen Flex.
 const modules = import.meta.glob<{ useKwhOffpeak: (details: any) => any }>('../useKwhOffpeak.ts', { eager: true })
 const zen = { id: 'zen', name: 'Zen Week-End - Option Flex', offer_type: 'SEASONAL', hc_schedules: null, valid_to: null }
 const zenClosed = { ...zen, id: 'zen-closed', valid_to: '2020-01-01' }
@@ -85,5 +86,18 @@ describe('useKwhOffpeak : non-régression', () => {
   it('HC_HP sans plage ni offre : pas de configuration', () => {
     const { result } = setup({ selected_offer_id: null, pricing_option: 'HC_HP', offpeak_hours: null })
     expect(result.current.offpeakHours).toBeNull()
+  })
+})
+
+describe('courbe selon l’offre choisie', () => {
+  const plages = { ranges: ['23:00-07:00'] }
+  it.each([
+    ['BASE', 'TEMPO', TEMPO_DEFAULT_OFFPEAK],
+    ['BASE', 'HC_HP', plages],
+    ['HC_HP', 'BASE', plages],
+  ] as const)('option %s et offre %s', (option, type, attendu) => {
+    const offre = { ...base, offer_type: type, name: type }
+    const { result } = setup({ pricing_option: option, selected_offer_id: offre.id, offpeak_hours: plages }, [offre])
+    expect(result.current.curveOffpeakHours).toBe(attendu)
   })
 })

@@ -120,10 +120,9 @@ Pour un contrat à heures creuses disposant de données détaillées (30 min), i
 `{periode}_hp_kwh` et `{periode}_hc_kwh`, avec `{periode}` valant `yesterday`, `this_week`,
 `this_month` ou `this_year` (par exemple `this_month_hp_kwh`). Seule l'année suit la période d'analyse :
 `this_month_*` est toujours le mois civil entier, même quand la période d'analyse commence en cours de mois.
-Quand le PDL n'a pas d'option tarifaire (ni sur le PDL, ni dans les données du contrat), c'est le type de
-l'offre choisie dans le client (Heures Creuses, Tempo...) qui en tient lieu, depuis la version 2.16.1 ;
-en 2.16.0, un tel PDL était traité comme un contrat Base et le topic ne contenait que les totaux
-(l'offre Zen Flex, elle, était déjà prise en compte).
+L'offre sélectionnée dans le client décide de l'option (Heures Creuses, Tempo...), avant celle de la passerelle ;
+une offre à prix unique garde une ventilation HC/HP existante, et une offre Tempo compte ses heures creuses de
+22h à 6h (détail : [Home Assistant](home-assistant.md)).
 Un créneau à cheval sur une limite d'heures creuses (plage 23h32-5h32, par exemple) est réparti au
 prorata des minutes.
 

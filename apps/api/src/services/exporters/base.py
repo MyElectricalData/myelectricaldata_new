@@ -17,7 +17,9 @@ from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
     ZEN_FLEX_OFFPEAK_RANGES,
     TariffProfile,
+    effective_option,
     hp_hc_window_start,
+    is_tempo,
     is_zen_flex_offer,
     parse_full_offpeak_days,
     parse_offpeak_ranges,
@@ -131,18 +133,18 @@ class BaseExporter(ABC):
     ) -> tuple[TariffProfile, list[tuple[int, int]], int | None]:
         """Récupère le profil tarifaire, les plages HC et la puissance souscrite d'un PDL
 
-        - Profil : PDL.pricing_option (option fournisseur canonique, synchronisée depuis le serveur)
-          en priorité. ContractData.pricing_option n'est qu'un repli : en mode client, il porte le
-          code d'acheminement Enedis (distribution_tariff, ex. BTINFMUDT), pas l'option fournisseur.
+        - Profil : règle unique de tariff.effective_option (issue #294), l'offre choisie dans le client,
+          puis PDL.pricing_option (option de la passerelle). ContractData.pricing_option n'est qu'un repli :
+          en mode client, il porte le code d'acheminement Enedis (distribution_tariff, ex. BTINFMUDT), pas
+          l'option fournisseur.
         - Plages HC et puissance : ContractData (cache contrat Enedis du mode client), sinon PDL.
           Plages lues quel que soit leur format de stockage (cf. tariff.parse_offpeak_ranges).
         - Offre choisie EDF Zen Flex : plages HC de la grille fournisseur (hc_schedules de l'offre,
           sinon 13h-18h et 20h-8h), pas celles du contrat Enedis, et profil HC/HP quelle que soit
           l'option du PDL (le week-end Zen Flex a aussi ses heures pleines).
-        - PDL sans option fournisseur (la passerelle n'en donne pas) : le type de l'offre choisie
-          dans le client (TEMPO, HC_HP…) passe avant le code d'acheminement du contrat, sinon le PDL
-          serait exporté en BASE (HC, HP et coûts à -1).
-        - Tempo sans plage HC connue : 22h-6h, les heures creuses de l'option Tempo.
+        - Offre Tempo choisie : 22h-6h, les heures creuses de l'option Tempo, quelles que soient les plages
+          enregistrées (lecture seule, elles ne sont pas modifiées). Option Tempo sans offre Tempo : les plages
+          enregistrées, 22h-6h s'il n'y en a pas.
 
         Returns:
             Tuple (profil tarifaire, plages HC en minutes, subscribed_power_kva)
@@ -150,6 +152,7 @@ class BaseExporter(ABC):
         from ...models.client_mode import ContractData
         from ...models.energy_provider import EnergyOffer
         from ...models.pdl import PDL
+        from ..custom_offers import is_custom_provider
 
         result = await db.execute(
             select(PDL.pricing_option, PDL.offpeak_hours, PDL.subscribed_power, PDL.selected_offer_id).where(
@@ -178,19 +181,19 @@ class BaseExporter(ABC):
         selected_offer_id = getattr(pdl_data, "selected_offer_id", None) if pdl_data else None
         if selected_offer_id:
             result = await db.execute(
-                select(EnergyOffer.offer_type, EnergyOffer.name, EnergyOffer.hc_schedules).where(
-                    EnergyOffer.id == selected_offer_id
-                )
+                select(
+                    EnergyOffer.offer_type, EnergyOffer.name, EnergyOffer.hc_schedules, EnergyOffer.provider_id
+                ).where(EnergyOffer.id == selected_offer_id)
             )
             offer = result.first()
 
         # Option résolue AVANT tariff_profile : un code d'acheminement remplacé par l'offre choisie
         # ne doit pas journaliser « non reconnue … export en BASE » alors que l'export suit l'offre.
-        pricing_option = (
-            (pdl_data and pdl_data.pricing_option)
-            or (offer and offer.offer_type)
-            or (contract and contract.pricing_option)
-            or None
+        pricing_option = effective_option(
+            pdl_data.pricing_option if pdl_data else None,
+            offer.offer_type if offer else None,
+            contract.pricing_option if contract else None,
+            custom_offer=is_custom_provider(getattr(offer, "provider_id", None)),
         )
         profile = tariff_profile(pricing_option)
 
@@ -202,7 +205,7 @@ class BaseExporter(ABC):
                 offpeak_ranges = ZEN_FLEX_OFFPEAK_RANGES
             profile = dataclasses.replace(tariff_profile("ZEN_FLEX"), zen_flex=True)
 
-        if profile.family == "TEMPO" and not offpeak_ranges:
+        if profile.family == "TEMPO" and (not offpeak_ranges or (offer and is_tempo(offer.offer_type))):
             offpeak_ranges = list(DEFAULT_OFFPEAK_RANGES)
 
         # Heures creuses saisonnières saisies dans le client (clé « seasons » du PDL), sauf grilles
