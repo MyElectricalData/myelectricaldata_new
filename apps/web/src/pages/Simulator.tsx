@@ -19,6 +19,7 @@ import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, t
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
+import { computeSeasonalCost, isWeekend } from '@/utils/simulatorSeasonal'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
@@ -40,48 +41,6 @@ import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } f
 import { useDataFetchStore } from '@/stores/dataFetchStore'
 import { useUnifiedDataFetch } from '@/hooks/useUnifiedDataFetch'
 import { useAllPdls } from '@/hooks/useAllPdls'
-
-// Helper function to check if a date is weekend (Saturday or Sunday)
-function isWeekend(dateString: string): boolean {
-  const date = new Date(dateString)
-  const dayOfWeek = date.getDay()
-  return dayOfWeek === 0 || dayOfWeek === 6 // 0 = Sunday, 6 = Saturday
-}
-
-
-// Helper function to check if a date is in winter season (November to March)
-function isWinterSeason(dateString: string): boolean {
-  const date = new Date(dateString)
-  const month = date.getMonth() // 0 = January, 11 = December
-  // Winter: November (10), December (11), January (0), February (1), March (2)
-  return month >= 10 || month <= 2
-}
-
-// Helper function to determine offpeak hours for specific Enercoop offers
-function getEnerocoopOffpeakHours(offerName: string, hour: number, isWeekendOrHoliday: boolean, isWinter: boolean): boolean {
-  // Flexi Watt nuit & week-end: 23h-6h en semaine, tout le week-end/jours fériés
-  if (offerName.includes('nuit & weekend') || offerName.includes('nuit & week-end')) {
-    if (isWeekendOrHoliday) return true
-    return hour >= 23 || hour < 6
-  }
-
-  // Flexi Watt 2 saisons (et option Jours de pointe):
-  // Hiver: 0h-7h et 13h-16h en semaine, tout le week-end/jours fériés
-  // Été: 11h-17h en semaine, tout le week-end/jours fériés
-  if (offerName.includes('2 saisons') || offerName.includes('Pointe')) {
-    if (isWeekendOrHoliday) return true
-
-    if (isWinter) {
-      // Hiver: minuit-7h et 13h-16h
-      return (hour >= 0 && hour < 7) || (hour >= 13 && hour < 16)
-    } else {
-      // Été: 11h-17h
-      return hour >= 11 && hour < 17
-    }
-  }
-
-  return false // Not an Enercoop special offer
-}
 
 // Durée couverte par un résultat de simulation (#279) : libellés « 12 mois / annuel » seulement
 // quand la période vaut une année, sinon « N mois » et « sur la période (N jours) ».
@@ -892,66 +851,15 @@ export default function Simulator() {
           peak_day_price: offer.peak_day_price
         })
 
-        // Reset seasonal variables
-        hcWinterKwh = 0
-        hpWinterKwh = 0
-        hcSummerKwh = 0
-        hpSummerKwh = 0
-        peakDayKwh = 0
-
-        // Check if this offer has peak day pricing (Flexi WATT 2 saisons Pointe)
-        const hasPeakDayPricing = offer.peak_day_price !== null && offer.peak_day_price !== undefined && offer.peak_day_price > 0
-
-        // Check if this is an Enercoop offer with special offpeak rules
-        const isEnerocoopSpecialOffer = offer.name.includes('Flexi WATT') &&
-          (offer.name.includes('nuit & weekend') || offer.name.includes('2 saisons') || offer.name.includes('Pointe'))
-
-        allConsumptionFinal.forEach((item) => {
-          const hour = item.hour || 0
-          const kwh = item.value / 1000
-          const itemIsWinter = isWinterSeason(item.date)
-          const tempoColor = tempoColorMap.get(item.dateOnly)
-          const isRedDay = tempoColor === 'RED'
-          const itemIsWeekend = isWeekend(item.date)
-
-          // For offers with peak day pricing, use RED TEMPO days as approximation for peak days
-          if (hasPeakDayPricing && isRedDay) {
-            // On peak days (jours de pointe), use peak day pricing
-            peakDayKwh += kwh
-          } else {
-            // Normal seasonal pricing
-            let isOffpeak: boolean
-
-            // Use Enercoop-specific offpeak logic if applicable
-            if (isEnerocoopSpecialOffer) {
-              isOffpeak = getEnerocoopOffpeakHours(offer.name, hour, itemIsWeekend, itemIsWinter)
-            } else {
-              // Use standard PDL offpeak configuration
-              isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
-            }
-
-            if (isOffpeak) {
-              // Heures Creuses
-              if (itemIsWinter) {
-                hcWinterKwh += kwh
-              } else {
-                hcSummerKwh += kwh
-              }
-            } else {
-              // Heures Pleines
-              if (itemIsWinter) {
-                hpWinterKwh += kwh
-              } else {
-                hpSummerKwh += kwh
-              }
-            }
-          }
-        })
-
-        const winterCost = (hcWinterKwh * offer.hc_price_winter) + (hpWinterKwh * offer.hp_price_winter)
-        const summerCost = (hcSummerKwh * (offer.hc_price_summer || 0)) + (hpSummerKwh * (offer.hp_price_summer || 0))
-        const peakDayCost = hasPeakDayPricing ? (peakDayKwh * offer.peak_day_price!) : 0
-        energyCost = winterCost + summerCost + peakDayCost
+        const seasonal = computeSeasonalCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt, colorOf })
+        hcWinterKwh = seasonal.hcWinterKwh
+        hpWinterKwh = seasonal.hpWinterKwh
+        hcSummerKwh = seasonal.hcSummerKwh
+        hpSummerKwh = seasonal.hpSummerKwh
+        peakDayKwh = seasonal.peakDayKwh
+        energyCost = seasonal.energyCost
+        const { winterCost, summerCost, peakDayCost } = seasonal
+        const hasPeakDayPricing = (offer.peak_day_price ?? 0) > 0
 
         logger.log(`[SIMULATOR] SEASONAL result for ${offer.name}:`, {
           winter: { hcKwh: hcWinterKwh.toFixed(2), hpKwh: hpWinterKwh.toFixed(2), cost: winterCost.toFixed(2) },
