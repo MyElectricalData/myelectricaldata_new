@@ -24,14 +24,16 @@ const renderPage = () => {
 }
 
 let days = DAYS
+let tomorrowType: string | null = null
 
 beforeEach(() => {
   days = DAYS
+  tomorrowType = null
   appMode.isClientMode = false
   vi.mocked(apiClient.get).mockReset().mockImplementation(async (path: string) => {
     if (path === 'zen-flex/days') return { success: true, data: days, timestamp: TS }
     if (path === 'zen-flex/today') {
-      return { success: true, timestamp: TS, data: { today: { date: '2026-12-05', day_type: 'SOBRIETE' }, tomorrow: { date: '2026-12-06', day_type: null } } }
+      return { success: true, timestamp: TS, data: { today: { date: '2026-12-05', day_type: 'SOBRIETE' }, tomorrow: { date: '2026-12-06', day_type: tomorrowType } } }
     }
     if (path === 'sync/zen-flex/status') return { success: true, timestamp: TS, data: { last_sync_at: null, record_count: 4 } }
     throw new Error(`Chemin inattendu : ${path}`)
@@ -45,7 +47,9 @@ describe('Page Zen Flex', () => {
     expect(await screen.findByText('Calendrier Zen Flex 2026')).toBeInTheDocument()
     expect(screen.getByText('Calendrier Zen Flex 2025')).toBeInTheDocument()
     expect(screen.getByText('1 jour Bonus')).toBeInTheDocument()
-    expect(screen.getAllByText('1 jour Sobriété')).toHaveLength(2)
+    // 2026 : le 04/12 du calendrier et le 05/12, connu par la requête du jour seulement
+    expect(await screen.findByText('2 jours Sobriété')).toBeInTheDocument()
+    expect(screen.getAllByText('1 jour Sobriété')).toHaveLength(1)
     await waitFor(() => expect(screen.getAllByText('Jour Sobriété').length).toBeGreaterThan(1))
     expect(screen.getAllByText('Non publié').length).toBeGreaterThan(1)
     expect(screen.queryByRole('button', { name: /Synchroniser/ })).toBeNull()
@@ -68,6 +72,19 @@ describe('Page Zen Flex', () => {
     await waitFor(() => expect(screen.getByText('Jours Sobriété restants').nextSibling).toHaveTextContent('14'))
     expect(screen.getByText('Jours Éco restants').nextSibling).toHaveTextContent('12')
     expect(screen.queryByText(/incomplet/)).toBeNull()
+  })
+
+  it('déduit demain Sobriété dès sa publication, même absent du calendrier déjà chargé', async () => {
+    // Calendrier chargé avant l'annonce : complet jusqu'au 05/12, 19 jours Sobriété
+    days = Array.from({ length: 339 }, (_, n) => {
+      const date = new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10)
+      return { date, day_type: n < 19 ? 'SOBRIETE' : 'ECO' }
+    })
+    tomorrowType = 'SOBRIETE'
+    renderPage()
+    await waitFor(() => expect(screen.getByText('Jours Sobriété restants').nextSibling).toHaveTextContent(/^0$/))
+    expect(screen.getByText('Jours Éco restants').nextSibling).toHaveTextContent(/^25$/)
+    expect(screen.getByText('20 jours Sobriété')).toBeInTheDocument()
   })
 
   it('synchronise depuis la passerelle en mode client', async () => {

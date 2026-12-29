@@ -37,7 +37,7 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
 ### Calendrier TEMPO (FAIT)
 - Affichage mensuel des jours
 - Couleurs par jour :
-  - 🔵 Bleu : moins chers (300 jours/an)
+  - 🔵 Bleu : moins chers (300 jours/an, 301 si la saison contient un 29 février)
   - ⚪ Blanc : intermédiaires (43 jours/an)
   - 🔴 Rouge : plus chers (22 jours/an)
 - Navigation mois/années
@@ -45,7 +45,7 @@ Page affichant le **calendrier TEMPO** d'EDF avec les couleurs des jours et stat
 
 ### Statistiques (FAIT)
 - Compteur par couleur pour l'année
-- Jours restants par couleur
+- Jours restants par couleur : quota de la saison moins les jours connus, demain déduit dès son annonce, jamais sous zéro (même règle dans les exports)
 - Progression visuelle avec barres
 
 ### Legende (FAIT)

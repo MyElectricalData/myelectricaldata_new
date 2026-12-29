@@ -473,14 +473,18 @@ export default function Tempo() {
     }
 
     const stats = getSeasonStats(currentSeasonKey)
+    // 300 jours bleus, 301 quand la saison contient un 29 février (même règle que les exports)
+    const seasonDays = (Date.UTC(currentSeasonStart + 1, 8, 1) - Date.UTC(currentSeasonStart, 8, 1)) / 86_400_000
+    const blueQuota = seasonDays - 43 - 22
     return {
       season: currentSeasonKey,
       blueUsed: stats.BLUE,
       whiteUsed: stats.WHITE,
       redUsed: stats.RED,
-      blueRemaining: 300 - stats.BLUE,
-      whiteRemaining: 43 - stats.WHITE,
-      redRemaining: 22 - stats.RED,
+      blueQuota,
+      blueRemaining: Math.max(blueQuota - stats.BLUE, 0),
+      whiteRemaining: Math.max(43 - stats.WHITE, 0),
+      redRemaining: Math.max(22 - stats.RED, 0),
     }
   }
 
@@ -531,12 +535,12 @@ export default function Tempo() {
               </div>
               <div className="flex items-center justify-between text-sm">
                 <span className="text-gray-500 dark:text-gray-400">Utilisés : {currentSeasonStats.blueUsed}</span>
-                <span className="text-gray-500 dark:text-gray-400">/ 300</span>
+                <span className="text-gray-500 dark:text-gray-400">/ {currentSeasonStats.blueQuota}</span>
               </div>
               <div className="mt-2 bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
                 <div
                   className="bg-blue-500 h-full transition-all"
-                  style={{ width: `${(currentSeasonStats.blueUsed / 300) * 100}%` }}
+                  style={{ width: `${(currentSeasonStats.blueUsed / currentSeasonStats.blueQuota) * 100}%` }}
                 />
               </div>
             </div>
@@ -737,7 +741,7 @@ export default function Tempo() {
       <div className="flex gap-6 flex-wrap">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 bg-blue-500 rounded"></div>
-          <span className="text-sm">Jour Bleu (300 jours/an)</span>
+          <span className="text-sm">Jour Bleu ({currentSeasonStats?.blueQuota ?? 300} jours/an)</span>
         </div>
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 bg-white dark:bg-gray-200 border border-gray-400 rounded"></div>

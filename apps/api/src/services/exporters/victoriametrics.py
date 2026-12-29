@@ -29,7 +29,7 @@ from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
 
 import httpx
-from sqlalchemy import String, cast, func, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base import BaseExporter
@@ -40,16 +40,9 @@ from .tariff import (
     offpeak_slot_fraction,
     slot_wh,
 )
+from .tempo_balance import tempo_season_balance
 
 logger = logging.getLogger(__name__)
-
-# Tempo quotas per season (EDF contract limits)
-TEMPO_QUOTAS = {
-    "BLUE": 300,   # 300 jours/an
-    "WHITE": 43,   # 43 jours/an
-    "RED": 22,     # 22 jours/an
-}
-
 
 # Raw export (MED-233): batches of 5000 lines (InfluxDB recommendation), a pause between two batches, and a
 # cursor set back by a margin for the clocks of the application and the database
@@ -941,7 +934,7 @@ class VictoriaMetricsExporter(BaseExporter):
 
     async def _build_tempo_global_lines(self, db: AsyncSession, now_ns: int) -> list[str]:
         """Build InfluxDB lines for global Tempo data"""
-        from ...models.tempo_day import TempoDay, TempoColor
+        from ...models.tempo_day import TempoDay
 
         lines = []
         today = date.today()
@@ -976,29 +969,13 @@ class VictoriaMetricsExporter(BaseExporter):
             timestamp_ns=now_ns,
         ))
 
-        # Tempo season stats (Sept 1 to Aug 31)
-        if today.month >= 9:
-            season_start = date(today.year, 9, 1)
-        else:
-            season_start = date(today.year - 1, 9, 1)
-
-        season_start_str = season_start.isoformat()
-
-        for color in TempoColor:
-            result = await db.execute(
-                select(func.count(TempoDay.id))
-                .where(TempoDay.id >= season_start_str)
-                .where(TempoDay.id <= today_str)
-                .where(cast(TempoDay.color, String) == color.value)
-            )
-            total = result.scalar() or 0
-            quota = TEMPO_QUOTAS.get(color.value, 0)
-            remaining = max(0, quota - total)
-
+        # Saison Tempo : `total` = jours jusqu'à aujourd'hui inclus, `remaining` déduit aussi demain s'il est annoncé
+        for color, days in (await tempo_season_balance(db, today)).items():
+            total = days["used"] + (1 if today_color == color.value else 0)
             lines.append(self._to_line_protocol(
                 measurement="tempo_days",
                 tags={"color": color.value},
-                fields={"total": total, "remaining": remaining, "quota": quota},
+                fields={"total": total, "remaining": days["remaining"], "quota": days["quota"]},
                 timestamp_ns=now_ns,
             ))
 

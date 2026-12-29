@@ -91,7 +91,7 @@ export default function ZenFlex() {
   const queryClient = useQueryClient()
   const [syncing, setSyncing] = useState(false)
 
-  const { data: daysResponse, isLoading } = useQuery(zenFlexDaysQueryOptions())
+  const { data: daysResponse, isLoading } = useQuery({ ...zenFlexDaysQueryOptions(), refetchInterval: 60 * 60 * 1000 })
   const { data: todayResponse } = useQuery({
     queryKey: ['zen-flex-today'],
     queryFn: () => zenFlexApi.getToday(),
@@ -142,7 +142,13 @@ export default function ZenFlex() {
     )
   }
 
-  const allDays: ZenFlexDay[] = daysResponse?.success && Array.isArray(daysResponse.data) ? daysResponse.data : []
+  const loadedDays: ZenFlexDay[] = daysResponse?.success && Array.isArray(daysResponse.data) ? daysResponse.data : []
+  // Aujourd'hui et demain sont relus plus souvent que le calendrier (gardé 1 h) : un jour tout juste annoncé
+  // le complète, sinon la carte « Demain » le montrerait sans qu'il soit déduit des jours restants
+  const loadedDates = new Set(loadedDays.map(day => day.date))
+  const announcedDays = [todayResponse?.data?.today, todayResponse?.data?.tomorrow]
+    .filter((day): day is ZenFlexDay => !!day?.day_type && !loadedDates.has(day.date))
+  const allDays = loadedDays.length > 0 ? [...loadedDays, ...announcedDays] : loadedDays
   const dayTypes = buildZenFlexCalendar(allDays)
   const yearCounts = countZenFlexDaysByYear(allDays)
   const today = todayResponse?.data?.today?.date ?? zenFlexDateKey(new Date())
