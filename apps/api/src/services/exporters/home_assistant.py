@@ -60,12 +60,12 @@ from .analysis_period import analysis_previous_window, analysis_year_window, loa
 from .base import BaseExporter
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
+    has_periods,
     infer_interval_minutes,
     interval_minutes,
     interval_wh,
     is_offpeak,
     is_zen_flex_offer,
-    tempo_prices_apply,
     offpeak_fraction,
     offpeak_slot_fraction,
     slot_wh,
@@ -1706,8 +1706,9 @@ class HomeAssistantExporter(BaseExporter):
                     self.config.get("kwh_price_hp", 0.0),
                 )
             base = float(offer.base_price or 0)
-            # Pour les offres BASE, utiliser base_price comme prix unique
-            if offer.offer_type == "BASE" and base > 0:
+            # Offre à prix unique : le même prix pour les heures creuses et pleines (week-end compris)
+            if not has_periods(offer.offer_type) and base > 0:
+                base = _day_price(offer, "base", day) or base
                 return base, base, base
             return base, float(offer.hc_price or 0), float(offer.hp_price or 0)
 
@@ -1721,16 +1722,14 @@ class HomeAssistantExporter(BaseExporter):
 
         # Tempo : l'offre n'a ni hc_price ni hp_price mais 6 prix (couleur × HC/HP). Chaque demi-heure
         # est comptée au prix de la couleur de son jour Tempo (6 h → 6 h), sinon les coûts restent à -1
-        # Offre choisie Tempo sur une option HC/HP (issue #280) : prix Tempo aussi, et la contradiction est
-        # signalée (l'option vient de la passerelle, l'offre du client)
+        # Offre à prix unique sur des séries Tempo (issue #294) : ce prix pour toutes les périodes, cf. kwh_prices_of
         tempo_prices: dict[str, float] = {}
         tempo_grids = grids
-        if direction == "consumption" and tempo_prices_apply(tariff_info.family, chosen_offer_type):
-            if tariff_info.family != "TEMPO":
-                logger.warning(
-                    f"[HA-MQTT] PDL {pdl} : offre choisie {chosen_offer_type} mais option tarifaire "
-                    f"{tariff_info.family} ; coûts de la carte Linky au prix Tempo de l'offre choisie"
-                )
+        if (
+            direction == "consumption"
+            and tariff_info.family == "TEMPO"
+            and (chosen_offer_type is None or has_periods(chosen_offer_type) or not any(kwh_prices_of(max_date)))
+        ):
             prices = await self._get_pdl_prices(db, pdl)
             if all(prices.get(f"{c}_{p}") for c in ("blue", "white", "red") for p in ("hc", "hp")):
                 tempo_prices = prices
@@ -1807,12 +1806,6 @@ class HomeAssistantExporter(BaseExporter):
         # HP/HC seulement pour un contrat à heures creuses : des plages Enedis peuvent rester
         # en base après un passage en BASE (cf. routers/pdl.py)
         has_offpeak = tariff_info.family != "BASE" and (len(offpeak_ranges) > 0 or weekend_offpeak or bool(full_days))
-        # Prix Tempo sur une option HC/HP (issue #280) : HC Tempo fixes de 22 h à 6 h pour les coûts, pas les
-        # plages du PDL, qui gardent la ventilation HC/HP de l'énergie. Option Tempo : plages du PDL (22 h-6 h)
-        tempo_ranges = (
-            None if tariff_info.family == "TEMPO"
-            else [(TEMPO_OFFPEAK_START_HOUR * 60, TEMPO_DAY_START_HOUR * 60)]
-        )
 
         # Calculer HP/HC et max power pour chaque jour
         daily_hp: dict[date, int] = {}   # Wh
@@ -1833,7 +1826,7 @@ class HomeAssistantExporter(BaseExporter):
             max_time: str | None = None
             cost_hc_eur = 0.0
             cost_hp_eur = 0.0
-            tempo_known = bool(tempo_prices) and (has_offpeak or tempo_ranges is not None)
+            tempo_known = bool(tempo_prices) and has_offpeak
             # La couleur suit la journée de 6 h à 6 h, la grille de prix le jour civil
             day_tempo_prices = tempo_prices_of(day_date) if tempo_known else {}
 
@@ -1861,12 +1854,8 @@ class HomeAssistantExporter(BaseExporter):
                     if hour is None or not color:
                         tempo_known = False
                     else:
-                        tempo_fraction = (
-                            fraction if tempo_ranges is None
-                            else offpeak_slot_fraction(day_date, interval_start, tempo_ranges, False, slot_minutes) or 0.0
-                        )
-                        cost_hc_eur += wh * tempo_fraction / 1000 * day_tempo_prices[f"{color.lower()}_hc"]
-                        cost_hp_eur += wh * (1 - tempo_fraction) / 1000 * day_tempo_prices[f"{color.lower()}_hp"]
+                        cost_hc_eur += wh * fraction / 1000 * day_tempo_prices[f"{color.lower()}_hc"]
+                        cost_hp_eur += wh * (1 - fraction) / 1000 * day_tempo_prices[f"{color.lower()}_hp"]
 
                 # Puissance max (W → kW)
                 power_kw = value / 1000
@@ -2330,7 +2319,8 @@ class HomeAssistantExporter(BaseExporter):
 
         Hors Tempo, le prix suit les règles des statistiques long terme (_day_price) : saison de l'offre
         SEASONAL, prix week-end, jour Éco / Sobriété de Zen Flex. Une offre au tarif réglementé prend la
-        grille en vigueur ce jour-là (MED-284), à défaut l'offre choisie. {} si l'offre Zen Flex choisie n'a pas
+        grille en vigueur ce jour-là (MED-284), à défaut l'offre choisie. Une offre à prix unique donne ce prix à
+        toutes les séries du PDL (hc / hp, six couleurs) quand l'option garde sa ventilation (issue #294). {} si l'offre Zen Flex choisie n'a pas
         de prix pour ce jour (calendrier absent) : un prix de repli serait faux.
         """
         from ...models.energy_provider import EnergyOffer
@@ -2371,22 +2361,25 @@ class HomeAssistantExporter(BaseExporter):
                 zen_flex_day = None
                 if _is_zen_flex(offer):
                     zen_flex_day = (await self._get_zen_flex_days(db, day, day)).get(day)
-                for tag in ("hc", "hp") if family == "HC_HP" else ("base",):
-                    price = _day_price(offer, tag, day, zen_flex_day)
-                    if price:
-                        prices[tag] = price
+                if family == "HC_HP":
+                    for tag in ("hc", "hp"):
+                        price = _day_price(offer, tag, day, zen_flex_day)
+                        if price:
+                            prices[tag] = price
+                elif price := _day_price(offer, "base", day):
+                    prices = dict.fromkeys(self._profile_tariff_tags(profile), price)
                 if not prices and _is_zen_flex(offer):
                     # Jour Zen Flex inconnu : aucun repli, un autre prix serait faux
                     return {}
 
         # 2. Fallback pour TEMPO : offre EDF Tempo en vigueur du catalogue, sinon la grille codée en dur.
-        # Offre choisie Tempo incomplète sur une option HC/HP (issue #280) : grille Tempo aussi, pas le Tarif Bleu
-        if not prices and tempo_prices_apply(profile.family, offer and offer.offer_type):
+        if not prices and profile.family == "TEMPO":
             prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
 
         # 3. Fallback pour HC_HP ou BASE : recherche Tarif Bleu en base
         if not prices:
-            pricing_option = (pdl_record and pdl_record.pricing_option) or profile.family
+            # Offre choisie sans prix : sa famille ; sans offre : l'option du PDL
+            pricing_option = (not offer and pdl_record and pdl_record.pricing_option) or profile.family
             offer_row = (
                 await db.execute(tarif_bleu_fallback_query(pricing_option, subscribed_power_kva, tariff_at))
             ).scalars().first()
@@ -2618,10 +2611,7 @@ class HomeAssistantExporter(BaseExporter):
         yesterday_cost_by_tariff: dict[str, float] = {}
         extra_attributes: dict[str, Any] = {}
 
-        # Grille Tempo rendue sur une option HC/HP (offre choisie Tempo, issue #280) : branche Tempo, jamais
-        # des coûts HC/HP à 0 € faute de clés hc/hp. Sans série par couleur, le coût n'est pas publié
-        tempo_grid = all(prices.get(key) for key in TEMPO_PRICES)
-        if profile.family == "TEMPO" or tempo_grid:
+        if profile.family == "TEMPO":
             tempo = await self._yesterday_tempo_cost(db, pdl, prices, yesterday)
             if tempo is not None:
                 yesterday_cost, extra_attributes["kwh_by_tariff"] = tempo
@@ -5315,7 +5305,7 @@ class HomeAssistantExporter(BaseExporter):
         initial_sums = initial_sums or {}
         last_dates_by_tariff = last_dates_by_tariff or {}
 
-        # 1. Profil tarifaire et plages HC (PDL.pricing_option prioritaire, cf. _get_pdl_contract_info)
+        # 1. Profil tarifaire et plages HC (offre choisie, puis option du PDL, cf. _get_pdl_contract_info)
         profile, contract_ranges, _ = await self._get_pdl_contract_info(db, pdl)
         # Aucune plage connue : 22h-6h
         parsed_offpeak = contract_ranges or DEFAULT_OFFPEAK_RANGES
@@ -5686,8 +5676,13 @@ class HomeAssistantExporter(BaseExporter):
             def price_of(tariff_tag: str, day: date) -> float | None:
                 price = getattr(offer_of(day), f"tempo_{tariff_tag}", None)
                 return float(price) if price else None
+        elif family == "BASE":
+
+            def price_of(tariff_tag: str, day: date) -> float | None:
+                # Prix unique pour toutes les séries : base, ou hc / hp et couleurs d'une option gardée (issue #294)
+                return _day_price(offer_of(day), "base", day)
         else:
-            tags = ("hc", "hp") if family == "HC_HP" else ("base",)
+            tags = ("hc", "hp")
             if _is_zen_flex(offer):
                 # Séries par type de jour (option energy_zen_flex_day_types) : même prix du jour
                 tags = (*tags, *ZEN_FLEX_SERIES)
@@ -5709,7 +5704,7 @@ class HomeAssistantExporter(BaseExporter):
         # Calculate cost for each tariff bucket
         cost_by_tariff: dict[str, list[dict[str, Any]]] = {}
 
-        zen_flex_priced = family != "TEMPO" and _is_zen_flex(offer) and _zen_flex_price_seasons(offer) is not None
+        zen_flex_priced = family == "HC_HP" and _is_zen_flex(offer) and _zen_flex_price_seasons(offer) is not None
 
         for tariff_tag, consumption_stats in consumption_by_tariff.items():
             # stat["start"] est l'heure locale (Europe/Paris) : ses 10 premiers caractères donnent le jour.

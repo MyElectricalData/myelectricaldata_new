@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
+from ..config import settings
 from ..models import User, PDL
 from ..models.energy_provider import EnergyOffer
 from ..models.database import get_db
@@ -12,7 +13,9 @@ from ..schemas.requests import AdminPDLCreate
 from ..middleware import get_current_user, require_permission, require_not_demo
 from ..routers.enedis import enedis_http_status, enedis_refusal_status, get_global_client_token, get_valid_token
 from ..adapters import enedis_adapter
+from ..services.custom_offers import is_custom_provider
 from ..services.enedis_contract import apply_contract_to_pdl, merge_offpeak_hours
+from ..services.exporters.tariff import has_periods
 import logging
 
 
@@ -474,7 +477,8 @@ async def update_pdl_selected_offer(
 
     This endpoint allows you to select an energy offer for a PDL.
     When an offer is selected, the PDL's pricing_option will be automatically
-    updated to match the offer's offer_type.
+    updated to match the offer's offer_type. Client mode only: a single-price offer of the
+    catalogue keeps the off-peak or Tempo option given by the gateway.
 
     Set `selected_offer_id` to `null` to remove the selection.
     """
@@ -512,8 +516,14 @@ async def update_pdl_selected_offer(
         )
 
     # Update PDL with selected offer and sync pricing_option
+    if settings.CLIENT_MODE and not has_periods(offer.offer_type) and not is_custom_provider(offer.provider_id):
+        from ..services.sync import option_after_base_offer
+
+        previous = await db.get(EnergyOffer, pdl.selected_offer_id) if pdl.selected_offer_id else None
+        pdl.pricing_option = option_after_base_offer(pdl, previous.offer_type if previous else None, offer.offer_type)
+    else:
+        pdl.pricing_option = offer.offer_type
     pdl.selected_offer_id = offer.id
-    pdl.pricing_option = offer.offer_type  # type: ignore[assignment]
 
     await db.commit()
     await db.refresh(pdl)
