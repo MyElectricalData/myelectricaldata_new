@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, fireEvent, getNodeText, screen, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { ContractServer, renderCard } from '@/test/pdlContractServer'
 import { pdlApi } from '@/api/pdl'
@@ -86,7 +87,10 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers({ shouldAdvanceTime: true })
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  onlineManager.setOnline(true)
+})
 
 describe('Contrat du PDL', () => {
   it.each([
@@ -182,6 +186,46 @@ describe('Contrat du PDL', () => {
     fireEvent.click(saturday())
     await drain(server)
     expect(server.hours).toMatchObject({ ranges: ['23:00-06:00', '13:00-15:00'], full_offpeak_weekdays: [5] })
+  })
+
+  it.each(['jour', 'saisons'])('ne renvoie pas une plage périmée avec %s : elle a changé dans un autre onglet', async (field) => {
+    const server = await mount()
+    server.hours.ranges = ['23:00-06:00']
+    if (field === 'jour') fireEvent.click(saturday())
+    else {
+      fireEvent.click(seasons())
+      fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    }
+    await drain(server)
+    expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
+    expect(server.hours.ranges).toEqual(['23:00-06:00'])
+  })
+
+  it('en mode serveur, le jour part avec les plages, que le serveur effacerait sans elles', async () => {
+    const server = await mount({}, false)
+    fireEvent.click(saturday())
+    await drain(server)
+    expect(server.hours).toEqual({ ranges: ['22:00-06:00', '13:00-15:00'], full_offpeak_weekdays: [5] })
+  })
+
+  it('prévient quand la dernière plage remplie est retirée : rien n’est enregistré', async () => {
+    const server = await mount()
+    fireEvent.click(block('offpeak').getAllByRole('button', { name: /ajouter/i })[0])
+    for (let i = 0; i < 2; i++) fireEvent.click(block('offpeak').getAllByRole('button', { name: /supprimer/i })[0])
+    await drain(server)
+    expect(pdlApi.updateContract).not.toHaveBeenCalled()
+    expect(toast.warning).toHaveBeenCalledTimes(1)
+  })
+
+  it('hors connexion, refuse la saisie au lieu de l’envoyer plus tard', async () => {
+    const server = await mount()
+    onlineManager.setOnline(false)
+    change(power(), '6')
+    await advance(510)
+    expect(pdlApi.updateContract).toHaveBeenCalledTimes(1)
+    await respond(() => server.pending[0].refuse(new AxiosError('Network Error', 'ERR_NETWORK')))
+    expect(power()).toHaveValue('9')
+    expect(toast.error).toHaveBeenCalledTimes(1)
   })
 
   it('garde les saisons en cours de saisie quand une plage habituelle s’enregistre', async () => {

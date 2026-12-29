@@ -85,7 +85,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
     && isZenFlexOffer(offers?.find((offer) => offer.id === pdl.selected_offer_id))
 
   // Contrat enregistré automatiquement ; un refus remet le champ à la valeur enregistrée et dit pourquoi
-  const saveContract = useContractSave(pdl.id, pdl.offpeak_hours)
+  const saveContract = useContractSave(pdl.id, pdl.offpeak_hours, isClientMode)
   const isSaving = useIsContractSaving(pdl.id)
   const saveContractField = async (change: ContractChange, fallback: string) => {
     try {
@@ -102,7 +102,10 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
   })
   const [offpeakRanges, changeOffpeakRanges, showOffpeakRanges] = useAutoSavedField(toRows(pdl.offpeak_hours), async (rows) => {
     const ranges = toRanges(rows)
-    if (ranges.length === 0) return
+    if (ranges.length === 0) {
+      toast.warning('Aucune plage remplie : les heures creuses déjà enregistrées sont conservées')
+      return
+    }
     await saveContractField({ ranges }, "Les heures creuses n'ont pas pu être enregistrées")
   }, rangesKey)
 
@@ -776,7 +779,9 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
 
                     {isContractLocked && (
                       <SharedContractNotice>
-                        les heures creuses habituelles se modifient dans le compte du propriétaire de ce PDL.
+                        les heures creuses habituelles se modifient dans le compte du propriétaire de ce PDL. Saisons et
+                        jours réglés ici restent dans ce client ; si le propriétaire règle les siens, ils les remplacent
+                        à la synchronisation.
                       </SharedContractNotice>
                     )}
                     {hasZenFlexSchedule && (
@@ -987,7 +992,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                     </div>
 
                     {/* Heures creuses saisonnières (été / hiver) */}
-                    <SeasonalOffpeakEditor pdlId={pdl.id} offpeakHours={pdl.offpeak_hours} disabled={isDemo} />
+                    <SeasonalOffpeakEditor pdlId={pdl.id} offpeakHours={pdl.offpeak_hours} disabled={isDemo} isClientMode={isClientMode} />
                   </div>
                 </div>
               )}

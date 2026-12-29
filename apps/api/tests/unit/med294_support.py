@@ -44,6 +44,7 @@ class Passerelle:
         self.appels = []
         self.pannes = {}
         self.observer = None
+        self.surveiller = True  # à couper quand deux saisies se croisent : l'état local bouge alors légitimement
 
     def panne(self, methode, resultat, *, numero=1, apres=False):
         self.pannes[methode, numero] = (resultat, apres)
@@ -54,7 +55,7 @@ class Passerelle:
         self.appels.append(Appel(methode, chemin, corps, requete.extensions["timeout"]))
         if (methode, chemin) not in {("GET", LISTE), ("PATCH", CONTRAT)}:
             pytest.fail(f"Appel imprévu : {methode} {chemin}")
-        if self.observer:
+        if self.observer and self.surveiller:
             await self.observer()
         numero = sum(appel.methode == methode for appel in self.appels)
         panne, apres = self.pannes.get((methode, numero), (None, False))

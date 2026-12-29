@@ -7,9 +7,10 @@ import type { PDL } from '@/types/api'
 type Patch = Parameters<typeof pdlApi.updateContract>[1]
 type Hours = Record<string, unknown>
 
-function mergeHours(current: Hours, incoming: NonNullable<Patch['offpeak_hours']>): Hours {
+/** Le client garde aussi les plages absentes de l'envoi (with_ranges à l'API) ; le serveur les efface */
+function mergeHours(current: Hours, incoming: NonNullable<Patch['offpeak_hours']>, isClientMode: boolean): Hours {
   const next: Hours = Array.isArray(incoming) ? { ranges: incoming } : { ...incoming }
-  for (const key of ['full_offpeak_weekdays', 'seasons']) {
+  for (const key of ['full_offpeak_weekdays', 'seasons', ...(isClientMode ? ['ranges'] : [])]) {
     if (!(key in next) && key in current) next[key] = current[key]
   }
   if (next.seasons == null || Object.keys(next.seasons).length === 0) delete next.seasons
@@ -21,6 +22,7 @@ export class ContractServer {
   hours: Hours = { ranges: ['22:00-06:00', '13:00-15:00'] }
   pending: { accept: () => void; refuse: (error: Error) => void }[] = []
   maxConcurrent = 0
+  isClientMode = false
 
   constructor(private readonly fields: Pick<PDL, 'selected_offer_id' | 'shared_owner_email'> = {}) {}
 
@@ -43,7 +45,7 @@ export class ContractServer {
       accept: () => {
         finish()
         if (data.subscribed_power !== undefined) this.power = data.subscribed_power
-        if (data.offpeak_hours) this.hours = mergeHours(this.hours, data.offpeak_hours)
+        if (data.offpeak_hours) this.hours = mergeHours(this.hours, data.offpeak_hours, this.isClientMode)
         resolve({ success: true, timestamp: '', data: this.snapshot() })
       },
       refuse: (error: Error) => {
@@ -57,6 +59,7 @@ export class ContractServer {
 }
 
 export function renderCard(server: ContractServer, isClientMode: boolean) {
+  server.isClientMode = isClientMode
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   function Dashboard() {
     const { data } = useQuery({ queryKey: ['pdls'], queryFn: async () => [server.snapshot()] })

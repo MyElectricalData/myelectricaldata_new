@@ -20,6 +20,7 @@ interface SeasonalOffpeakEditorProps {
   pdlId: string
   offpeakHours: unknown
   disabled?: boolean
+  isClientMode?: boolean
 }
 
 const SEASONS: Array<{ key: OffpeakSeason; label: string; period: string; Icon: typeof Sun }> = [
@@ -106,8 +107,8 @@ function Timeline({ ranges }: { ranges: Range[] }) {
   )
 }
 
-export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = false }: SeasonalOffpeakEditorProps) {
-  const saveContract = useContractSave(pdlId, offpeakHours)
+export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = false, isClientMode = false }: SeasonalOffpeakEditorProps) {
+  const saveContract = useContractSave(pdlId, offpeakHours, isClientMode)
   // Clés stables : un rechargement du PDL aux mêmes valeurs ne réinitialise pas la saisie en cours, et
   // enregistrer les jours entièrement HC ne touche pas aux plages saisonnières en cours de saisie (ni l'inverse)
   const savedKey = JSON.stringify(withoutFullDays(offpeakHours) ?? null)

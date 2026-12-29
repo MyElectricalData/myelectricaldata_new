@@ -647,16 +647,32 @@ async def link_production_pdl(
 
 
 async def _update_contract_in_client(
-    db: AsyncSession, query: Select[tuple[PDL]], pdl: PDL, contract_data: PDLUpdateContract
+    db: AsyncSession, query: Select[tuple[PDL]], pdl_id: str, contract_data: PDLUpdateContract
 ) -> PDL | None:
-    """Mode client (MED-294) : la passerelle d'abord, puis le PDL local, que l'appelant commite.
+    """Mode client (MED-294) : la passerelle d'abord, puis le PDL local, une saisie à la fois par PDL.
 
     Une saisie gardée en local seulement serait écrasée par la synchro suivante. None : PDL supprimé entre-temps.
     """
     # Import tardif : le service charge la synchro du client, inutile en mode serveur
+    from ..services.gateway_contract import contract_locks
+
+    await db.commit()  # pas de transaction ouverte pendant l'attente ni l'appel : SQLite resterait verrouillée
+    async with contract_locks[pdl_id]:
+        pdl = await _save_contract_on_gateway(db, query.execution_options(populate_existing=True), contract_data)
+        await db.commit()
+        return pdl
+
+
+async def _save_contract_on_gateway(
+    db: AsyncSession, query: Select[tuple[PDL]], contract_data: PDLUpdateContract
+) -> PDL | None:
+    """Envoie la saisie, puis pose sur le PDL local ce que la passerelle a gardé ; l'appelant commite."""
     from ..adapters.myelectricaldata import get_med_adapter
     from ..services import gateway_contract as gateway
 
+    pdl = (await db.execute(query)).scalar_one_or_none()
+    if pdl is None:
+        return None
     changes = gateway.contract_changes(
         pdl.subscribed_power, pdl.offpeak_hours, contract_data.subscribed_power, contract_data.offpeak_hours
     )
@@ -671,18 +687,19 @@ async def _update_contract_in_client(
                 detail="PDL partagé : la puissance et les heures creuses habituelles se modifient "
                 "dans le compte de son propriétaire",
             )
-        # Saisons et jours entièrement creux : saisie propre à ce client, que la synchro conserve
+        # Saisons et jours entièrement creux : saisie propre à ce client. La synchro la conserve tant que le
+        # propriétaire n'en a pas réglé de son côté, sinon les siens la remplacent.
         changes = gateway.with_ranges(changes, pdl.offpeak_hours)
     else:
         usage_point_id, local_offpeak = pdl.usage_point_id, pdl.offpeak_hours
-        await db.commit()  # pas de transaction ouverte pendant l'appel : SQLite resterait verrouillée
+        await db.commit()  # termine la lecture ci-dessus avant l'appel
         try:
             changes, remote = await gateway.push_contract(get_med_adapter(), usage_point_id, changes, local_offpeak)
         except gateway.ContractUpdateError as e:
             log_with_pdl("warning", usage_point_id, f"Contrat non modifié : {e.message} [{e.__cause__}]")
             raise HTTPException(status_code=e.status_code, detail=e.message) from e
         # Une synchro a pu passer pendant l'appel : repartir de la ligne en base
-        refreshed = (await db.execute(query.execution_options(populate_existing=True))).scalar_one_or_none()
+        refreshed = (await db.execute(query)).scalar_one_or_none()
         if refreshed is None:
             return None
         pdl = refreshed
@@ -727,7 +744,7 @@ async def update_pdl_contract(
         return APIResponse(success=False, error=ErrorDetail(code="PDL_NOT_FOUND", message="PDL not found"))
 
     if settings.CLIENT_MODE:
-        pdl = await _update_contract_in_client(db, query, pdl, contract_data)
+        pdl = await _update_contract_in_client(db, query, pdl_id, contract_data)
         if not pdl:
             return APIResponse(success=False, error=ErrorDetail(code="PDL_NOT_FOUND", message="PDL not found"))
     else:

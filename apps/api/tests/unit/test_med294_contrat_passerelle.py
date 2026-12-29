@@ -1,8 +1,12 @@
 """Écriture du contrat et conservation des saisies après synchronisation."""
 
+import asyncio
+from copy import deepcopy
+
 import httpx
 import pytest
 
+from src.adapters import myelectricaldata
 from src.config import settings
 from src.services.exporters.tariff import parse_offpeak_ranges
 from src.services.sync import SyncService
@@ -36,6 +40,30 @@ async def test_contrat_confirme_puis_synchronise(banc):
     assert avant_sync == attendu
     banc.verifier_appels("GET", "PATCH", "GET")
     assert gw.appels[1].corps == SAISIE
+
+
+async def test_deux_onglets_reponses_dans_le_desordre(banc, monkeypatch):
+    """La réponse tardive d'une première saisie ne remet pas l'ancienne puissance par-dessus la seconde."""
+    gw = banc.passerelle
+    gw.surveiller = False
+    adaptateur = myelectricaldata.myelectricaldata_adapter
+    envoyer = adaptateur.update_pdl_contract
+    premiere_recue = asyncio.Event()
+
+    async def reponse_tardive(remote_id, contrat, timeout=None):
+        reponse = deepcopy(await envoyer(remote_id, contrat, timeout=timeout))
+        if contrat["subscribed_power"] == 9:
+            premiere_recue.set()
+            await asyncio.sleep(0.3)  # assez pour que la seconde aboutisse, si rien ne la retient
+        return reponse
+
+    monkeypatch.setattr(adaptateur, "update_pdl_contract", reponse_tardive)
+    premiere = asyncio.create_task(banc.saisir({"subscribed_power": 9}))
+    await asyncio.wait_for(premiere_recue.wait(), 5)
+    succes(await banc.saisir({"subscribed_power": 12}))
+    succes(await premiere)
+    assert gw.pdl["subscribed_power"] == 12
+    assert await banc.etat() == (12, HC)
 
 
 async def test_liste_de_plages_de_la_carte(banc):

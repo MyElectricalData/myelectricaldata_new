@@ -77,8 +77,9 @@ La puissance et les heures creuses modifiées sur la carte du PDL sont enregistr
 - Cela vaut pour la puissance souscrite, les heures creuses habituelles, les heures creuses saisonnières et les jours entièrement en heures creuses. L'offre choisie et vos prix saisis restent propres au client.
 - Si la passerelle est injoignable ou refuse (identifiants, quota, PDL absent du compte), rien n'est enregistré : la raison s'affiche et le champ reprend sa valeur précédente. Les saisons en cours de saisie restent à l'écran, pour réessayer.
 - Si la passerelle ne répond pas à temps, le client relit sa liste de PDL. Quand la modification y est, elle est enregistrée. Sinon, l'écran indique que son état est incertain : synchronisez quelques minutes plus tard pour voir la valeur retenue.
+- Il reste toujours au moins une plage habituelle : retirer la dernière n'enregistre rien, un message le signale.
 - Une valeur changée directement sur la passerelle remplace celle du client à la synchronisation suivante.
-- **PDL partagé** par un autre compte : la puissance et les heures creuses habituelles sont en lecture seule, elles se modifient dans le compte de leur propriétaire. Les saisons et les jours entièrement en heures creuses restent modifiables et ne sont enregistrés que dans votre client.
+- **PDL partagé** par un autre compte : la puissance et les heures creuses habituelles sont en lecture seule, elles se modifient dans le compte de leur propriétaire. Les saisons et les jours entièrement en heures creuses restent modifiables et ne sont enregistrés que dans votre client. Si le propriétaire règle les siens, ils les remplacent à la synchronisation suivante.
 - Avec l'offre **EDF Zen Flex**, la carte indique que les horaires sont fixés par l'offre : les plages, saisons et jours réglés ne sont pas utilisés tant qu'elle est choisie.
 
 **Exports (Home Assistant, MQTT, VictoriaMetrics)** : quand le client a reçu le contrat Enedis du PDL, les exports utilisent la puissance et les heures creuses habituelles de ce contrat avant celles de la carte. Une correction de ces deux valeurs sur la carte peut donc changer les pages du client sans changer les exports.

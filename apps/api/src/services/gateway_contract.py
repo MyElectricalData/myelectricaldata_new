@@ -5,7 +5,9 @@ serait écrasée au passage suivant. Elle part donc à la passerelle, et la base
 passerelle a accepté. Aucune fonction d'ici n'écrit en base : l'appelant le fait après le dernier appel réseau.
 """
 
+import asyncio
 import logging
+from collections import defaultdict
 from typing import Any
 
 import httpx
@@ -24,6 +26,11 @@ GATEWAY_TIMEOUT = 10.0
 _SENT_WITHOUT_ANSWER = (
     httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError
 )
+
+
+# Une saisie à la fois par PDL (clé : id local), de la lecture à l'écriture locale : entre deux onglets, une réponse
+# tardive remettrait sinon l'ancienne valeur. En mémoire : l'image client n'a qu'un worker.
+contract_locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
 
 
 class ContractUpdateError(Exception):
@@ -184,7 +191,7 @@ async def push_contract(
 
     body: Any = response
     saved = body.get("data") if isinstance(body, dict) and body.get("success") is True else None
-    if not isinstance(saved, dict) or saved.get("usage_point_id") != usage_point_id:
+    if not isinstance(saved, dict) or saved.get("usage_point_id") != usage_point_id or not _is_applied(sent, saved):
         error = body.get("error") if isinstance(body, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
         raise ContractUpdateError(

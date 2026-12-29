@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from .med294_support import HC
+from .med294_support import HC, PRM
 
 pytest_plugins = ("tests.unit.med294_support",)
 
@@ -53,7 +53,9 @@ async def test_absence_du_pdl_distant(banc):
 
 @pytest.mark.parametrize("corps", [
     erreur("PDL_NOT_FOUND"), {"success": True}, {"success": True, "data": {}}, {"success": True, "data": []}, [],
-], ids=["refus-metier", "absent", "objet-vide", "liste", "corps-liste"])
+    {"success": True, "data": {"usage_point_id": PRM}},
+    {"success": True, "data": {"usage_point_id": PRM, "subscribed_power": 6, "offpeak_hours": HC}},
+], ids=["refus-metier", "absent", "objet-vide", "liste", "corps-liste", "contrat-absent", "contrat-inchange"])
 async def test_patch_sans_confirmation_exploitable(banc, corps):
     banc.passerelle.panne("PATCH", httpx.Response(200, json=corps))
     reponse = await banc.saisir(SAISIE)
