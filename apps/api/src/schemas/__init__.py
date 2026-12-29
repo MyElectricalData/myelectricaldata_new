@@ -1,6 +1,7 @@
 from .requests import UserCreate, UserLogin, PDLCreate, OAuthCallbackRequest, RoleCreate, RoleUpdate
 from .responses import (
     APIResponse,
+    EnergyOffersResponse,
     ErrorDetail,
     HealthCheckResponse,
     UserResponse,
@@ -18,6 +19,7 @@ __all__ = [
     "RoleCreate",
     "RoleUpdate",
     "APIResponse",
+    "EnergyOffersResponse",
     "ErrorDetail",
     "HealthCheckResponse",
     "UserResponse",

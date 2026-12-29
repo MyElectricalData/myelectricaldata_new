@@ -24,6 +24,33 @@ class APIResponse(BaseModel):
     timestamp: datetime = Field(default_factory=datetime.utcnow)
 
 
+class TempoConventions(BaseModel):
+    """Horaires des offres TEMPO, heure de Paris"""
+
+    day_starts_at: str = Field("06:00", description="Début du jour Tempo : sa couleur vaut jusqu'à la même heure le lendemain")
+    off_peak_hours: str = Field("22:00-06:00", description="Heures creuses, tous les jours et pour toutes les couleurs")
+
+
+class OfferConventions(BaseModel):
+    """Ce que les prix du catalogue sous-entendent, avec les noms et valeurs du format OETM (issue #295).
+
+    `price_basis` est la règle du catalogue, pas un contrôle fait offre par offre.
+    """
+
+    currency: str = Field("EUR", description="Devise de tous les prix (ISO 4217)")
+    price_basis: str = Field("TAX_INCLUDED", description="Prix toutes taxes comprises : règle de saisie du catalogue")
+    subscription_price_period: str = Field("MONTH", description="Période de `subscription_price`")
+    energy_price_unit: str = Field("kWh", description="Unité des prix de l'énergie")
+    time_zone: str = Field("Europe/Paris", description="Fuseau des horaires et des jours tarifaires (IANA)")
+    tempo: TempoConventions = Field(default_factory=TempoConventions)
+
+
+class EnergyOffersResponse(APIResponse):
+    """Liste des offres, avec les conventions communes à tout le catalogue"""
+
+    conventions: OfferConventions = Field(default_factory=OfferConventions)
+
+
 class HealthCheckResponse(BaseModel):
     status: str = "ok"
     version: str = "1.5.15"

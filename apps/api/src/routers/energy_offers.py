@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
 from ..models.database import get_db
-from ..schemas import APIResponse, ErrorDetail
+from ..schemas import APIResponse, EnergyOffersResponse, ErrorDetail
 from ..middleware import get_current_user, require_permission, require_action, require_not_demo
 from ..services.email import email_service
 from ..services.slack import slack_service
@@ -625,16 +625,18 @@ def _offer_to_dict(o: EnergyOffer) -> dict:
     }
 
 
-@router.get("/offers", response_model=APIResponse)
+@router.get("/offers", response_model=EnergyOffersResponse)
 async def list_offers(
     provider_id: str | None = Query(None, description="Filter by provider ID", openapi_examples={"provider_uuid": {"summary": "Provider UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     include_history: bool = Query(False, description="Include historical offers", openapi_examples={"with_history": {"summary": "Include history", "value": True}, "current_only": {"summary": "Current offers only", "value": False}}),
     db: AsyncSession = Depends(get_db, scope="function")
-) -> APIResponse:
+) -> EnergyOffersResponse:
     """List energy offers, optionally filtered by provider
 
     By default, returns only active offers valid for the current period (valid_to IS NULL or valid_to >= NOW)
     Set include_history=true to get all offers including inactive/expired ones
+
+    `conventions` states what every price relies on: currency, taxes, periods, time zone and Tempo hours
     """
     query = select(EnergyOffer)
 
@@ -655,7 +657,7 @@ async def list_offers(
     result = await db.execute(query)
     offers = result.scalars().all()
 
-    return APIResponse(success=True, data=[_offer_to_dict(o) for o in offers])
+    return EnergyOffersResponse(success=True, data=[_offer_to_dict(o) for o in offers])
 
 
 # Offres aux prix saisis à la main (mode client)
