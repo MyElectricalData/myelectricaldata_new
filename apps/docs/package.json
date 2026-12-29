@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Documentation MyElectricalData powered by Docusaurus",
+  "license": "Apache-2.0",
   "scripts": {
     "docusaurus": "docusaurus",
     "start": "docusaurus start",

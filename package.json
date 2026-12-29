@@ -3,6 +3,7 @@
   "version": "2.69.0",
   "private": true,
   "description": "Secure API gateway for Linky electricity data via Enedis APIs",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
     "url": "https://github.com/MyElectricalData/myelectricaldata_new.git"

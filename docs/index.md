@@ -81,4 +81,4 @@ Ces modes s'adressent à des besoins particuliers. Si vous voulez simplement voi
 - [Architecture du client local](./local-client/architecture.md)
 - [Design System](/specs/design) et [Pages](/specs/pages/dashboard) : règles de conception de l'interface
 
-Le projet est open-source. Les contributions sont les bienvenues sur [GitHub](https://github.com/MyElectricalData/myelectricaldata_new).
+Le projet est open source, sous licence [Apache 2.0](https://github.com/MyElectricalData/myelectricaldata_new/blob/main/LICENSE). Les contributions sont les bienvenues sur [GitHub](https://github.com/MyElectricalData/myelectricaldata_new).
