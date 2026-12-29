@@ -192,7 +192,7 @@ async def test_la_synchro_des_pdl_garde_l_option_d_une_offre_saisie(db):
                selected_offer_id=custom["id"], pricing_option="BASE"))
     db.add(PDL(id=str(uuid.uuid4()), usage_point_id="22222222222222", user_id="user-1",
                selected_offer_id=custom["id"], pricing_option="BASE"))
-    # Témoin : offre de la passerelle, la passerelle reste maîtresse de l'option (comportement inchangé)
+    # Une offre Base du catalogue conserve la ventilation HC/HP de la passerelle.
     db.add(PDL(id=str(uuid.uuid4()), usage_point_id="33333333333333", user_id="user-1",
                selected_offer_id="zen-fixe", pricing_option="BASE"))
     await db.commit()

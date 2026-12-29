@@ -13,6 +13,8 @@ import pytest
 from src.services.exporters.home_assistant import HomeAssistantExporter
 from src.services.exporters.tariff import TariffProfile
 
+from .med293_support import PRM, Client, client_local as client_local
+
 
 def make_exporter() -> HomeAssistantExporter:
     exporter = HomeAssistantExporter.__new__(HomeAssistantExporter)
@@ -46,12 +48,16 @@ def offer(offer_type: str, name: str = "Tempo - 9 kVA") -> SimpleNamespace:
 
 
 @pytest.mark.parametrize("contract_option", [None, "", "BTINFMUDT"])
-async def test_pdl_sans_option_prend_l_offre_tempo_choisie(contract_option: str | None) -> None:
-    """Pas d'option sur le PDL : l'offre Tempo choisie fixe le profil, avec les plages HC du contrat"""
-    db = fake_db(pdl(None), contract(contract_option, {"default": "HC (22H30-6H30)"}), offer("TEMPO"))
-    profile, ranges, _ = await make_exporter()._get_pdl_contract_info(db, "123")
+async def test_pdl_sans_option_prend_l_offre_tempo_choisie(client: Client, contract_option: str | None) -> None:
+    """Pas d'option sur le PDL : l'offre Tempo choisie fixe le profil et les plages HC"""
+    await client.choisir("TEMPO")
+    client.pdl.pricing_option = None
+    client.contrat.pricing_option = contract_option
+    client.contrat.offpeak_hours = {"default": "HC (22H30-6H30)"}
+    await client.db.commit()
+    profile, ranges, _ = await HomeAssistantExporter({})._get_pdl_contract_info(client.db, PRM)
     assert profile == TariffProfile("TEMPO")
-    assert ranges == [(1350, 390)]
+    assert ranges == [(1320, 360)]
 
 
 async def test_tempo_sans_plage_hc_prend_22h_6h() -> None:
@@ -69,12 +75,15 @@ async def test_option_tempo_du_pdl_sans_plage_prend_22h_6h() -> None:
     assert ranges == [(22 * 60, 6 * 60)]
 
 
-async def test_option_du_pdl_reste_prioritaire_sur_l_offre() -> None:
-    """La passerelle donne l'option du PDL : elle reste prioritaire, comme avant"""
-    db = fake_db(pdl("HC_HP", {"default": "HC (23H00-7H00)"}), None, offer("TEMPO"))
-    profile, ranges, _ = await make_exporter()._get_pdl_contract_info(db, "123")
-    assert profile == TariffProfile("HC_HP")
-    assert ranges == [(1380, 420)]
+async def test_offre_tempo_choisie_sur_option_hc_hp(client: Client) -> None:
+    """Même si le PDL a des heures creuses de 23 h à 7 h, Tempo utilise 22 h à 6 h"""
+    await client.choisir("TEMPO")
+    client.pdl.pricing_option = "HC_HP"
+    await client.db.delete(client.contrat)
+    await client.db.commit()
+    profile, ranges, _ = await HomeAssistantExporter({})._get_pdl_contract_info(client.db, PRM)
+    assert profile == TariffProfile("TEMPO")
+    assert ranges == [(1320, 360)]
 
 
 async def test_pdl_sans_option_offre_hc_hp() -> None:
