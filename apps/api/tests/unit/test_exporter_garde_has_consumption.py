@@ -151,7 +151,7 @@ def mqtt_env(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
         return None
 
     async def zen_flex(self: Any, db: AsyncSession) -> dict[str, Any]:
-        return {"today": {}, "tomorrow": {}}
+        return {"today": {}, "tomorrow": {}, "remaining": {}}
 
     monkeypatch.setattr(MQTTExporter, "_get_mqtt_client", fake_client)
     monkeypatch.setattr(MQTTExporter, "_get_consumption_stats", consumption_stats)

@@ -98,6 +98,7 @@ Publication vers un broker MQTT compatible.
 {prefix}/tempo/remaining             # jours restants par couleur dans la saison
 {prefix}/zen_flex/today               # {"day_type": "ECO", "date": "..."} (ECO, SOBRIETE, BONUS, UNKNOWN)
 {prefix}/zen_flex/tomorrow
+{prefix}/zen_flex/remaining           # jours Sobriété et Éco restants de l'année civile
 {prefix}/ecowatt/today               # niveau de l'heure courante et de l'heure suivante
 {prefix}/status
 ```

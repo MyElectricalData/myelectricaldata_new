@@ -18,6 +18,7 @@ Entities created:
 - EDF Zen Flex device:
   - sensor.myelectricaldata_zen_flex_today (ECO, SOBRIETE, BONUS ou unknown)
   - sensor.myelectricaldata_zen_flex_tomorrow
+  - sensor.myelectricaldata_zen_flex_remaining_{sobriete,eco} (jours restants de l'année civile)
 - RTE EcoWatt device:
   - sensor.myelectricaldata_ecowatt_j0 (today)
   - sensor.myelectricaldata_ecowatt_j1 (tomorrow)
@@ -48,6 +49,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...models.zen_flex_day import ZenFlexDayType
 from ..edf_zen_flex import OFFER_START as ZEN_FLEX_OFFER_START
+from ..edf_zen_flex import zen_flex_year_balance
 from ..regulated_tariff import (
     REGULATED_NAME,
     REGULATED_PRICE_FIELDS,
@@ -297,7 +299,12 @@ OPTIONAL_SENSOR_GROUPS: dict[str, tuple[str, ...]] = {
         "edf/tempo_price_red_hp",
         "edf/tempo_price_red_hc",
     ),
-    "export_zen_flex": ("edf/zen_flex_today", "edf/zen_flex_tomorrow"),
+    "export_zen_flex": (
+        "edf/zen_flex_today",
+        "edf/zen_flex_tomorrow",
+        "edf/zen_flex_remaining_sobriete",
+        "edf/zen_flex_remaining_eco",
+    ),
 }
 
 # Noms affichés des entités (option entity_language, « fr » par défaut). Seul le nom change :
@@ -318,6 +325,8 @@ ENTITY_NAMES: dict[str, dict[str, str]] = {
         "tempo_days_blue": "Jours bleus",
         "tempo_days_white": "Jours blancs",
         "tempo_days_red": "Jours rouges",
+        "zen_flex_remaining_sobriete": "Jours Sobriété restants",
+        "zen_flex_remaining_eco": "Jours Éco restants",
         "tempo_info": "Infos Tempo",
         "tempo_color_current": "Couleur en cours",
         "tempo_price": "Prix {color} {tariff}",
@@ -340,6 +349,8 @@ ENTITY_NAMES: dict[str, dict[str, str]] = {
         "tempo_days_blue": "Days Blue",
         "tempo_days_white": "Days White",
         "tempo_days_red": "Days Red",
+        "zen_flex_remaining_sobriete": "Sobriété Days Remaining",
+        "zen_flex_remaining_eco": "Éco Days Remaining",
         "tempo_info": "Tempo Info",
         "tempo_color_current": "Current Color",
         "tempo_price": "Price {color} {tariff}",
@@ -3140,12 +3151,16 @@ class HomeAssistantExporter(BaseExporter):
 
         - sensor.{prefix}_zen_flex_today
         - sensor.{prefix}_zen_flex_tomorrow
+        - sensor.{prefix}_zen_flex_remaining_sobriete
+        - sensor.{prefix}_zen_flex_remaining_eco
 
-        État : ECO, SOBRIETE, BONUS, ou unknown pour un jour absent du calendrier (jamais ECO par défaut)
+        État : ECO, SOBRIETE, BONUS, ou unknown pour un jour absent du calendrier (jamais ECO par défaut).
+        Jours restants : cf. zen_flex_year_balance (année civile), unknown si un jour passé manque.
         """
         from ...models.zen_flex_day import ZenFlexDay
 
-        today = date.today()
+        # Jour civil de Paris, pas celui du conteneur (UTC par défaut) : le décompte repart le 1er janvier
+        today = _paris_time(datetime.now(UTC)).date()
         device = self._get_device_edf_zen_flex()
         count = 0
 
@@ -3164,6 +3179,23 @@ class HomeAssistantExporter(BaseExporter):
                 state=day_type,
                 attributes={"date": day.isoformat(), "day_type_fr": ZEN_FLEX_DAY_LABELS_FR.get(day_type, "Inconnu")},
                 icon=ZEN_FLEX_ICONS.get(day_type, "mdi:help-circle"),
+            )
+            count += 1
+
+        year_days = await self._get_zen_flex_days(db, today.replace(month=1, day=1), today.replace(month=12, day=31))
+        for kind, balance in zen_flex_year_balance(year_days, today).items():
+            remaining = balance["remaining"]
+            await self._publish_sensor_old_format(
+                client,
+                topic=f"{self.prefix}_edf/zen_flex_remaining_{kind}",
+                name=self._entity_name(f"zen_flex_remaining_{kind}"),
+                unique_id=f"{self.prefix}_zen_flex_remaining_{kind}",
+                device=device,
+                # Inconnu : « None », lu comme unknown par Home Assistant (un message vide effacerait l'état)
+                state="None" if remaining is None else remaining,
+                attributes=balance,
+                unit="jours",
+                icon=ZEN_FLEX_ICONS[kind.upper()],
             )
             count += 1
 
@@ -3575,6 +3607,8 @@ class HomeAssistantExporter(BaseExporter):
             return "Zen Flex Aujourd'hui"
         elif f"{p}_edf/zen_flex_tomorrow" in topic_lower:
             return "Zen Flex Demain"
+        elif f"{p}_edf/zen_flex_remaining_" in topic_lower:
+            return "Zen Flex Jours restants"
 
         # Consumption sensors
         elif f"{p}_consumption_last_" in topic_lower:

@@ -55,6 +55,7 @@ const MQTT_TOPICS: { path: string; note?: string; flag?: DataFlag }[] = [
   { path: 'tempo/remaining' },
   { path: 'zen_flex/today' },
   { path: 'zen_flex/tomorrow' },
+  { path: 'zen_flex/remaining' },
   { path: 'ecowatt/today' },
   { path: 'status' },
 ]

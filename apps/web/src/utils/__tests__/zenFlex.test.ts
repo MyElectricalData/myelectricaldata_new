@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isOffpeakTime, offpeakFraction } from '@/utils/offpeakHours'
-import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, zenFlexClock, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar, zenFlexSeasonKey, countZenFlexDaysBySeason } from '@/utils/zenFlex'
+import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, zenFlexClock, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar, zenFlexYearBalance, countZenFlexDaysByYear } from '@/utils/zenFlex'
 import type { ZenFlexDayType } from '@/utils/zenFlex'
 
 const offer = { offer_type: 'SEASONAL', name: 'Zen Week-End - Option Flex', hc_price_winter: 0.2142, hp_price_winter: 0.7467, hc_price_summer: 0.1595, hp_price_summer: 0.2142 }
@@ -64,23 +64,51 @@ describe('Zen Flex', () => {
   })
 })
 
-describe('Zen Flex : saisons du calendrier', () => {
-  it('fait commencer la saison le 1er novembre', () => {
-    expect(zenFlexSeasonKey('2023-11-01')).toBe('2023/2024')
-    expect(zenFlexSeasonKey('2024-10-31')).toBe('2023/2024')
-    expect(zenFlexSeasonKey('2024-11-01')).toBe('2024/2025')
-    expect(zenFlexSeasonKey('2026-12-05')).toBe('2026/2027')
-  })
-
-  it('compte les jours par type et par saison, sans les types inconnus', () => {
-    const counts = countZenFlexDaysBySeason([
-      { date: '2025-10-31', day_type: 'ECO' },
+describe('Zen Flex : année civile', () => {
+  it('compte les jours par type et par année civile, sans les types inconnus', () => {
+    const counts = countZenFlexDaysByYear([
       { date: '2025-11-01', day_type: 'ECO' },
-      { date: '2025-12-02', day_type: 'SOBRIETE' },
-      { date: '2026-01-03', day_type: 'BONUS' },
+      { date: '2025-12-31', day_type: 'SOBRIETE' },
+      { date: '2026-01-01', day_type: 'BONUS' },
       { date: '2026-01-04', day_type: 'AUTRE' },
     ])
-    expect(counts.get('2024/2025')).toEqual({ ECO: 1, SOBRIETE: 0, BONUS: 0 })
-    expect(counts.get('2025/2026')).toEqual({ ECO: 1, SOBRIETE: 1, BONUS: 1 })
+    expect(counts.get('2025')).toEqual({ ECO: 1, SOBRIETE: 1, BONUS: 0 })
+    expect(counts.get('2026')).toEqual({ ECO: 0, SOBRIETE: 0, BONUS: 1 })
+  })
+
+  /** Calendrier du 1er janvier à `until` inclus, Éco sauf jours donnés */
+  const fullYear = (until: string, special: Record<string, ZenFlexDayType> = {}) => {
+    const calendar = new Map<string, ZenFlexDayType>()
+    for (let t = Date.parse(`${until.slice(0, 4)}-01-01T00:00:00Z`); t <= Date.parse(`${until}T00:00:00Z`); t += 86_400_000) {
+      const day = new Date(t).toISOString().slice(0, 10)
+      calendar.set(day, special[day] ?? 'ECO')
+    }
+    return calendar
+  }
+  const remaining = (calendar: Map<string, ZenFlexDayType>, today: string) => {
+    const { sobriete, eco } = zenFlexYearBalance(calendar, today)
+    return [sobriete.remaining, eco.remaining]
+  }
+
+  it('déduit les jours passés et annoncés, Bonus compté en Éco', () => {
+    const calendar = fullYear('2025-04-17', { '2025-01-06': 'SOBRIETE', '2025-04-17': 'SOBRIETE', '2025-03-18': 'BONUS' })
+    calendar.set('2024-12-30', 'SOBRIETE') // autre année civile
+    expect(remaining(calendar, '2025-04-16')).toEqual([18, 365 - 107 - 18])
+    expect(zenFlexYearBalance(calendar, '2025-04-16').eco).toMatchObject({ used: 105, quota: 345 })
+  })
+
+  it('repart à 20 le 1er janvier, avec 346 jours Éco une année bissextile', () => {
+    expect(remaining(new Map(), '2027-01-01')).toEqual([20, 345])
+    expect(remaining(new Map(), '2028-01-01')).toEqual([20, 346])
+  })
+
+  it("ne dépasse pas les jours à venir en fin d'année", () => {
+    expect(remaining(fullYear('2025-12-16'), '2025-12-15')).toEqual([15, 0])
+  })
+
+  it('reste inconnu si un jour passé manque au calendrier', () => {
+    const calendar = fullYear('2025-04-16')
+    calendar.delete('2025-02-03')
+    expect(remaining(calendar, '2025-04-16')).toEqual([null, null])
   })
 })

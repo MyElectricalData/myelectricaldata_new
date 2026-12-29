@@ -5,7 +5,7 @@ import { zenFlexApi, zenFlexDaysQueryOptions, type ZenFlexDay, type ZenFlexDayTy
 import { syncApi } from '../api/sync'
 import { useAppMode } from '../hooks/useAppMode'
 import { toast } from '../stores/notificationStore'
-import { countZenFlexDaysBySeason, zenFlexSeasonKey } from '../utils/zenFlex'
+import { buildZenFlexCalendar, countZenFlexDaysByYear, zenFlexDateKey, zenFlexYearBalance, zenFlexYearKey, type ZenFlexDayBalance } from '../utils/zenFlex'
 
 // Calendrier EDF Zen Week-End Option Flex (MED-33) : jours Éco, Sobriété et Bonus publiés par EDF,
 // servis par /zen-flex/days (mode serveur) ou synchronisés depuis la passerelle (mode client)
@@ -67,6 +67,25 @@ function DayCard({ title, day }: { title: string; day: { date: string; day_type:
   )
 }
 
+function RemainingCard({ title, balance, border, text, bar, note }: { title: string; balance: ZenFlexDayBalance; border: string; text: string; bar: string; note: string }) {
+  return (
+    <div className={`bg-white dark:bg-gray-800 rounded-lg p-4 border-l-4 shadow ${border}`}>
+      <div className="flex items-center justify-between mb-2">
+        <span className="text-sm font-semibold text-gray-600 dark:text-gray-400">{title}</span>
+        <span className={`text-2xl font-bold ${text}`}>{balance.remaining ?? '?'}</span>
+      </div>
+      <div className="flex items-center justify-between text-sm text-gray-500 dark:text-gray-400">
+        <span>Utilisés ou annoncés : {balance.used}</span>
+        <span>/ {balance.quota}</span>
+      </div>
+      <div className="mt-2 bg-gray-200 dark:bg-gray-700 rounded-full h-2 overflow-hidden">
+        <div className={`h-full transition-all ${bar}`} style={{ width: `${Math.min((balance.used / balance.quota) * 100, 100)}%` }} />
+      </div>
+      <p className="text-xs text-gray-500 dark:text-gray-400 mt-2">{note}</p>
+    </div>
+  )
+}
+
 export default function ZenFlex() {
   const { isClientMode } = useAppMode()
   const queryClient = useQueryClient()
@@ -124,18 +143,20 @@ export default function ZenFlex() {
   }
 
   const allDays: ZenFlexDay[] = daysResponse?.success && Array.isArray(daysResponse.data) ? daysResponse.data : []
-  const dayTypes = new Map(allDays.map(day => [day.date, day.day_type]))
-  const seasonCounts = countZenFlexDaysBySeason(allDays)
+  const dayTypes = buildZenFlexCalendar(allDays)
+  const yearCounts = countZenFlexDaysByYear(allDays)
+  const today = todayResponse?.data?.today?.date ?? zenFlexDateKey(new Date())
+  const balance = zenFlexYearBalance(dayTypes, today)
 
-  // Jours groupés par saison (1er novembre - 31 octobre) puis par mois (clé YYYY-MM)
-  const monthsBySeason = new Map<string, Set<string>>()
+  // Jours groupés par année civile puis par mois (clé YYYY-MM)
+  const monthsByYear = new Map<string, Set<string>>()
   for (const day of allDays) {
-    const season = zenFlexSeasonKey(day.date)
-    const months = monthsBySeason.get(season) ?? new Set<string>()
+    const year = zenFlexYearKey(day.date)
+    const months = monthsByYear.get(year) ?? new Set<string>()
     months.add(day.date.slice(0, 7))
-    monthsBySeason.set(season, months)
+    monthsByYear.set(year, months)
   }
-  const seasons = Array.from(monthsBySeason.keys()).sort().reverse()
+  const years = Array.from(monthsByYear.keys()).sort().reverse()
 
   const syncButton = isClientMode && (
     <div className="flex items-center gap-3">
@@ -200,11 +221,44 @@ export default function ZenFlex() {
         <DayCard title="Demain" day={todayResponse?.data?.tomorrow} />
       </div>
 
+      {/* Jours restants de l'année civile */}
+      {years.length > 0 && (
+        <div>
+          <h2 className="text-lg font-semibold">Jours restants en {today.slice(0, 4)}</h2>
+          <p className="text-sm text-gray-600 dark:text-gray-400 mt-1 mb-4">Du 1er janvier au 31 décembre</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <RemainingCard
+              title="Jours Sobriété restants"
+              balance={balance.sobriete}
+              border="border-red-500"
+              text="text-red-600 dark:text-red-400"
+              bar="bg-red-500"
+              note="Au maximum : EDF peut en utiliser moins."
+            />
+            <RemainingCard
+              title="Jours Éco restants"
+              balance={balance.eco}
+              border="border-green-500"
+              text="text-green-600 dark:text-green-400"
+              bar="bg-green-500"
+              note="Au minimum, jours Bonus compris."
+            />
+          </div>
+          {balance.sobriete.remaining === null && (
+            <p className="text-sm text-yellow-700 dark:text-yellow-300 mt-2">
+              Calendrier {today.slice(0, 4)} incomplet : les jours restants s'afficheront quand tous les jours passés seront connus.
+            </p>
+          )}
+        </div>
+      )}
+
       <div className="p-4 bg-blue-50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800 rounded-lg flex gap-3">
         <Info className="w-5 h-5 flex-shrink-0 text-blue-600 dark:text-blue-400" />
         <p className="text-sm text-blue-800 dark:text-blue-200">
           <strong>Zen Week-End Option Flex (EDF)</strong> : chaque jour est Éco, Sobriété ou Bonus selon le calendrier publié par EDF
-          la veille. Les jours Sobriété (une vingtaine par an, en hiver) sont facturés au tarif majoré, les jours Éco et Bonus au tarif Éco.
+          la veille. Les jours Sobriété sont facturés au tarif majoré, les jours Éco et Bonus au tarif Éco. EDF fixe au maximum 20 jours
+          Sobriété par année civile, 5 de suite au plus, entre le 1er janvier et le 15 avril ou entre le 15 octobre et le 31 décembre, jamais le
+          week-end ni un jour férié.
           Heures creuses tous les jours de 13h à 18h et de 20h à 8h.
         </p>
       </div>
@@ -219,7 +273,7 @@ export default function ZenFlex() {
         ))}
       </div>
 
-      {seasons.length === 0 ? (
+      {years.length === 0 ? (
         <div className="p-4 bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg">
           <p className="text-sm text-yellow-800 dark:text-yellow-200">
             Aucune donnée Zen Flex disponible.
@@ -228,14 +282,13 @@ export default function ZenFlex() {
         </div>
       ) : (
         <div className="space-y-12">
-          {seasons.map(season => {
-            const counts = seasonCounts.get(season) ?? { ECO: 0, SOBRIETE: 0, BONUS: 0 }
-            const months = Array.from(monthsBySeason.get(season) ?? []).sort().reverse()
+          {years.map(year => {
+            const counts = yearCounts.get(year) ?? { ECO: 0, SOBRIETE: 0, BONUS: 0 }
+            const months = Array.from(monthsByYear.get(year) ?? []).sort().reverse()
             return (
-              <div key={season}>
+              <div key={year}>
                 <div className="mb-4">
-                  <h2 className="text-lg font-semibold">Saison Zen Flex {season}</h2>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">Du 1er novembre au 31 octobre</p>
+                  <h2 className="text-lg font-semibold">Calendrier Zen Flex {year}</h2>
                   <div className="flex gap-4 mt-2 text-sm">
                     <span className="text-green-600 dark:text-green-400">{plural(counts.ECO, 'Éco')}</span>
                     <span className="text-red-600 dark:text-red-400">{plural(counts.SOBRIETE, 'Sobriété')}</span>
