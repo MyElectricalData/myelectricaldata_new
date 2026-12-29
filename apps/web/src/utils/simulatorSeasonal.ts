@@ -2,8 +2,13 @@
  * Répartition des relevés et coût de l'énergie des offres saisonnières du simulateur (MED-303).
  */
 import type { ConsumptionPoint } from './simulatorReadings'
-import type { TempoColor } from './simulatorCalendar'
+import { isFrenchHoliday } from './frenchHolidays'
 import { isOffpeakHourInConfig, type OffpeakConfig } from './offpeakHours'
+import { selectEjpPeakDays, type TempoColor } from './simulatorCalendar'
+import { isZenFlexOffer } from './zenFlex'
+
+/** Nombre maximal de jours de pointe par saison de l'option Pointe Mobile d'Enercoop (« jusqu'à 15 jours par an »). */
+export const ENERCOOP_PEAK_DAYS_PER_SEASON = 15
 
 export interface SeasonalOffer {
   name: string
@@ -29,6 +34,10 @@ export interface SeasonalCost {
   hcSummerKwh: number
   hpSummerKwh: number
   peakDayKwh: number
+  /** Jours de pointe retenus pour l'option Pointe Mobile d'Enercoop, null pour les autres offres */
+  enercoopPeakDays: number | null
+  /** Offre chiffrée avec les heures creuses d'Enercoop, et non celles du compteur */
+  isEnercoopTwoSeasons: boolean
   winterCost: number
   summerCost: number
   peakDayCost: number
@@ -49,33 +58,48 @@ function isWinterSeason(dateString: string): boolean {
   return month >= 10 || month <= 2
 }
 
-/** Grille horaire des offres Enercoop reconnues par leur libellé. */
-function getEnerocoopOffpeakHours(offerName: string, hour: number, isWeekendOrHoliday: boolean, isWinter: boolean): boolean {
-  // Flexi Watt nuit & week-end: 23h-6h en semaine, tout le week-end/jours fériés
-  if (offerName.includes('nuit & weekend') || offerName.includes('nuit & week-end')) {
-    if (isWeekendOrHoliday) return true
-    return hour >= 23 || hour < 6
-  }
-
-  // Flexi Watt 2 saisons (et option Jours de pointe):
-  // Hiver: 0h-7h et 13h-16h en semaine, tout le week-end/jours fériés
-  // Été: 11h-17h en semaine, tout le week-end/jours fériés
-  if (offerName.includes('2 saisons') || offerName.includes('Pointe')) {
-    if (isWeekendOrHoliday) return true
-
-    if (isWinter) {
-      // Hiver: minuit-7h et 13h-16h
-      return (hour >= 0 && hour < 7) || (hour >= 13 && hour < 16)
-    } else {
-      // Été: 11h-17h
-      return hour >= 11 && hour < 17
-    }
-  }
-
-  return false
+/** Minuscules, sans accent, espace ni ponctuation : « Flexi WATT - 2 saisons » donne « flexiwatt2saisons ». */
+function normalizeLabel(label: string | null | undefined): string {
+  return (label ?? '').normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '')
 }
 
-/** Les jours rouges du calendrier Tempo servent de jours de pointe au jour civil. */
+/**
+ * Offre « 2 saisons » d'Enercoop, avec ou sans option Pointe Mobile : toute offre SEASONAL du fournisseur
+ * Enercoop, ou à défaut le libellé FlexiWatt 2 saisons sous ses diverses graphies. Le nom publié a déjà
+ * changé (« Flexi WATT - 2 saisons », « FlexiWatt 2 saisons ») : ne pas revenir à une comparaison exacte.
+ */
+export function isEnercoopTwoSeasonsOffer(
+  offer: Pick<SeasonalOffer, 'name' | 'offer_type'>,
+  providerName: string | null | undefined,
+): boolean {
+  if (offer.offer_type !== 'SEASONAL' || isZenFlexOffer(offer)) return false
+  return normalizeLabel(providerName).includes('enercoop') || normalizeLabel(offer.name).includes('flexiwatt2saison')
+}
+
+/** Week-end ou jour férié national, entièrement en heures creuses chez Enercoop. */
+function isEnercoopFullOffpeakDay(day: string): boolean {
+  const weekday = new Date(`${day}T00:00:00Z`).getUTCDay()
+  return weekday === 0 || weekday === 6 || isFrenchHoliday(day)
+}
+
+/** Heures creuses d'Enercoop : 0h-7h et 13h-16h l'hiver, 11h-17h l'été, week-ends et jours fériés entiers. */
+function isEnercoopOffpeak(day: string, hour: number, isWinter: boolean): boolean {
+  if (isEnercoopFullOffpeakDay(day)) return true
+  return isWinter ? hour < 7 || (hour >= 13 && hour < 16) : hour >= 11 && hour < 17
+}
+
+/** Libellé de la consommation au prix de pointe : heures pleines seules pour Enercoop, jour entier sinon. */
+export function peakDayLabel(breakdown: { enercoopPeakDays?: number | null } | null | undefined): string {
+  const days = breakdown?.enercoopPeakDays
+  if (days === null || days === undefined) return 'Jours de pointe'
+  return `Jours de pointe, heures pleines (${days} j)`
+}
+
+/**
+ * Coût de l'énergie d'une offre saisonnière. Les jours rouges du calendrier Tempo servent de jours de
+ * pointe, au jour civil : tous et en entier en général ; pour Enercoop, les 15 premiers de chaque saison
+ * et leurs seules heures pleines (le fournisseur ne publie pas ses jours).
+ */
 export function computeSeasonalCost(
   points: readonly ConsumptionPoint[],
   offer: SeasonalOffer,
@@ -89,28 +113,25 @@ export function computeSeasonalCost(
 
   const hasPeakDayPricing = offer.peak_day_price !== null && offer.peak_day_price !== undefined && offer.peak_day_price > 0
 
-  const isEnerocoopSpecialOffer = offer.name.includes('Flexi WATT') &&
-    (offer.name.includes('nuit & weekend') || offer.name.includes('2 saisons') || offer.name.includes('Pointe'))
+  const isEnercoop = isEnercoopTwoSeasonsOffer(offer, context.providerName)
+  const enercoopPeakDays = isEnercoop && hasPeakDayPricing
+    ? selectEjpPeakDays(points.map(point => point.dateOnly), context.colorOf, ENERCOOP_PEAK_DAYS_PER_SEASON)
+    : null
 
   points.forEach((item) => {
     const hour = item.hour || 0
     const kwh = item.value / 1000
     const itemIsWinter = isWinterSeason(item.date)
-    const tempoColor = context.colorOf(item.dateOnly)
-    const isRedDay = tempoColor === 'RED'
-    const itemIsWeekend = isWeekend(item.date)
+    const isOffpeak = isEnercoop
+      ? isEnercoopOffpeak(item.dateOnly, hour, itemIsWinter)
+      : isOffpeakHourInConfig(hour, context.offpeakConfigAt(item.dateOnly))
+    const isPeak = enercoopPeakDays
+      ? enercoopPeakDays.has(item.dateOnly) && !isOffpeak
+      : hasPeakDayPricing && context.colorOf(item.dateOnly) === 'RED'
 
-    if (hasPeakDayPricing && isRedDay) {
+    if (isPeak) {
       peakDayKwh += kwh
     } else {
-      let isOffpeak: boolean
-
-      if (isEnerocoopSpecialOffer) {
-        isOffpeak = getEnerocoopOffpeakHours(offer.name, hour, itemIsWeekend, itemIsWinter)
-      } else {
-        isOffpeak = isOffpeakHourInConfig(hour, context.offpeakConfigAt(item.dateOnly))
-      }
-
       if (isOffpeak) {
         if (itemIsWinter) {
           hcWinterKwh += kwh
@@ -131,5 +152,9 @@ export function computeSeasonalCost(
   const summerCost = (hcSummerKwh * (offer.hc_price_summer || 0)) + (hpSummerKwh * (offer.hp_price_summer || 0))
   const peakDayCost = hasPeakDayPricing ? (peakDayKwh * offer.peak_day_price!) : 0
   const energyCost = winterCost + summerCost + peakDayCost
-  return { hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh, winterCost, summerCost, peakDayCost, energyCost }
+  return {
+    hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh,
+    enercoopPeakDays: enercoopPeakDays?.size ?? null, isEnercoopTwoSeasons: isEnercoop,
+    winterCost, summerCost, peakDayCost, energyCost,
+  }
 }
