@@ -65,6 +65,7 @@ class PDLResponse(BaseModel):
     linked_production_pdl_id: Optional[str] = None  # Link to production PDL for combined graphs
     selected_offer_id: Optional[str] = None  # Selected energy offer ID
     shared_owner_email: Optional[str] = None  # Client : propriétaire d'un PDL partagé avec l'admin (MED-112)
+    contract_sources: Optional[dict] = None  # Client : origine de la puissance et des plages (MED-295)
 
 
 class CacheDeleteResponse(BaseModel):

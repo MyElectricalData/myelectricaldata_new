@@ -11,7 +11,7 @@ import re
 from datetime import date, datetime
 from typing import Any, Optional
 
-from .exporters.tariff import FULL_OFFPEAK_KEY, SEASONS_KEY
+from .exporters.tariff import FULL_OFFPEAK_KEY, MANUAL_KEY, SEASONS_KEY
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +132,7 @@ def merge_offpeak_hours(current: Any, new: Any) -> Any:
     Saisies du client, absentes du contrat Enedis : full_offpeak_weekdays est conservée
     quand la clé manque (une liste vide, envoyée explicitement, décoche tous les jours) ;
     "seasons" est conservée quand seules les plages changent, et retirée par "seasons": null/vide.
+    Les marques de saisie ("manual") suivent toujours `new` : absentes ou vides, il n'y en a plus.
     """
     if isinstance(new, list):
         new = {"ranges": new}
@@ -144,6 +145,8 @@ def merge_offpeak_hours(current: Any, new: Any) -> Any:
         new = {**new, SEASONS_KEY: old_seasons}
     elif SEASONS_KEY in new and not new[SEASONS_KEY]:
         new = {k: v for k, v in new.items() if k != SEASONS_KEY}
+    if MANUAL_KEY in new and not new[MANUAL_KEY]:
+        new = {k: v for k, v in new.items() if k != MANUAL_KEY}
     return new
 
 

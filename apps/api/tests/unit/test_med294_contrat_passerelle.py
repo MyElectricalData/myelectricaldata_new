@@ -11,7 +11,7 @@ from src.config import settings
 from src.services.exporters.tariff import parse_offpeak_ranges
 from src.services.sync import SyncService
 
-from .med294_support import HC, PLAGES, SAISONS, UTILISATEUR
+from .med294_support import HC, PLAGES, SAISONS, UTILISATEUR, hors_marques
 
 pytest_plugins = ("tests.unit.med294_support",)
 
@@ -33,13 +33,13 @@ async def test_contrat_confirme_puis_synchronise(banc):
     reponse = await banc.saisir(SAISIE)
     succes(reponse)
     attendu = (9, {**HC, "ranges": NOUVELLES_PLAGES, "full_offpeak_weekdays": [2]})
-    avant_sync = await banc.etat()
+    avant_sync = hors_marques(await banc.etat())
     async with banc.sessions() as db:
         await SyncService(db).sync_pdl_list(UTILISATEUR)
-    assert await banc.etat() == attendu
+    assert hors_marques(await banc.etat()) == attendu
     assert avant_sync == attendu
     banc.verifier_appels("GET", "PATCH", "GET")
-    assert gw.appels[1].corps == SAISIE
+    assert hors_marques(gw.appels[1].corps) == SAISIE
 
 
 async def test_deux_onglets_reponses_dans_le_desordre(banc, monkeypatch):
@@ -63,7 +63,7 @@ async def test_deux_onglets_reponses_dans_le_desordre(banc, monkeypatch):
     succes(await banc.saisir({"subscribed_power": 12}))
     succes(await premiere)
     assert gw.pdl["subscribed_power"] == 12
-    assert await banc.etat() == (12, HC)
+    assert hors_marques(await banc.etat()) == (12, HC)
 
 
 async def test_liste_de_plages_de_la_carte(banc):
@@ -72,8 +72,8 @@ async def test_liste_de_plages_de_la_carte(banc):
     succes(await banc.saisir({"offpeak_hours": NOUVELLES_PLAGES}))
     banc.verifier_appels("GET", "PATCH")
     attendu = {**HC, "ranges": NOUVELLES_PLAGES}
-    assert gw.pdl["offpeak_hours"] == attendu
-    assert await banc.etat() == (6, attendu)
+    assert hors_marques(gw.pdl["offpeak_hours"]) == attendu
+    assert hors_marques(await banc.etat()) == (6, attendu)
 
 
 async def test_saisons_connues_du_client_seul_conservees(banc):
@@ -83,7 +83,7 @@ async def test_saisons_connues_du_client_seul_conservees(banc):
     assert gw.pdl["offpeak_hours"]["ranges"] == NOUVELLES_PLAGES
     async with banc.sessions() as db:
         await SyncService(db).sync_pdl_list(UTILISATEUR)
-    assert await banc.etat() == (6, {**HC, "ranges": NOUVELLES_PLAGES})
+    assert hors_marques(await banc.etat()) == (6, {**HC, "ranges": NOUVELLES_PLAGES})
 
 
 async def test_plages_connues_du_client_seul_conservees(banc):
@@ -91,18 +91,20 @@ async def test_plages_connues_du_client_seul_conservees(banc):
     gw = banc.passerelle
     gw.pdl["offpeak_hours"] = None
     succes(await banc.saisir({"offpeak_hours": {**HC, "full_offpeak_weekdays": [5]}}))
-    assert gw.appels[1].corps == {"offpeak_hours": {"ranges": PLAGES, "full_offpeak_weekdays": [5]}}
+    assert hors_marques(gw.appels[1].corps) == {"offpeak_hours": {"ranges": PLAGES, "full_offpeak_weekdays": [5]}}
     async with banc.sessions() as db:
         await SyncService(db).sync_pdl_list(UTILISATEUR)
-    assert await banc.etat() == (6, {**HC, "full_offpeak_weekdays": [5]})
+    assert hors_marques(await banc.etat()) == (6, {**HC, "full_offpeak_weekdays": [5]})
 
 
 async def test_puissance_seule_malgre_les_heures_renvoyees(banc):
     reponse = await banc.saisir({"subscribed_power": 12, "offpeak_hours": HC})
     succes(reponse)
     banc.verifier_appels("GET", "PATCH")
-    assert banc.passerelle.appels[1].corps == {"subscribed_power": 12}
-    assert await banc.etat() == (12, HC)
+    # Les plages accompagnent la marque de la puissance : la passerelle les effacerait sans elles (MED-295)
+    envoye = hors_marques(banc.passerelle.appels[1].corps)
+    assert envoye == {"subscribed_power": 12, "offpeak_hours": {"ranges": PLAGES}}
+    assert hors_marques(await banc.etat()) == (12, HC)
 
 
 async def test_seuls_les_jours_modifies_partent_avec_les_plages(banc):
@@ -112,8 +114,8 @@ async def test_seuls_les_jours_modifies_partent_avec_les_plages(banc):
     saisie_hc = {**HC, "full_offpeak_weekdays": [1, 2]}
     succes(await banc.saisir({"offpeak_hours": saisie_hc}))
     banc.verifier_appels("GET", "PATCH")
-    assert gw.appels[1].corps == {"offpeak_hours": {"ranges": PLAGES, "full_offpeak_weekdays": [1, 2]}}
-    assert await banc.etat() == (6, {**saisie_hc, "seasons": nouvelles_saisons})
+    assert hors_marques(gw.appels[1].corps) == {"offpeak_hours": {"ranges": PLAGES, "full_offpeak_weekdays": [1, 2]}}
+    assert hors_marques(await banc.etat()) == (6, {**saisie_hc, "seasons": nouvelles_saisons})
 
 
 @pytest.mark.parametrize("renvoyer_plages", [False, True], ids=["omises", "identiques"])
@@ -126,7 +128,7 @@ async def test_retrait_explicite_preserve_les_plages_distantes(banc, renvoyer_pl
     saisie_hc = {"ranges": PLAGES, **suppression} if renvoyer_plages else suppression
     succes(await banc.saisir({"subscribed_power": 6, "offpeak_hours": saisie_hc}))
     banc.verifier_appels("GET", "PATCH")
-    envoye = gw.appels[1].corps
+    envoye = hors_marques(gw.appels[1].corps)
     assert set(envoye) == {"offpeak_hours"}
     hc = envoye["offpeak_hours"]
     assert set(hc) == {"ranges", *suppression}
@@ -138,8 +140,8 @@ async def test_retrait_explicite_preserve_les_plages_distantes(banc, renvoyer_pl
     else:
         assert hc["full_offpeak_weekdays"] == []
         attendu["full_offpeak_weekdays"] = []
-    assert gw.pdl["offpeak_hours"] == attendu
-    assert await banc.etat() == (6, attendu)
+    assert hors_marques(gw.pdl["offpeak_hours"]) == attendu
+    assert hors_marques(await banc.etat()) == (6, attendu)
 
 
 @pytest.mark.parametrize("corps", [{}, {"subscribed_power": None, "offpeak_hours": None}])
@@ -147,7 +149,7 @@ async def test_saisie_vide(banc, corps):
     """Témoin, une saisie vide conserve le contrat."""
     succes(await banc.saisir(corps))
     banc.verifier_appels()
-    assert await banc.etat() == (6, HC)
+    assert hors_marques(await banc.etat()) == (6, HC)
 
 
 async def test_mode_serveur(banc, monkeypatch):
@@ -155,7 +157,7 @@ async def test_mode_serveur(banc, monkeypatch):
     monkeypatch.setattr(settings, "SERVER_MODE", True)
     succes(await banc.saisir(SAISIE))
     banc.verifier_appels()
-    assert await banc.etat() == (9, {**HC, "ranges": NOUVELLES_PLAGES})
+    assert hors_marques(await banc.etat()) == (9, {**HC, "ranges": NOUVELLES_PLAGES})
 
 
 @pytest.mark.parametrize("serveur", [False, True], ids=["client", "serveur"])
@@ -167,7 +169,7 @@ async def test_pdl_local_introuvable(banc, monkeypatch, serveur):
     assert reponse.json()["success"] is False
     assert reponse.json()["error"]["code"] == "PDL_NOT_FOUND"
     banc.verifier_appels()
-    assert await banc.etat() == (6, HC)
+    assert hors_marques(await banc.etat()) == (6, HC)
 
 
 @pytest.mark.parametrize("modification", [

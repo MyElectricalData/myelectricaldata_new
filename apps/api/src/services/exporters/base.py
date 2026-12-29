@@ -137,7 +137,8 @@ class BaseExporter(ABC):
           puis PDL.pricing_option (option de la passerelle). ContractData.pricing_option n'est qu'un repli :
           en mode client, il porte le code d'acheminement Enedis (distribution_tariff, ex. BTINFMUDT), pas
           l'option fournisseur.
-        - Plages HC et puissance : ContractData (cache contrat Enedis du mode client), sinon PDL.
+        - Plages HC et puissance : saisie marquée de l'utilisateur, sinon ContractData (cache contrat Enedis du
+          mode client), sinon PDL : règle unique de effective_contract.effective_values (MED-295).
           Plages lues quel que soit leur format de stockage (cf. tariff.parse_offpeak_ranges).
         - Offre choisie EDF Zen Flex : plages HC de la grille fournisseur (hc_schedules de l'offre,
           sinon 13h-18h et 20h-8h), pas celles du contrat Enedis, et profil HC/HP quelle que soit
@@ -153,6 +154,7 @@ class BaseExporter(ABC):
         from ...models.energy_provider import EnergyOffer
         from ...models.pdl import PDL
         from ..custom_offers import is_custom_provider
+        from ..effective_contract import effective_values
 
         result = await db.execute(
             select(PDL.pricing_option, PDL.offpeak_hours, PDL.subscribed_power, PDL.selected_offer_id).where(
@@ -167,15 +169,17 @@ class BaseExporter(ABC):
         )
         contract = result.first()
 
-        offpeak_ranges = parse_offpeak_ranges(contract.offpeak_hours) if contract else []
-        if not offpeak_ranges and pdl_data:
-            offpeak_ranges = parse_offpeak_ranges(pdl_data.offpeak_hours)
-        full_days: frozenset[int] = frozenset()
-        if contract and contract.offpeak_hours:
+        subscribed_power, offpeak_ranges = effective_values(
+            pdl_data.subscribed_power if pdl_data else None,
+            pdl_data.offpeak_hours if pdl_data else None,
+            contract.subscribed_power if contract else None,
+            contract.offpeak_hours if contract else None,
+        )
+        # Jours entièrement creux : saisis dans le client, Enedis ne les fournit pas. ContractData n'est lu que si
+        # le PDL n'en dit rien.
+        full_days = parse_full_offpeak_days(pdl_data.offpeak_hours) if pdl_data else frozenset()
+        if not full_days and contract:
             full_days = parse_full_offpeak_days(contract.offpeak_hours)
-        if not full_days and pdl_data:
-            full_days = parse_full_offpeak_days(pdl_data.offpeak_hours)
-        subscribed_power = (contract and contract.subscribed_power) or (pdl_data and pdl_data.subscribed_power) or None
 
         offer = None
         selected_offer_id = getattr(pdl_data, "selected_offer_id", None) if pdl_data else None

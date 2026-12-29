@@ -29,6 +29,15 @@ SAISONS = {"summer": ["12:00-14:00"], "winter": PLAGES}
 HC = {"ranges": PLAGES, "seasons": SAISONS, "full_offpeak_weekdays": [6]}
 
 
+def hors_marques(contrat):
+    """Même contrat sans les marques de saisie (clé « manual »), couvertes par les tests MED-295."""
+    if isinstance(contrat, tuple):
+        return tuple(hors_marques(champ) for champ in contrat)
+    if not isinstance(contrat, dict):
+        return contrat
+    return {cle: hors_marques(valeur) for cle, valeur in contrat.items() if cle != "manual"}
+
+
 @dataclass
 class Appel:
     methode: str
