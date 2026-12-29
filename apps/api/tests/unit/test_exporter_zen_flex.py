@@ -226,6 +226,7 @@ async def test_mqtt_zen_flex_data(db: AsyncSession) -> None:
     assert data == {
         "today": {"day_type": "SOBRIETE", "date": TODAY.isoformat()},
         "tomorrow": {"day_type": "ECO", "date": TOMORROW.isoformat()},
+        "remaining": {"sobriete": None, "eco": None},  # calendrier de l'année incomplet
     }
     json.dumps(data)
 
@@ -243,7 +244,36 @@ async def test_mqtt_zen_flex_without_calendar(db: AsyncSession) -> None:
     assert data == {
         "today": {"day_type": "UNKNOWN", "date": TODAY.isoformat()},
         "tomorrow": {"day_type": "UNKNOWN", "date": TOMORROW.isoformat()},
+        "remaining": {"sobriete": None, "eco": None},
     }
+
+
+async def test_mqtt_remaining_matches_home_assistant(db: AsyncSession) -> None:
+    """Même décompte que les capteurs Home Assistant, demain annoncé compris"""
+    sobriete = {date(2025, 1, 6) + timedelta(days=n) for n in range(11)} | {TOMORROW}
+    await add_days(db, full_year(TOMORROW, sobriete))
+    data = await make_mqtt_exporter()._get_zen_flex_data(db)
+    assert data["remaining"] == {"sobriete": 8, "eco": 7}
+
+    messages = await ha_messages(db)
+    base = "homeassistant/sensor/myelectricaldata_edf"
+    for kind, remaining in data["remaining"].items():
+        assert messages[f"{base}/zen_flex_remaining_{kind}/state"] == str(remaining)
+
+
+async def test_mqtt_uses_paris_day_at_new_year(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """31/12 à 23 h 30 UTC : déjà le 1er janvier à Paris"""
+
+    class NewYear(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:  # type: ignore[override]
+            return datetime(2026, 12, 31, 23, 30, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(mqtt, "datetime", NewYear)
+    await add_days(db, {date(2026, 12, 31): ZenFlexDayType.SOBRIETE, date(2027, 1, 1): ZenFlexDayType.ECO})
+    data = await make_mqtt_exporter()._get_zen_flex_data(db)
+    assert data["today"] == {"day_type": "ECO", "date": "2027-01-01"}
+    assert data["remaining"] == {"sobriete": 20, "eco": 344}
 
 
 async def test_ha_zen_flex_follows_entity_prefix(db: AsyncSession) -> None:

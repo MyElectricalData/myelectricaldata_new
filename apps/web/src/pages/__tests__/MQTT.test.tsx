@@ -65,7 +65,7 @@ describe('Configuration MQTT', () => {
     const chemins = [
       '<pdl>/consumption/daily', '<pdl>/consumption/stats', '<pdl>/production/daily', '<pdl>/production/stats', '<pdl>/power/stats',
       'tempo/today', 'tempo/tomorrow', 'tempo/remaining',
-      'zen_flex/today', 'zen_flex/tomorrow', 'ecowatt/today', 'status',
+      'zen_flex/today', 'zen_flex/tomorrow', 'zen_flex/remaining', 'ecowatt/today', 'status',
     ]
     const lignes = () => Array.from(apercuTopics().querySelectorAll('p'), p => p.textContent?.trim().split(/\s/)[0]).sort()
     const attendus = (paths: string[]) => paths.map(chemin => `myelectricaldata/${chemin}`).sort()
@@ -86,7 +86,7 @@ describe('Configuration MQTT', () => {
     await ouvrirNouvelleConfiguration()
     fireEvent.change(screen.getByPlaceholderText('myelectricaldata'), { target: { value: 'maison' } })
     const lignes = Array.from(apercuTopics().querySelectorAll('p'))
-    expect(lignes.length).toBe(12)
+    expect(lignes.length).toBe(13)
     for (const ligne of lignes) expect(ligne.textContent).toMatch(/^maison\//)
     expect(screen.getByText((_, element) => element?.tagName === 'P' && element.textContent === 'Exemple: maison/12345678901234/consumption/stats')).toBeInTheDocument()
   })
@@ -148,7 +148,7 @@ describe('Configuration MQTT', () => {
     expect(vi.mocked(exportApi.createConfig).mock.calls[0][0]).toEqual(expect.objectContaining({ name: 'MQTT', export_type: 'mqtt', config: expect.objectContaining({ broker: 'broker.local' }), is_enabled: true, export_interval_minutes: 30, export_consumption: true, export_production: true, export_detailed: false }))
   })
 
-  it('affiche les cases décochées et dix topics pour une configuration sans données', async () => {
+  it('affiche les cases décochées et onze topics pour une configuration sans données', async () => {
     const sansDonnees = { ...config, export_consumption: false, export_production: false, export_detailed: false }
     vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [sansDonnees], count: 1 }))
     vi.mocked(exportApi.getConfig).mockResolvedValue(ok(sansDonnees))
@@ -162,7 +162,7 @@ describe('Configuration MQTT', () => {
     expect(lignes.sort()).toEqual([
       '<pdl>/consumption/stats', '<pdl>/production/stats', '<pdl>/power/stats',
       'tempo/today', 'tempo/tomorrow', 'tempo/remaining',
-      'zen_flex/today', 'zen_flex/tomorrow', 'ecowatt/today', 'status',
+      'zen_flex/today', 'zen_flex/tomorrow', 'zen_flex/remaining', 'ecowatt/today', 'status',
     ].map(chemin => `maison/${chemin}`).sort())
   })
 })
