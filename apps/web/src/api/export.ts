@@ -44,6 +44,8 @@ export interface HomeAssistantConfig {
   energy_enabled?: boolean
   // Energy Dashboard scheduling (indépendant du MQTT)
   energy_interval_minutes?: number | null
+  // Écrit par le serveur, par PDL : séries du panneau Énergie changées, jusqu'à la fermeture dans la page (MED-293)
+  series_changes?: Record<string, string>
 }
 
 export interface MQTTConfig {
@@ -225,6 +227,8 @@ export interface HAStatisticsImportResponse {
   errors: string[]
   // Jours manquants des calendriers Tempo / Zen Flex
   warnings?: string[]
+  // Aussi dans warnings : gardés par le serveur jusqu'à leur fermeture
+  series_changes?: Record<string, string>
 }
 
 export interface HAImportProgressEvent {
@@ -276,6 +280,7 @@ export interface ExportRunCompleteEvent {
     cost: number
     production: number
     warnings?: string[]
+    series_changes?: Record<string, string>
   }
   errors?: string[] | null
 }
@@ -314,6 +319,15 @@ export const exportApi = {
    */
   deleteConfig: (configId: string) => {
     return apiClient.delete<{ message: string }>(`/export/configs/${configId}`)
+  },
+
+  /**
+   * Close the « energy series changed » notice of a PDL (Home Assistant)
+   */
+  dismissSeriesChange: (configId: string, usagePointId: string) => {
+    return apiClient.delete<{ series_changes: Record<string, string> }>(
+      `/export/configs/${configId}/series-changes/${usagePointId}`
+    )
   },
 
   /**

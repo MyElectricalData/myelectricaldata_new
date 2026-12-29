@@ -50,13 +50,13 @@ Structure de donnees pour une offre:
 ### Corriger le type d'une offre au catalogue (issue #256, MED-193)
 
 Le type d'une offre ne change pas que le catalogue : choisir une offre recopie son type dans
-`pdls.pricing_option`, et l'export (Home Assistant, MQTT, VictoriaMetrics) lit `pdl.pricing_option`
-AVANT `offer.offer_type`. Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche en heures creuses.
+`pdls.pricing_option`. Les exports du client (Home Assistant, MQTT, VictoriaMetrics) lisent d'abord l'offre
+choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293). Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche en heures creuses.
 
 - `PUT /energy/offers/{id}` et une contribution `UPDATE_OFFER` qui changent `offer_type` recalent aussi
   les PDL qui ont choisi l'offre ET portent encore l'ancien type. Un PDL passe a la main sur une autre
-  option, ou sans option, n'est pas touche. Le client auto-heberge suit au prochain `sync_pdl_list`
-  (l'option du PDL vient de la passerelle).
+  option, ou sans option, n'est pas touche. Le client auto-heberge suit a la prochaine synchro des offres
+  (offre choisie dans le client) ou au prochain `sync_pdl_list` (option de la passerelle).
 - Une contribution de nouvelle offre est refusee (`INVALID_DATA`, avant toute ecriture, aussi en lot)
   quand son nom existe deja chez le meme fournisseur sous une option week-end (`HC_NUIT_WEEKEND`,
   `HC_WEEKEND`, `BASE_WEEKEND`, `WEEKEND`) et qu'elle n'en est pas une : la cloture d'une grille filtre

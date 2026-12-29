@@ -10,7 +10,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from src.services.exporters.home_assistant import HomeAssistantExporter
 from src.services.exporters.tariff import TariffProfile
+from .med293_support import PRM, Client, client_local as client_local
 from tests.unit.test_export_option_offre_choisie import contract, fake_db, make_exporter, offer, pdl
 
 
@@ -41,9 +43,13 @@ async def test_offre_choisie_sans_avertissement_sur_le_code_du_contrat(caplog: p
     assert "non reconnue" not in caplog.text
 
 
-async def test_option_base_du_pdl_l_emporte_sur_une_offre_hc_hp() -> None:
-    profile, _, _ = await contract_info(fake_db(pdl("BASE"), None, offer("HC_HP", "HC")))
-    assert profile == TariffProfile("BASE")
+async def test_offre_hc_hp_choisie_sur_option_base(client: Client) -> None:
+    await client.choisir("HC_HP")
+    client.pdl.pricing_option = "BASE"
+    await client.db.delete(client.contrat)
+    await client.db.commit()
+    profile, _, _ = await HomeAssistantExporter({})._get_pdl_contract_info(client.db, PRM)
+    assert profile == TariffProfile("HC_HP")
 
 
 async def test_offre_introuvable_garde_le_code_du_contrat() -> None:

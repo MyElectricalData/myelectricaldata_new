@@ -21,7 +21,7 @@ const tempoOffer: EnergyOffer = {
   tempo_red_hc: 1, tempo_red_hp: 2,
 }
 
-function renderCalcs(readings: MeasureReading[]) {
+function renderCalcs(readings: MeasureReading[], details = pdlDetails) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const measure = buildMeasure(readings, { grandeurMetier: 'CONS', unite: 'Wh', pas: 'PT30M' })
   const response: APIResponse<EnedisMeasure> = { success: true, data: measure, timestamp: TS }
@@ -30,7 +30,7 @@ function renderCalcs(readings: MeasureReading[]) {
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   )
   return renderHook(() => useConsumptionEuroCalcs({
-    selectedPDL: PDL_ID, selectedPDLDetails: pdlDetails, selectedOffer: tempoOffer, hcHpCalculationTrigger: 0,
+    selectedPDL: PDL_ID, selectedPDLDetails: details, selectedOffer: tempoOffer, hcHpCalculationTrigger: 0,
   }), { wrapper })
 }
 
@@ -65,6 +65,17 @@ describe('useConsumptionEuroCalcs : journée Tempo', () => {
       expect(period.hpCost).toBeCloseTo(3.2)
       // Les deux premières mesures sont bleues, les deux suivantes sont rouges.
       expect(period.hcCost).toBeCloseTo(4.2)
+    })
+  })
+
+  it('compte 22 h-6 h même quand le PDL a d’autres plages (MED-293, #294)', async () => {
+    const { result } = renderCalcs([
+      { date: '2026-01-14T06:30:00', value: 4000 },
+      { date: '2026-01-14T22:30:00', value: 2000 },
+    ], { offpeak_hours: { ranges: ['23:00-07:00'] } } as unknown as PDL)
+    await waitFor(() => {
+      expect(result.current.yearlyCosts[0].hcKwh).toBe(2)
+      expect(result.current.yearlyCosts[0].hpKwh).toBe(4)
     })
   })
 

@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.68.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.2...2.68.3) (2026-12-28)
+
+### Bug Fixes
+
+* **offers:** MED-290 / panne de lecture signalée aussitôt, document refusé libéré ([9f799be](https://github.com/MyElectricalData/myelectricaldata_new/commit/9f799be1b51970221da96e953049c064258961ac))
+
+### Performance
+
+* **offers:** MED-290 / documents d'un fournisseur lus deux à la fois ([a6224f2](https://github.com/MyElectricalData/myelectricaldata_new/commit/a6224f2f64eecacf71bdc6a9a0af1e0ea0bea08b))
+* **offers:** MED-290 / lecture des grilles PDF deux fois moins coûteuse ([9217d9e](https://github.com/MyElectricalData/myelectricaldata_new/commit/9217d9eacf63554332dd35fbe2dd6feedb5ee801))
+
 ## [2.68.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.1...2.68.2) (2026-12-28)
 
 ### Bug Fixes

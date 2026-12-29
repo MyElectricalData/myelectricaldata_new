@@ -34,6 +34,7 @@ from .edf_zen_flex import OFFER_START, paris_today
 from .consumption_france_cache import invalidate_consumption_france_cache
 from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
+from .exporters.tariff import effective_option
 from .upsert import (
     ENERGY_KEY,
     conflict_target,
@@ -459,6 +460,41 @@ def _cached_pdl_list(max_age: timedelta | None) -> dict[str, Any] | None:
     return response if datetime.now(UTC) - fetched_at < max_age else None
 
 
+def listed_pdl(usage_point_id: str) -> dict[str, Any] | None:
+    """PDL tel que donné par la dernière liste lue à la passerelle, quel que soit son âge
+
+    None s'il n'y est pas : client redémarré sans liste depuis, ou PDL partagé (relu à chaque passage).
+    """
+    listed = _pdl_list_cache[1].get("usage_points", []) if _pdl_list_cache else []
+    return next((item for item in listed if item.get("usage_point_id") == usage_point_id), None)
+
+
+def restore_gateway_option(pdl: PDL) -> None:
+    """Offre retirée d'un PDL (mode client) : l'option redevient celle de la passerelle, sans attendre la synchro
+
+    La synchro garde le type de l'offre choisie dans l'option (issue #294) : elle resterait sinon exportée après le
+    retrait. PDL absent de la dernière liste : option inchangée, la synchro suivante corrige.
+    """
+    remote = listed_pdl(pdl.usage_point_id)
+    if remote is not None:
+        pdl.pricing_option = remote.get("pricing_option")
+
+
+def option_after_base_offer(pdl: PDL, previous_offer_type: str | None, offer_type: str) -> str | None:
+    """Option d'un PDL dont on vient de choisir une offre à prix unique du catalogue (mode client, issue #294)
+
+    Le choix ne retire pas la ventilation HC/HP ou Tempo de la passerelle (cf. effective_option) : l'option est
+    reprise de la dernière liste lue. PDL absent de cette liste (cf. listed_pdl) : l'option du PDL, sauf si elle
+    vient de l'offre précédente. La synchro suivante corrige.
+    """
+    remote = listed_pdl(pdl.usage_point_id)
+    if remote is not None:
+        gateway_option = remote.get("pricing_option")
+    else:
+        gateway_option = None if pdl.pricing_option == previous_offer_type else pdl.pricing_option
+    return effective_option(gateway_option, offer_type)
+
+
 # Verrous globaux pour éviter les syncs concurrentes
 _energy_sync_lock = asyncio.Lock()
 
@@ -567,24 +603,16 @@ class SyncService:
         self.db = db
         self.adapter = get_med_adapter()
 
-    async def _custom_offer_type(self, offer_id: str | None) -> str | None:
-        """Type de l'offre choisie si c'est une offre aux prix saisis, sinon None"""
-        if not offer_id:
-            return None
-        offer = await self.db.get(EnergyOffer, offer_id)
-        if offer is None or not is_custom_provider(offer.provider_id):
-            return None
-        return str(offer.offer_type)
-
     async def _apply_remote_fields(self, pdl: PDL, remote: dict[str, Any]) -> None:
         """Recopie sur un PDL local les champs servis par la passerelle (PDL du compte ou partagé)."""
         pdl.name = remote.get("name", pdl.name)
         pdl.subscribed_power = remote.get("subscribed_power")
-        # Une offre aux prix saisis fixe l'option : on la saisit justement quand le contrat
-        # diffère de la passerelle
-        pdl.pricing_option = (
-            await self._custom_offer_type(pdl.selected_offer_id)
-            or remote.get("pricing_option")
+        # L'offre choisie dans le client fixe l'option, même règle que les exports (issue #294)
+        offer = await self.db.get(EnergyOffer, pdl.selected_offer_id) if pdl.selected_offer_id else None
+        pdl.pricing_option = effective_option(
+            remote.get("pricing_option"),
+            offer.offer_type if offer else None,
+            custom_offer=offer is not None and is_custom_provider(offer.provider_id),
         )
         pdl.has_consumption = remote.get("has_consumption", True)
         pdl.has_production = remote.get("has_production", False)

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { exportApi } from '@/api/export'
 import type { ExportConfig, ExportRunCompleteEvent, HomeAssistantConfig } from '@/api/export'
@@ -13,6 +13,7 @@ vi.mock('@/api/export', () => ({
     readMetrics: vi.fn(),
     runExportWithProgress: vi.fn(),
     importHAStatisticsWithProgress: vi.fn(),
+    dismissSeriesChange: vi.fn(),
   },
 }))
 vi.mock('@/api/pdl', () => ({ pdlApi: { list: vi.fn().mockResolvedValue({ success: true, data: [] }) } }))
@@ -73,5 +74,58 @@ describe('Avertissements de l\'export Home Assistant', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Importer les statistiques' }))
     expect(toast.success).toHaveBeenCalledOnce()
     expect(toast.warning).toHaveBeenCalledWith(AVERTISSEMENT, { duration: 0 })
+  })
+})
+
+describe('Séries du panneau Énergie changées (MED-293, #294)', () => {
+  const PDL = '99999999999991'
+  const CHANGEMENT = `${PDL} : l'offre choisie change les séries du panneau Énergie`
+  const avecChangement = { ...config, config: { ...haConfig, series_changes: { [PDL]: CHANGEMENT } } }
+
+  it('affiche le changement gardé par un import planifié, jusqu\'à sa fermeture', async () => {
+    vi.mocked(exportApi.getConfig).mockResolvedValue(ok(avecChangement))
+    vi.mocked(exportApi.dismissSeriesChange).mockResolvedValue(ok({ series_changes: {} }))
+    afficherPage()
+    expect(await screen.findByText(CHANGEMENT)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: `Fermer l'avertissement du PDL ${PDL}` }))
+    await waitFor(() => expect(screen.queryByText(CHANGEMENT)).not.toBeInTheDocument())
+    expect(exportApi.dismissSeriesChange).toHaveBeenCalledWith('ha-1', PDL)
+  })
+
+  it('garde le changement à l\'écran quand sa fermeture échoue', async () => {
+    vi.mocked(exportApi.getConfig).mockResolvedValue(ok(avecChangement))
+    vi.mocked(exportApi.dismissSeriesChange).mockRejectedValue(new Error('réseau'))
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: `Fermer l'avertissement du PDL ${PDL}` }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
+    expect(screen.getByText(CHANGEMENT)).toBeInTheDocument()
+  })
+
+  it('n\'affiche qu\'une fois le changement d\'un import lancé dans la page', async () => {
+    vi.mocked(exportApi.importHAStatisticsWithProgress).mockImplementation((_id, _clear, _delay, _chunk, _inc, _progress, onComplete) => {
+      onComplete({
+        success: true, message: 'ok', consumption: 24, cost: 24, production: 0, errors: [],
+        warnings: [AVERTISSEMENT, CHANGEMENT], series_changes: { [PDL]: CHANGEMENT },
+      })
+      return {} as EventSource
+    })
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Importer les statistiques' }))
+    expect(await screen.findAllByText(CHANGEMENT)).toHaveLength(1)
+    expect(toast.warning).toHaveBeenCalledOnce()
+    expect(toast.warning).toHaveBeenCalledWith(AVERTISSEMENT, { duration: 0 })
+  })
+
+  it('n\'affiche qu\'une fois le changement d\'un export exécuté dans la page', async () => {
+    vi.mocked(exportApi.runExportWithProgress).mockImplementation((_id, _progress, onComplete) => {
+      const fin = resultat([CHANGEMENT])
+      onComplete({ ...fin, energy_dashboard: { ...fin.energy_dashboard!, series_changes: { [PDL]: CHANGEMENT } } })
+      return {} as EventSource
+    })
+    afficherPage()
+    fireEvent.click(await screen.findByRole('button', { name: 'Exécuter' }))
+    expect(await screen.findByText('Export terminé')).toBeInTheDocument()
+    expect(screen.getAllByText(CHANGEMENT)).toHaveLength(1)
+    expect(screen.queryByText('Avertissements :')).not.toBeInTheDocument()
   })
 })

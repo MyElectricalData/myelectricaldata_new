@@ -188,8 +188,8 @@ async def find_same_day_offer(
 async def propagate_offer_type(db: AsyncSession, offer_id: str, old_type: str | None, new_type: str | None) -> None:
     """Recale sur le nouveau type les PDL qui ont choisi l'offre et portent encore l'ancien (issue #256).
 
-    Le choix d'une offre recopie son type dans pdls.pricing_option, que l'export lit avant le type de
-    l'offre : sans cette propagation, corriger le type au catalogue laisse les PDL abonnés sur l'ancien.
+    Le choix d'une offre recopie son type dans pdls.pricing_option, que la passerelle sert à ses clients :
+    sans cette propagation, corriger le type au catalogue laisse les PDL abonnés sur l'ancien.
     Un PDL passé à la main sur une autre option (ou sans option) n'est pas touché.
     """
     if new_type == old_type or old_type is None:
@@ -731,12 +731,18 @@ async def delete_custom_offer(
     current_user: User = Depends(require_not_demo),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
-    """Supprime une offre aux prix saisis ; les PDL qui l'avaient choisie n'ont plus d'offre"""
+    """Supprime une offre aux prix saisis ; les PDL qui l'avaient choisie n'ont plus d'offre et reprennent l'option
+    de la passerelle"""
+    from ..services.sync import restore_gateway_option
+
     _require_client_mode()
     offer = await get_custom_offer(db, offer_id)
     if offer is None:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offre aux prix saisis introuvable"))
-    await db.execute(update(PDL).where(PDL.selected_offer_id == offer_id).values(selected_offer_id=None))
+    for pdl in (await db.execute(select(PDL).where(PDL.selected_offer_id == offer_id))).scalars():
+        restore_gateway_option(pdl)
+        pdl.selected_offer_id = None
+    await db.flush()
     await db.delete(offer)
     await db.commit()
     return APIResponse(success=True, data={"message": "Offre supprimée"})
@@ -1864,7 +1870,7 @@ async def update_offer(
         for field in ("name", "offer_type", "description", "is_active", "hc_schedules"):
             if field in offer_data:
                 setattr(offer, field, offer_data[field])
-        # Les PDL qui ont choisi l'offre suivent son type (l'export lit pdl.pricing_option en premier)
+        # Les PDL qui ont choisi l'offre suivent son type (pdl.pricing_option est servi aux clients)
         await propagate_offer_type(db, offer.id, old_type, offer.offer_type)
         if "offer_url" in offer_data:
             offer.offer_url = safe_offer_url(offer_data["offer_url"])

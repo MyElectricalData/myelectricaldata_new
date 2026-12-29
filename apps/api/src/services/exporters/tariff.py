@@ -35,7 +35,8 @@ logger = logging.getLogger(__name__)
 
 TariffFamily = Literal["BASE", "HC_HP", "TEMPO"]
 
-# Plage par défaut quand le contrat ne fournit aucune plage : 22h00 - 6h00
+# Plage par défaut quand le contrat ne fournit aucune plage : 22h00 - 6h00 (ce sont aussi les heures creuses
+# de l'option Tempo, les mêmes pour tous)
 DEFAULT_OFFPEAK_RANGES: list[tuple[int, int]] = [(22 * 60, 6 * 60)]
 # EDF Zen Week-End Option Flex : 17 h creuses par jour, tous les jours, HP de 8h à 13h et de 18h à 20h
 # (présentation EDF de l'offre ; grille fournisseur, distincte des plages HC du contrat Enedis)
@@ -179,20 +180,42 @@ def tariff_profile(pricing_option: str | None) -> TariffProfile:
     return TariffProfile("BASE")
 
 
-def tempo_prices_apply(pricing_option: str | None, offer_type: str | None) -> bool:
-    """Coûts au prix de la couleur Tempo du jour (carte Linky, calendrier Tempo à la demande)
+def is_tempo(option: str | None) -> bool:
+    """Option ou type d'offre Tempo ("TEMPO", "EDF TEMPO"…)"""
+    return "TEMPO" in (option or "").upper()
 
-    Vrai pour une option Tempo, et pour une offre CHOISIE Tempo sur un PDL sans option ou à option
-    HC/HP (issue #280) : l'offre n'a que ses 6 prix couleur × HC/HP, un coût HC/HP serait à -1.
-    Une option BASE garde la priorité : sans heures creuses, aucun coût Tempo n'est calculé.
-    Sans tariff_profile : aucun avertissement « option non reconnue » à chaque appel.
+
+def has_periods(option: str | None) -> bool:
+    """Option ou type d'offre à plusieurs périodes (HC/HP ou Tempo) ; faux pour BASE, vide ou inconnu
+
+    Sans tariff_profile : aucun avertissement « option non reconnue » pour une simple question.
     """
-    option = (pricing_option or "").strip().upper()
-    if "TEMPO" in option:
-        return True
-    if "TEMPO" not in (offer_type or "").upper():
-        return False
-    return not option or option in _HC_HP_OPTIONS or option in _WEEKEND_OFFPEAK_OPTIONS
+    normalized = (option or "").strip().upper()
+    return is_tempo(normalized) or normalized in _HC_HP_OPTIONS or normalized in _WEEKEND_OFFPEAK_OPTIONS
+
+
+def effective_option(
+    pdl_option: str | None,
+    offer_type: str | None,
+    contract_option: str | None = None,
+    *,
+    custom_offer: bool = False,
+) -> str | None:
+    """Option tarifaire réelle d'un PDL (issue #294), règle unique des exports, des calendriers et de la synchro
+
+    1. L'offre choisie dans le client l'emporte sur l'option de la passerelle : celle-ci vient d'un choix fait
+       sur le site de la passerelle, pas d'Enedis, et peut être périmée.
+    2. Exception : une offre à prix unique ne retire pas une ventilation HC/HP ou Tempo existante. Les séries
+       gardent leur nom, chaque période est au prix unique de l'offre. Un type inconnu de cette version du client
+       non plus : renommer les séries pour une offre qu'on ne sait pas lire serait pire. Une offre aux prix saisis
+       (custom_offer) impose toujours son type : on la saisit justement quand le contrat diffère de la passerelle.
+    3. Sans offre : l'option du PDL, puis le contrat (code d'acheminement Enedis, le plus souvent non reconnu).
+    """
+    if not offer_type:
+        return pdl_option or contract_option or None
+    if not custom_offer and not has_periods(offer_type) and has_periods(pdl_option):
+        return pdl_option
+    return offer_type
 
 
 # "22:00-06:00", "22H00-6H00", "2h30 - 6h30", "22H-6H" : une plage par correspondance
