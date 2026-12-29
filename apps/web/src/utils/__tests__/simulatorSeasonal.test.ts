@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { offpeakConfigResolver } from '../offpeakHours'
-import { computeSeasonalCost, type SeasonalContext } from '../simulatorSeasonal'
+import { computeSeasonalCost, isEnercoopTwoSeasonsOffer, peakDayLabel, type SeasonalContext } from '../simulatorSeasonal'
 
 const deuxSaisons = {
   offer_type: 'SEASONAL', name: 'FlexiWatt 2 saisons',
@@ -171,5 +171,23 @@ describe('Règles des offres saisonnières Enercoop', () => {
     const cout = computeSeasonalCost(points, offre, contexte('Enercoop', rougesJanvier))
     expect.soft(cout).toMatchObject({ hcWinterKwh: 2168, hpWinterKwh, hcSummerKwh: 2490, hpSummerKwh: 2646, peakDayKwh })
     expect(cout.energyCost).toBeCloseTo(euros, 3)
+  })
+})
+
+describe('Libellés et périmètre des offres Enercoop', () => {
+  it('annonce les heures pleines et le nombre de jours retenus pour Enercoop seulement', () => {
+    const points = rougesJanvier.flatMap(journee)
+    expect(peakDayLabel(computeSeasonalCost(points, pointeMobile, contexte('Enercoop', rougesJanvier))))
+      .toBe('Jours de pointe, heures pleines (15 j)')
+    const autre = { ...pointeMobile, name: 'Offre saisonnière à pointe' }
+    expect(peakDayLabel(computeSeasonalCost(points, autre, contexte('Alterna', rougesJanvier)))).toBe('Jours de pointe')
+    expect(peakDayLabel(undefined)).toBe('Jours de pointe')
+  })
+
+  it.each([
+    ['EDF', 'SEASONAL', 'Zen Week-End Option Flex'], ['Enercoop', 'HC_NUIT_WEEKEND', 'FlexiWatt Nuit & Week-end'],
+    ['Octopus Energy', 'SEASONAL', 'Eco Fixe HPHC'],
+  ])('écarte %s %s « %s »', (fournisseur, offer_type, name) => {
+    expect(isEnercoopTwoSeasonsOffer({ offer_type, name }, fournisseur)).toBe(false)
   })
 })

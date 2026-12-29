@@ -1899,7 +1899,7 @@ export default function Simulator() {
         detailY += 5
         if (result.offer?.peak_day_price) {
           pdf.setFont('helvetica', 'bold')
-          pdf.text('Jours de pointe:', margin + 3, detailY)
+          pdf.text(`${peakDayLabel(result.breakdown)}:`, margin + 3, detailY)
           pdf.setFont('helvetica', 'normal')
           detailY += 5
           pdf.text(`  ${formatPrice(result.offer.peak_day_price, 5)} € / kWh`, margin + 3, detailY)
@@ -3578,7 +3578,7 @@ export default function Simulator() {
                                           {result.offer.peak_day_price && (
                                             <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                               <div className="flex justify-between items-center">
-                                                <span className="text-sm text-red-600 dark:text-red-400 font-medium">⚡ Jours de pointe</span>
+                                                <span className="text-sm text-red-600 dark:text-red-400 font-medium">⚡ {peakDayLabel(result.breakdown)}</span>
                                                 <span className="text-sm font-bold text-red-800 dark:text-red-200">{formatPrice(result.offer.peak_day_price, 5)} €/kWh</span>
                                               </div>
                                             </div>
