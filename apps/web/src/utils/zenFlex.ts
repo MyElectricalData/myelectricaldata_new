@@ -110,25 +110,60 @@ export function buildZenFlexCalendar(days: ReadonlyArray<{ date: string; day_typ
   return map
 }
 
-/**
- * Saison Zen Flex d'un jour YYYY-MM-DD : du 1er novembre au 31 octobre (l'offre démarre le 01/11/2023,
- * les jours Sobriété tombent en hiver). Clé « 2025/2026 » pour un jour entre le 01/11/2025 et le 31/10/2026.
- */
-export function zenFlexSeasonKey(day: string): string {
-  const [year, month] = day.split('-').map(Number)
-  const start = month >= 11 ? year : year - 1
-  return `${start}/${start + 1}`
+/** Plafond de jours Sobriété par année civile (CGV EDF, annexe Option Flex, article 5-1) */
+export const ZEN_FLEX_SOBRIETE_QUOTA = 20
+
+/** Année civile d'un jour YYYY-MM-DD : EDF compte les jours Sobriété du 1er janvier au 31 décembre */
+export function zenFlexYearKey(day: string): string {
+  return day.slice(0, 4)
 }
 
-/** Nombre de jours Éco, Sobriété et Bonus par saison */
-export function countZenFlexDaysBySeason(days: ReadonlyArray<{ date: string; day_type: string }>): Map<string, Record<ZenFlexDayType, number>> {
-  const seasons = new Map<string, Record<ZenFlexDayType, number>>()
+export interface ZenFlexDayBalance {
+  /** null : un jour passé de l'année manque au calendrier, le compte serait faux */
+  remaining: number | null
+  /** Jours passés et jours déjà annoncés (aujourd'hui, demain) */
+  used: number
+  quota: number
+}
+
+/**
+ * Jours Sobriété et Éco restants de l'année civile de `today` (YYYY-MM-DD, Paris), même règle que l'export
+ * Home Assistant (services/edf_zen_flex.py). Un jour Bonus est un jour Éco. 20 jours Sobriété est un
+ * maximum : le nombre de jours Éco restants est donc un minimum.
+ */
+export function zenFlexYearBalance(calendar: ReadonlyMap<string, ZenFlexDayType>, today: string): { sobriete: ZenFlexDayBalance; eco: ZenFlexDayBalance } {
+  const year = Number(today.slice(0, 4))
+  const dayNumber = (day: string) => Date.parse(`${day}T00:00:00Z`) / 86_400_000
+  const daysInYear = dayNumber(`${year + 1}-01-01`) - dayNumber(`${year}-01-01`)
+  const pastDays = dayNumber(today) - dayNumber(`${year}-01-01`)
+  let knownPast = 0
+  let known = 0
+  let sobriete = 0
+  for (const [day, type] of calendar) {
+    if (zenFlexYearKey(day) !== String(year)) continue
+    known++
+    if (day < today) knownPast++
+    if (type === 'SOBRIETE') sobriete++
+  }
+  const complete = knownPast === pastDays
+  const toCome = daysInYear - pastDays - (known - knownPast)
+  // En fin d'année, il ne peut pas rester plus de jours Sobriété que de jours à venir
+  const sobrieteRemaining = Math.min(Math.max(ZEN_FLEX_SOBRIETE_QUOTA - sobriete, 0), toCome)
+  return {
+    sobriete: { remaining: complete ? sobrieteRemaining : null, used: sobriete, quota: ZEN_FLEX_SOBRIETE_QUOTA },
+    eco: { remaining: complete ? toCome - sobrieteRemaining : null, used: known - sobriete, quota: daysInYear - ZEN_FLEX_SOBRIETE_QUOTA },
+  }
+}
+
+/** Nombre de jours Éco, Sobriété et Bonus par année civile */
+export function countZenFlexDaysByYear(days: ReadonlyArray<{ date: string; day_type: string }>): Map<string, Record<ZenFlexDayType, number>> {
+  const years = new Map<string, Record<ZenFlexDayType, number>>()
   for (const day of days) {
     if (!DAY_TYPES.has(day.day_type)) continue
-    const key = zenFlexSeasonKey(day.date)
-    const counts = seasons.get(key) ?? { ECO: 0, SOBRIETE: 0, BONUS: 0 }
+    const key = zenFlexYearKey(day.date)
+    const counts = years.get(key) ?? { ECO: 0, SOBRIETE: 0, BONUS: 0 }
     counts[day.day_type as ZenFlexDayType]++
-    seasons.set(key, counts)
+    years.set(key, counts)
   }
-  return seasons
+  return years
 }

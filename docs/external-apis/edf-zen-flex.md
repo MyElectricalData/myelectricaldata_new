@@ -6,7 +6,7 @@ description: Calendrier des jours Éco, Sobriété et Bonus de l'offre EDF Zen W
 
 # API EDF Zen Flex (getOPMStatut)
 
-L'offre EDF Zen Week-End Option Flex compte 345 jours **Éco** et 20 jours **Sobriété** par an (heures
+L'offre EDF Zen Week-End Option Flex compte 345 jours **Éco** et 20 jours **Sobriété** au maximum par année civile (heures
 pleines environ 3,5 fois plus chères), plus d'éventuels jours **Bonus**. EDF publie le type du
 lendemain en cours de journée.
 
@@ -58,7 +58,7 @@ la première erreur arrête la passe de rattrapage en cours.
   jour d'après ce calendrier : jour Sobriété au prix Sobriété, jours Éco et Bonus au prix Éco (remise
   Bonus non modélisée), jour absent compté en Éco et signalé (« N jours sans calendrier »). Les heures
   creuses sont celles d'EDF (13h-18h et 20h-8h), pas celles du contrat Enedis. La page `/zen-flex`
-  affiche le calendrier (Éco, Sobriété, Bonus), aujourd'hui et demain ; en mode client, un bouton la
+  affiche le calendrier (Éco, Sobriété, Bonus) par année civile, aujourd'hui, demain et les jours Sobriété et Éco restants ; en mode client, un bouton la
   synchronise (`POST /sync/zen-flex/now`, statut `GET /sync/zen-flex/status`).
 - **Exports** : capteurs Home Assistant et topics MQTT Zen Flex, coût du panneau Énergie au prix du
   jour (cf. [Home Assistant](../local-client/integrations/home-assistant.md)).

@@ -67,7 +67,7 @@ Dans l'interface web : **Exporter** > **Home Assistant**.
 | `entity_language` | `fr` | Langue des noms affichés des entités : `fr` (« Consommation », « Prix bleu HC », « Infos Tempo »…) ou `en` (noms historiques : « consumption », « Price Blue HC », « Tempo Info »…). Seuls les noms changent : `unique_id`, `entity_id` et états restent identiques, les cartes et automatisations continuent de fonctionner. Un nom renommé dans Home Assistant reste prioritaire |
 | `export_rte_tempo` | `true` | Capteurs **RTE Tempo** : couleur du jour et du lendemain (`tempo_today`, `tempo_tomorrow`). Case « RTE Tempo » de la page |
 | `export_edf_tempo` | `true` | Capteurs **EDF Tempo** : prix courant, couleur en vigueur, jours restants et prix du kWh (`tempo_info`, `tempo_color_current`, `tempo_days_*`, `tempo_price_*`). Case « EDF Tempo » |
-| `export_zen_flex` | `true` | Capteurs **EDF Zen Flex** : jour Éco, Sobriété ou Bonus (`zen_flex_today`, `zen_flex_tomorrow`). Case « EDF Zen Flex » |
+| `export_zen_flex` | `true` | Capteurs **EDF Zen Flex** : jour Éco, Sobriété ou Bonus et jours restants de l'année (`zen_flex_today`, `zen_flex_tomorrow`, `zen_flex_remaining_*`). Case « EDF Zen Flex » |
 | `ha_url`, `ha_token` | | Home Assistant et token, pour les statistiques. Facultatifs si seul MQTT Discovery est utilisé |
 | `mqtt_enabled`, `energy_enabled` | `true` | Interrupteurs « Activer MQTT Discovery » et « Activer Energy Dashboard » de la page |
 | `statistic_id_prefix` | `myelectricaldata` | Préfixe des statistiques du panneau Énergie |
@@ -360,8 +360,24 @@ cette offre ou non.
 |-----------|---------|-------------|
 | `sensor.myelectricaldata_zen_flex_today` | `ECO` / `SOBRIETE` / `BONUS` / `unknown` | Type du jour (`day_type_fr` et `date` en attributs) |
 | `sensor.myelectricaldata_zen_flex_tomorrow` | `ECO` / `SOBRIETE` / `BONUS` / `unknown` | Type du lendemain, `unknown` tant qu'EDF ne l'a pas publié |
+| `sensor.myelectricaldata_zen_flex_remaining_sobriete` | jours | Jours Sobriété restants de l'année civile, sur 20 |
+| `sensor.myelectricaldata_zen_flex_remaining_eco` | jours | Jours Éco restants de l'année civile, sur 345 (346 les années bissextiles) |
 
 `unknown` signale un jour absent du calendrier : il n'est jamais supposé Éco.
+
+Règles de l'offre (conditions générales d'EDF, annexe « Option Flex ») :
+
+- 20 jours Sobriété au maximum par **année civile** : le décompte repart le 1er janvier, contrairement à la saison
+  Tempo (1er septembre au 31 août) ;
+- entre le 1er janvier et le 15 avril ou entre le 15 octobre et le 31 décembre, jamais le week-end ni un jour férié,
+  5 jours de suite au plus, annoncés la veille à 16 h au plus tard ;
+- les jours Bonus sont des jours Éco, en nombre variable : ils n'ont donc pas de compteur de jours restants.
+
+Un jour déjà annoncé (aujourd'hui ou demain) est déduit des jours restants. Comme 20 est un maximum, le nombre de jours
+Éco restants est un minimum. Les attributs donnent `used` (jours passés), `reserved_known_days` (aujourd'hui et demain,
+s'ils sont connus), `quota`, `year` et `missing_days` ; le capteur Éco a en plus `bonus_days`, les jours Bonus de l'année.
+Si un jour passé de l'année manque au calendrier (`missing_days` supérieur à 0), les deux capteurs valent `unknown`
+jusqu'à la synchronisation complète.
 
 ### EcoWatt (appareil « RTE EcoWatt »)
 

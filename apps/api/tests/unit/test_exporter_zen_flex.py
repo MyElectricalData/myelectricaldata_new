@@ -5,7 +5,7 @@ Même logique que Tempo : un jour absent du calendrier est « inconnu », jamais
 
 import json
 from collections.abc import AsyncIterator
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from src.models.base import Base
 from src.models.zen_flex_day import ZenFlexDay, ZenFlexDayType
+from src.services.edf_zen_flex import zen_flex_year_balance
 from src.services.exporters import home_assistant, mqtt
 from src.services.exporters.home_assistant import HomeAssistantExporter
 from src.services.exporters.mqtt import MQTTExporter
@@ -76,7 +77,7 @@ async def ha_messages(db: AsyncSession) -> dict[str, Any]:
     client = MagicMock()
     client.publish = AsyncMock()
     count = await make_ha_exporter()._export_zen_flex(client, db)
-    assert count == 2
+    assert count == 4
     return {c.args[0]: c.kwargs.get("payload") for c in client.publish.await_args_list}
 
 
@@ -106,10 +107,105 @@ async def test_ha_unknown_day_is_not_eco(db: AsyncSession) -> None:
     assert messages[f"{base}/zen_flex_tomorrow/state"] == "unknown"
 
 
+def full_year(until: date, sobriete: set[date] = frozenset(), bonus: set[date] = frozenset()) -> dict[date, ZenFlexDayType]:  # type: ignore[assignment]
+    """Calendrier du 1er janvier à `until` inclus, Éco sauf jours donnés"""
+    first = date(until.year, 1, 1)
+    days = [first + timedelta(days=n) for n in range((until - first).days + 1)]
+    return {
+        d: ZenFlexDayType.SOBRIETE if d in sobriete else ZenFlexDayType.BONUS if d in bonus else ZenFlexDayType.ECO
+        for d in days
+    }
+
+
+async def test_ha_publishes_remaining_days_of_civil_year(db: AsyncSession) -> None:
+    """2025 au 15/12, demain annoncé Sobriété ; les jours de 2024 ne comptent pas"""
+    sobriete = {date(2025, 1, 6), date(2025, 1, 7), date(2025, 11, 20), TOMORROW}
+    await add_days(db, {date(2024, 12, 30): ZenFlexDayType.SOBRIETE, date(2024, 12, 31): ZenFlexDayType.SOBRIETE})
+    await add_days(db, full_year(TOMORROW, sobriete, {date(2025, 6, 2)}))
+    messages = await ha_messages(db)
+
+    base = "homeassistant/sensor/myelectricaldata_edf"
+    # 15 jours à venir (17 au 31/12), 16 jours Sobriété non utilisés : plafonnés aux jours à venir
+    assert messages[f"{base}/zen_flex_remaining_sobriete/state"] == "15"
+    assert messages[f"{base}/zen_flex_remaining_eco/state"] == "0"
+    config = json.loads(messages[f"{base}/zen_flex_remaining_sobriete/config"])
+    assert config["uniq_id"] == "myelectricaldata_zen_flex_remaining_sobriete"
+    assert config["unit_of_meas"] == "jours"
+    assert config["device"]["name"] == "EDF Zen Flex"
+    assert json.loads(messages[f"{base}/zen_flex_remaining_sobriete/attributes"]) == {
+        "remaining": 15, "used": 3, "reserved_known_days": 1, "quota": 20, "year": 2025, "missing_days": 0,
+    }
+
+
+async def test_ha_remaining_days_unknown_when_calendar_has_a_hole(db: AsyncSession) -> None:
+    days = full_year(TODAY)
+    del days[date(2025, 2, 3)]
+    await add_days(db, days)
+    messages = await ha_messages(db)
+    base = "homeassistant/sensor/myelectricaldata_edf"
+    for kind in ("sobriete", "eco"):
+        assert messages[f"{base}/zen_flex_remaining_{kind}/state"] == "None"
+        assert json.loads(messages[f"{base}/zen_flex_remaining_{kind}/attributes"])["missing_days"] == 1
+
+
+async def test_ha_uses_paris_day_at_new_year(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    """31/12 à 23 h 30 UTC : déjà le 1er janvier à Paris, le décompte est celui de la nouvelle année"""
+
+    class NewYear(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:  # type: ignore[override]
+            return datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+
+    monkeypatch.setattr(home_assistant, "datetime", NewYear)
+    await add_days(db, {date(2027, 1, 1): ZenFlexDayType.ECO})
+    messages = await ha_messages(db)
+    base = "homeassistant/sensor/myelectricaldata_edf"
+    assert messages[f"{base}/zen_flex_today/state"] == "ECO"
+    assert messages[f"{base}/zen_flex_remaining_sobriete/state"] == "20"
+    assert messages[f"{base}/zen_flex_remaining_eco/state"] == "344"
+
+
+def balance(days: dict[date, ZenFlexDayType], today: date) -> tuple[int | None, int | None]:
+    result = zen_flex_year_balance(days, today)
+    return result["sobriete"]["remaining"], result["eco"]["remaining"]
+
+
+def test_balance_mid_year_bonus_counts_as_eco() -> None:
+    today = date(2025, 4, 16)  # 106e jour
+    days = full_year(today, {date(2025, 1, 6), date(2025, 1, 7)}, {date(2025, 3, 18)})
+    result = zen_flex_year_balance(days, today)
+    assert balance(days, today) == (18, 365 - 106 - 18)
+    assert result["eco"]["used"] + result["eco"]["reserved_known_days"] + result["eco"]["remaining"] == 345
+    assert result["eco"]["bonus_days"] == 1
+
+
+def test_balance_restarts_on_january_first() -> None:
+    before = full_year(date(2027, 1, 1)) | full_year(date(2026, 12, 31), {date(2026, 12, 30)})
+    assert balance({}, date(2027, 1, 1)) == (20, 345)
+    assert balance(before, date(2027, 1, 1)) == (20, 344)
+
+
+def test_balance_leap_year() -> None:
+    result = zen_flex_year_balance({}, date(2028, 1, 1))
+    assert (result["eco"]["quota"], result["eco"]["remaining"]) == (346, 346)
+
+
+def test_balance_quota_reached() -> None:
+    """Situation réelle du 29/12/2026 : 20e jour Sobriété annoncé pour le lendemain, un jour Éco à venir"""
+    sobriete = {date(2026, 1, 5) + timedelta(days=n) for n in range(19)} | {date(2026, 12, 30)}
+    assert balance(full_year(date(2026, 12, 30), sobriete), date(2026, 12, 29)) == (0, 1)
+
+
+def test_balance_today_unpublished_is_not_a_hole() -> None:
+    today = date(2025, 4, 16)
+    assert balance(full_year(today - timedelta(days=1)), today) == (20, 365 - 105 - 20)
+
+
 def test_ha_read_metrics_categorizes_zen_flex() -> None:
     exporter = make_ha_exporter()
     base = "homeassistant/sensor/myelectricaldata_edf"
     assert exporter._categorize_ha_topic(f"{base}/zen_flex_today/state") == "Zen Flex Aujourd'hui"
+    assert exporter._categorize_ha_topic(f"{base}/zen_flex_remaining_eco/state") == "Zen Flex Jours restants"
     assert exporter._categorize_ha_topic(f"{base}/zen_flex_tomorrow/state") == "Zen Flex Demain"
 
 

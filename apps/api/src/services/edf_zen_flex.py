@@ -30,6 +30,8 @@ USER_AGENT = "MyElectricalData (+https://github.com/MyElectricalData/myelectrica
 
 # Lancement de l'offre : premier jour Sobriété le 29/11/2023
 OFFER_START = date(2023, 11, 1)
+# Plafond de jours Sobriété par année civile (CGV EDF, annexe Option Flex, article 5-1)
+SOBRIETE_QUOTA = 20
 # Appels de rattrapage par passage (une passe toutes les 10 minutes : ~700 jours en ~2 h)
 BACKFILL_LIMIT = 30
 
@@ -60,6 +62,48 @@ def parse_opm_value(raw: str | None) -> ZenFlexDayType | None:
 
 def paris_today() -> date:
     return datetime.now(ZoneInfo("Europe/Paris")).date()
+
+
+def zen_flex_year_balance(days: dict[date, ZenFlexDayType], today: date) -> dict[str, dict[str, Any]]:
+    """Jours Sobriété et Éco restants de l'année civile de `today`, d'après le calendrier connu
+
+    - Un jour déjà annoncé (aujourd'hui, demain) n'est plus disponible : il est dans `reserved_known_days`.
+    - Un jour Bonus est un jour Éco (CGV, article 5-2) : compté dans `eco`, et à part dans `bonus_days`.
+    - 20 jours Sobriété est un maximum : `eco.remaining` est donc un minimum.
+    - `remaining` vaut None si un jour passé de l'année manque au calendrier : le compte serait faux.
+    """
+    year_start, year_end = date(today.year, 1, 1), date(today.year, 12, 31)
+    year = {day: day_type for day, day_type in days.items() if year_start <= day <= year_end}
+    past_days = (today - year_start).days
+    missing_days = past_days - sum(day < today for day in year)
+    to_come = (year_end - today).days + 1 - sum(day >= today for day in year)
+
+    def count(sobriete: bool, past: bool) -> int:
+        return sum(
+            (day_type == ZenFlexDayType.SOBRIETE) == sobriete and (day < today) == past for day, day_type in year.items()
+        )
+
+    sobriete_used, sobriete_reserved = count(True, True), count(True, False)
+    # En fin d'année, il ne peut pas rester plus de jours Sobriété que de jours à venir
+    sobriete_remaining = min(max(SOBRIETE_QUOTA - sobriete_used - sobriete_reserved, 0), to_come)
+    common = {"year": today.year, "missing_days": missing_days}
+    return {
+        "sobriete": {
+            "remaining": None if missing_days else sobriete_remaining,
+            "used": sobriete_used,
+            "reserved_known_days": sobriete_reserved,
+            "quota": SOBRIETE_QUOTA,
+            **common,
+        },
+        "eco": {
+            "remaining": None if missing_days else to_come - sobriete_remaining,
+            "used": count(False, True),
+            "reserved_known_days": count(False, False),
+            "quota": (year_end - year_start).days + 1 - SOBRIETE_QUOTA,
+            "bonus_days": sum(day_type == ZenFlexDayType.BONUS for day_type in year.values()),
+            **common,
+        },
+    }
 
 
 class EDFZenFlexService:

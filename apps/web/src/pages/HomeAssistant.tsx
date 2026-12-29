@@ -184,6 +184,22 @@ function getGlobalEntities(prefix: string): BaseEntity[] {
       icon: 'mdi:calendar-tomorrow',
       description: 'Type du lendemain Zen Flex (unknown avant sa publication par EDF)',
     },
+    {
+      entity_id: `sensor.${prefix}_zen_flex_remaining_sobriete`,
+      name: 'Jours Sobriété restants',
+      device: 'EDF Zen Flex',
+      icon: 'mdi:home-alert',
+      unit: 'jours',
+      description: 'Jours Sobriété restants de l\'année civile (20 au maximum)',
+    },
+    {
+      entity_id: `sensor.${prefix}_zen_flex_remaining_eco`,
+      name: 'Jours Éco restants',
+      device: 'EDF Zen Flex',
+      icon: 'mdi:leaf',
+      unit: 'jours',
+      description: 'Jours Éco restants de l\'année civile, jours Bonus compris',
+    },
     // EcoWatt
     {
       entity_id: `sensor.${prefix}_ecowatt_j0`,
@@ -960,7 +976,7 @@ export default function HomeAssistant() {
                         checked: exportZenFlex,
                         set: setExportZenFlex,
                         label: 'EDF Zen Flex',
-                        help: `Jour Éco, Sobriété ou Bonus : sensor.${entityPrefix || 'myelectricaldata'}_zen_flex_today, _zen_flex_tomorrow`,
+                        help: `Jour Éco, Sobriété ou Bonus : sensor.${entityPrefix || 'myelectricaldata'}_zen_flex_today, _zen_flex_tomorrow, _zen_flex_remaining_*`,
                       },
                     ].map((group) => (
                       <div key={group.id} className="flex items-start gap-2">
