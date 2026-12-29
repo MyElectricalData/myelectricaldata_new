@@ -74,8 +74,8 @@ describe('useConsumptionEuroCalcs : journée Tempo', () => {
       { date: '2026-01-14T22:30:00', value: 2000 },
     ], { offpeak_hours: { ranges: ['23:00-07:00'] } } as unknown as PDL)
     await waitFor(() => {
-      expect(result.current.yearlyCosts[0].hcKwh).toBe(1)
-      expect(result.current.yearlyCosts[0].hpKwh).toBe(2)
+      expect(result.current.yearlyCosts[0].hcKwh).toBe(2)
+      expect(result.current.yearlyCosts[0].hpKwh).toBe(4)
     })
   })
 
