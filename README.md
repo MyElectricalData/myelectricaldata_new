@@ -266,3 +266,11 @@ Both services include health checks:
 
 - API health: `curl http://localhost:8000/ping`
 - Web health: `curl http://localhost:3000`
+
+## Licence
+
+MyElectricalData est distribué sous licence [Apache 2.0](LICENSE).
+
+Copyright 2025-2026 m4dm4rtig4n et les contributeurs de MyElectricalData
+
+Cette licence couvre le code et la documentation du projet. Elle ne couvre pas les marques et logos de tiers (Enedis, PayPal, Buy Me a Coffee), ni les données et documents publiés par des tiers (Enedis, RTE, fournisseurs d'énergie).
