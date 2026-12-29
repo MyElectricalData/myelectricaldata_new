@@ -3,11 +3,27 @@ import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-quer
 import { isAxiosError } from 'axios'
 import { pdlApi } from '@/api/pdl'
 import type { PDL } from '@/types/api'
+import { SEASONS_KEY } from '@/utils/offpeakHours'
 
-export type ContractPatch = Parameters<typeof pdlApi.updateContract>[1]
+/**
+ * Saisie à enregistrer. Saisons et jours entièrement HC (`extras`) partent avec les plages enregistrées au moment
+ * de l'envoi, pas à celui du clic.
+ */
+export type ContractChange =
+  | { subscribed_power: number }
+  | { ranges: string[] }
+  | { extras: Record<string, unknown> }
 
-/** Construit la saisie à partir des heures creuses enregistrées au moment de l'envoi, pas à celui du clic */
-type ContractChange = (savedOffpeak: unknown) => ContractPatch
+type ContractPatch = Parameters<typeof pdlApi.updateContract>[1]
+
+function toPatch(change: ContractChange, savedOffpeak: unknown): ContractPatch {
+  if ('subscribed_power' in change) return change
+  if ('ranges' in change) return { offpeak_hours: change.ranges }
+  const saved = Array.isArray(savedOffpeak) ? { ranges: savedOffpeak } : (savedOffpeak as Record<string, unknown>) || {}
+  // « seasons » n'est envoyée que si elle change : absente, le serveur garde les saisons enregistrées
+  const kept = Object.fromEntries(Object.entries(saved).filter(([key]) => key !== SEASONS_KEY))
+  return { offpeak_hours: { ...kept, ...change.extras } }
+}
 
 const mutationKey = (pdlId: string) => ['pdl-contract', pdlId]
 
@@ -27,7 +43,7 @@ export function useContractSave(pdlId: string, offpeakHours: unknown): (change: 
     mutationFn: async (change: ContractChange) => {
       const cached = queryClient.getQueryData<PDL[]>(['pdls'])
       const known = Array.isArray(cached) ? cached.find((p) => p.id === pdlId) : undefined
-      const response = await pdlApi.updateContract(pdlId, change(known ? known.offpeak_hours : offpeakRef.current))
+      const response = await pdlApi.updateContract(pdlId, toPatch(change, known ? known.offpeak_hours : offpeakRef.current))
       if (response.success === false) throw new Error(response.error?.message || 'Contrat non enregistré')
       return response.data
     },

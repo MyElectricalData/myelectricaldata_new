@@ -7,7 +7,7 @@ import { oauthApi } from '@/api/oauth'
 import { syncApi } from '@/api/sync'
 import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { useAutoSavedField } from '@/hooks/useAutoSavedField'
-import { contractErrorMessage, useContractSave, useIsContractSaving, type ContractPatch } from '@/hooks/useContractSave'
+import { contractErrorMessage, useContractSave, useIsContractSaving, type ContractChange } from '@/hooks/useContractSave'
 import { toast } from '@/stores/notificationStore'
 import { parseOffpeakHours } from '@/utils/offpeakHours'
 import { isZenFlexOffer } from '@/utils/zenFlex'
@@ -87,10 +87,10 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
   // Contrat enregistré automatiquement ; un refus remet le champ à la valeur enregistrée et dit pourquoi
   const saveContract = useContractSave(pdl.id, pdl.offpeak_hours)
   const isSaving = useIsContractSaving(pdl.id)
-  const saveContractField = async (patch: ContractPatch, fallback: string) => {
+  const saveContractField = async (change: ContractChange, fallback: string) => {
     try {
       if (isDemo) throw new Error('Modifications désactivées en mode démo')
-      await saveContract(() => patch)
+      await saveContract(change)
     } catch (error) {
       toast.error(isDemo ? 'Modifications désactivées en mode démo' : contractErrorMessage(error, fallback))
       throw error
@@ -103,7 +103,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
   const [offpeakRanges, changeOffpeakRanges, showOffpeakRanges] = useAutoSavedField(toRows(pdl.offpeak_hours), async (rows) => {
     const ranges = toRanges(rows)
     if (ranges.length === 0) return
-    await saveContractField({ offpeak_hours: ranges }, "Les heures creuses n'ont pas pu être enregistrées")
+    await saveContractField({ ranges }, "Les heures creuses n'ont pas pu être enregistrées")
   }, rangesKey)
 
   useEffect(() => {

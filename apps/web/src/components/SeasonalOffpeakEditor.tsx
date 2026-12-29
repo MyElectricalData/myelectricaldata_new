@@ -67,12 +67,6 @@ function withoutFullDays(offpeakHours: unknown): unknown {
   return Object.fromEntries(Object.entries(offpeakHours).filter(([key]) => key !== FULL_OFFPEAK_KEY))
 }
 
-/** Plages habituelles et jours entièrement HC enregistrés, conservés tels quels, sans les saisons */
-function withoutSeasons(offpeakHours: unknown): Record<string, unknown> {
-  if (Array.isArray(offpeakHours)) return { ranges: offpeakHours }
-  return Object.fromEntries(Object.entries((offpeakHours as Record<string, unknown>) || {}).filter(([k]) => k !== SEASONS_KEY))
-}
-
 function readSeasons(offpeakHours: unknown): { since: string; winter: Range[]; summer: Range[] } | null {
   if (!offpeakHours || typeof offpeakHours !== 'object' || Array.isArray(offpeakHours)) return null
   const raw = (offpeakHours as Record<string, unknown>)[SEASONS_KEY] as OffpeakSeasonsConfig | undefined
@@ -143,7 +137,7 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
     const draft = draftRef.current
     setIsSavingSeasons(true)
     try {
-      await saveContract((latest) => ({ offpeak_hours: { ...withoutSeasons(latest), [SEASONS_KEY]: seasons } }))
+      await saveContract({ extras: { [SEASONS_KEY]: seasons } })
       if (draftRef.current === draft) draftRef.current = 0
       toast.success(seasons ? 'Heures creuses saisonnières enregistrées' : 'Heures creuses saisonnières désactivées')
     } catch (error) {
@@ -161,7 +155,7 @@ export default function SeasonalOffpeakEditor({ pdlId, offpeakHours, disabled = 
   // Enregistrement silencieux, comme les autres réglages de la carte : seul l'échec se signale.
   const [fullDays, changeFullDays] = useAutoSavedField(parseFullOffpeakDays(offpeakHours), async (days) => {
     try {
-      await saveContract((latest) => ({ offpeak_hours: { ...withoutSeasons(latest), [FULL_OFFPEAK_KEY]: days } }))
+      await saveContract({ extras: { [FULL_OFFPEAK_KEY]: days } })
     } catch (error) {
       toast.error(contractErrorMessage(error, "Les jours entièrement en heures creuses n'ont pas pu être enregistrés"))
       throw error
