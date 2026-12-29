@@ -326,6 +326,15 @@ export default function HomeAssistant() {
   // Offre EDF Zen Flex : 6 séries type de jour × HC/HP au lieu de hc / hp
   const [energyZenFlexDayTypes, setEnergyZenFlexDayTypes] = useState(false)
 
+  // Séries du panneau Énergie changées, par PDL : gardées par le serveur jusqu'à leur fermeture (MED-293, #294)
+  const [seriesChanges, setSeriesChanges] = useState<Record<string, string>>({})
+  const addSeriesChanges = (changes?: Record<string, string>) => {
+    if (changes) setSeriesChanges((prev) => ({ ...prev, ...changes }))
+  }
+  // Déjà affichés dans leur encadré : pas une seconde fois parmi les avertissements de l'import
+  const otherWarnings = (warnings?: string[], changes?: Record<string, string>) =>
+    (warnings ?? []).filter((warning) => !Object.values(changes ?? {}).includes(warning))
+
   // Run export modal state
   const [runModalOpen, setRunModalOpen] = useState(false)
   const [runProgress, setRunProgress] = useState<ExportRunProgressEvent | null>(null)
@@ -461,6 +470,7 @@ export default function HomeAssistant() {
 
       const cfg = fullConfig.config as HomeAssistantConfig
       if (cfg) {
+        setSeriesChanges(cfg.series_changes ?? {})
         // MQTT config
         setMqttBroker(cfg.mqtt_broker || '')
         setMqttPort(cfg.mqtt_port || 1883)
@@ -600,11 +610,22 @@ export default function HomeAssistant() {
       (progress) => setRunProgress(progress),
       (result) => {
         setRunComplete(result)
+        addSeriesChanges(result.energy_dashboard?.series_changes)
         queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       },
       (error) => setRunError(error),
       (edProgress) => setRunEDProgress(edProgress),
     )
+  }
+
+  const dismissSeriesChange = async (usagePointId: string) => {
+    if (!existingConfig) return
+    try {
+      await exportApi.dismissSeriesChange(existingConfig.id, usagePointId)
+      setSeriesChanges(({ [usagePointId]: _closed, ...rest }) => rest)
+    } catch {
+      toast.error("L'avertissement n'a pas pu être fermé")
+    }
   }
 
   // Load all metrics
@@ -722,6 +743,25 @@ export default function HomeAssistant() {
 
   return (
     <div className="pt-6 w-full">
+      {/* Séries du panneau Énergie changées : reste jusqu'à la fermeture, un import planifié l'a peut-être signalé */}
+      {Object.entries(seriesChanges).map(([usagePointId, message]) => (
+        <div
+          key={usagePointId}
+          role="status"
+          className="mb-4 flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg"
+        >
+          <AlertCircle size={18} className="mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+          <p className="flex-1 min-w-0 break-words text-sm text-amber-700 dark:text-amber-300">{message}</p>
+          <button
+            onClick={() => dismissSeriesChange(usagePointId)}
+            aria-label={`Fermer l'avertissement du PDL ${usagePointId}`}
+            className="flex-shrink-0 px-3 py-1 text-sm rounded-lg text-amber-700 dark:text-amber-300 hover:bg-amber-100 dark:hover:bg-amber-900/40 transition-colors"
+          >
+            Fermer
+          </button>
+        </div>
+      ))}
+
       {/* Main Card */}
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-300 dark:border-gray-700 p-6">
         {/* Status Header */}
@@ -1594,11 +1634,12 @@ export default function HomeAssistant() {
                   (result) => {
                     setImportingStats(false)
                     setImportProgress(null)
+                    addSeriesChanges(result.series_changes)
                     if (result.success) {
                       toast.success(
                         `Import réussi : ${result.consumption} conso, ${result.cost} coût, ${result.production} prod`
                       )
-                      result.warnings?.forEach((warning) => toast.warning(warning, { duration: 0 }))
+                      otherWarnings(result.warnings, result.series_changes).forEach((warning) => toast.warning(warning, { duration: 0 }))
                     } else {
                       toast.error(result.message || 'Erreur lors de l\'import')
                     }
@@ -1795,10 +1836,10 @@ export default function HomeAssistant() {
                     </div>
                   </div>
                 )}
-                {(runComplete.energy_dashboard?.warnings ?? []).length > 0 && (
+                {otherWarnings(runComplete.energy_dashboard?.warnings, runComplete.energy_dashboard?.series_changes).length > 0 && (
                   <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm">
                     <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Avertissements :</p>
-                    {runComplete.energy_dashboard?.warnings?.map((warning, i) => (
+                    {otherWarnings(runComplete.energy_dashboard?.warnings, runComplete.energy_dashboard?.series_changes).map((warning, i) => (
                       <p key={i} className="text-amber-600 dark:text-amber-400 text-xs">{warning}</p>
                     ))}
                   </div>

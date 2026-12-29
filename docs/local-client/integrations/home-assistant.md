@@ -269,28 +269,30 @@ importées, un import **complet** les recalcule, mais il réécrit tout depuis l
 [Mode d'import](#mode-dimport)) : l'historique présent dans Home Assistant et absent de la base locale
 serait perdu.
 
-L'option tarifaire du PDL est lue dans cet ordre :
+L'option tarifaire du PDL est choisie dans cet ordre :
 
-1. l'option fournisseur transmise par la passerelle ;
-2. à défaut, le type de l'offre sélectionnée sur le PDL dans le client (`TEMPO`, `HC_HP`…) ;
+1. le type de l'**offre sélectionnée** sur le PDL dans le client (`TEMPO`, `HC_HP`…). Elle l'emporte sur
+   l'option de la passerelle, qui vient d'un choix fait sur le site de la passerelle et peut être périmée ;
+2. sans offre, l'option transmise par la passerelle ;
 3. à défaut, l'option portée par le contrat Enedis. En mode client, c'est en général le code
    d'acheminement (ex. `BTINFMUDT`), qui n'est pas une option fournisseur : le PDL est alors exporté
    en `BASE`, avec un avertissement `[TARIFF] Option tarifaire non reconnue` dans les logs.
 
-Une offre de type inconnu donne aussi `BASE`, avec le même avertissement. Pour un PDL Tempo sans plage
-d'heures creuses connue, la carte linky et le panneau Énergie prennent 22h-6h, les heures creuses de
-l'option Tempo. Une offre HC/HP sans plage connue n'en affiche aucune sur la carte linky, alors que le
-panneau Énergie prend 22h-6h.
+Exception : une offre à prix unique (`BASE`, `BASE_WEEKEND`) ne retire pas une ventilation HC/HP ou Tempo
+donnée par la passerelle. Les séries et les capteurs HC/HP restent, et chaque période est comptée au prix
+unique de l'offre. Une offre à **vos propres prix** impose toujours son type.
 
-Cas d'une offre **Tempo** sélectionnée sur un PDL dont l'option tarifaire (lue plus haut) est vide ou
-HC/HP : une offre Tempo n'a que ses six prix couleur × HC/HP, sans prix HC/HP simples, et ses coûts
-seraient à `-1` sur la carte linky (`dailyweek_cost`, `dailyweek_costHC`, `dailyweek_costHP`). La carte
-linky chiffre alors ces coûts au prix de la couleur du jour Tempo, avec les heures creuses Tempo de
-22h à 6h (les plages du PDL gardent la ventilation HC/HP de l'énergie), et les couleurs Tempo sont
-synchronisées. La contradiction est signalée dans les logs (`[HA-MQTT] PDL … : offre choisie TEMPO mais
-option tarifaire HC_HP`) : corriger l'option du PDL pour un export cohérent partout. Le capteur `cost`
-et les statistiques long terme de ce PDL restent au profil HC/HP et ne publient pas de coût Tempo ;
-une option BASE garde la priorité (aucun coût Tempo).
+Avec une offre **Tempo** sélectionnée, les heures creuses des exports sont celles de Tempo, 22h-6h, quelles
+que soient les plages du PDL ; les plages enregistrées ne sont pas modifiées. Un PDL en option Tempo sans
+offre Tempo sélectionnée garde ses plages sur la carte linky (22h-6h s'il n'en a pas) ; ses six séries du
+panneau Énergie sont toujours découpées à 22h-6h. Une offre HC/HP sans plage connue n'en affiche aucune sur
+la carte linky, alors que le panneau Énergie prend 22h-6h. Une offre de type inconnu donne `BASE`, avec
+l'avertissement ci-dessus.
+
+> **Jusqu'à la version 2.68.3 (issue #294)**, l'option de la passerelle passait avant l'offre : une offre
+> Tempo sélectionnée sur un PDL en `BASE` donnait des capteurs HC/HP et des coûts à `-1`, et aucun coût dans le
+> panneau Énergie. À la mise à jour, les séries d'un tel PDL changent, cf.
+> [Changement de séries](#changement-de-séries).
 
 Quand une plage d'heures creuses commence ou finit au milieu d'un créneau de 30 min (par exemple
 23h32-5h32), ce créneau est réparti au prorata des minutes : 23h30-0h00 compte pour 28/30 en heures
@@ -503,8 +505,7 @@ planifié) ; la production l'est normalement. L'historique de consommation et de
 Assistant est conservé, même par un import Complet. Une fois le calendrier synchronisé, l'import différentiel
 suivant importe tout ce qui manque si Home Assistant ne contient encore aucune consommation du PDL, ou déjà ses
 séries Tempo. Après un changement d'option (`base` ou `hc` / `hp` vers Tempo), un import **Complet** est
-nécessaire une fois le calendrier synchronisé : sinon l'historique reste dans les anciennes séries et le jour de
-reprise peut compter deux fois.
+nécessaire une fois le calendrier synchronisé : sinon l'historique reste dans les anciennes séries.
 
 La même protection vaut pour Zen Flex par type de jour (`energy_zen_flex_day_types`) quand le jour du premier
 relevé, postérieur au lancement de l'offre, manque au calendrier : l'import n'aurait rien écrit à la place de
@@ -512,6 +513,21 @@ l'historique. Si le calendrier n'a qu'un trou plus loin, ou si la base contient 
 l'offre, un import Complet efface puis réécrit les séries jusqu'au premier jour manquant. Si l'option vient d'être
 activée, relancer là aussi un import **Complet** une fois le calendrier synchronisé : sinon l'historique reste
 dans `hc` / `hp`, sans les coûts qui n'avaient pas encore pu être calculés.
+
+#### Changement de séries
+
+Sélectionner une offre d'une autre option (Base vers Tempo, HC/HP vers Tempo…) change le nom des séries du
+panneau Énergie. Au premier import qui écrit les nouvelles, planifié ou non, un encadré apparaît dans la page
+**Home Assistant** du client, avec les noms à choisir. Il reste jusqu'à ce que vous le fermiez.
+
+Dans Home Assistant, Paramètres > Tableaux de bord > Énergie, **remplacez** les anciennes séries par les
+nouvelles. En différentiel, les nouvelles commencent là où les anciennes s'arrêtent : aucune heure n'est comptée
+deux fois. Deux cas à connaître :
+
+- pour retrouver tout l'historique et ses coûts dans les nouvelles séries, lancer un import **Complet**, qui
+  efface les anciennes (et les reconstruit depuis la base locale seulement) ;
+- au retour à une option déjà exportée, ses séries rattrapent la période passée dans l'autre option : garder
+  les deux jeux dans le panneau Énergie compterait cette période deux fois.
 
 Limites du mode différentiel (un import **Complet** les rattrape) :
 
@@ -523,11 +539,9 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   faute d'option, qui passe en Tempo ou en HC/HP une fois l'offre sélectionnée) : les nouvelles
   séries démarrent à la date de reprise et la série `_base` n'est plus alimentée. Cette date n'est
   jamais postérieure à la dernière heure de consommation exportée avec l'ancienne option : aucun jour
-  n'est sauté, même quand la production est plus avancée. Le jour de reprise peut alors figurer à la
-  fois dans les anciennes et les nouvelles séries (sauf à l'activation de Zen Flex par type de jour),
-  donc compter deux fois si les deux restent dans le panneau Énergie. Seul un import Complet
-  reconstruit l'historique des nouvelles séries, en effaçant d'abord toutes les statistiques du
-  préfixe ;
+  n'est sauté, même quand la production est plus avancée, et aucune heure n'est écrite dans les deux
+  découpages. Seul un import Complet reconstruit l'historique des nouvelles séries, en effaçant d'abord
+  toutes les statistiques du préfixe (cf. [Changement de séries](#changement-de-séries)) ;
 - un jour exporté depuis le relevé quotidien (courbe pas encore disponible) n'est pas réécrit quand
   sa courbe arrive plus tard : le cumul reste juste, seul le découpage HC/HP ou Tempo de ce jour reste
   approché ;
@@ -623,7 +637,8 @@ Les entités créées par une version antérieure gardent leur ancien `entity_id
   (ou `jeton … manquant`, ou `Energy Dashboard désactivé`). Une passe planifiée sans URL ou sans jeton
   est alors en statut partiel, avec cette raison comme erreur
 - Sans offre sélectionnée sur le PDL, aucune statistique de coût n'est importée
-- Relancer un import complet des statistiques après un changement d'offre
+- Après un changement d'offre qui change les séries, les sélectionner à nouveau dans le panneau Énergie (cf.
+  [Changement de séries](#changement-de-séries))
 
 ### Consommation négative ou totaux doublés dans le panneau Énergie
 

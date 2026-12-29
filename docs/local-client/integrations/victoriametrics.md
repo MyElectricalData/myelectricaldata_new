@@ -367,7 +367,8 @@ Limites :
 
 - **Plages actuelles sur tout l'historique** : comme la V1, Home Assistant et MQTT, la ventilation suit les
   plages d'heures creuses enregistrées aujourd'hui, y compris pour les années passées.
-- **Changement de plages** : toute la ventilation repart à l'export suivant. InfluxDB remplace les points.
+- **Changement de plages** (ou sélection d'une offre Tempo, comptée de 22h à 6h) : toute la ventilation
+  repart à l'export suivant. InfluxDB remplace les points.
   VictoriaMetrics les garde **en double** (voir [Points réécrits et doublons](#points-réécrits-et-doublons)) :
   mesuré sur la v1.158, deux échantillons par pas, une requête peut rendre l'ancienne valeur et
   `sum_over_time` compte les deux. Sur VictoriaMetrics, après avoir changé les plages :

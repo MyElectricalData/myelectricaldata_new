@@ -332,9 +332,9 @@ async def test_passage_en_tempo_au_calendrier_vide(db, importer, before):
     for stat_id, rows in used(recorder).items():
         if ":consumption_" in stat_id:
             hours[stat_id in history].update(rows)
-    # Aucun trou ; seul le jour de reprise est dans les deux découpages (limite documentée du changement d'option)
+    # Ni trou, ni heure comptée dans les deux découpages, jour de reprise compris (MED-293)
     assert hours[True] | hours[False] == full.rows[f"{PREFIX}:cost_{TEMPO}"].keys()
-    assert {h.astimezone(PARIS).date() for h in hours[True] & hours[False]} == {DAYS[3]}
+    assert not hours[True] & hours[False]
 
     await importer(recorder)
     assert recorder.rows == full.rows
