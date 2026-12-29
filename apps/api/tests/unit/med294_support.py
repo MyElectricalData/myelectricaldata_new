@@ -1,0 +1,156 @@
+"""Route HTTP locale et passerelle en mémoire pour MED-294."""
+
+import json
+from copy import deepcopy
+from dataclasses import dataclass
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from src.adapters import myelectricaldata
+from src.config import settings
+from src.models import PDL, User
+from src.models.base import Base
+from src.routers import pdl as route
+from src.services.enedis_contract import merge_offpeak_hours
+
+PRM = "12345678901234"
+LOCAL = "id-local"
+DISTANT = "id-passerelle"
+UTILISATEUR = "utilisateur-local"
+LISTE = "/api/pdl"
+CONTRAT = f"{LISTE}/{DISTANT}/contract"
+PLAGES = ["22:30-06:30"]
+SAISONS = {"summer": ["12:00-14:00"], "winter": PLAGES}
+HC = {"ranges": PLAGES, "seasons": SAISONS, "full_offpeak_weekdays": [6]}
+
+
+@dataclass
+class Appel:
+    methode: str
+    chemin: str
+    corps: dict | None
+    timeout: dict
+
+
+class Passerelle:
+    def __init__(self):
+        self.pdl = {"id": DISTANT, "usage_point_id": PRM, "subscribed_power": 6, "offpeak_hours": deepcopy(HC)}
+        self.liste = [self.pdl]
+        self.appels = []
+        self.pannes = {}
+        self.observer = None
+
+    def panne(self, methode, resultat, *, numero=1, apres=False):
+        self.pannes[methode, numero] = (resultat, apres)
+
+    async def recevoir(self, requete):
+        methode, chemin = requete.method, requete.url.path
+        corps = json.loads(requete.content) if requete.content else None
+        self.appels.append(Appel(methode, chemin, corps, requete.extensions["timeout"]))
+        if (methode, chemin) not in {("GET", LISTE), ("PATCH", CONTRAT)}:
+            pytest.fail(f"Appel imprévu : {methode} {chemin}")
+        if self.observer:
+            await self.observer()
+        numero = sum(appel.methode == methode for appel in self.appels)
+        panne, apres = self.pannes.get((methode, numero), (None, False))
+        if methode == "PATCH" and (panne is None or apres):
+            if "subscribed_power" in corps:
+                self.pdl["subscribed_power"] = corps["subscribed_power"]
+            if "offpeak_hours" in corps:
+                # La passerelle 2.68.3 efface les plages omises.
+                hc = {"ranges": [], **corps["offpeak_hours"]}
+                self.pdl["offpeak_hours"] = merge_offpeak_hours(self.pdl["offpeak_hours"], hc)
+        if isinstance(panne, httpx.RequestError):
+            panne.request = requete
+            raise panne
+        if panne is not None:
+            return panne
+        return httpx.Response(200, json={"success": True, "data": self.liste if methode == "GET" else self.pdl})
+
+
+@dataclass
+class Banc:
+    client: httpx.AsyncClient
+    sessions: async_sessionmaker
+    passerelle: Passerelle
+
+    async def etat(self):
+        async with self.sessions() as db:
+            pdl = await db.get(PDL, LOCAL)
+            return pdl.subscribed_power, pdl.offpeak_hours
+
+    async def saisir(self, corps, identifiant=LOCAL):
+        debut = len(self.passerelle.appels)
+        reponse = await self.client.patch(f"/pdl/{identifiant}/contract", json=corps)
+        for appel in self.passerelle.appels[debut:]:
+            delai = appel.timeout.get("read")
+            assert delai is not None and delai <= 15, f"Délai de lecture de {delai} s sur {appel.chemin}"
+        return reponse
+
+    def verifier_appels(self, *methodes):
+        assert [appel.methode for appel in self.passerelle.appels] == list(methodes)
+
+    async def partager(self, plages):
+        async with self.sessions() as db:
+            pdl = await db.get(PDL, LOCAL)
+            pdl.shared_owner_id = "proprietaire"
+            pdl.shared_owner_email = "proprietaire@example.invalid"
+            pdl.offpeak_hours = plages
+            await db.commit()
+
+
+@pytest.fixture
+async def banc(monkeypatch):
+    monkeypatch.setattr(settings, "SERVER_MODE", False)
+    gw = Passerelle()
+    adaptateur = myelectricaldata.MyElectricalDataAdapter()
+    adaptateur.base_url = "https://passerelle.invalid/api"
+    adaptateur.client_id = "client-fictif"
+    adaptateur.client_secret = "secret-fictif"
+    delai = (await adaptateur.get_client()).timeout
+    await adaptateur.close()
+    adaptateur._client = httpx.AsyncClient(transport=httpx.MockTransport(gw.recevoir), timeout=delai)
+    monkeypatch.setattr(myelectricaldata, "myelectricaldata_adapter", adaptateur)
+    # Le conftest du répertoire réinitialise le quota et le cache de SyncService.
+    with TemporaryDirectory(dir=Path(__file__).parent) as dossier:
+        engine = create_async_engine(f"sqlite+aiosqlite:///{dossier}/base.sqlite")
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+            async with sessions() as db:
+                user = User(id=UTILISATEUR, email="client@example.invalid", hashed_password="x", client_id="cid", client_secret="x")
+                db.add(user)
+                db.add(PDL(id=LOCAL, usage_point_id=PRM, user_id=UTILISATEUR, subscribed_power=6, offpeak_hours=deepcopy(HC)))
+                await db.commit()
+
+            app = FastAPI()
+
+            async def session_route():
+                async with sessions() as session:
+                    avant = await environnement.etat()
+
+                    async def observer():
+                        assert not session.in_transaction(), "Transaction ouverte pendant un appel sortant"
+                        assert await environnement.etat() == avant, "Contrat écrit avant confirmation"
+
+                    gw.observer = observer
+                    try:
+                        yield session
+                    finally:
+                        gw.observer = None
+
+            app.include_router(route.router)
+            app.dependency_overrides[route.get_db] = session_route
+            app.dependency_overrides[route.require_not_demo] = lambda: user
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://client.invalid") as client:
+                environnement = Banc(client, sessions, gw)
+                yield environnement
+        finally:
+            await adaptateur.close()
+            await engine.dispose()
