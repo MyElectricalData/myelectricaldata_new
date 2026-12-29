@@ -197,6 +197,21 @@ describe('Contrat du PDL', () => {
     expect(power()).toHaveValue('12')
   })
 
+  it('refuse la puissance sans perdre la plage qui attend son tour', async () => {
+    const server = await mount()
+    change(power(), '6')
+    await advance(510)
+    change(start(0), '23')
+    await respond(() => server.pending[0].refuse(refusal(502, 'Passerelle indisponible')))
+    expect.soft(power()).toHaveValue('9')
+    expect.soft(start(0)).toHaveValue('23')
+    await drain(server)
+    expect(power()).toHaveValue('9')
+    expect(start(0)).toHaveValue('23')
+    expect(server.power).toBe(9)
+    expect(server.hours.ranges).toEqual(['23:00-06:00', '13:00-15:00'])
+  })
+
   it('limite la lecture seule du PDL partagé à la puissance et aux plages habituelles', async () => {
     const server = await mount({ shared_owner_email: 'client@example.test' })
     expect.soft(power()).toBeDisabled()
