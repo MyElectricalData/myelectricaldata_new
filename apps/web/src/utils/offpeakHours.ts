@@ -193,10 +193,12 @@ export function effectiveOffpeakHours<T>(
 
 /**
  * Grille fixée par le fournisseur (Tempo, ou offre Zen Flex) : saisons et jours cochés entièrement HC
- * du PDL ne s'appliquent pas, comme dans les exports.
+ * du PDL ne s'appliquent pas, comme dans les exports. Une offre à plusieurs périodes choisie l'emporte sur
+ * l'option du PDL : une offre HC/HP sur une option Tempo périmée suit les saisons (MED-293).
  */
 export function ignoresPdlSeasons(option?: string | null, offer?: OffpeakOffer | null): boolean {
-  return isTempoOption(option) || isTempoOption(offer?.offer_type) || isZenFlexOffer(offer)
+  if (isZenFlexOffer(offer)) return true
+  return isTempoOption(hasPeriods(offer) ? offer?.offer_type : option)
 }
 
 /**

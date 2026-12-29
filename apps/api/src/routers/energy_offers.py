@@ -731,12 +731,18 @@ async def delete_custom_offer(
     current_user: User = Depends(require_not_demo),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
-    """Supprime une offre aux prix saisis ; les PDL qui l'avaient choisie n'ont plus d'offre"""
+    """Supprime une offre aux prix saisis ; les PDL qui l'avaient choisie n'ont plus d'offre et reprennent l'option
+    de la passerelle"""
+    from ..services.sync import restore_gateway_option
+
     _require_client_mode()
     offer = await get_custom_offer(db, offer_id)
     if offer is None:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offre aux prix saisis introuvable"))
-    await db.execute(update(PDL).where(PDL.selected_offer_id == offer_id).values(selected_offer_id=None))
+    for pdl in (await db.execute(select(PDL).where(PDL.selected_offer_id == offer_id))).scalars():
+        restore_gateway_option(pdl)
+        pdl.selected_offer_id = None
+    await db.flush()
     await db.delete(offer)
     await db.commit()
     return APIResponse(success=True, data={"message": "Offre supprimée"})

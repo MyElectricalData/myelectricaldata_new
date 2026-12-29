@@ -36,7 +36,7 @@ import logging
 import re
 import ssl
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
@@ -392,17 +392,35 @@ def _with_statistics_metadata(metadata: dict[str, Any], ha_version: str | None) 
     return md
 
 
+# Lecture puis réécriture de ExportConfig.config, un écrivain à la fois jusqu'au commit : deux fermetures simultanées, ou
+# une fermeture pendant un export, feraient réapparaître un avertissement fermé ou en perdraient un nouveau
+_series_changes_lock = asyncio.Lock()
+
+
 async def store_series_changes(db: AsyncSession, config: Any, changes: dict[str, str] | None) -> None:
     """Garde les changements de séries d'un import dans config.config, jusqu'à leur fermeture dans la page
 
     Même règle que store_export_state (VictoriaMetrics) : la ligne est relue d'abord, un réglage enregistré pendant
-    l'import est gardé, et la config est un NOUVEAU dict (suivi des colonnes JSON). L'appelant committe.
+    l'import est gardé, et la config est un NOUVEAU dict (suivi des colonnes JSON). Committe, sous le verrou.
     """
     if not changes:
         return
-    await db.refresh(config)
-    current = config.config or {}
-    config.config = {**current, "series_changes": {**(current.get("series_changes") or {}), **changes}}
+    async with _series_changes_lock:
+        await db.refresh(config)
+        current = config.config or {}
+        config.config = {**current, "series_changes": {**(current.get("series_changes") or {}), **changes}}
+        await db.commit()
+
+
+async def close_series_change(db: AsyncSession, config: Any, usage_point_id: str) -> dict[str, str]:
+    """Ferme l'avertissement d'un PDL et rend ceux qui restent (cf. store_series_changes)"""
+    async with _series_changes_lock:
+        await db.refresh(config)
+        current = config.config or {}
+        remaining = {pdl: text for pdl, text in (current.get("series_changes") or {}).items() if pdl != usage_point_id}
+        config.config = {**current, "series_changes": remaining}
+        await db.commit()
+    return remaining
 
 
 class _ExportRecord(NamedTuple):
@@ -440,6 +458,12 @@ class HomeAssistantExporter(BaseExporter):
     _ha_version: str | None = None
     # Délai maximal de la poignée de main WebSocket du test de connexion (MED-169)
     _WS_TEST_TIMEOUT_S: float = 30
+    # Les deux suivants sont remplacés par un nouveau dict avant toute écriture, jamais modifiés au niveau de la classe.
+    # Heures UTC de chaque statistique dans la fenêtre récente, lues par get_last_statistic_dates
+    _recent_hours: dict[str, set[datetime]] = {}
+    # Changements de séries à annoncer dès que HA accepte une heure (cf. _confirm_series_change) :
+    # préfixe des nouvelles séries -> (PDL, message)
+    _pending_series_changes: dict[str, tuple[str, str]] = {}
 
     def _validate_config(self) -> None:
         """Validate Home Assistant configuration
@@ -3860,6 +3884,7 @@ class HomeAssistantExporter(BaseExporter):
         last_cost: dict[str, datetime],
         last_sums_raw: dict[str, float],
         last_dates_raw: dict[str, str],
+        old_cost_hours: Collection[datetime] = (),
     ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
         """(séries de coût par tarif, série du coût total), chacune prolongeant SON point de reprise
 
@@ -3869,7 +3894,9 @@ class HomeAssistantExporter(BaseExporter):
         """
         cost_full = await self._get_cost_statistics_by_tariff(db, pdl, consumption_hours)
         cost_by_tariff = {
-            tag: self._continue_series(stats, last_cost.get(tag), init_cost.get(tag, 0.0), digits=4)
+            tag: self._continue_series(
+                stats, last_cost.get(tag), init_cost.get(tag, 0.0), digits=4, written=old_cost_hours
+            )
             for tag, stats in cost_full.items()
         }
         total_cost = self._continue_series(
@@ -3997,6 +4024,7 @@ class HomeAssistantExporter(BaseExporter):
 
             if response.get("success", True):
                 total_imported += len(chunk)
+                self._confirm_series_change(metadata["statistic_id"])
                 logger.info(
                     f"[HA-WS] Imported chunk {i//chunk_size + 1}: "
                     f"{len(chunk)} stats for {metadata.get('statistic_id')}"
@@ -4192,8 +4220,10 @@ class HomeAssistantExporter(BaseExporter):
 
                 last_dates: dict[str, datetime] = {}
                 last_sums: dict[str, float] = {}
+                self._recent_hours = {}
                 for stat_id, rows in self._rows_by_statistic(response.get("result") or {}, tz_paris).items():
                     self._set_resume_point(stat_id, rows[-1], last_dates, last_sums)
+                    self._recent_hours[stat_id] = {start.astimezone(UTC) for start, _ in rows}
 
                 # Series without a point in the window (TEMPO red from April to October, PDL whose sync
                 # stopped): without their last sum they would restart at 0. Their date counts in
@@ -4401,20 +4431,26 @@ class HomeAssistantExporter(BaseExporter):
         resume: datetime | None = None,
         initial_sum: float = 0.0,
         digits: int = 3,
+        written: Collection[datetime] = (),
     ) -> list[dict[str, Any]]:
         """Heures postérieures au point de reprise, la somme prolongeant celle de HA à ce point
 
         `stats` est une série complète (somme cumulée depuis 0 sur la période lue) : la somme émise est
         initial_sum + (somme de l'heure - somme au point de reprise). La différence de deux cumuls
         arrondis ne cumule pas les arrondis des `state` (ex. un relevé quotidien découpé en 24).
+        `written` : heures UTC déjà dans les séries d'un ancien découpage (cf. _old_split_hours), ni réécrites ni sommées.
         """
-        base = 0.0
+        base = previous = 0.0
         continued: list[dict[str, Any]] = []
         for stat in stats:
-            if resume is not None and datetime.fromisoformat(stat["start"]) <= resume:
+            start = datetime.fromisoformat(stat["start"])
+            if resume is not None and start <= resume:
                 base = stat["sum"]
-                continue
-            continued.append({**stat, "sum": round(initial_sum + stat["sum"] - base, digits)})
+            elif start.astimezone(UTC) in written:
+                base += stat["sum"] - previous
+            else:
+                continued.append({**stat, "sum": round(initial_sum + stat["sum"] - base, digits)})
+            previous = stat["sum"]
         return continued
 
     def _zen_flex_by_day_type(self, profile: Any) -> bool:
@@ -4445,9 +4481,46 @@ class HomeAssistantExporter(BaseExporter):
             known |= {"hc", "hp", *ZEN_FLEX_SERIES}
         return set(tags) - known
 
+    def _old_split_end(self, pdl: str, category: str, points: dict[str, datetime]) -> datetime:
+        """Heure jusqu'à laquelle un ancien découpage est complet dans HA, d'après ses points de reprise
+
+        Sa dernière heure, sauf si une période (HC ou HP) s'arrête plus tôt : lot refusé par HA, ou simple week-end
+        entièrement creux. Les deux ne se distinguent que par les heures écrites (_old_split_hours) : la reprise part
+        alors de la période en retard. Au-delà de la fenêtre lue heure par heure : la dernière heure.
+        """
+        last = max(points, key=lambda tag: points[tag])
+        splits = ({"hc", "hp"}, set(ZEN_FLEX_SERIES), set(TEMPO_PRICES))
+        split = next((tags for tags in splits if last in tags), {last})
+        by_period: dict[str, tuple[datetime, str]] = {}
+        for tag in split & points.keys():
+            period = tag.rsplit("_", 1)[-1]
+            by_period[period] = max(by_period.get(period, (points[tag], tag)), (points[tag], tag))
+        end, tag = min(by_period.values())
+        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        return end if f"{prefix}:{category}_{pdl}_{tag}" in self._recent_hours else points[last]
+
+    async def _old_split_hours(
+        self, db: AsyncSession, pdl: str, category: str, points: dict[str, datetime]
+    ) -> set[datetime]:
+        """Heures UTC déjà écrites dans un autre découpage, à ne pas réécrire au premier import du découpage actuel
+
+        Vide ensuite : une série qui a ses propres points reprend à son dernier (cf. _resume_after_switch).
+        """
+        if not points:
+            return set()
+        profile, _, _ = await self._get_pdl_contract_info(db, pdl)
+        if self._profile_tariff_tags(profile) & points.keys():
+            return set()
+        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        return {
+            hour
+            for tag in self._other_split(profile, points)
+            for hour in self._recent_hours.get(f"{prefix}:{category}_{pdl}_{tag}", ())
+        }
+
     async def _resume_after_switch(
-        self, db: AsyncSession, pdl: str, *last_dates: dict[str, datetime]
-    ) -> tuple[dict[str, datetime], ...]:
+        self, db: AsyncSession, pdl: str, last_consumption: dict[str, datetime], last_cost: dict[str, datetime]
+    ) -> tuple[dict[str, datetime], dict[str, datetime]]:
         """Points de reprise (consommation, coût) après un changement de découpage, sans heure comptée deux fois
 
         La base est relue depuis le début du jour de reprise : sans plancher, une série encore sans point
@@ -4455,26 +4528,33 @@ class HomeAssistantExporter(BaseExporter):
         imports suivants, pour une couleur Tempo vue plus tard.
 
         - Autre découpage (base, hc / hp, Tempo, issue #294) : la dernière heure de l'ancien, toutes séries
-          confondues, car les plages changent aussi. Retour à un découpage déjà exporté : ses séries rattrapent la
-          période depuis leur dernier point, une série sans point part alors du plus avancé d'entre eux.
+          confondues, car les plages changent aussi. Au premier import, l'heure où l'ancien est encore complet
+          (_old_split_end), ses heures écrites ensuite étant écartées une à une (_old_split_hours). Retour à un
+          découpage déjà exporté : ses séries rattrapent la période depuis leur dernier point, une série sans point
+          part alors du plus avancé d'entre eux.
         - Séries Zen Flex par type de jour après hc / hp : la dernière heure de la même période. Option coupée puis
           réactivée, hc / hp a rattrapé la période d'avant : le plancher est alors la dernière heure des séries par
           type de jour, pour qu'un type apparu entre-temps retrouve ses heures.
 
         À appliquer APRÈS _incremental_since : ce ne sont pas des heures écrites, elles ne datent pas la relecture.
         """
-        if not any(last_dates):
-            return last_dates
+        if not (last_consumption or last_cost):
+            return last_consumption, last_cost
         profile, _, _ = await self._get_pdl_contract_info(db, pdl)
         tags = self._profile_tariff_tags(profile)
         by_day_type = self._zen_flex_by_day_type(profile)
 
-        def with_floors(points: dict[str, datetime]) -> dict[str, datetime]:
+        def with_floors(category: str, points: dict[str, datetime]) -> dict[str, datetime]:
             own = [point for tag, point in points.items() if tag in tags]
             floors: dict[str, datetime] = {}
-            others = [points[tag] for tag in self._other_split(profile, points)]
+            others = {tag: points[tag] for tag in self._other_split(profile, points)}
             if others:
-                floors = dict.fromkeys(tags, min([max(others), *([max(own)] if own else [])]))
+                last = max(others.values())
+                floors = dict.fromkeys(tags, min(last, max(own)) if own else self._old_split_end(pdl, category, others))
+                if own and max(own) > last:
+                    # Bascule faite : un point écrit avant la fin de l'ancien découpage (heure rattrapée) ne fait pas
+                    # repartir sa série avant cette fin, les heures suivantes y sont déjà
+                    points = {tag: max(point, last) if tag in tags else point for tag, point in points.items()}
             if by_day_type:
                 floors |= {
                     tag: min([points[period], max(own)]) if own else points[period]
@@ -4483,7 +4563,7 @@ class HomeAssistantExporter(BaseExporter):
                 }
             return {**floors, **points}
 
-        return tuple(with_floors(points) for points in last_dates)
+        return with_floors("consumption", last_consumption), with_floors("cost", last_cost)
 
     async def _split_changed(self, db: AsyncSession, pdl: str, last_consumption: dict[str, datetime]) -> bool:
         """Import différentiel : le découpage actuel succède-t-il à un autre, plus avancé que lui dans HA ?
@@ -4501,26 +4581,25 @@ class HomeAssistantExporter(BaseExporter):
     async def _splits_replaced_by_full_import(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
         """PDL dont un import complet remplace les séries par un autre découpage, lu dans HA AVANT l'effacement
 
-        Liste illisible : aucun. L'import continue, seul l'avertissement manque.
+        Même règle que l'import différentiel (_split_changed) : quelques points du découpage actuel ne cachent pas un
+        panneau Énergie resté sur l'autre, et un changement déjà annoncé ne l'est pas deux fois.
+        Lecture en échec : aucun. L'import continue, seul l'avertissement manque.
         """
         prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
-        statistic_ids = (await self.list_statistics(prefix)).get("statistic_ids") or []
-        replaced = set()
-        for pdl in usage_point_ids:
-            series_prefix = f"{prefix}:consumption_{pdl}_"
-            tags = {stat_id[len(series_prefix):] for stat_id in statistic_ids if stat_id.startswith(series_prefix)}
-            if not tags:
-                continue
-            profile, _, _ = await self._get_pdl_contract_info(db, pdl)
-            if self._other_split(profile, tags) and not tags & self._profile_tariff_tags(profile):
-                replaced.add(pdl)
-        return replaced
+        last_dates_raw = (await self.get_last_statistic_dates(usage_point_ids)).get("last_dates") or {}
+        return {
+            pdl
+            for pdl in usage_point_ids
+            if await self._split_changed(db, pdl, self._extract_per_pdl_state(prefix, pdl, {}, last_dates_raw)[3])
+        }
 
     def _warn_series_change(self, prefix: str, pdl: str, tags: Iterable[str], *, full: bool) -> None:
         """Avertit que le panneau Énergie de Home Assistant pointe sur d'anciennes séries (issue #294)
 
         Une fois par changement. Gardé à part (clé `series_changes`), pour rester affiché dans la page Home
         Assistant jusqu'à sa fermeture : un import planifié ne laisse ses avertissements que dans les logs.
+        Import différentiel : retenu jusqu'à la première heure acceptée par HA (_confirm_series_change), les nouvelles
+        séries n'existent pas avant. Import complet : tout de suite, les anciennes séries sont déjà effacées.
         """
         names = ", ".join(f"{prefix}:consumption_{pdl}_{tag}" for tag in sorted(tags))
         message = (
@@ -4533,8 +4612,19 @@ class HomeAssistantExporter(BaseExporter):
             else "Les anciennes séries gardent leur historique mais ne sont plus alimentées. Pour reprendre tout "
             "l'historique et ses coûts dans les nouvelles, relancer un import Complet, qui efface les anciennes"
         )
+        if full:
+            self._publish_series_change(pdl, message)
+        else:
+            self._pending_series_changes[f"{prefix}:consumption_{pdl}_"] = (pdl, message)
+
+    def _publish_series_change(self, pdl: str, message: str) -> None:
         self._warn(message)
         self._series_changes[pdl] = message
+
+    def _confirm_series_change(self, statistic_id: str) -> None:
+        """HA vient d'accepter des heures de cette série : l'avertissement en attente de son PDL devient vrai"""
+        for series_prefix in [p for p in self._pending_series_changes if statistic_id.startswith(p)]:
+            self._publish_series_change(*self._pending_series_changes.pop(series_prefix))
 
     @staticmethod
     async def _has_consumption_records(db: AsyncSession, pdl: str) -> bool:
@@ -4565,7 +4655,7 @@ class HomeAssistantExporter(BaseExporter):
         avancé, ferait perdre l'historique de consommation. Jamais pour un PDL production seule (`has_consumption`
         faux), dont les points de consommation sont écartés par l'appelant.
         Aucune série de consommation du profil actuel dans HA, mais celles d'un autre découpage (premier import après
-        un changement) : la relecture ne part jamais après leur dernière heure, sinon une production plus avancée
+        un changement) : la relecture ne part jamais après leur dernière heure complète, sinon une production plus avancée
         ferait sauter les jours d'entre-deux. Option energy_zen_flex_day_types :
         - activée après hc / hp : chacune de ces deux séries compte, consommation et coût (cf. _resume_after_switch) ;
         - coupée sans que hc / hp aient jamais existé : tout est relu, elles reçoivent l'historique des six séries.
@@ -4591,10 +4681,10 @@ class HomeAssistantExporter(BaseExporter):
         if last_production is not None:
             points.append(last_production)
         if points and first_switch:
-            points.append(max(last_consumption.values()))
+            # Ancien découpage en retard, en consommation ou en coût (lots refusés par HA) : rattrapé
+            points.append(self._old_split_end(pdl, "consumption", last_consumption))
             if last_cost:
-                # Coûts de l'ancien découpage en retard sur sa consommation (lots refusés par HA) : rattrapés
-                points.append(max(last_cost.values()))
+                points.append(self._old_split_end(pdl, "cost", last_cost))
         return min(points) if points else None
 
     async def clear_statistics(self, statistic_ids: list[str] | None = None) -> dict[str, Any]:
@@ -4840,6 +4930,7 @@ class HomeAssistantExporter(BaseExporter):
 
         self._export_warnings: list[str] = []
         self._series_changes: dict[str, str] = {}
+        self._pending_series_changes = {}
         results = {
             "consumption": 0,
             "production": 0,
@@ -4902,6 +4993,8 @@ class HomeAssistantExporter(BaseExporter):
                         has_consumption=has_consumption,
                     )
                     split_changed = pdl in replaced or await self._split_changed(db, pdl, last_consumption)
+                    old_hours = await self._old_split_hours(db, pdl, "consumption", last_consumption)
+                    old_cost_hours = await self._old_split_hours(db, pdl, "cost", last_cost)
                     last_consumption, last_cost = await self._resume_after_switch(db, pdl, last_consumption, last_cost)
 
                     # Get consumption data by tariff
@@ -4913,7 +5006,9 @@ class HomeAssistantExporter(BaseExporter):
                     if pdl in preserved:
                         consumption_hours = self._without_preserved(pdl, consumption_hours)
                     consumption_by_tariff = {
-                        tag: self._continue_series(stats, last_consumption.get(tag), init_consumption.get(tag, 0.0))
+                        tag: self._continue_series(
+                            stats, last_consumption.get(tag), init_consumption.get(tag, 0.0), written=old_hours
+                        )
                         for tag, stats in consumption_hours.items()
                     }
                     if split_changed and any(consumption_by_tariff.values()):
@@ -4951,7 +5046,8 @@ class HomeAssistantExporter(BaseExporter):
                     logger.info(f"[HA-WS] Calculating costs for PDL {pdl}")
                     cost_by_tariff, total_cost = (
                         await self._cost_series_for_import(
-                            db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw
+                            db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw,
+                            old_cost_hours,
                         )
                         if has_consumption
                         else ({}, [])
@@ -5135,6 +5231,7 @@ class HomeAssistantExporter(BaseExporter):
 
         self._export_warnings = []
         self._series_changes = {}
+        self._pending_series_changes = {}
         results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
@@ -5196,6 +5293,8 @@ class HomeAssistantExporter(BaseExporter):
                         has_consumption=has_consumption,
                     )
                     split_changed = pdl in replaced or await self._split_changed(db, pdl, last_consumption)
+                    old_hours = await self._old_split_hours(db, pdl, "consumption", last_consumption)
+                    old_cost_hours = await self._old_split_hours(db, pdl, "cost", last_cost)
                     last_consumption, last_cost = await self._resume_after_switch(db, pdl, last_consumption, last_cost)
 
                     # Callback de progression par chunk : affiche le nb importé / total en temps réel
@@ -5225,7 +5324,9 @@ class HomeAssistantExporter(BaseExporter):
                     if pdl in preserved:
                         consumption_hours = self._without_preserved(pdl, consumption_hours)
                     consumption_by_tariff = {
-                        tag: self._continue_series(stats, last_consumption.get(tag), init_consumption.get(tag, 0.0))
+                        tag: self._continue_series(
+                            stats, last_consumption.get(tag), init_consumption.get(tag, 0.0), written=old_hours
+                        )
                         for tag, stats in consumption_hours.items()
                     }
                     if split_changed and any(consumption_by_tariff.values()):
@@ -5278,7 +5379,8 @@ class HomeAssistantExporter(BaseExporter):
                     )
                     cost_by_tariff, total_cost = (
                         await self._cost_series_for_import(
-                            db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw
+                            db, prefix, pdl, consumption_hours, init_cost, last_cost, last_sums_raw, last_dates_raw,
+                            old_cost_hours,
                         )
                         if has_consumption
                         else ({}, [])

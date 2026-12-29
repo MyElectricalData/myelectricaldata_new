@@ -460,15 +460,34 @@ def _cached_pdl_list(max_age: timedelta | None) -> dict[str, Any] | None:
     return response if datetime.now(UTC) - fetched_at < max_age else None
 
 
+def listed_pdl(usage_point_id: str) -> dict[str, Any] | None:
+    """PDL tel que donné par la dernière liste lue à la passerelle, quel que soit son âge
+
+    None s'il n'y est pas : client redémarré sans liste depuis, ou PDL partagé (relu à chaque passage).
+    """
+    listed = _pdl_list_cache[1].get("usage_points", []) if _pdl_list_cache else []
+    return next((item for item in listed if item.get("usage_point_id") == usage_point_id), None)
+
+
+def restore_gateway_option(pdl: PDL) -> None:
+    """Offre retirée d'un PDL (mode client) : l'option redevient celle de la passerelle, sans attendre la synchro
+
+    La synchro garde le type de l'offre choisie dans l'option (issue #294) : elle resterait sinon exportée après le
+    retrait. PDL absent de la dernière liste : option inchangée, la synchro suivante corrige.
+    """
+    remote = listed_pdl(pdl.usage_point_id)
+    if remote is not None:
+        pdl.pricing_option = remote.get("pricing_option")
+
+
 def option_after_base_offer(pdl: PDL, previous_offer_type: str | None, offer_type: str) -> str | None:
     """Option d'un PDL dont on vient de choisir une offre à prix unique du catalogue (mode client, issue #294)
 
     Le choix ne retire pas la ventilation HC/HP ou Tempo de la passerelle (cf. effective_option) : l'option est
-    reprise de la dernière liste lue, quel que soit son âge. PDL absent de cette liste (client redémarré depuis,
-    PDL partagé) : l'option du PDL, sauf si elle vient de l'offre précédente. La synchro suivante corrige.
+    reprise de la dernière liste lue. PDL absent de cette liste (cf. listed_pdl) : l'option du PDL, sauf si elle
+    vient de l'offre précédente. La synchro suivante corrige.
     """
-    listed = _pdl_list_cache[1].get("usage_points", []) if _pdl_list_cache else []
-    remote = next((item for item in listed if item.get("usage_point_id") == pdl.usage_point_id), None)
+    remote = listed_pdl(pdl.usage_point_id)
     if remote is not None:
         gateway_option = remote.get("pricing_option")
     else:

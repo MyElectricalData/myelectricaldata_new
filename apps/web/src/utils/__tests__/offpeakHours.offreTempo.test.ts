@@ -19,6 +19,14 @@ describe('plages de l’offre Tempo choisie', () => {
     expect(ignoresPdlSeasons('HC_HP', tempo)).toBe(true)
   })
 
+  it('applique les saisons du PDL avec une offre HC/HP malgré une option TEMPO périmée', () => {
+    expect(ignoresPdlSeasons('TEMPO', { offer_type: 'HC_HP' })).toBe(false)
+  })
+
+  it.each([null, { offer_type: 'BASE' }])('garde la grille Tempo de l’option avec %j', offre => {
+    expect(ignoresPdlSeasons('TEMPO', offre)).toBe(true)
+  })
+
   it.each([null, { offer_type: 'BASE' }, { offer_type: 'HC_HP' }])('conserve les plages du PDL avec %j', offre => {
     expect(effectiveOffpeakHours(plages, 'HC_HP', offre)).toBe(plages)
     expect(ignoresPdlSeasons('HC_HP', offre)).toBe(false)

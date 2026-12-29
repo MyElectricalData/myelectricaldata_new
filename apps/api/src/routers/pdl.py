@@ -480,7 +480,8 @@ async def update_pdl_selected_offer(
     updated to match the offer's offer_type. Client mode only: a single-price offer of the
     catalogue keeps the off-peak or Tempo option given by the gateway.
 
-    Set `selected_offer_id` to `null` to remove the selection.
+    Set `selected_offer_id` to `null` to remove the selection (client mode: the PDL gets back the
+    option given by the gateway).
     """
     result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
     pdl = result.scalar_one_or_none()
@@ -490,6 +491,10 @@ async def update_pdl_selected_offer(
 
     # If clearing the selection
     if offer_data.selected_offer_id is None:
+        if settings.CLIENT_MODE and pdl.selected_offer_id:
+            from ..services.sync import restore_gateway_option
+
+            restore_gateway_option(pdl)
         pdl.selected_offer_id = None
         await db.commit()
         await db.refresh(pdl)

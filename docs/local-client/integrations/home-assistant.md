@@ -286,8 +286,8 @@ Avec une offre **Tempo** sélectionnée, les heures creuses des exports sont cel
 que soient les plages du PDL ; les plages enregistrées ne sont pas modifiées. Un PDL en option Tempo sans
 offre Tempo sélectionnée garde ses plages sur la carte linky (22h-6h s'il n'en a pas) ; ses six séries du
 panneau Énergie sont toujours découpées à 22h-6h. Une offre HC/HP sans plage connue n'en affiche aucune sur
-la carte linky, alors que le panneau Énergie prend 22h-6h. Une offre de type inconnu donne `BASE`, avec
-l'avertissement ci-dessus.
+la carte linky, alors que le panneau Énergie prend 22h-6h. Une offre de type inconnu garde l'option HC/HP ou
+Tempo de la passerelle ; sans elle, le PDL est exporté en `BASE`, avec l'avertissement ci-dessus.
 
 > **Jusqu'à la version 2.68.3 (issue #294)**, l'option de la passerelle passait avant l'offre : une offre
 > Tempo sélectionnée sur un PDL en `BASE` donnait des capteurs HC/HP et des coûts à `-1`, et aucun coût dans le

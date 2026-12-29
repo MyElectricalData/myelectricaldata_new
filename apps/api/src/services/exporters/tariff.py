@@ -206,8 +206,9 @@ def effective_option(
     1. L'offre choisie dans le client l'emporte sur l'option de la passerelle : celle-ci vient d'un choix fait
        sur le site de la passerelle, pas d'Enedis, et peut être périmée.
     2. Exception : une offre à prix unique ne retire pas une ventilation HC/HP ou Tempo existante. Les séries
-       gardent leur nom, chaque période est au prix unique de l'offre. Une offre aux prix saisis (custom_offer)
-       impose toujours son type : on la saisit justement quand le contrat diffère de la passerelle.
+       gardent leur nom, chaque période est au prix unique de l'offre. Un type inconnu de cette version du client
+       non plus : renommer les séries pour une offre qu'on ne sait pas lire serait pire. Une offre aux prix saisis
+       (custom_offer) impose toujours son type : on la saisit justement quand le contrat diffère de la passerelle.
     3. Sans offre : l'option du PDL, puis le contrat (code d'acheminement Enedis, le plus souvent non reconnu).
     """
     if not offer_type:

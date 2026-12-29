@@ -1182,14 +1182,12 @@ async def dismiss_series_change(
         config_id: Export configuration ID
         usage_point_id: PDL de l'avertissement
     """
+    from ..services.exporters.home_assistant import close_series_change
+
     config = (await db.execute(select(ExportConfig).where(ExportConfig.id == config_id))).scalar_one_or_none()
     if not config:
         raise HTTPException(status_code=404, detail="Export configuration not found")
-    current = config.config or {}
-    remaining = {pdl: text for pdl, text in (current.get("series_changes") or {}).items() if pdl != usage_point_id}
-    config.config = {**current, "series_changes": remaining}
-    await db.commit()
-    return {"success": True, "data": {"series_changes": remaining}}
+    return {"success": True, "data": {"series_changes": await close_series_change(db, config, usage_point_id)}}
 
 
 @router.post("/configs/{config_id}/ha-statistics/clear")
@@ -1301,7 +1299,6 @@ async def import_ha_statistics(
         exporter = HomeAssistantExporter(config.config)
         result = await exporter.import_statistics(db, usage_point_ids, clear_first, incremental=incremental)
         await store_series_changes(db, config, result.get("series_changes"))
-        await db.commit()
 
         return {
             "success": True,
@@ -1419,7 +1416,6 @@ async def import_ha_statistics_stream(
             # Récupérer le résultat final
             result = await import_task
             await store_series_changes(db, config, result.get("series_changes"))
-            await db.commit()
             yield f"event: complete\ndata: {json.dumps(result)}\n\n"
 
         except Exception as e:
