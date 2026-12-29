@@ -23,10 +23,13 @@ const renderPage = () => {
   return render(<QueryClientProvider client={client}><ZenFlex /></QueryClientProvider>)
 }
 
+let days = DAYS
+
 beforeEach(() => {
+  days = DAYS
   appMode.isClientMode = false
   vi.mocked(apiClient.get).mockReset().mockImplementation(async (path: string) => {
-    if (path === 'zen-flex/days') return { success: true, data: DAYS, timestamp: TS }
+    if (path === 'zen-flex/days') return { success: true, data: days, timestamp: TS }
     if (path === 'zen-flex/today') {
       return { success: true, timestamp: TS, data: { today: { date: '2026-12-05', day_type: 'SOBRIETE' }, tomorrow: { date: '2026-12-06', day_type: null } } }
     }
@@ -37,16 +40,34 @@ beforeEach(() => {
 })
 
 describe('Page Zen Flex', () => {
-  it("affiche aujourd'hui, demain inconnu et les compteurs par saison (1er novembre - 31 octobre)", async () => {
+  it("affiche aujourd'hui, demain inconnu et les compteurs par année civile", async () => {
     renderPage()
-    expect(await screen.findByText('Saison Zen Flex 2026/2027')).toBeInTheDocument()
-    expect(screen.getByText('Saison Zen Flex 2025/2026')).toBeInTheDocument()
+    expect(await screen.findByText('Calendrier Zen Flex 2026')).toBeInTheDocument()
+    expect(screen.getByText('Calendrier Zen Flex 2025')).toBeInTheDocument()
     expect(screen.getByText('1 jour Bonus')).toBeInTheDocument()
     expect(screen.getAllByText('1 jour Sobriété')).toHaveLength(2)
     await waitFor(() => expect(screen.getAllByText('Jour Sobriété').length).toBeGreaterThan(1))
     expect(screen.getAllByText('Non publié').length).toBeGreaterThan(1)
     expect(screen.queryByRole('button', { name: /Synchroniser/ })).toBeNull()
     expect(apiClient.get).not.toHaveBeenCalledWith('sync/zen-flex/status')
+  })
+
+  it("masque les jours restants tant que le calendrier de l'année est incomplet", async () => {
+    renderPage()
+    expect(await screen.findByText(/Calendrier 2026 incomplet/)).toBeInTheDocument()
+    expect(screen.getAllByText('?')).toHaveLength(2)
+  })
+
+  it("affiche les jours Sobriété et Éco restants de l'année civile", async () => {
+    days = Array.from({ length: 339 }, (_, n) => {
+      const date = new Date(Date.UTC(2026, 0, 1 + n)).toISOString().slice(0, 10)
+      return { date, day_type: n < 6 ? 'SOBRIETE' : 'ECO' }
+    })
+    renderPage()
+    // 05/12/2026 : 26 jours à venir, 14 jours Sobriété et 12 jours Éco restants
+    await waitFor(() => expect(screen.getByText('Jours Sobriété restants').nextSibling).toHaveTextContent('14'))
+    expect(screen.getByText('Jours Éco restants').nextSibling).toHaveTextContent('12')
+    expect(screen.queryByText(/incomplet/)).toBeNull()
   })
 
   it('synchronise depuis la passerelle en mode client', async () => {

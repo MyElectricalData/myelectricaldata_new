@@ -107,6 +107,7 @@ n'est pas voulu.
 {prefix}/tempo/remaining
 {prefix}/zen_flex/today
 {prefix}/zen_flex/tomorrow
+{prefix}/zen_flex/remaining
 {prefix}/ecowatt/today
 {prefix}/status
 ```
@@ -228,6 +229,11 @@ deux jours n'est connu (`UNKNOWN`) : un message retenu de la veille ne survit pa
 |-------|---------|-------------|
 | `{prefix}/zen_flex/today` | `{"day_type": "ECO", "date": "2026-10-05"}` | Type du jour (`ECO`, `SOBRIETE`, `BONUS` ou `UNKNOWN`) |
 | `{prefix}/zen_flex/tomorrow` | `{"day_type": "UNKNOWN", "date": "2026-10-06"}` | Type du lendemain, `UNKNOWN` tant qu'EDF ne l'a pas publié |
+| `{prefix}/zen_flex/remaining` | `{"sobriete": 8, "eco": 80}` | Jours restants dans l'année civile (1er janvier au 31 décembre) |
+
+Jours restants : un jour déjà annoncé (aujourd'hui, demain) est déduit, un jour Bonus compte comme un jour Éco, et les
+deux valeurs sont `null` si un jour passé de l'année manque au calendrier. Règles détaillées :
+[capteurs Zen Flex de Home Assistant](home-assistant.md#zen-flex).
 
 ### EcoWatt
 

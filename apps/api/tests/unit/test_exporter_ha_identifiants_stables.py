@@ -106,7 +106,7 @@ async def play(language: str) -> list[tuple[str, Any]]:
     await exporter._export_tempo(client, db, [PDL])
 
     zen_db = MagicMock()
-    zen_db.execute = AsyncMock(side_effect=[Result(one=None), Result(one=None)])
+    zen_db.execute = AsyncMock(side_effect=[Result(one=None), Result(one=None), Result(rows=[])])
     await exporter._export_zen_flex(client, zen_db)
 
     eco_db = MagicMock()

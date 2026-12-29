@@ -58,6 +58,12 @@ class Result:
     def scalar_one_or_none(self) -> None:
         return None
 
+    def scalars(self) -> "Result":
+        return self
+
+    def all(self) -> list[Any]:
+        return []
+
 
 def make_exporter(
     config: dict[str, Any] | None = None, discovery_prefix: str = "homeassistant"

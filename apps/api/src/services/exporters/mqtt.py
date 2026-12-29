@@ -18,6 +18,7 @@ Topics publiés par run_full_export (export planifié et bouton « Lancer l'expo
     {topic_prefix}/tempo/remaining
     {topic_prefix}/zen_flex/today       (EDF Zen Flex : ECO, SOBRIETE, BONUS ou UNKNOWN)
     {topic_prefix}/zen_flex/tomorrow
+    {topic_prefix}/zen_flex/remaining   (jours Sobriété et Éco restants de l'année civile)
     {topic_prefix}/ecowatt/today
     {topic_prefix}/status
 
@@ -38,6 +39,7 @@ import aiomqtt
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..edf_zen_flex import zen_flex_year_balance
 from .analysis_period import analysis_year_window, load_analysis_period
 from .base import BaseExporter
 from .tariff import declared_interval_minutes, infer_interval_minutes, slot_wh
@@ -341,7 +343,7 @@ class MQTTExporter(BaseExporter):
             # Export Zen Flex data
             try:
                 zen_flex_data = await self._get_zen_flex_data(db)
-                for key in ("today", "tomorrow"):
+                for key in ("today", "tomorrow", "remaining"):
                     await client.publish(
                         f"{self.topic_prefix}/zen_flex/{key}",
                         payload=json.dumps(zen_flex_data[key]),
@@ -687,20 +689,27 @@ class MQTTExporter(BaseExporter):
         }
 
     async def _get_zen_flex_data(self, db: AsyncSession) -> dict[str, Any]:
-        """Calendrier EDF Zen Flex d'aujourd'hui et de demain, UNKNOWN pour un jour absent
+        """Calendrier EDF Zen Flex d'aujourd'hui et de demain (UNKNOWN pour un jour absent) et jours restants
 
+        Jours restants : même calcul que l'exporteur Home Assistant (zen_flex_year_balance), null si un jour
+        passé de l'année manque au calendrier.
         Toujours publié : un message retenu de la veille ne doit pas survivre à une synchro en panne.
         """
         from ...models.zen_flex_day import ZenFlexDay
 
-        today = date.today()
-        days = {"today": today, "tomorrow": today + timedelta(days=1)}
-        stmt = select(ZenFlexDay).where(ZenFlexDay.id.in_([day.isoformat() for day in days.values()]))
-        known = {row.id: row.day_type.value for row in (await db.execute(stmt)).scalars().all()}
+        # Jour civil de Paris, pas celui du conteneur (UTC par défaut)
+        today = datetime.now(PARIS).date()
+        # Toute l'année civile, et demain même le 31 décembre
+        stmt = select(ZenFlexDay).where(ZenFlexDay.id >= date(today.year, 1, 1).isoformat())
+        known = {date.fromisoformat(str(row.id)): row.day_type for row in (await db.execute(stmt)).scalars().all()}
+
+        def day_payload(day: date) -> dict[str, str]:
+            return {"day_type": known[day].value if day in known else "UNKNOWN", "date": day.isoformat()}
 
         return {
-            key: {"day_type": known.get(day.isoformat(), "UNKNOWN"), "date": day.isoformat()}
-            for key, day in days.items()
+            "today": day_payload(today),
+            "tomorrow": day_payload(today + timedelta(days=1)),
+            "remaining": {kind: b["remaining"] for kind, b in zen_flex_year_balance(known, today).items()},
         }
 
     async def _get_ecowatt_data(self, db: AsyncSession) -> dict[str, Any] | None:
