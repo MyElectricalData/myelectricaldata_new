@@ -187,7 +187,6 @@ async def push_contract(
     if not isinstance(saved, dict) or saved.get("usage_point_id") != usage_point_id:
         error = body.get("error") if isinstance(body, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
-        logger.warning(f"[{usage_point_id}] Contrat non confirmé par la passerelle (code {code or 'absent'})")
         raise ContractUpdateError(
             502, "Modification non confirmée par la passerelle" + (f" ({code})" if code else "") + ", non enregistrée"
         )
