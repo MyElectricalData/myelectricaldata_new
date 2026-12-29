@@ -220,11 +220,13 @@ class MyElectricalDataAdapter:
         params: Optional[dict[str, Any]] = None,
         json_data: Optional[dict[str, Any]] = None,
         expected_statuses: frozenset[int] = frozenset(),
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         """Make authenticated request to MyElectricalData API
 
         expected_statuses : codes HTTP attendus pour cet appel (ex. 403 d'un compte non admin sur
         /admin/shared-pdls). L'erreur est toujours levée, mais notée en INFO au lieu d'ERROR.
+        timeout : délai propre à cet appel, en secondes ; None garde celui du client HTTP (60 s).
         """
         access_token = await self._ensure_authenticated()
         headers = {**self._get_headers(access_token), **self._impersonation_headers(endpoint)}
@@ -245,6 +247,7 @@ class MyElectricalDataAdapter:
                 headers=headers,
                 params=params,
                 json=json_data,
+                timeout=httpx.USE_CLIENT_DEFAULT if timeout is None else timeout,
             )
 
             if settings.DEBUG:
@@ -331,18 +334,27 @@ class MyElectricalDataAdapter:
     # PDL / Usage Points
     # =========================================================================
 
-    async def get_usage_points(self) -> dict[str, Any]:
+    async def get_usage_points(self, timeout: float | None = None) -> dict[str, Any]:
         """PDL du compte : {"usage_points": [...]}, liste vide seulement si la passerelle l'a dite vide.
 
         Les refus de quota (RATE_LIMIT_EXCEEDED, ENEDIS_RATE_LIMITED, queue_full) lèvent déjà
         RateLimitExceededError dans _make_request ; tout autre corps sans liste lève UsagePointsUnreadableError.
         """
-        response = await self._make_request("GET", "/pdl")
+        response = await self._make_request("GET", "/pdl", timeout=timeout)
         if response.get("success") and isinstance(response.get("data"), list):
             return {"usage_points": response["data"]}
         error = response.get("error")
         code = error.get("code") if isinstance(error, dict) else None
         raise UsagePointsUnreadableError(f"Réponse inattendue de /pdl (code {code or 'absent'})")
+
+    async def update_pdl_contract(
+        self, remote_id: str, contract: dict[str, Any], timeout: float | None = None
+    ) -> dict[str, Any]:
+        """Enregistre puissance et heures creuses sur la passerelle (MED-294). `remote_id` : id du PDL chez elle.
+
+        Rend la réponse brute : un refus métier arrive en HTTP 200 avec success=false, à l'appelant de le lire.
+        """
+        return await self._make_request("PATCH", f"/pdl/{remote_id}/contract", json_data=contract, timeout=timeout)
 
     async def get_shared_pdls(self) -> list[dict[str, Any]]:
         """PDL que des utilisateurs partagent avec l'admin (GET /admin/shared-pdls, MED-112).

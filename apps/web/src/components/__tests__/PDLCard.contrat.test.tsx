@@ -184,6 +184,24 @@ describe('Contrat du PDL', () => {
     expect(server.hours).toMatchObject({ ranges: ['23:00-06:00', '13:00-15:00'], full_offpeak_weekdays: [5] })
   })
 
+  it('garde les saisons en cours de saisie quand une plage habituelle s’enregistre', async () => {
+    const server = await mount()
+    fireEvent.click(seasons())
+    change(start(0), '23')
+    await drain(server)
+    expect(server.hours.ranges).toEqual(['23:00-06:00', '13:00-15:00'])
+    expect(seasons()).toBeChecked()
+  })
+
+  it('garde une ligne ajoutée quand la puissance s’enregistre', async () => {
+    const server = await mount()
+    fireEvent.click(block('offpeak').getAllByRole('button', { name: /ajouter/i })[0])
+    const added = ranges().length
+    change(power(), '6')
+    await drain(server)
+    expect(ranges()).toHaveLength(added)
+  })
+
   it('témoin : poursuit la sauvegarde du choix récent après un refus', async () => {
     const server = await mount()
     change(power(), '6')

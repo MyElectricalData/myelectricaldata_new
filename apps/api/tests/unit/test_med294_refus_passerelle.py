@@ -52,8 +52,8 @@ async def test_absence_du_pdl_distant(banc):
 
 
 @pytest.mark.parametrize("corps", [
-    erreur("PDL_NOT_FOUND"), {"success": True}, {"success": True, "data": {}}, {"success": True, "data": []},
-], ids=["refus-metier", "absent", "objet-vide", "liste"])
+    erreur("PDL_NOT_FOUND"), {"success": True}, {"success": True, "data": {}}, {"success": True, "data": []}, [],
+], ids=["refus-metier", "absent", "objet-vide", "liste", "corps-liste"])
 async def test_patch_sans_confirmation_exploitable(banc, corps):
     banc.passerelle.panne("PATCH", httpx.Response(200, json=corps))
     reponse = await banc.saisir(SAISIE)
@@ -63,7 +63,8 @@ async def test_patch_sans_confirmation_exploitable(banc, corps):
 
 @pytest.mark.parametrize("incident", [
     httpx.ConnectError("connexion"), httpx.ReadTimeout("lecture"), html(502),
-], ids=["connexion", "delai", "html"])
+    httpx.Response(200, json=erreur("MAINTENANCE")),
+], ids=["connexion", "delai", "html", "sans-liste"])
 async def test_lecture_indisponible(banc, incident):
     banc.passerelle.panne("GET", incident)
     reponse = await banc.saisir(SAISIE)

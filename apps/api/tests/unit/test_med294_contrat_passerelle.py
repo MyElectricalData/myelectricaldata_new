@@ -58,6 +58,17 @@ async def test_saisons_connues_du_client_seul_conservees(banc):
     assert await banc.etat() == (6, {**HC, "ranges": NOUVELLES_PLAGES})
 
 
+async def test_plages_connues_du_client_seul_conservees(banc):
+    """Sans plage sur la passerelle, cocher un jour ne vide pas celles du client."""
+    gw = banc.passerelle
+    gw.pdl["offpeak_hours"] = None
+    succes(await banc.saisir({"offpeak_hours": {**HC, "full_offpeak_weekdays": [5]}}))
+    assert gw.appels[1].corps == {"offpeak_hours": {"ranges": PLAGES, "full_offpeak_weekdays": [5]}}
+    async with banc.sessions() as db:
+        await SyncService(db).sync_pdl_list(UTILISATEUR)
+    assert await banc.etat() == (6, {**HC, "full_offpeak_weekdays": [5]})
+
+
 async def test_puissance_seule_malgre_les_heures_renvoyees(banc):
     reponse = await banc.saisir({"subscribed_power": 12, "offpeak_hours": HC})
     succes(reponse)

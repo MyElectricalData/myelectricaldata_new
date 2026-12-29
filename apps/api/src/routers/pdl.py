@@ -1,9 +1,10 @@
-from fastapi import APIRouter, Depends, status, Path, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Path, Body
 import httpx
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from pydantic import BaseModel
+from ..config import settings
 from ..models import User, PDL
 from ..models.energy_provider import EnergyOffer
 from ..models.database import get_db
@@ -631,6 +632,53 @@ async def link_production_pdl(
     )
 
 
+async def _update_contract_in_client(
+    db: AsyncSession, query: Select[tuple[PDL]], pdl: PDL, contract_data: PDLUpdateContract
+) -> PDL | None:
+    """Mode client (MED-294) : la passerelle d'abord, puis le PDL local, que l'appelant commite.
+
+    Une saisie gardée en local seulement serait écrasée par la synchro suivante. None : PDL supprimé entre-temps.
+    """
+    # Import tardif : le service charge la synchro du client, inutile en mode serveur
+    from ..adapters.myelectricaldata import get_med_adapter
+    from ..services import gateway_contract as gateway
+
+    changes = gateway.contract_changes(
+        pdl.subscribed_power, pdl.offpeak_hours, contract_data.subscribed_power, contract_data.offpeak_hours
+    )
+    if not changes:
+        return pdl
+
+    remote = None
+    if pdl.shared_owner_id is not None:
+        if gateway.changes_shared_contract(changes):
+            raise HTTPException(
+                status_code=403,
+                detail="PDL partagé : la puissance et les heures creuses habituelles se modifient "
+                "dans le compte de son propriétaire",
+            )
+        # Saisons et jours entièrement creux : saisie propre à ce client, que la synchro conserve
+        changes = gateway.with_ranges(changes, pdl.offpeak_hours)
+    else:
+        usage_point_id, local_offpeak = pdl.usage_point_id, pdl.offpeak_hours
+        await db.commit()  # pas de transaction ouverte pendant l'appel : SQLite resterait verrouillée
+        try:
+            changes, remote = await gateway.push_contract(get_med_adapter(), usage_point_id, changes, local_offpeak)
+        except gateway.ContractUpdateError as e:
+            log_with_pdl("warning", usage_point_id, f"Contrat non modifié : {e.message} [{e.__cause__}]")
+            raise HTTPException(status_code=e.status_code, detail=e.message) from e
+        # Une synchro a pu passer pendant l'appel : repartir de la ligne en base
+        refreshed = (await db.execute(query.execution_options(populate_existing=True))).scalar_one_or_none()
+        if refreshed is None:
+            return None
+        pdl = refreshed
+
+    power, offpeak = gateway.merge_contract(pdl.subscribed_power, pdl.offpeak_hours, changes, remote)
+    pdl.subscribed_power = power
+    pdl.offpeak_hours = offpeak
+    return pdl
+
+
 @router.patch("/{pdl_id}/contract", response_model=APIResponse)
 async def update_pdl_contract(
     pdl_id: str = Path(..., description="PDL ID (UUID)", openapi_examples={"example_uuid": {"summary": "Example UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
@@ -654,18 +702,26 @@ async def update_pdl_contract(
     current_user: User = Depends(require_not_demo),
     db: AsyncSession = Depends(get_db, scope="function"),
 ) -> APIResponse:
-    """Update PDL contract information (subscribed power and offpeak hours)"""
-    result = await db.execute(select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id))
-    pdl = result.scalar_one_or_none()
+    """Update PDL contract information (subscribed power and offpeak hours).
+
+    Client mode: the change is saved on the gateway first, then locally once the gateway has accepted it.
+    """
+    query = select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id)
+    pdl = (await db.execute(query)).scalar_one_or_none()
 
     if not pdl:
         return APIResponse(success=False, error=ErrorDetail(code="PDL_NOT_FOUND", message="PDL not found"))
 
-    if contract_data.subscribed_power is not None:
-        pdl.subscribed_power = contract_data.subscribed_power
+    if settings.CLIENT_MODE:
+        pdl = await _update_contract_in_client(db, query, pdl, contract_data)
+        if not pdl:
+            return APIResponse(success=False, error=ErrorDetail(code="PDL_NOT_FOUND", message="PDL not found"))
+    else:
+        if contract_data.subscribed_power is not None:
+            pdl.subscribed_power = contract_data.subscribed_power
 
-    if contract_data.offpeak_hours is not None:
-        pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, contract_data.offpeak_hours)  # type: ignore
+        if contract_data.offpeak_hours is not None:
+            pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, contract_data.offpeak_hours)  # type: ignore
 
     await db.commit()
     await db.refresh(pdl)
