@@ -46,6 +46,9 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         // Version du format des réponses : la changer jette le cache persisté (passage Enedis Data Connect 2026)
         buster: 'enedis-2026',
         dehydrateOptions: {
+          // Aucune saisie en attente n'est gardée : restaurée sans sa fonction d'envoi, elle resterait en tête de
+          // la file de son PDL (useContractSave) et bloquerait tous les enregistrements suivants (MED-294)
+          shouldDehydrateMutation: () => false,
           shouldDehydrateQuery: (query) => {
             const queryKey = query.queryKey[0] as string
 

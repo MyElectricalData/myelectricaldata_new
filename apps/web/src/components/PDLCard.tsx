@@ -1,14 +1,54 @@
 import React, { useState, useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Info, Trash2, RefreshCw, Edit2, Save, X, Zap, Clock, Factory, Plus, Minus, Eye, EyeOff, Calendar, MoreVertical, ShoppingBag } from 'lucide-react'
 import { pdlApi } from '@/api/pdl'
 import { oauthApi } from '@/api/oauth'
 import { syncApi } from '@/api/sync'
+import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
+import { useAutoSavedField } from '@/hooks/useAutoSavedField'
+import { contractErrorMessage, useContractSave, useIsContractSaving, type ContractChange } from '@/hooks/useContractSave'
+import { toast } from '@/stores/notificationStore'
+import { parseOffpeakHours } from '@/utils/offpeakHours'
+import { isZenFlexOffer } from '@/utils/zenFlex'
 import type { PDL } from '@/types/api'
 import OfferSelector from './OfferSelector'
 import CustomOfferForm from './CustomOfferForm'
 import SeasonalOffpeakEditor from './SeasonalOffpeakEditor'
+
+interface OffpeakRow {
+  startHour: string
+  startMin: string
+  endHour: string
+  endMin: string
+}
+
+const EMPTY_ROW: OffpeakRow = { startHour: '00', startMin: '00', endHour: '00', endMin: '00' }
+
+const pad = (n: number) => n.toString().padStart(2, '0')
+
+/** Plages enregistrées à l'API, « 22:00-06:00 » ; une ligne laissée à 00:00-00:00 n'en est pas une */
+const toRanges = (rows: OffpeakRow[]): string[] =>
+  rows
+    .map((r) => `${r.startHour}:${r.startMin}-${r.endHour}:${r.endMin}`)
+    .filter((range) => range !== '00:00-00:00')
+
+const rangesKey = (rows: OffpeakRow[]): string => toRanges(rows).join()
+
+/** Lignes du formulaire pour offpeak_hours, sous tous ses formats stockés ; une ligne vide à défaut de plage */
+function toRows(offpeakHours: PDL['offpeak_hours']): OffpeakRow[] {
+  const rows = parseOffpeakHours(offpeakHours).map((r) => ({
+    startHour: pad(r.startHour % 24), startMin: pad(r.startMin), endHour: pad(r.endHour % 24), endMin: pad(r.endMin),
+  }))
+  // Format hérité : la même plage répétée pour chaque jour
+  const unique = rows.filter((row, i) => rows.findIndex((other) => rangesKey([other]) === rangesKey([row])) === i)
+  return unique.length > 0 ? unique : [EMPTY_ROW]
+}
+
+/** Raison pour laquelle puissance et plages d'un PDL partagé ne se modifient pas dans le client */
+function SharedContractNotice({ children }: { children: string }) {
+  return <p className="text-xs text-gray-500 dark:text-gray-400">Lecture seule : {children}</p>
+}
 
 interface PDLCardProps {
   pdl: PDL
@@ -28,186 +68,55 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
   const [hasConsentError, setHasConsentError] = useState(false)
   const [showMobileMenu, setShowMobileMenu] = useState(false)
   const [editedName, setEditedName] = useState(pdl.name || '')
-  const [editedPower, setEditedPower] = useState(pdl.subscribed_power?.toString() || '')
-  const [isSaving, setIsSaving] = useState(false)
   const [showExpiredOffers, setShowExpiredOffers] = useState(false)
   const [hasExpiredOffers, setHasExpiredOffers] = useState(false)
-  const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const mobileMenuRef = useRef<HTMLDivElement | null>(null)
-  const [offpeakRanges, setOffpeakRanges] = useState<Array<{startHour: string, startMin: string, endHour: string, endMin: string}>>(() => {
-    const defaultRange = { startHour: '00', startMin: '00', endHour: '00', endMin: '00' }
-
-    const parseRange = (range: unknown) => {
-      // Safety check: ensure range is a string
-      if (typeof range !== 'string') return defaultRange
-
-      // Try format "HH:MM-HH:MM" (array format)
-      let match = range.match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/)
-      if (match) {
-        return {
-          startHour: match[1].padStart(2, '0'),
-          startMin: match[2],
-          endHour: match[3].padStart(2, '0'),
-          endMin: match[4]
-        }
-      }
-
-      // Try format "HC (22H00-6H00)" (Enedis format with parentheses)
-      const enedisMatch = range.match(/HC\s*\(([^)]+)\)/i)
-      if (enedisMatch) {
-        const content = enedisMatch[1]
-        // Split by semicolon for multiple ranges (we'll only parse the first one here)
-        const ranges = content.split(';')
-        const firstRange = ranges[0].trim()
-        // Match "22H00-6H00" or "22h00-6h00"
-        match = firstRange.match(/(\d{1,2})[hH](\d{2})\s*-\s*(\d{1,2})[hH](\d{2})/)
-        if (match) {
-          return {
-            startHour: match[1].padStart(2, '0'),
-            startMin: match[2],
-            endHour: match[3].padStart(2, '0'),
-            endMin: match[4]
-          }
-        }
-      }
-
-      return defaultRange
-    }
-
-    const parseAllRanges = (str: unknown) => {
-      // Safety check: ensure str is a string
-      if (typeof str !== 'string') return [defaultRange]
-
-      const results = []
-      // Check if it's Enedis format with parentheses
-      const enedisMatch = str.match(/HC\s*\(([^)]+)\)/i)
-      if (enedisMatch) {
-        const content = enedisMatch[1]
-        const ranges = content.split(';')
-        for (const rangeStr of ranges) {
-          const match = rangeStr.trim().match(/(\d{1,2})[hH](\d{2})\s*-\s*(\d{1,2})[hH](\d{2})/)
-          if (match) {
-            results.push({
-              startHour: match[1].padStart(2, '0'),
-              startMin: match[2],
-              endHour: match[3].padStart(2, '0'),
-              endMin: match[4]
-            })
-          }
-        }
-        return results
-      }
-      // Otherwise use regular parseRange
-      return [parseRange(str)]
-    }
-
-    if (!pdl.offpeak_hours) return [defaultRange]
-
-    try {
-      if (Array.isArray(pdl.offpeak_hours)) {
-        // Filter to only strings and parse
-        const stringValues = pdl.offpeak_hours.filter((v): v is string => typeof v === 'string')
-        return stringValues.length > 0
-          ? stringValues.flatMap(parseAllRanges)
-          : [defaultRange]
-      }
-
-      // Legacy format: convert object to array and deduplicate
-      // Handle nested arrays (e.g., {"ranges": ["22:00-06:00"]})
-      const rawValues = Object.values(pdl.offpeak_hours).filter(Boolean)
-      const values = rawValues.flatMap(v => Array.isArray(v) ? v : [v]).filter((v): v is string => typeof v === 'string')
-      const uniqueValues = Array.from(new Set(values))
-      return uniqueValues.length > 0
-        ? uniqueValues.flatMap(parseAllRanges)
-        : [defaultRange]
-    } catch (error) {
-      console.error('[PDLCard] Error parsing offpeak_hours:', error, pdl.offpeak_hours)
-      return [defaultRange]
-    }
-  })
   const queryClient = useQueryClient()
 
-  // Sync edited values with PDL changes
-  useEffect(() => {
-    const defaultRange = { startHour: '00', startMin: '00', endHour: '00', endMin: '00' }
+  // Client : la passerelle refuse la puissance et les plages d'un PDL qui appartient à un autre compte
+  const isContractLocked = isClientMode && !!pdl.shared_owner_email
 
-    const parseAllRanges = (str: unknown) => {
-      // Safety check: ensure str is a string
-      if (typeof str !== 'string') return [defaultRange]
+  const { data: offers } = useQuery({
+    ...offersWithHistoryQueryOptions(),
+    staleTime: 5 * 60 * 1000,
+    enabled: isClientMode && !compact && !!pdl.selected_offer_id,
+  })
+  const hasZenFlexSchedule = isClientMode && !!pdl.selected_offer_id
+    && isZenFlexOffer(offers?.find((offer) => offer.id === pdl.selected_offer_id))
 
-      const results = []
-      // Check if it's Enedis format with parentheses
-      const enedisMatch = str.match(/HC\s*\(([^)]+)\)/i)
-      if (enedisMatch) {
-        const content = enedisMatch[1]
-        const ranges = content.split(';')
-        for (const rangeStr of ranges) {
-          const match = rangeStr.trim().match(/(\d{1,2})[hH](\d{2})\s*-\s*(\d{1,2})[hH](\d{2})/)
-          if (match) {
-            results.push({
-              startHour: match[1].padStart(2, '0'),
-              startMin: match[2],
-              endHour: match[3].padStart(2, '0'),
-              endMin: match[4]
-            })
-          }
-        }
-        return results.length > 0 ? results : [defaultRange]
-      }
-
-      // Try format "HH:MM-HH:MM" (array format)
-      const match = str.match(/^(\d{1,2}):(\d{2})-(\d{1,2}):(\d{2})$/)
-      if (match) {
-        return [{
-          startHour: match[1].padStart(2, '0'),
-          startMin: match[2],
-          endHour: match[3].padStart(2, '0'),
-          endMin: match[4]
-        }]
-      }
-
-      return [defaultRange]
-    }
-
-    setEditedName(pdl.name || '')
-    setEditedPower(pdl.subscribed_power?.toString() || '')
-
+  // Contrat enregistré automatiquement ; un refus remet le champ à la valeur enregistrée et dit pourquoi
+  const saveContract = useContractSave(pdl.id, pdl.offpeak_hours, isClientMode)
+  const isSaving = useIsContractSaving(pdl.id)
+  const saveContractField = async (change: ContractChange, fallback: string) => {
     try {
-      if (!pdl.offpeak_hours) {
-        setOffpeakRanges([defaultRange])
-      } else if (Array.isArray(pdl.offpeak_hours)) {
-        // Filter to only strings and parse
-        const stringValues = pdl.offpeak_hours.filter((v): v is string => typeof v === 'string')
-        const parsed = stringValues.flatMap(parseAllRanges)
-        setOffpeakRanges(parsed.length > 0 ? parsed : [defaultRange])
-      } else {
-        // Legacy format: convert object to array and deduplicate
-        // Handle nested arrays (e.g., {"ranges": ["22:00-06:00"]})
-        const rawValues = Object.values(pdl.offpeak_hours).filter(Boolean)
-        const values = rawValues.flatMap(v => Array.isArray(v) ? v : [v]).filter((v): v is string => typeof v === 'string')
-        const uniqueValues = Array.from(new Set(values))
-        const parsed = uniqueValues.flatMap(parseAllRanges)
-        setOffpeakRanges(parsed.length > 0 ? parsed : [defaultRange])
-      }
+      if (isDemo) throw new Error('Modifications désactivées en mode démo')
+      await saveContract(change)
     } catch (error) {
-      console.error('[PDLCard] Error parsing offpeak_hours in effect:', error, pdl.offpeak_hours)
-      setOffpeakRanges([defaultRange])
+      toast.error(isDemo ? 'Modifications désactivées en mode démo' : contractErrorMessage(error, fallback))
+      throw error
     }
-  }, [pdl.id, pdl.name, pdl.subscribed_power, pdl.offpeak_hours])
+  }
+  const [editedPower, changePower] = useAutoSavedField(pdl.subscribed_power?.toString() || '', async (value) => {
+    if (!value) return
+    await saveContractField({ subscribed_power: parseInt(value) }, "La puissance souscrite n'a pas pu être enregistrée")
+  })
+  const [offpeakRanges, changeOffpeakRanges, showOffpeakRanges] = useAutoSavedField(toRows(pdl.offpeak_hours), async (rows) => {
+    const ranges = toRanges(rows)
+    if (ranges.length === 0) {
+      toast.warning('Aucune plage remplie : les heures creuses déjà enregistrées sont conservées')
+      return
+    }
+    await saveContractField({ ranges }, "Les heures creuses n'ont pas pu être enregistrées")
+  }, rangesKey)
+
+  useEffect(() => {
+    setEditedName(pdl.name || '')
+  }, [pdl.id, pdl.name])
 
   // Reset consent error when PDL changes (actual consent errors are set by fetchContractMutation)
   useEffect(() => {
     setHasConsentError(false)
   }, [pdl.id])
-
-  // Cleanup timeout on unmount
-  useEffect(() => {
-    return () => {
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current)
-      }
-    }
-  }, [])
 
   // Close mobile menu when clicking outside
   useEffect(() => {
@@ -258,22 +167,6 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
     setShowSyncWarning(false)
     fetchContractMutation.mutate()
   }
-
-  const updateContractMutation = useMutation({
-    mutationFn: (data: { subscribed_power?: number; offpeak_hours?: string[] | Record<string, string> }) => {
-      if (isDemo) {
-        return Promise.reject(new Error('Modifications désactivées en mode démo'))
-      }
-      return pdlApi.updateContract(pdl.id, data)
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['pdls'] })
-      setIsSaving(false)
-    },
-    onError: () => {
-      setIsSaving(false)
-    },
-  })
 
   const updateNameMutation = useMutation({
     mutationFn: (name: string) => {
@@ -362,101 +255,19 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
     },
   })
 
-  // Unused helper function - kept for potential future use
-  // const saveContract = () => {
-  //   const data: { subscribed_power?: number; offpeak_hours?: string[] } = {}
-
-  //   if (editedPower) {
-  //     data.subscribed_power = parseInt(editedPower)
-  //   }
-
-  //   // Convert ranges to string format "HH:MM-HH:MM"
-  //   const validRanges = offpeakRanges
-  //     .filter(r => r.startHour !== '00' || r.startMin !== '00' || r.endHour !== '00' || r.endMin !== '00')
-  //     .map(r => `${r.startHour}:${r.startMin}-${r.endHour}:${r.endMin}`)
-
-  //   if (validRanges.length > 0) {
-  //     data.offpeak_hours = validRanges
-  //   }
-
-  //   setIsSaving(true)
-  //   updateContractMutation.mutate(data)
-  // }
-
-  const handlePowerChange = (value: string) => {
-    setEditedPower(value)
-
-    // Clear previous timeout
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current)
-    }
-
-    // Auto-save after a short delay
-    saveTimeoutRef.current = setTimeout(() => {
-      const data: { subscribed_power?: number } = {}
-      if (value) {
-        data.subscribed_power = parseInt(value)
-      }
-      setIsSaving(true)
-      updateContractMutation.mutate(data)
-    }, 500)
-  }
-
+  // Ligne vide : rien à enregistrer tant que ses heures ne sont pas choisies
   const handleAddOffpeakRange = () => {
-    setOffpeakRanges([...offpeakRanges, { startHour: '00', startMin: '00', endHour: '00', endMin: '00' }])
+    showOffpeakRanges([...offpeakRanges, EMPTY_ROW])
   }
 
   const handleRemoveOffpeakRange = (index: number) => {
     if (offpeakRanges.length > 1) {
-      const newRanges = offpeakRanges.filter((_, i) => i !== index)
-      setOffpeakRanges(newRanges)
-
-      // Clear previous timeout
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current)
-      }
-
-      // Auto-save after a short delay
-      saveTimeoutRef.current = setTimeout(() => {
-        const validRanges = newRanges
-          .filter(r => r.startHour !== '00' || r.startMin !== '00' || r.endHour !== '00' || r.endMin !== '00')
-          .map(r => `${r.startHour}:${r.startMin}-${r.endHour}:${r.endMin}`)
-
-        const data: { offpeak_hours?: string[] } = {}
-        if (validRanges.length > 0) {
-          data.offpeak_hours = validRanges
-        }
-
-        setIsSaving(true)
-        updateContractMutation.mutate(data)
-      }, 500)
+      changeOffpeakRanges(offpeakRanges.filter((_, i) => i !== index))
     }
   }
 
-  const handleOffpeakFieldChange = (index: number, field: 'startHour' | 'startMin' | 'endHour' | 'endMin', value: string) => {
-    const newRanges = [...offpeakRanges]
-    newRanges[index] = { ...newRanges[index], [field]: value }
-    setOffpeakRanges(newRanges)
-
-    // Clear previous timeout
-    if (saveTimeoutRef.current) {
-      clearTimeout(saveTimeoutRef.current)
-    }
-
-    // Auto-save after a short delay
-    saveTimeoutRef.current = setTimeout(() => {
-      const validRanges = newRanges
-        .filter(r => r.startHour !== '00' || r.startMin !== '00' || r.endHour !== '00' || r.endMin !== '00')
-        .map(r => `${r.startHour}:${r.startMin}-${r.endHour}:${r.endMin}`)
-
-      const data: { offpeak_hours?: string[] } = {}
-      if (validRanges.length > 0) {
-        data.offpeak_hours = validRanges
-      }
-
-      setIsSaving(true)
-      updateContractMutation.mutate(data)
-    }, 500)
+  const handleOffpeakFieldChange = (index: number, field: keyof OffpeakRow, value: string) => {
+    changeOffpeakRanges(offpeakRanges.map((row, i) => (i === index ? { ...row, [field]: value } : row)))
   }
 
   // Unused increment/decrement helpers - kept for potential future use
@@ -889,8 +700,9 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                     </div>
                     <select
                       value={editedPower}
-                      onChange={(e) => handlePowerChange(e.target.value)}
-                      className="w-32 px-3 py-1.5 text-sm font-medium bg-white dark:bg-gray-800 border-2 border-blue-300 dark:border-blue-700 rounded-lg text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:border-blue-500 dark:focus:border-blue-400 cursor-pointer transition-all shadow-sm hover:shadow"
+                      onChange={(e) => changePower(e.target.value)}
+                      disabled={isContractLocked}
+                      className="disabled:opacity-50 disabled:cursor-not-allowed w-32 px-3 py-1.5 text-sm font-medium bg-white dark:bg-gray-800 border-2 border-blue-300 dark:border-blue-700 rounded-lg text-gray-900 dark:text-gray-100 focus:ring-2 focus:ring-blue-500 dark:focus:ring-blue-400 focus:border-blue-500 dark:focus:border-blue-400 cursor-pointer transition-all shadow-sm hover:shadow"
                     >
                       <option value="">Sélectionner</option>
                       <option value="3">3 kVA</option>
@@ -904,6 +716,9 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                       <option value="36">36 kVA</option>
                     </select>
                   </div>
+                  {isContractLocked && (
+                    <SharedContractNotice>la puissance se modifie dans le compte du propriétaire de ce PDL.</SharedContractNotice>
+                  )}
 
                   {/* Energy Offer Selection */}
                   <div className="space-y-2" data-tour="pdl-energy-offer">
@@ -953,13 +768,28 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                       </div>
                       <button
                         onClick={handleAddOffpeakRange}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 rounded-lg shadow-sm hover:shadow transition-all duration-200"
+                        disabled={isContractLocked}
+                        className="disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 px-3 py-1.5 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 dark:bg-blue-600 dark:hover:bg-blue-700 rounded-lg shadow-sm hover:shadow transition-all duration-200"
                         title="Ajouter une plage horaire"
                       >
                         <Plus size={16} />
                         <span>Ajouter</span>
                       </button>
                     </div>
+
+                    {isContractLocked && (
+                      <SharedContractNotice>
+                        les heures creuses habituelles se modifient dans le compte du propriétaire de ce PDL. Saisons et
+                        jours réglés ici restent dans ce client ; si le propriétaire règle les siens, ils les remplacent
+                        à la synchronisation.
+                      </SharedContractNotice>
+                    )}
+                    {hasZenFlexSchedule && (
+                      <p className="text-xs text-gray-500 dark:text-gray-400">
+                        Horaires fixés par l'offre Zen Flex : les plages, saisons et jours réglés ici ne sont pas utilisés
+                        tant que cette offre est choisie.
+                      </p>
+                    )}
 
                     {/* Hour markers above timeline */}
                     <div className="relative h-4 mb-1">
@@ -1069,7 +899,8 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                             {offpeakRanges.length > 1 && (
                               <button
                                 onClick={() => handleRemoveOffpeakRange(index)}
-                                className="sm:hidden p-1.5 text-white bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 rounded transition-all ml-auto"
+                                disabled={isContractLocked}
+                                className="disabled:opacity-50 disabled:cursor-not-allowed sm:hidden p-1.5 text-white bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 rounded transition-all ml-auto"
                                 title="Supprimer cette plage"
                               >
                                 <Minus size={14} />
@@ -1084,7 +915,8 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                               <select
                                 value={range.startHour}
                                 onChange={(e) => handleOffpeakFieldChange(index, 'startHour', e.target.value)}
-                                className="flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                                disabled={isContractLocked}
+                                className="disabled:opacity-50 disabled:cursor-not-allowed flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
                               >
                                 {Array.from({ length: 24 }, (_, i) => (
                                   <option key={i} value={i.toString().padStart(2, '0')}>
@@ -1097,7 +929,8 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                               <select
                                 value={range.startMin}
                                 onChange={(e) => handleOffpeakFieldChange(index, 'startMin', e.target.value)}
-                                className="flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                                disabled={isContractLocked}
+                                className="disabled:opacity-50 disabled:cursor-not-allowed flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
                               >
                                 {Array.from({ length: 60 }, (_, i) => (
                                   <option key={i} value={i.toString().padStart(2, '0')}>
@@ -1116,7 +949,8 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                               <select
                                 value={range.endHour}
                                 onChange={(e) => handleOffpeakFieldChange(index, 'endHour', e.target.value)}
-                                className="flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                                disabled={isContractLocked}
+                                className="disabled:opacity-50 disabled:cursor-not-allowed flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
                               >
                                 {Array.from({ length: 24 }, (_, i) => (
                                   <option key={i} value={i.toString().padStart(2, '0')}>
@@ -1129,7 +963,8 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                               <select
                                 value={range.endMin}
                                 onChange={(e) => handleOffpeakFieldChange(index, 'endMin', e.target.value)}
-                                className="flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
+                                disabled={isContractLocked}
+                                className="disabled:opacity-50 disabled:cursor-not-allowed flex-1 min-w-0 px-2 py-1.5 bg-white dark:bg-gray-800 border border-blue-300 dark:border-blue-700 rounded text-sm font-semibold text-center text-gray-900 dark:text-gray-100 focus:ring-1 focus:ring-blue-500 cursor-pointer"
                               >
                                 {Array.from({ length: 60 }, (_, i) => (
                                   <option key={i} value={i.toString().padStart(2, '0')}>
@@ -1145,7 +980,8 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                           {offpeakRanges.length > 1 && (
                             <button
                               onClick={() => handleRemoveOffpeakRange(index)}
-                              className="hidden sm:block flex-shrink-0 p-1.5 text-white bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 rounded transition-all"
+                              disabled={isContractLocked}
+                              className="disabled:opacity-50 disabled:cursor-not-allowed hidden sm:block flex-shrink-0 p-1.5 text-white bg-red-600 hover:bg-red-700 dark:bg-red-700 dark:hover:bg-red-800 rounded transition-all"
                               title="Supprimer cette plage"
                             >
                               <Minus size={14} />
@@ -1156,7 +992,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                     </div>
 
                     {/* Heures creuses saisonnières (été / hiver) */}
-                    <SeasonalOffpeakEditor pdlId={pdl.id} offpeakHours={pdl.offpeak_hours} disabled={isDemo} />
+                    <SeasonalOffpeakEditor pdlId={pdl.id} offpeakHours={pdl.offpeak_hours} disabled={isDemo} isClientMode={isClientMode} />
                   </div>
                 </div>
               )}
@@ -1227,11 +1063,6 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
           Erreur lors de la récupération depuis Enedis
         </div>
       )}
-      {updateContractMutation.isError && (
-        <div className="mt-2 text-xs text-red-600 dark:text-red-400">
-          Erreur lors de la mise à jour du contrat
-        </div>
-      )}
       {updateNameMutation.isError && (
         <div className="mt-2 text-xs text-red-600 dark:text-red-400">
           Erreur lors de la mise à jour du nom
@@ -1262,7 +1093,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                 </h3>
                 <p className="text-sm text-gray-600 dark:text-gray-400">
                   {isClientMode ? (
-                    <>Cette action va récupérer les informations du PDL depuis la passerelle MyElectricalData (contrat, puissance, heures creuses).</>
+                    <>Cette action va récupérer les informations du PDL depuis la passerelle MyElectricalData (contrat, puissance, heures creuses). Vos modifications de puissance et d'heures creuses y sont déjà enregistrées ; une valeur changée depuis sur la passerelle remplacera celle affichée ici.</>
                   ) : (
                     <>Cette action va récupérer les données depuis Enedis et <strong>écrasera toutes vos modifications locales</strong> (puissance souscrite, heures creuses, type de PDL).</>
                   )}

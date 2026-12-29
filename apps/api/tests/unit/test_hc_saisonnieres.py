@@ -121,7 +121,7 @@ def test_contrat_enedis_conserve_les_saisons(monkeypatch):
 # --- Exports : plages saisonnières selon l'option tarifaire (cf. exporters/base.py) ---
 
 def _fake_db(pdl_row, contract_row, offer_row):
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock, MagicMock, patch
 
     results = []
     for value in (pdl_row, contract_row, offer_row):
@@ -217,8 +217,9 @@ def test_bascule_au_1er_avril_et_au_1er_novembre():
 
 
 async def _patch_contract(offpeak_before, body):
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock, MagicMock, patch
 
+    from src.config import settings
     from src.routers.pdl import PDLUpdateContract, update_pdl_contract
 
     pdl = SimpleNamespace(id="p1", usage_point_id="123", subscribed_power=6, offpeak_hours=offpeak_before)
@@ -228,9 +229,11 @@ async def _patch_contract(offpeak_before, body):
     db.execute = AsyncMock(return_value=result)
     db.commit = AsyncMock()
     db.refresh = AsyncMock()
-    response = await update_pdl_contract(
-        pdl_id="p1", contract_data=PDLUpdateContract(**body), current_user=SimpleNamespace(id="u1"), db=db
-    )
+    # Mode serveur : règle de fusion seule. Le client passe d'abord par la passerelle (test_med294_*)
+    with patch.object(settings, "SERVER_MODE", True):
+        response = await update_pdl_contract(
+            pdl_id="p1", contract_data=PDLUpdateContract(**body), current_user=SimpleNamespace(id="u1"), db=db
+        )
     assert response.success
     return pdl.offpeak_hours
 

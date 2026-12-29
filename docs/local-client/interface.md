@@ -44,7 +44,7 @@ Le mode client propose une navigation simplifiée par rapport au mode serveur.
 | Source PDL | Base locale + Enedis | API MyElectricalData |
 | Bouton sync | Actualiser cache | Synchroniser depuis API |
 | Statut consent | Affiché | Masqué (géré côté serveur) |
-| Actions PDL | CRUD complet | Lecture seule |
+| Actions PDL | CRUD complet | Puissance et heures creuses (envoyées à la passerelle), offre ; ni ajout ni suppression |
 
 **Mode client** : Affiche uniquement les PDL autorisés sur le compte MyElectricalData distant.
 
@@ -64,11 +64,25 @@ Le mode client propose une navigation simplifiée par rapport au mode serveur.
 
   <PDLGrid>
     {pdls.map(pdl => (
-      <PDLCard key={pdl.id} pdl={pdl} readOnly />
+      <PDLCard key={pdl.id} pdl={pdl} isClientMode />
     ))}
   </PDLGrid>
 </Dashboard>
 ```
+
+#### Puissance souscrite et heures creuses
+
+La puissance et les heures creuses modifiées sur la carte du PDL sont enregistrées **sur la passerelle d'abord**, puis dans le client. Les deux restent identiques : un redémarrage ou une synchronisation n'efface plus la saisie.
+
+- Cela vaut pour la puissance souscrite, les heures creuses habituelles, les heures creuses saisonnières et les jours entièrement en heures creuses. L'offre choisie et vos prix saisis restent propres au client.
+- Si la passerelle est injoignable ou refuse (identifiants, quota, PDL absent du compte), rien n'est enregistré : la raison s'affiche et le champ reprend sa valeur précédente. Les saisons en cours de saisie restent à l'écran, pour réessayer.
+- Si la passerelle ne répond pas à temps, le client relit sa liste de PDL. Quand la modification y est, elle est enregistrée. Sinon, l'écran indique que son état est incertain : synchronisez quelques minutes plus tard pour voir la valeur retenue.
+- Il reste toujours au moins une plage habituelle : retirer la dernière n'enregistre rien, un message le signale.
+- Une valeur changée directement sur la passerelle remplace celle du client à la synchronisation suivante.
+- **PDL partagé** par un autre compte : la puissance et les heures creuses habituelles sont en lecture seule, elles se modifient dans le compte de leur propriétaire. Les saisons et les jours entièrement en heures creuses restent modifiables et ne sont enregistrés que dans votre client. Si le propriétaire règle les siens, ils les remplacent à la synchronisation suivante.
+- Avec l'offre **EDF Zen Flex**, la carte indique que les horaires sont fixés par l'offre : les plages, saisons et jours réglés ne sont pas utilisés tant qu'elle est choisie.
+
+**Exports (Home Assistant, MQTT, VictoriaMetrics)** : quand le client a reçu le contrat Enedis du PDL, les exports utilisent la puissance et les heures creuses habituelles de ce contrat avant celles de la carte. Une correction de ces deux valeurs sur la carte peut donc changer les pages du client sans changer les exports.
 
 #### PDL partagés avec l'admin
 
@@ -119,7 +133,7 @@ Si votre contrat n'est pas dans la liste (grille tarifaire souscrite avant la gr
 Avec la réforme des heures creuses, les plages peuvent changer entre l'hiver (du 1er novembre au 31 mars) et l'été (du 1er avril au 31 octobre). Sur la carte du PDL, sous les heures creuses habituelles, le bloc **« Heures creuses saisonnières »** permet de saisir les plages d'hiver et d'été indiquées par votre fournisseur, et la date à partir de laquelle elles s'appliquent.
 
 - Avant cette date, et pour une saison laissée vide, les heures creuses habituelles s'appliquent : l'historique garde ses anciennes plages.
-- Les plages saisonnières sont conservées lors des synchronisations avec la passerelle, du rafraîchissement du contrat Enedis et de la modification des heures creuses habituelles. Désactiver le bloc les retire.
+- Les plages saisonnières sont conservées lors du rafraîchissement du contrat Enedis et de la modification des heures creuses habituelles, ainsi que lors des synchronisations tant que la passerelle n'en a pas d'autres : les siennes les remplacent. Désactiver le bloc les retire.
 - Elles servent aux pages Consommation (kWh et €), à la courbe détaillée, au simulateur et aux exports Home Assistant et MQTT pour les offres heures pleines / heures creuses.
 - Sans effet avec une offre Tempo (heures creuses de 22h à 6h toute l'année), avec l'offre EDF Zen Flex (grille du fournisseur) et avec une offre Base, sauf pour la répartition HC/HP de la page Consommation (kWh), qui reste affichée en option Base comme une estimation « si vous passiez en HC/HP », et pour les séries et capteurs HC/HP des exports quand la passerelle donne au PDL une option HC/HP et que l'offre Base n'est pas saisie à vos propres prix (cf. [Home Assistant](integrations/home-assistant.md)).
 
@@ -128,7 +142,7 @@ Avec la réforme des heures creuses, les plages peuvent changer entre l'hiver (d
 Certains contrats comptent des jours de semaine entiers en heures creuses (par exemple le mercredi). Sur la carte du PDL, la section **« Jours entièrement HC »** propose une case par jour. Elle est indépendante des saisons : un contrat heures pleines / heures creuses simple, sans plage saisonnière, peut la régler.
 
 - Un jour coché est entièrement en heures creuses, quelle que soit la saison, et prime sur les plages habituelles, les plages saisonnières et le week-end. Les autres jours gardent leurs plages ; sans aucune plage, ils sont en heures pleines (jamais le défaut 22h-6h).
-- Décocher tous les jours les retire (la liste vide est enregistrée). Ils sont conservés lors des synchronisations avec la passerelle, du rafraîchissement du contrat Enedis et de la modification des plages.
+- Décocher tous les jours les retire (la liste vide est enregistrée). Ils sont conservés lors du rafraîchissement du contrat Enedis et de la modification des plages, ainsi que lors des synchronisations tant que la passerelle n'en a pas d'autres : les siens les remplacent.
 - Ils servent aux mêmes écrans et exports que les plages saisonnières : pages Consommation (kWh et €), courbe détaillée, simulateur, exports Home Assistant et MQTT (dont la ventilation HP/HC d'un PDL qui n'a que des jours cochés). Un créneau qui déborde minuit est compté jour par jour.
 - Sans effet avec une offre Tempo, avec l'offre EDF Zen Flex et avec une offre Base, avec les mêmes exceptions que les plages saisonnières.
 
@@ -233,8 +247,8 @@ const clientMenuItems = [
 ### PDLCard
 
 ```tsx
-// Mode client - lecture seule
-<PDLCard readOnly>
+// Mode client - puissance, heures creuses et offre modifiables, ni ajout ni suppression de PDL
+<PDLCard isClientMode>
   <PDLHeader>
     <PDLName>{pdl.name}</PDLName>
     <PDLId>{pdl.usage_point_id}</PDLId>
@@ -245,7 +259,7 @@ const clientMenuItems = [
     <Stat label="Production" value={production} />
   </PDLStats>
 
-  {/* Pas de boutons d'édition/suppression */}
+  {/* Pas de bouton de suppression */}
 </PDLCard>
 ```
 
