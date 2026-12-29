@@ -220,6 +220,10 @@ Un PDL absent de la base locale garde le comportement par défaut : consommation
 | `{prefix}/tempo/tomorrow` | `{"color": "WHITE", "date": "2026-10-06"}` | Couleur du lendemain |
 | `{prefix}/tempo/remaining` | `{"blue": 280, "white": 43, "red": 22}` | Jours restants dans la saison (1er septembre au 31 août) |
 
+Jours restants : un jour déjà annoncé (aujourd'hui, demain) est déduit, comme sur la page Tempo et dans Home Assistant.
+Le nombre baisse donc dès l'annonce de la couleur du lendemain, pas à minuit. Le quota est de 43 jours blancs, 22 rouges
+et 300 bleus (301 quand la saison contient un 29 février).
+
 ### Zen Flex
 
 Calendrier de l'offre EDF Zen Week-End Option Flex, publié à chaque export, même quand aucun des

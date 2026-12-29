@@ -37,14 +37,14 @@ import logging
 import re
 import ssl
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
 import aiomqtt
 import websockets
-from sqlalchemy import String, case, cast, func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...models.zen_flex_day import ZenFlexDayType
@@ -73,6 +73,7 @@ from .tariff import (
     slot_wh,
     tariff_profile,
 )
+from .tempo_balance import TempoBalance, tempo_season, tempo_season_balance
 
 logger = logging.getLogger(__name__)
 
@@ -208,13 +209,6 @@ ZEN_FLEX_SERIES = {
     f"{day_type.value.lower()}_{period}": f"Zen Flex {ZEN_FLEX_DAY_LABELS_FR[day_type.value]} {period.upper()}"
     for day_type in ZenFlexDayType
     for period in ("hc", "hp")
-}
-
-# Tempo quotas per season (EDF contract limits)
-TEMPO_QUOTAS = {
-    "BLUE": 300,   # 300 jours/an
-    "WHITE": 43,   # 43 jours/an
-    "RED": 22,     # 22 jours/an
 }
 
 # EDF Tempo (EUR/kWh TTC), grille réglementée en vigueur au 2026-08-01
@@ -2845,7 +2839,7 @@ class HomeAssistantExporter(BaseExporter):
         « Aujourd'hui » est la journée Tempo en vigueur à `now` (heure de Paris, maintenant par défaut) :
         de 0 h à 6 h, c'est encore la veille (MED-195, issue #261).
         """
-        from ...models.tempo_day import TempoDay, TempoColor
+        from ...models.tempo_day import TempoDay
 
         now = now or datetime.now(TEMPO_TZ)
         today = tempo_day_at(now)
@@ -2917,53 +2911,16 @@ class HomeAssistantExporter(BaseExporter):
         # EDF TEMPO: Days count per color
         # =====================================================================
 
-        # Tempo season: Sept 1 to Aug 31
-        if today.month >= 9:
-            season_start = date(today.year, 9, 1)
-            season_end = date(today.year + 1, 8, 31)
-        else:
-            season_start = date(today.year - 1, 9, 1)
-            season_end = date(today.year, 8, 31)
-
+        season_start, season_end = tempo_season(today)
         season_start_str = season_start.isoformat()
         season_end_str = season_end.isoformat()
 
         # Days count per color (consumed + remaining)
-        days_data: dict[str, dict[str, int]] = {}
+        days_data: dict[str, TempoBalance] = {}
 
-        for color in TempoColor:
+        for color, balance in (await tempo_season_balance(db, today)).items():
             color_name = color.value.lower()
-
-            # Count used days this season (before today)
-            result = await db.execute(
-                select(func.count(TempoDay.id))
-                .where(TempoDay.id >= season_start_str)
-                .where(TempoDay.id < today_str)
-                .where(cast(TempoDay.color, String) == color.value)
-            )
-            used = result.scalar() or 0
-
-            # Days of this color already announced from today on (today, tomorrow): no longer available
-            result = await db.execute(
-                select(func.count(TempoDay.id))
-                .where(TempoDay.id >= today_str)
-                .where(TempoDay.id <= season_end_str)
-                .where(cast(TempoDay.color, String) == color.value)
-            )
-            reserved = result.scalar() or 0
-
-            quota = TEMPO_QUOTAS.get(color.value, 0)
-            if color.value == "BLUE":
-                # 300 bleus sur 365 jours, 301 quand la saison contient un 29 février
-                quota = (season_end - season_start).days + 1 - TEMPO_QUOTAS["WHITE"] - TEMPO_QUOTAS["RED"]
-            remaining = max(quota - used - reserved, 0)
-
-            days_data[color_name] = {
-                "used": used,
-                "remaining": remaining,
-                "reserved_known_days": reserved,
-                "quota": quota,
-            }
+            days_data[color_name] = balance
 
             # Publish days_{color} sensor
             await self._publish_sensor_old_format(
@@ -2972,12 +2929,9 @@ class HomeAssistantExporter(BaseExporter):
                 name=self._entity_name(f"tempo_days_{color_name}"),
                 unique_id=f"{self.prefix}_tempo_days_{color_name}",
                 device=device_edf,
-                state=used,
+                state=balance["used"],
                 attributes={
-                    "used": used,
-                    "remaining": remaining,
-                    "reserved_known_days": reserved,
-                    "quota": quota,
+                    **balance,
                     "season_start": season_start_str,
                     "season_end": season_end_str,
                 },
@@ -3202,7 +3156,7 @@ class HomeAssistantExporter(BaseExporter):
         return count
 
     @staticmethod
-    def _tempo_days_text(days: dict[str, int]) -> str:
+    def _tempo_days_text(days: Mapping[str, Any]) -> str:
         """Jours Tempo restants au format V1 de content-card-linky : « 288 / 300 »."""
         return f"{days.get('remaining', 0)} / {days.get('quota', 0)}"
 

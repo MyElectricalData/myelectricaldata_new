@@ -239,9 +239,9 @@ electricity_consumption_value_kwh{db="myelectricaldata",granularity="daily",usag
 | Série | Labels propres | Contenu |
 | --- | --- | --- |
 | `tempo_color_color_value` | `day` | Couleur Tempo : 1 bleu, 2 blanc, 3 rouge, 0 inconnue |
-| `tempo_days_total` | `color` | Jours de la couleur déjà passés dans la saison (1er septembre au 31 août) |
-| `tempo_days_remaining` | `color` | Jours restants (quota moins jours passés) |
-| `tempo_days_quota` | `color` | Quota de la saison (300 bleus, 43 blancs, 22 rouges) |
+| `tempo_days_total` | `color` | Jours de la couleur dans la saison (1er septembre au 31 août), jusqu'à aujourd'hui inclus |
+| `tempo_days_remaining` | `color` | Jours restants, demain déduit dès que sa couleur est annoncée : `quota - total` vaut alors un jour de plus pour cette couleur |
+| `tempo_days_quota` | `color` | Quota de la saison (300 bleus, 301 si elle contient un 29 février, 43 blancs, 22 rouges) |
 | `ecowatt_level` | `day`, `date` | Niveau EcoWatt du jour (1 vert, 2 orange, 3 rouge) |
 | `ecowatt_hourly_level` | `day`, `hour` | Niveau EcoWatt heure par heure |
 

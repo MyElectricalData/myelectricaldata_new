@@ -43,6 +43,7 @@ from ..edf_zen_flex import zen_flex_year_balance
 from .analysis_period import analysis_year_window, load_analysis_period
 from .base import BaseExporter
 from .tariff import declared_interval_minutes, infer_interval_minutes, slot_wh
+from .tempo_balance import tempo_season, tempo_season_balance
 
 logger = logging.getLogger(__name__)
 
@@ -50,13 +51,6 @@ PARIS = ZoneInfo("Europe/Paris")
 
 # Quotidien publié : les N derniers jours présents en base (un message retenu republié à chaque export)
 DAILY_DAYS = 31
-
-# Tempo quotas per season (EDF contract limits)
-TEMPO_QUOTAS = {
-    "BLUE": 300,
-    "WHITE": 43,
-    "RED": 22,
-}
 
 
 def _color_name(color: Any) -> str:
@@ -655,25 +649,10 @@ class MQTTExporter(BaseExporter):
         if not today_row and not tomorrow_row:
             return None
 
-        # Calculate remaining days for current season
-        # Tempo season: Sept 1 to Aug 31
-        month = today.month
-        season_start = date(today.year if month >= 9 else today.year - 1, 9, 1)
-        season_end = date(today.year + 1 if month >= 9 else today.year, 8, 31)
-
-        # Count used days by color
-        stmt = select(TempoDay.color, func.count(TempoDay.id)).where(
-            TempoDay.id >= season_start.isoformat(),
-            TempoDay.id <= today.isoformat(),
-        ).group_by(TempoDay.color)
-        result = await db.execute(stmt)
-        used = {_color_name(row[0]): row[1] for row in result.all()}
-
-        remaining = {
-            "blue": TEMPO_QUOTAS["BLUE"] - used.get("BLUE", 0),
-            "white": TEMPO_QUOTAS["WHITE"] - used.get("WHITE", 0),
-            "red": TEMPO_QUOTAS["RED"] - used.get("RED", 0),
-        }
+        # Jours restants de la saison, demain annoncé déduit : même calcul que l'exporteur Home Assistant
+        season_start, season_end = tempo_season(today)
+        balance = await tempo_season_balance(db, today)
+        remaining = {color.value.lower(): days["remaining"] for color, days in balance.items()}
 
         return {
             "today": {
