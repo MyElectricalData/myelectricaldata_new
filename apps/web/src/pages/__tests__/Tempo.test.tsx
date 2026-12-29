@@ -32,6 +32,7 @@ describe('Page Tempo', () => {
     const card = label.parentElement!.parentElement!
     expect.soft(label.nextElementSibling).toHaveTextContent(/^299$/)
     expect.soft(card).toHaveTextContent(/\/\s*301\b/)
+    expect.soft(screen.getByText(/^Jour Bleu \(/)).toHaveTextContent('Jour Bleu (301 jours/an)')
     const bar = card.querySelector<HTMLElement>('[style*="width"]')
     expect.soft(parseFloat(bar?.style.width ?? '')).toBeCloseTo((2 / 301) * 100, 5)
     expect(bar?.style.width).toMatch(/%$/)

@@ -741,7 +741,7 @@ export default function Tempo() {
       <div className="flex gap-6 flex-wrap">
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 bg-blue-500 rounded"></div>
-          <span className="text-sm">Jour Bleu (300 jours/an)</span>
+          <span className="text-sm">Jour Bleu ({currentSeasonStats?.blueQuota ?? 300} jours/an)</span>
         </div>
         <div className="flex items-center gap-2">
           <div className="w-6 h-6 bg-white dark:bg-gray-200 border border-gray-400 rounded"></div>
