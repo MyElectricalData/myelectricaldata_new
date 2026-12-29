@@ -28,7 +28,7 @@ class TempoConventions(BaseModel):
     """Horaires des offres TEMPO, heure de Paris"""
 
     day_starts_at: str = Field("06:00", description="Début du jour Tempo : sa couleur vaut jusqu'à la même heure le lendemain")
-    off_peak_hours: str = Field("22:00-06:00", description="Heures creuses, tous les jours et pour toutes les couleurs")
+    off_peak_hours: str = Field("22:00-06:00", description="Heures creuses, tous les jours et pour toutes les couleurs ; l'emportent sur `hc_schedules`")
 
 
 class OfferConventions(BaseModel):

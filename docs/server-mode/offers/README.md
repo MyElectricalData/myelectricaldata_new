@@ -89,10 +89,18 @@ Les noms et les valeurs suivent le format [OETM](https://github.com/ovarilo/open
 | `energy_price_unit` | Les autres prix sont par kWh |
 | `time_zone` | Fuseau des horaires et des jours tarifaires. `valid_from` et `valid_to` restent des instants ISO |
 | `tempo.day_starts_at` | Un jour Tempo va de 6 h à 6 h le lendemain et garde sa couleur la nuit |
-| `tempo.off_peak_hours` | Heures creuses des offres `TEMPO`, les mêmes pour les trois couleurs |
+| `tempo.off_peak_hours` | Heures creuses de toutes les offres `TEMPO`, les mêmes pour les trois couleurs. Elles l'emportent sur un `hc_schedules` rempli par erreur : ni le site ni les exports ne le lisent pour une offre Tempo |
 
-Les heures creuses des autres offres n'y sont pas : elles dépendent du compteur, ou de `hc_schedules` quand l'offre les
-fixe. Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
+Les heures creuses des autres offres n'y sont pas. Ce sont celles du compteur, sauf quand l'offre fixe les siennes :
+
+- `HC_NUIT_WEEKEND` : tout le week-end, et de 23 h à 6 h en semaine dans le simulateur ;
+- « Zen Week-End - Option Flex » : 13 h à 18 h et 20 h à 8 h ;
+- « FlexiWatt 2 saisons » (Enercoop) : des plages différentes en hiver et en été.
+
+`hc_schedules` est prévu pour porter ces horaires, mais aucune offre du catalogue ne le remplit encore. Vide, il ne veut
+donc pas dire que l'offre suit le compteur.
+
+Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
 
 ## Fournisseurs lus
 
