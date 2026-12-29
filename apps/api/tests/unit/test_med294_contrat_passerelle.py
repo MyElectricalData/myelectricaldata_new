@@ -38,6 +38,26 @@ async def test_contrat_confirme_puis_synchronise(banc):
     assert gw.appels[1].corps == SAISIE
 
 
+async def test_liste_de_plages_de_la_carte(banc):
+    """La carte du PDL envoie une simple liste de plages, pas un objet."""
+    gw = banc.passerelle
+    succes(await banc.saisir({"offpeak_hours": NOUVELLES_PLAGES}))
+    banc.verifier_appels("GET", "PATCH")
+    attendu = {**HC, "ranges": NOUVELLES_PLAGES}
+    assert gw.pdl["offpeak_hours"] == attendu
+    assert await banc.etat() == (6, attendu)
+
+
+async def test_saisons_connues_du_client_seul_conservees(banc):
+    gw = banc.passerelle
+    gw.pdl["offpeak_hours"] = {"ranges": PLAGES}
+    succes(await banc.saisir({"offpeak_hours": NOUVELLES_PLAGES}))
+    assert gw.pdl["offpeak_hours"]["ranges"] == NOUVELLES_PLAGES
+    async with banc.sessions() as db:
+        await SyncService(db).sync_pdl_list(UTILISATEUR)
+    assert await banc.etat() == (6, {**HC, "ranges": NOUVELLES_PLAGES})
+
+
 async def test_puissance_seule_malgre_les_heures_renvoyees(banc):
     reponse = await banc.saisir({"subscribed_power": 12, "offpeak_hours": HC})
     succes(reponse)
@@ -114,7 +134,7 @@ async def test_pdl_local_introuvable(banc, monkeypatch, serveur):
 @pytest.mark.parametrize("modification", [
     {"subscribed_power": 9}, {"offpeak_hours": {"ranges": NOUVELLES_PLAGES}},
     {"subscribed_power": 9, "offpeak_hours": {"seasons": None}},
-    {"offpeak_hours": {"ranges": NOUVELLES_PLAGES, "seasons": None}},
+    {"offpeak_hours": {"ranges": NOUVELLES_PLAGES, "seasons": None}}, {"offpeak_hours": NOUVELLES_PLAGES},
 ])
 async def test_partage_interdit_de_modifier_le_contrat(banc, modification):
     await banc.partager(HC)
@@ -128,6 +148,7 @@ async def test_partage_interdit_de_modifier_le_contrat(banc, modification):
 
 @pytest.mark.parametrize(("stockage", "renvoi"), [
     ({"ranges": PLAGES}, {}), ({"ranges": PLAGES}, {"ranges": PLAGES}),
+    ({"default": "22h30-06h30"}, {"default": "22h30-06h30"}),
     ({"default": "22h30-06h30"}, {"ranges": PLAGES}),
     ({"ranges": PLAGES}, {"default": "22h30-06h30"}),
 ])

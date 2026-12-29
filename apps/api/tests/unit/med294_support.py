@@ -1,14 +1,14 @@
 """Route HTTP locale et passerelle en mémoire pour MED-294."""
 
 import json
+import shutil
 from copy import deepcopy
 from dataclasses import dataclass
-from pathlib import Path
-from tempfile import TemporaryDirectory
 
 import httpx
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.adapters import myelectricaldata
@@ -93,7 +93,8 @@ class Banc:
         return reponse
 
     def verifier_appels(self, *methodes):
-        assert [appel.methode for appel in self.passerelle.appels] == list(methodes)
+        vus = [appel.methode for appel in self.passerelle.appels]
+        assert vus == list(methodes), f"Appels sortants {vus}, attendus {list(methodes)}"
 
     async def partager(self, plages):
         async with self.sessions() as db:
@@ -104,8 +105,18 @@ class Banc:
             await db.commit()
 
 
+@pytest.fixture(scope="module")
+def base_vide(tmp_path_factory):
+    """Schéma créé une fois par module, puis copié : le recréer à chaque test coûte des secondes."""
+    fichier = tmp_path_factory.mktemp("med294") / "vide.sqlite"
+    engine = create_engine(f"sqlite:///{fichier}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    return fichier
+
+
 @pytest.fixture
-async def banc(monkeypatch):
+async def banc(monkeypatch, tmp_path, base_vide):
     monkeypatch.setattr(settings, "SERVER_MODE", False)
     gw = Passerelle()
     adaptateur = myelectricaldata.MyElectricalDataAdapter()
@@ -117,40 +128,37 @@ async def banc(monkeypatch):
     adaptateur._client = httpx.AsyncClient(transport=httpx.MockTransport(gw.recevoir), timeout=delai)
     monkeypatch.setattr(myelectricaldata, "myelectricaldata_adapter", adaptateur)
     # Le conftest du répertoire réinitialise le quota et le cache de SyncService.
-    with TemporaryDirectory(dir=Path(__file__).parent) as dossier:
-        engine = create_async_engine(f"sqlite+aiosqlite:///{dossier}/base.sqlite")
-        sessions = async_sessionmaker(engine, expire_on_commit=False)
-        try:
-            async with engine.begin() as conn:
-                await conn.run_sync(Base.metadata.create_all)
-            async with sessions() as db:
-                user = User(id=UTILISATEUR, email="client@example.invalid", hashed_password="x", client_id="cid", client_secret="x")
-                db.add(user)
-                db.add(PDL(id=LOCAL, usage_point_id=PRM, user_id=UTILISATEUR, subscribed_power=6, offpeak_hours=deepcopy(HC)))
-                await db.commit()
+    engine = create_async_engine(f"sqlite+aiosqlite:///{shutil.copy(base_vide, tmp_path)}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    try:
+        async with sessions() as db:
+            user = User(id=UTILISATEUR, email="client@example.invalid", hashed_password="x", client_id="cid", client_secret="x")
+            db.add(user)
+            db.add(PDL(id=LOCAL, usage_point_id=PRM, user_id=UTILISATEUR, subscribed_power=6, offpeak_hours=deepcopy(HC)))
+            await db.commit()
 
-            app = FastAPI()
+        app = FastAPI()
 
-            async def session_route():
-                async with sessions() as session:
-                    avant = await environnement.etat()
+        async def session_route():
+            async with sessions() as session:
+                avant = await environnement.etat()
 
-                    async def observer():
-                        assert not session.in_transaction(), "Transaction ouverte pendant un appel sortant"
-                        assert await environnement.etat() == avant, "Contrat écrit avant confirmation"
+                async def observer():
+                    assert not session.in_transaction(), "Transaction ouverte pendant un appel sortant"
+                    assert await environnement.etat() == avant, "Contrat écrit avant confirmation"
 
-                    gw.observer = observer
-                    try:
-                        yield session
-                    finally:
-                        gw.observer = None
+                gw.observer = observer
+                try:
+                    yield session
+                finally:
+                    gw.observer = None
 
-            app.include_router(route.router)
-            app.dependency_overrides[route.get_db] = session_route
-            app.dependency_overrides[route.require_not_demo] = lambda: user
-            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://client.invalid") as client:
-                environnement = Banc(client, sessions, gw)
-                yield environnement
-        finally:
-            await adaptateur.close()
-            await engine.dispose()
+        app.include_router(route.router)
+        app.dependency_overrides[route.get_db] = session_route
+        app.dependency_overrides[route.require_not_demo] = lambda: user
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://client.invalid") as client:
+            environnement = Banc(client, sessions, gw)
+            yield environnement
+    finally:
+        await adaptateur.close()
+        await engine.dispose()

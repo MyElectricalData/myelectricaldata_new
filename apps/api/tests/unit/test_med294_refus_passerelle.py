@@ -61,12 +61,22 @@ async def test_patch_sans_confirmation_exploitable(banc, corps):
     banc.verifier_appels("GET", "PATCH")
 
 
-@pytest.mark.parametrize("incident", [httpx.ConnectError("connexion"), html(502)], ids=["connexion", "html"])
+@pytest.mark.parametrize("incident", [
+    httpx.ConnectError("connexion"), httpx.ReadTimeout("lecture"), html(502),
+], ids=["connexion", "delai", "html"])
 async def test_lecture_indisponible(banc, incident):
     banc.passerelle.panne("GET", incident)
     reponse = await banc.saisir(SAISIE)
     await verifier_refus(banc, reponse, [502], "indisponible")
     banc.verifier_appels("GET")
+
+
+async def test_connexion_perdue_avant_le_patch(banc):
+    """La saisie n'est jamais partie : l'état n'a rien d'incertain."""
+    banc.passerelle.panne("PATCH", httpx.ConnectError("connexion"))
+    reponse = await banc.saisir(SAISIE)
+    detail = await verifier_refus(banc, reponse, [502], "indisponible")
+    assert "incertain" not in detail
 
 
 async def test_html_502_sur_patch(banc):
