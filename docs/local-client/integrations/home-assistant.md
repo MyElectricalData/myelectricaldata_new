@@ -193,8 +193,8 @@ sélectionnée sur le PDL, le capteur utilise les prix de la configuration de l'
 prix par défaut (0,2516 EUR/kWh en Base, grille par défaut en Tempo) : c'est une estimation, alors
 que l'import des statistiques n'invente aucun prix.
 
-La puissance maximale lit la puissance souscrite du contrat (et non celle du PDL, qui peut être
-périmée). Elle expose en attributs `value_kva`, `subscribed_power_kva`, `is_over_subscribed`,
+La puissance maximale est comparée à la puissance souscrite que vous avez saisie sur la carte du PDL
+(cf. [interface](../interface.md)), sinon à celle du contrat Enedis, à défaut à celle du PDL. Elle expose en attributs `value_kva`, `subscribed_power_kva`, `is_over_subscribed`,
 `load_ratio_percent`, `history_va` et `history_kva`. Sans historique de puissance maximale, aucun
 capteur n'est créé.
 
@@ -250,7 +250,8 @@ d'analyse commence en cours de mois.
 Les offres suivantes sont ventilées en heures pleines / heures creuses : `HC_HP`, `HC_WEEKEND`,
 `HC_NUIT_WEEKEND`, `WEEKEND`, `EJP`, `SEASONAL`, `ZEN_FLEX`. `HC_NUIT_WEEKEND` compte le samedi et le
 dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x période) et `BASE` une
-seule série. Les plages d'heures creuses sont celles du contrat Enedis. À défaut, le panneau Énergie
+seule série. Les plages d'heures creuses sont celles que vous avez saisies sur la carte du PDL
+(cf. [interface](../interface.md)), sinon celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
 
 Les **jours entièrement HC** cochés sur la carte du PDL (cf. [interface](../interface.md)) comptent toute la

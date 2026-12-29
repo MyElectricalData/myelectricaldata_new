@@ -8,13 +8,15 @@ passerelle a accepté. Aucune fonction d'ici n'écrit en base : l'appelant le fa
 import asyncio
 import logging
 from collections import defaultdict
+from collections.abc import Collection
 from typing import Any
 
 import httpx
 
 from ..adapters.myelectricaldata import MyElectricalDataAdapter, RateLimitExceededError, UsagePointsUnreadableError
+from .effective_contract import FIELDS, OFFPEAK, POWER, comparables, new_mark, read_marks
 from .enedis_contract import merge_offpeak_hours
-from .exporters.tariff import FULL_OFFPEAK_KEY, SEASONS_KEY, parse_offpeak_ranges
+from .exporters.tariff import FULL_OFFPEAK_KEY, MANUAL_KEY, SEASONS_KEY, parse_offpeak_ranges
 from .sync import _is_gateway_auth_refused, _is_gateway_unavailable
 
 logger = logging.getLogger(__name__)
@@ -43,13 +45,16 @@ class ContractUpdateError(Exception):
 
 
 def _split(offpeak: Any) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Plages habituelles (tout format stocké) d'un côté, saisons et jours entièrement creux de l'autre."""
+    """Plages habituelles (tout format stocké) d'un côté, saisons et jours entièrement creux de l'autre.
+
+    Les marques de saisie ne sont ni l'un ni l'autre (cf. effective_contract).
+    """
     if isinstance(offpeak, list):
         return {"ranges": offpeak}, {}
     if not isinstance(offpeak, dict):
         return {}, {}
     extras = {key: offpeak[key] for key in (SEASONS_KEY, FULL_OFFPEAK_KEY) if key in offpeak}
-    return {key: value for key, value in offpeak.items() if key not in extras}, extras
+    return {key: value for key, value in offpeak.items() if key not in extras and key != MANUAL_KEY}, extras
 
 
 def _same_ranges(left: dict[str, Any], right: dict[str, Any]) -> bool:
@@ -88,15 +93,39 @@ def changes_shared_contract(changes: dict[str, Any]) -> bool:
     return "subscribed_power" in changes or bool(_split(changes.get("offpeak_hours"))[0])
 
 
-def with_ranges(changes: dict[str, Any], *known: Any) -> dict[str, Any]:
-    """Même saisie, plages habituelles toujours présentes : la première connue de `known` à défaut de saisie.
+def keep_values(changes: dict[str, Any], keep: Collection[str], power: int | None, offpeak: Any) -> dict[str, Any]:
+    """Ajoute à la saisie la valeur en place des champs à garder : l'utilisateur la confirme sans la modifier."""
+    kept = dict(changes)
+    if POWER in keep and power is not None:
+        kept.setdefault(POWER, power)
+    if OFFPEAK in keep and not _split(kept.get(OFFPEAK))[0]:
+        ranges = _split(offpeak)[0]
+        if parse_offpeak_ranges(ranges):
+            kept[OFFPEAK] = {**ranges, **kept.get(OFFPEAK, {})}
+    return kept
 
-    La passerelle efface ses plages quand elle reçoit des saisons ou des jours sans elles.
+
+def marks_of(changes: dict[str, Any], enedis_power: int | None, enedis_offpeak: Any) -> dict[str, Any]:
+    """Marque de chaque champ saisi ; None quand la saisie est la valeur d'Enedis, donc un retour à Enedis."""
+    values, references = comparables(changes.get(POWER), changes.get(OFFPEAK)), comparables(enedis_power, enedis_offpeak)
+    return {field: new_mark(values[field], references[field]) for field in FIELDS if values[field] is not None}
+
+
+def complete(
+    changes: dict[str, Any], marks: dict[str, Any], known_power: int | None, known_offpeak: Any, *fallback: Any
+) -> dict[str, Any]:
+    """Même saisie, avec les plages habituelles et les marques des champs non saisis, lues dans le contrat connu.
+
+    La passerelle efface ses plages quand elle reçoit des saisons ou des jours sans elles. Et sans la clé
+    « manual », elle prendrait un retour à Enedis pour une saisie : cette clé part donc toujours, même vide.
     """
-    if "offpeak_hours" not in changes or _split(changes["offpeak_hours"])[0]:
-        return changes
-    ranges = next((found for found in (_split(offpeak)[0] for offpeak in known) if found), {})
-    return {**changes, "offpeak_hours": {**ranges, **changes["offpeak_hours"]}}
+    offpeak = changes.get(OFFPEAK, {})
+    ranges: dict[str, Any] = {}
+    if not _split(offpeak)[0]:
+        ranges = next((found for found in (_split(known)[0] for known in (known_offpeak, *fallback)) if found), {})
+    known = read_marks(known_offpeak, comparables(known_power, known_offpeak))
+    manual = {field: mark for field, mark in {**known, **marks}.items() if mark}
+    return {**changes, OFFPEAK: {**ranges, **offpeak, MANUAL_KEY: manual}}
 
 
 def merge_contract(
@@ -111,15 +140,25 @@ def merge_contract(
         power = remote.get("subscribed_power", power)
         if isinstance(remote.get("offpeak_hours"), (dict, list)):
             offpeak = merge_offpeak_hours(offpeak, remote["offpeak_hours"])
-    return power, offpeak
+    # Saisie de la puissance seule sur un PDL sans plage : une liste vide n'apporte rien
+    if isinstance(offpeak, dict) and offpeak.get("ranges") == []:
+        offpeak = {key: value for key, value in offpeak.items() if key != "ranges"}
+    return power, offpeak or None
 
 
-def _is_applied(changes: dict[str, Any], remote: dict[str, Any]) -> bool:
-    if "subscribed_power" in changes and remote.get("subscribed_power") != changes["subscribed_power"]:
+def _is_applied(sent: dict[str, Any], remote: dict[str, Any]) -> bool:
+    if POWER in sent and remote.get(POWER) != sent[POWER]:
         return False
-    ranges, extras = _split(changes.get("offpeak_hours"))
+    ranges, extras = _split(sent.get(OFFPEAK))
     remote_ranges, remote_extras = _split(remote.get("offpeak_hours"))
     if ranges and not _same_ranges(ranges, remote_ranges):
+        return False
+    # Sans sa marque, la valeur serait juste mais les exports suivraient encore Enedis
+    marks, remote_marks = (
+        read_marks(contract.get(OFFPEAK), comparables(contract.get(POWER, remote.get(POWER)), contract.get(OFFPEAK)))
+        for contract in (sent, remote)
+    )
+    if marks.keys() != remote_marks.keys():
         return False
     return all(_same_extra(key, value, remote_extras.get(key)) for key, value in extras.items())
 
@@ -165,12 +204,16 @@ async def _remote_pdl(adapter: MyElectricalDataAdapter, usage_point_id: str) -> 
 
 
 async def push_contract(
-    adapter: MyElectricalDataAdapter, usage_point_id: str, changes: dict[str, Any], local_offpeak: Any
+    adapter: MyElectricalDataAdapter,
+    usage_point_id: str,
+    changes: dict[str, Any],
+    marks: dict[str, Any],
+    local_offpeak: Any,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Enregistre la saisie sur la passerelle. Rend ce qui a été envoyé et le PDL tel qu'elle le garde.
 
     Lève ContractUpdateError si la passerelle n'a pas confirmé. L'id du PDL y diffère de l'id local et n'est
-    pas stocké : il est relu à chaque saisie, avec les plages qu'elle connaît.
+    pas stocké : il est relu à chaque saisie, avec les plages et les marques qu'elle connaît.
     """
     try:
         remote = await _remote_pdl(adapter, usage_point_id)
@@ -181,7 +224,7 @@ async def push_contract(
             404, "PDL absent du compte de la passerelle, modification non enregistrée : synchroniser la liste des PDL"
         )
 
-    sent = with_ranges(changes, remote.get("offpeak_hours"), local_offpeak)
+    sent = complete(changes, marks, remote.get(POWER), remote.get(OFFPEAK), local_offpeak)
     try:
         response = await adapter.update_pdl_contract(str(remote["id"]), sent, timeout=GATEWAY_TIMEOUT)
     except Exception as e:

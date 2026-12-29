@@ -14,6 +14,7 @@ import httpx
 import pytest
 from fastapi import FastAPI, Request
 
+from src.config import settings
 from src.middleware import get_current_user, require_not_demo
 from src.models.database import get_db
 from src.routers import pdl as pdl_router
@@ -63,6 +64,8 @@ class FauxDb:
 def environnement(monkeypatch):
     valkey = Valkey()
     monkeypatch.setattr(cache_service, "redis_client", valkey)
+    # Route de la passerelle : le client, lui, lit aussi le contrat Enedis gardé en local (MED-295)
+    monkeypatch.setattr(settings, "SERVER_MODE", True)
     etat = SimpleNamespace(selects=0, lignes=[un_pdl("12345678901234", "Maison")], methode="client_secret")
     db = FauxDb(etat)
 

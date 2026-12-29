@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query'
 import { isAxiosError } from 'axios'
-import { pdlApi } from '@/api/pdl'
+import { pdlApi, type ContractField, type ContractPatch } from '@/api/pdl'
 import type { PDL } from '@/types/api'
 import { SEASONS_KEY } from '@/utils/offpeakHours'
 
@@ -14,11 +14,10 @@ export type ContractChange =
   | { subscribed_power: number }
   | { ranges: string[] }
   | { extras: Record<string, unknown> }
-
-type ContractPatch = Parameters<typeof pdlApi.updateContract>[1]
+  | { keep: ContractField[] }
 
 function toPatch(change: ContractChange, savedOffpeak: unknown, isClientMode: boolean): ContractPatch {
-  if ('subscribed_power' in change) return change
+  if ('subscribed_power' in change || 'keep' in change) return change
   if ('ranges' in change) return { offpeak_hours: change.ranges }
   if (isClientMode) return { offpeak_hours: change.extras }
   const saved = Array.isArray(savedOffpeak) ? { ranges: savedOffpeak } : (savedOffpeak as Record<string, unknown>) || {}
@@ -59,9 +58,10 @@ export function useContractSave(
     onSuccess: (saved) => {
       // Contrat confirmé rendu visible aussitôt : l'envoi suivant de la file part de lui, sans attendre la relecture
       if (saved && 'offpeak_hours' in saved && 'subscribed_power' in saved) {
-        const { offpeak_hours, subscribed_power } = saved
+        const { offpeak_hours, subscribed_power, contract_sources } = saved
+        const contract = { offpeak_hours, subscribed_power, contract_sources }
         queryClient.setQueryData<PDL[]>(['pdls'], (pdls) =>
-          Array.isArray(pdls) ? pdls.map((p) => (p.id === pdlId ? { ...p, offpeak_hours, subscribed_power } : p)) : pdls)
+          Array.isArray(pdls) ? pdls.map((p) => (p.id === pdlId ? { ...p, ...contract } : p)) : pdls)
       }
       queryClient.invalidateQueries({ queryKey: ['pdls'] })
       queryClient.invalidateQueries({ queryKey: ['pdl'] })

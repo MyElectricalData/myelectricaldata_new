@@ -2273,7 +2273,7 @@ class HomeAssistantExporter(BaseExporter):
         yesterday = today - timedelta(days=1)
         device = self._get_device_linky(pdl)
 
-        # Puissance du contrat Enedis synchronisé (ContractData), sinon celle du PDL
+        # Puissance saisie par l'utilisateur, sinon celle d'Enedis (ContractData), sinon celle du PDL
         _, _, subscribed_power_kva = await self._get_pdl_contract_info(db, pdl)
 
         history_start = today - timedelta(days=31)

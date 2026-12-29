@@ -1,5 +1,14 @@
 # Changelog
 
+## [2.68.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.4...2.68.5) (2026-12-29)
+
+### Bug Fixes
+
+* **client:** MED-294 / corrections de la revue sur l'enregistrement du contrat ([896d291](https://github.com/MyElectricalData/myelectricaldata_new/commit/896d291e7eba87947f7a1b368f5b811ca2bb9440))
+* **client:** MED-294 / heures creuses et puissance enregistrées aussi sur la passerelle ([7aa96d2](https://github.com/MyElectricalData/myelectricaldata_new/commit/7aa96d2dcfbb9dcfcc9582564d78b0ffaa92d8cb)), closes [#293](https://github.com/MyElectricalData/myelectricaldata_new/issues/293)
+* **client:** MED-294 / un refus de la passerelle n'est journalisé qu'une fois ([acec27d](https://github.com/MyElectricalData/myelectricaldata_new/commit/acec27d8fc06f3d11d7d83d9d7142b629a13662a))
+* **client:** MED-294 / une saisie en attente ne bloque plus les suivantes après un rechargement ([e866121](https://github.com/MyElectricalData/myelectricaldata_new/commit/e866121b364e7aea959d0c950aa42b43f05e131e))
+
 ## [2.68.4](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.3...2.68.4) (2026-12-29)
 
 ### Bug Fixes

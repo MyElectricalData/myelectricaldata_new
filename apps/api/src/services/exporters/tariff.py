@@ -52,6 +52,9 @@ def is_zen_flex_offer(offer_type: str | None, name: str | None) -> bool:
 SEASONS_KEY = "seasons"
 # Jours de semaine entièrement en heures creuses saisis dans le client (0=lundi … 6=dimanche)
 FULL_OFFPEAK_KEY = "full_offpeak_weekdays"
+# Champs du contrat saisis par l'utilisateur, avec leur date (cf. services/effective_contract.py)
+MANUAL_KEY = "manual"
+_NOT_USUAL_RANGES = ("ranges", SEASONS_KEY, FULL_OFFPEAK_KEY, MANUAL_KEY)
 # Saison estivale des heures creuses saisonnalisées : du 1er avril au 31 octobre
 SUMMER_MONTHS = frozenset(range(4, 11))
 
@@ -274,11 +277,11 @@ def parse_offpeak_ranges(raw: Any) -> list[tuple[int, int]]:
             return _ranges_from_text(f"{raw['start']}-{raw['end']}")
         # {"ranges": [...]} d'abord ; vide ou absent : brut Enedis ({"default": "HC (...)"})
         # ou plages par jour, on lit alors toutes les autres valeurs (sauf les saisies du client :
-        # saisons et jours entièrement creux ne sont jamais des plages habituelles)
+        # saisons, jours entièrement creux et marques de saisie ne sont jamais des plages habituelles)
         ranges = parse_offpeak_ranges(raw.get("ranges"))
         if ranges:
             return ranges
-        return parse_offpeak_ranges([v for k, v in raw.items() if k not in ("ranges", SEASONS_KEY, FULL_OFFPEAK_KEY)])
+        return parse_offpeak_ranges([v for k, v in raw.items() if k not in _NOT_USUAL_RANGES])
     if isinstance(raw, list):
         result: list[tuple[int, int]] = []
         for item in raw:

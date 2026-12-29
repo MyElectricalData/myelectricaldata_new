@@ -3,7 +3,7 @@
 import httpx
 import pytest
 
-from .med294_support import HC, PRM
+from .med294_support import HC, PRM, hors_marques
 
 pytest_plugins = ("tests.unit.med294_support",)
 
@@ -103,7 +103,7 @@ async def test_relecture_apres_delai_depasse(banc, incident, issue):
     reponse = await banc.saisir(SAISIE)
     if issue == "applique":
         assert reponse.status_code == 200 and reponse.json()["success"] is True
-        assert await banc.etat() == (9, {**HC, **SAISIE["offpeak_hours"]})
+        assert hors_marques(await banc.etat()) == (9, {**HC, **SAISIE["offpeak_hours"]})
     else:
         detail = await verifier_refus(banc, reponse, [504], "incertain", "ynchronis")
         assert "refus" not in detail.lower()

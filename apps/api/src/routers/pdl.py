@@ -14,9 +14,11 @@ from ..middleware import get_current_user, require_permission, require_not_demo
 from ..routers.enedis import enedis_http_status, enedis_refusal_status, get_global_client_token, get_valid_token
 from ..adapters import enedis_adapter
 from ..services.custom_offers import is_custom_provider
-from ..services.enedis_contract import apply_contract_to_pdl, merge_offpeak_hours
+from ..services.effective_contract import contract_sources, save_on_account, without_marks
+from ..services.enedis_contract import apply_contract_to_pdl
 from ..services.exporters.tariff import has_periods
 import logging
+from typing import Any, Literal
 
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,8 @@ router = APIRouter(prefix="/pdl", tags=["PDL Management"])
 class PDLUpdateContract(BaseModel):
     subscribed_power: int | None = None
     offpeak_hours: list[str] | dict | None = None  # Array format or legacy object format
+    # Champs dont la valeur en place devient une saisie de l'utilisateur, sans la modifier (MED-295)
+    keep: list[Literal["subscribed_power", "offpeak_hours"]] = []
 
 
 class PDLUpdateName(BaseModel):
@@ -76,6 +80,32 @@ class PDLUpdateOrder(BaseModel):
     pdl_orders: list[PDLOrderItem]
 
 
+async def _enedis_contracts(db: AsyncSession, usage_point_ids: list[str]) -> dict[str, tuple[int | None, Any]]:
+    """Client : puissance et heures creuses relues chez Enedis, par PDL. La table n'existe pas en mode serveur."""
+    if not settings.CLIENT_MODE or not usage_point_ids:
+        return {}
+    from ..models.client_mode import ContractData
+
+    rows = await db.execute(
+        select(ContractData.usage_point_id, ContractData.subscribed_power, ContractData.offpeak_hours).where(
+            ContractData.usage_point_id.in_(usage_point_ids)
+        )
+    )
+    return {row.usage_point_id: (row.subscribed_power, row.offpeak_hours) for row in rows}
+
+
+def _contract_view(pdl: PDL, contracts: dict[str, tuple[int | None, Any]]) -> dict[str, Any]:
+    """Heures creuses et origine du contrat à rendre. La passerelle rend les marques de saisie telles quelles,
+    pour ses clients ; un client les résume dans contract_sources (MED-295)."""
+    if not settings.CLIENT_MODE:
+        return {"offpeak_hours": pdl.offpeak_hours}
+    enedis = contracts.get(pdl.usage_point_id, (None, None))
+    return {
+        "offpeak_hours": without_marks(pdl.offpeak_hours),
+        "contract_sources": contract_sources(pdl.subscribed_power, pdl.offpeak_hours, *enedis),
+    }
+
+
 @router.get("", response_model=APIResponse)
 async def list_pdls(
     current_user: User = Depends(get_current_user),
@@ -94,6 +124,7 @@ async def list_pdls(
         .order_by(PDL.display_order.asc().nulls_last(), PDL.created_at.desc())
     )
     pdls = result.scalars().all()
+    contracts = await _enedis_contracts(db, [pdl.usage_point_id for pdl in pdls])
 
     pdl_responses = [
         PDLResponse(
@@ -103,7 +134,7 @@ async def list_pdls(
             created_at=pdl.created_at,
             display_order=pdl.display_order,
             subscribed_power=pdl.subscribed_power,
-            offpeak_hours=pdl.offpeak_hours,
+            **_contract_view(pdl, contracts),
             pricing_option=pdl.pricing_option,
             has_consumption=pdl.has_consumption,
             has_production=pdl.has_production,
@@ -269,6 +300,7 @@ async def get_pdl(
     if not pdl:
         return APIResponse(success=False, error=ErrorDetail(code="PDL_NOT_FOUND", message="PDL not found"))
 
+    contracts = await _enedis_contracts(db, [pdl.usage_point_id])
     pdl_response = PDLResponse(
         id=pdl.id,
         usage_point_id=pdl.usage_point_id,
@@ -276,7 +308,7 @@ async def get_pdl(
         created_at=pdl.created_at,
         display_order=pdl.display_order,
         subscribed_power=pdl.subscribed_power,
-        offpeak_hours=pdl.offpeak_hours,
+        **_contract_view(pdl, contracts),
         pricing_option=pdl.pricing_option,
         has_consumption=pdl.has_consumption,
         has_production=pdl.has_production,
@@ -676,6 +708,7 @@ async def _save_contract_on_gateway(
     changes = gateway.contract_changes(
         pdl.subscribed_power, pdl.offpeak_hours, contract_data.subscribed_power, contract_data.offpeak_hours
     )
+    changes = gateway.keep_values(changes, contract_data.keep, pdl.subscribed_power, pdl.offpeak_hours)
     if not changes:
         return pdl
 
@@ -689,12 +722,16 @@ async def _save_contract_on_gateway(
             )
         # Saisons et jours entièrement creux : saisie propre à ce client. La synchro la conserve tant que le
         # propriétaire n'en a pas réglé de son côté, sinon les siens la remplacent.
-        changes = gateway.with_ranges(changes, pdl.offpeak_hours)
+        changes = gateway.complete(changes, {}, pdl.subscribed_power, pdl.offpeak_hours)
     else:
         usage_point_id, local_offpeak = pdl.usage_point_id, pdl.offpeak_hours
+        enedis = (await _enedis_contracts(db, [usage_point_id])).get(usage_point_id, (None, None))
+        marks = gateway.marks_of(changes, *enedis)
         await db.commit()  # termine la lecture ci-dessus avant l'appel
         try:
-            changes, remote = await gateway.push_contract(get_med_adapter(), usage_point_id, changes, local_offpeak)
+            changes, remote = await gateway.push_contract(
+                get_med_adapter(), usage_point_id, changes, marks, local_offpeak
+            )
         except gateway.ContractUpdateError as e:
             log_with_pdl("warning", usage_point_id, f"Contrat non modifié : {e.message} [{e.__cause__}]")
             raise HTTPException(status_code=e.status_code, detail=e.message) from e
@@ -735,6 +772,9 @@ async def update_pdl_contract(
 ) -> APIResponse:
     """Update PDL contract information (subscribed power and offpeak hours).
 
+    A changed value is remembered as entered by the user, with its date, so that client exports follow it instead
+    of the contract read from Enedis. `keep` does the same for the value already in place.
+
     Client mode: the change is saved on the gateway first, then locally once the gateway has accepted it.
     """
     query = select(PDL).where(PDL.id == pdl_id, PDL.user_id == current_user.id)
@@ -748,11 +788,13 @@ async def update_pdl_contract(
         if not pdl:
             return APIResponse(success=False, error=ErrorDetail(code="PDL_NOT_FOUND", message="PDL not found"))
     else:
-        if contract_data.subscribed_power is not None:
-            pdl.subscribed_power = contract_data.subscribed_power
-
-        if contract_data.offpeak_hours is not None:
-            pdl.offpeak_hours = merge_offpeak_hours(pdl.offpeak_hours, contract_data.offpeak_hours)  # type: ignore
+        pdl.subscribed_power, pdl.offpeak_hours = save_on_account(
+            pdl.subscribed_power,
+            pdl.offpeak_hours,
+            contract_data.subscribed_power,
+            contract_data.offpeak_hours,
+            contract_data.keep,
+        )
 
     await db.commit()
     await db.refresh(pdl)
@@ -763,7 +805,7 @@ async def update_pdl_contract(
             "id": pdl.id,
             "usage_point_id": pdl.usage_point_id,
             "subscribed_power": pdl.subscribed_power,
-            "offpeak_hours": pdl.offpeak_hours,
+            **_contract_view(pdl, await _enedis_contracts(db, [pdl.usage_point_id])),
         },
     )
 

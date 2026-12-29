@@ -1,6 +1,15 @@
 import { apiClient } from './client'
 import type { PDL, PDLCreate, PricingOption } from '@/types/api'
 
+export type ContractField = 'subscribed_power' | 'offpeak_hours'
+
+export interface ContractPatch {
+  subscribed_power?: number
+  offpeak_hours?: string[] | Record<string, unknown>
+  /** Champs dont la valeur en place devient une saisie de l'utilisateur, sans la modifier */
+  keep?: ContractField[]
+}
+
 export const pdlApi = {
   list: async () => {
     return apiClient.get<PDL[]>('pdl')
@@ -18,7 +27,7 @@ export const pdlApi = {
     return apiClient.delete(`pdl/${id}`)
   },
 
-  updateContract: async (id: string, data: { subscribed_power?: number; offpeak_hours?: string[] | Record<string, unknown> }) => {
+  updateContract: async (id: string, data: ContractPatch) => {
     return apiClient.patch<PDL>(`pdl/${id}/contract`, data)
   },
 

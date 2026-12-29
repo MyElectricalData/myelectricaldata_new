@@ -9,9 +9,10 @@ import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { useAutoSavedField } from '@/hooks/useAutoSavedField'
 import { contractErrorMessage, useContractSave, useIsContractSaving, type ContractChange } from '@/hooks/useContractSave'
 import { toast } from '@/stores/notificationStore'
-import { parseOffpeakHours } from '@/utils/offpeakHours'
+import { formatOffpeakRanges, isTempoOption, parseOffpeakHours } from '@/utils/offpeakHours'
 import { isZenFlexOffer } from '@/utils/zenFlex'
 import type { PDL } from '@/types/api'
+import ContractSourceNotice from './ContractSourceNotice'
 import OfferSelector from './OfferSelector'
 import CustomOfferForm from './CustomOfferForm'
 import SeasonalOffpeakEditor from './SeasonalOffpeakEditor'
@@ -81,8 +82,11 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
     staleTime: 5 * 60 * 1000,
     enabled: isClientMode && !compact && !!pdl.selected_offer_id,
   })
-  const hasZenFlexSchedule = isClientMode && !!pdl.selected_offer_id
-    && isZenFlexOffer(offers?.find((offer) => offer.id === pdl.selected_offer_id))
+  const selectedOffer = isClientMode && pdl.selected_offer_id
+    ? offers?.find((offer) => offer.id === pdl.selected_offer_id) : undefined
+  const hasZenFlexSchedule = isZenFlexOffer(selectedOffer)
+  // Grille du fournisseur : ni les plages du PDL ni celles d'Enedis ne servent
+  const hasSupplierSchedule = hasZenFlexSchedule || isTempoOption(selectedOffer?.offer_type)
 
   // Contrat enregistré automatiquement ; un refus remet le champ à la valeur enregistrée et dit pourquoi
   const saveContract = useContractSave(pdl.id, pdl.offpeak_hours, isClientMode)
@@ -108,6 +112,13 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
     }
     await saveContractField({ ranges }, "Les heures creuses n'ont pas pu être enregistrées")
   }, rangesKey)
+
+  // Garder sa valeur ou prendre celle d'Enedis : envoi immédiat, un refus est déjà affiché par saveContractField
+  const chooseContractValue = (change: ContractChange) => {
+    void saveContractField(change, "Le choix n'a pas pu être enregistré").catch(() => undefined)
+  }
+  const powerSource = isClientMode ? pdl.contract_sources?.subscribed_power : null
+  const offpeakSource = isClientMode && !hasSupplierSchedule ? pdl.contract_sources?.offpeak_hours : null
 
   useEffect(() => {
     setEditedName(pdl.name || '')
@@ -719,6 +730,16 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                   {isContractLocked && (
                     <SharedContractNotice>la puissance se modifie dans le compte du propriétaire de ce PDL.</SharedContractNotice>
                   )}
+                  <ContractSourceNotice
+                    testId="contract-source-power"
+                    hasValue={!!pdl.subscribed_power}
+                    source={powerSource}
+                    enedisLabel={`${powerSource?.enedis} kVA`}
+                    isReadOnly={isContractLocked}
+                    isBusy={isSaving}
+                    onKeep={() => chooseContractValue({ keep: ['subscribed_power'] })}
+                    onUseEnedis={() => powerSource?.enedis && chooseContractValue({ subscribed_power: powerSource.enedis })}
+                  />
 
                   {/* Energy Offer Selection */}
                   <div className="space-y-2" data-tour="pdl-energy-offer">
@@ -790,6 +811,17 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                         tant que cette offre est choisie.
                       </p>
                     )}
+
+                    <ContractSourceNotice
+                      testId="contract-source-offpeak"
+                      hasValue={parseOffpeakHours(pdl.offpeak_hours).length > 0}
+                      source={offpeakSource}
+                      enedisLabel={formatOffpeakRanges(parseOffpeakHours(offpeakSource?.enedis ?? []))}
+                      isReadOnly={isContractLocked}
+                      isBusy={isSaving}
+                      onKeep={() => chooseContractValue({ keep: ['offpeak_hours'] })}
+                      onUseEnedis={() => offpeakSource?.enedis && chooseContractValue({ ranges: offpeakSource.enedis })}
+                    />
 
                     {/* Hour markers above timeline */}
                     <div className="relative h-4 mb-1">
