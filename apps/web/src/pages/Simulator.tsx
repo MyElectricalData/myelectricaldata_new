@@ -19,7 +19,7 @@ import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, t
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
-import { computeSeasonalCost, isWeekend } from '@/utils/simulatorSeasonal'
+import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
@@ -807,6 +807,9 @@ export default function Simulator() {
       let whiteHcKwh = 0, whiteHpKwh = 0
       let redHcKwh = 0, redHpKwh = 0
       let peakDayKwh = 0
+      // Offres Enercoop 2 saisons (MED-303) : heures creuses du fournisseur, jours de pointe retenus
+      let isEnercoopTwoSeasons = false
+      let enercoopPeakDays: number | null = null
       // ZEN_FLEX breakdown: Eco days (normal) vs Sobriété days (peak pricing)
       let zenFlexEcoHcKwh = 0, zenFlexEcoHpKwh = 0
       let zenFlexSobrietyHcKwh = 0, zenFlexSobrietyHpKwh = 0
@@ -841,7 +844,7 @@ export default function Simulator() {
           energyCost = totalKwh * offer.base_price
         }
       } else if (offerType === 'SEASONAL' && offer.hc_price_winter && offer.hp_price_winter) {
-        // SEASONAL calculation (Enercoop Flexi WATT 2 saisons)
+        // SEASONAL calculation : heures creuses d'Enercoop pour ses offres 2 saisons, du compteur sinon (MED-303)
         logger.log(`[SIMULATOR] SEASONAL calculation for ${offer.name}`)
         logger.log(`[SIMULATOR] Seasonal prices:`, {
           hc_price_winter: offer.hc_price_winter,
@@ -857,6 +860,8 @@ export default function Simulator() {
         hcSummerKwh = seasonal.hcSummerKwh
         hpSummerKwh = seasonal.hpSummerKwh
         peakDayKwh = seasonal.peakDayKwh
+        isEnercoopTwoSeasons = seasonal.isEnercoopTwoSeasons
+        enercoopPeakDays = seasonal.enercoopPeakDays
         energyCost = seasonal.energyCost
         const { winterCost, summerCost, peakDayCost } = seasonal
         const hasPeakDayPricing = (offer.peak_day_price ?? 0) > 0
@@ -1081,7 +1086,7 @@ export default function Simulator() {
       // Prepare detailed breakdown by offer type
       let breakdown: any = {}
       if (offerType === 'SEASONAL') {
-        breakdown = { hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh }
+        breakdown = { hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh, isEnercoopTwoSeasons, enercoopPeakDays }
       } else if (offer.offer_type === 'HC_HP' || offer.offer_type === 'WEEKEND' || offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'HC_WEEKEND') {
         breakdown = { hcKwh, hpKwh, hcWeekendKwh, hpWeekendKwh }
       } else if (offer.offer_type === 'TEMPO') {
@@ -2023,7 +2028,7 @@ export default function Simulator() {
           detailY += 5
           if (result.breakdown.peakDayKwh > 0) {
             pdf.setFont('helvetica', 'bold')
-            pdf.text('Jours de pointe:', margin + 3, detailY)
+            pdf.text(`${peakDayLabel(result.breakdown)}:`, margin + 3, detailY)
             pdf.setFont('helvetica', 'normal')
             detailY += 5
             pdf.text(`  ${result.breakdown.peakDayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.peak_day_price, 5)} € = ${calcPrice(result.breakdown.peakDayKwh, result.offer.peak_day_price)} €`, margin + 3, detailY)
@@ -2301,6 +2306,11 @@ export default function Simulator() {
         pdf.setFont('helvetica', 'normal')
         y += 6
 
+        if (result.breakdown.isEnercoopTwoSeasons) {
+          pdf.text('  Heures creuses de l\'offre : 0h-7h et 13h-16h l\'hiver, 11h-17h l\'été, week-ends et jours fériés.', margin + 3, y)
+          y += 6
+        }
+
         pdf.text('  ❄️ HIVER (novembre à mars):', margin + 3, y)
         y += 5
 
@@ -2326,12 +2336,16 @@ export default function Simulator() {
         let totalEnergy = hcWinterCost + hpWinterCost + hcSummerCost + hpSummerCost
         let peakCost = 0
         if (result.breakdown.peakDayKwh > 0 && result.offer.peak_day_price) {
-          pdf.text('  ** JOURS DE POINTE:', margin + 3, y)
+          pdf.text(`  ** ${peakDayLabel(result.breakdown).toUpperCase()}:`, margin + 3, y)
           y += 5
           peakCost = result.breakdown.peakDayKwh * result.offer.peak_day_price
           pdf.text(`    -> ${result.breakdown.peakDayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.peak_day_price, 5)} €/kWh = ${peakCost.toFixed(2)} €`, margin + 3, y)
           y += 6
           totalEnergy += peakCost
+          if (result.breakdown.isEnercoopTwoSeasons) {
+            pdf.text(`    Jours estimés : ${ENERCOOP_PEAK_DAYS_PER_SEASON} premiers jours rouges Tempo de chaque saison, Enercoop ne publie pas les siens.`, margin + 3, y)
+            y += 6
+          }
         }
 
         pdf.setFont('helvetica', 'bold')
@@ -3264,7 +3278,7 @@ export default function Simulator() {
                                       {result.breakdown.peakDayKwh > 0 && (
                                         <div className="space-y-2">
                                           <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide flex items-center gap-1">
-                                            <span>⚡</span> Jours de pointe
+                                            <span>⚡</span> {peakDayLabel(result.breakdown)}
                                           </div>
                                           <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                             <div className="flex justify-between items-center">
@@ -3276,7 +3290,10 @@ export default function Simulator() {
                                             </div>
                                           </div>
                                           <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border-l-4 border-amber-400 text-xs text-amber-700 dark:text-amber-300">
-                                            <strong>⚠️ Note :</strong> Simulation basée sur les jours rouges Tempo.
+                                            <strong>⚠️ Note :</strong>{' '}
+                                            {result.breakdown.isEnercoopTwoSeasons
+                                              ? `Enercoop ne publie pas ses jours de pointe : ils sont estimés par les ${ENERCOOP_PEAK_DAYS_PER_SEASON} premiers jours rouges Tempo de chaque saison (novembre à mars). Vos jours réels peuvent différer.`
+                                              : 'Simulation basée sur les jours rouges Tempo.'}
                                           </div>
                                         </div>
                                       )}
@@ -3835,6 +3852,9 @@ export default function Simulator() {
                                               <div className="space-y-2">
                                                 <p className="text-xs text-gray-600 dark:text-gray-400 italic">
                                                   Le tarif saisonnier applique des prix différents selon la saison (Hiver/Été) et l'heure (HC/HP).
+                                                  {result.breakdown.isEnercoopTwoSeasons && (
+                                                    <> Les heures creuses sont celles d'Enercoop, pas celles de votre compteur : 0h-7h et 13h-16h l'hiver, 11h-17h l'été, plus les week-ends et jours fériés entiers.</>
+                                                  )}
                                                 </p>
                                                 <div className="p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-300 dark:border-blue-700 font-mono text-xs">
                                                   <div className="text-blue-700 dark:text-blue-300 font-semibold mb-1">❄️ Hiver (nov-mars)</div>
@@ -3848,7 +3868,7 @@ export default function Simulator() {
                                                 </div>
                                                 {result.breakdown.peakDayKwh > 0 && (
                                                   <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-300 dark:border-red-700 font-mono text-xs">
-                                                    <div className="text-red-700 dark:text-red-300 font-semibold mb-1">⚡ Jours de pointe</div>
+                                                    <div className="text-red-700 dark:text-red-300 font-semibold mb-1">⚡ {peakDayLabel(result.breakdown)}</div>
                                                     <div>{result.breakdown.peakDayKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.peak_day_price, 5)} € = {calcPrice(result.breakdown.peakDayKwh, result.offer?.peak_day_price)} €</div>
                                                   </div>
                                                 )}
