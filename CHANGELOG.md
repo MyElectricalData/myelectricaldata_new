@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.69.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.5...2.69.0) (2026-12-29)
+
+### Features
+
+* **client:** MED-295 / la carte du PDL dit si les exports suivent votre valeur ou celle d'Enedis ([389ff8e](https://github.com/MyElectricalData/myelectricaldata_new/commit/389ff8eb4e6f05de8943552427fc311d0442ded5))
+
+### Bug Fixes
+
+* **client:** MED-295 / corrections de la revue sur l'origine du contrat ([4938583](https://github.com/MyElectricalData/myelectricaldata_new/commit/4938583291fb41401de9ddeebd5b88aff832d8c7))
+* **client:** MED-295 / une puissance ou une plage saisie à la main est suivie par les exports ([ce53125](https://github.com/MyElectricalData/myelectricaldata_new/commit/ce53125c9754dcc14e9dd0071116e85705f93914))
+
 ## [2.68.5](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.68.4...2.68.5) (2026-12-29)
 
 ### Bug Fixes
