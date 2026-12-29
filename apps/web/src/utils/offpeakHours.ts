@@ -143,6 +143,25 @@ export interface OffpeakOffer {
   hc_schedules?: unknown
 }
 
+/** Types d'offre à heures creuses / pleines, mêmes listes que tariff.py (exports) */
+const HC_HP_OFFER_TYPES: ReadonlySet<string> = new Set([
+  'HC_HP', 'HC/HP', 'HCHP', 'EJP', 'SEASONAL', 'ZEN_FLEX', 'HC_WEEKEND', 'WEEKEND', 'HC_NUIT_WEEKEND',
+])
+
+/** Offre choisie à plusieurs périodes (Tempo, HC/HP, Zen Flex), par opposition à un prix unique */
+function hasPeriods(offer?: OffpeakOffer | null): boolean {
+  if (!offer) return false
+  return isTempoOption(offer.offer_type) || isZenFlexOffer(offer) || HC_HP_OFFER_TYPES.has((offer.offer_type || '').trim().toUpperCase())
+}
+
+/**
+ * PDL au prix unique : option BASE, sauf offre choisie à plusieurs périodes, qui l'emporte sur l'option
+ * comme dans les exports (MED-293, #294).
+ */
+export function isBasePricing(option?: string | null, offer?: OffpeakOffer | null): boolean {
+  return option === 'BASE' && !hasPeriods(offer)
+}
+
 /**
  * Heures creuses d'une offre Zen Flex : ses hc_schedules s'ils portent au moins une plage lisible
  * (comme les exports), sinon la grille EDF. Les clés « seasons » et « full_offpeak_weekdays » ne
@@ -158,8 +177,8 @@ function zenFlexOffpeakHours(offer: OffpeakOffer): unknown {
 
 /**
  * Configuration HC à utiliser pour les calculs et l'affichage, par priorité : grille de l'offre Zen Flex
- * choisie (MED-237, quelles que soient l'option et les plages Enedis du PDL), 22h-6h pour une option Tempo
- * sans plage (MED-236), sinon celle du PDL. Calcul seul : jamais écrit dans pdl.offpeak_hours, pour ne pas
+ * choisie (MED-237, quelles que soient l'option et les plages Enedis du PDL), 22h-6h pour une offre Tempo
+ * choisie (MED-293, idem) ou une option Tempo sans plage (MED-236), sinon celle du PDL. Calcul seul : jamais écrit dans pdl.offpeak_hours, pour ne pas
  * se confondre avec une saisie ni survivre à un changement d'offre. Rend toujours la même référence pour
  * les mêmes entrées (dépendances de hooks).
  */
@@ -169,7 +188,7 @@ export function effectiveOffpeakHours<T>(
   offer?: OffpeakOffer | null,
 ): T | typeof TEMPO_DEFAULT_OFFPEAK | Record<string, unknown> {
   if (isZenFlexOffer(offer)) return zenFlexOffpeakHours(offer!) as typeof ZEN_FLEX_DEFAULT_OFFPEAK
-  return isTempoOffpeakFallback(offpeakConfig, option) ? TEMPO_DEFAULT_OFFPEAK : offpeakConfig
+  return isTempoOption(offer?.offer_type) || isTempoOffpeakFallback(offpeakConfig, option) ? TEMPO_DEFAULT_OFFPEAK : offpeakConfig
 }
 
 /**
@@ -177,7 +196,7 @@ export function effectiveOffpeakHours<T>(
  * du PDL ne s'appliquent pas, comme dans les exports.
  */
 export function ignoresPdlSeasons(option?: string | null, offer?: OffpeakOffer | null): boolean {
-  return isTempoOption(option) || isZenFlexOffer(offer)
+  return isTempoOption(option) || isTempoOption(offer?.offer_type) || isZenFlexOffer(offer)
 }
 
 /**

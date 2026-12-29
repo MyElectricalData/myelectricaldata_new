@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
+import { TEMPO_DEFAULT_OFFPEAK, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexDaysQueryOptions } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
@@ -158,10 +158,10 @@ export function useConsumptionEuroCalcs({
     if (!selectedPDL || !selectedOffer) return null
 
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
-    // Tempo : heures creuses fixes, les plages saisonnières ne s'appliquent pas
+    // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293)
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
-      : offpeakRangesResolver(selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
+      : offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
 
     const allReadings: Array<{
       date: Date
