@@ -144,6 +144,14 @@ describe('Règles des offres saisonnières Enercoop', () => {
       .toMatchObject({ peakDayKwh: 210, hcWinterKwh: 150, hpWinterKwh: 1 })
   })
 
+  it('compte les jours rouges de la saison antérieurs à la période et les jours sans relevé', () => {
+    const rouges = [...jours('2024-12-02', '2024-12-20').filter(enSemaine).slice(0, 14), '2025-01-14', '2025-01-15']
+    const ctx = { ...contexte('Enercoop', rouges), calendarDays: jours('2024-11-01', '2025-01-31') }
+    const cout = computeSeasonalCost(jours('2025-01-01', '2025-01-31').flatMap(journee), pointeMobile, ctx)
+    // 14 jours de pointe en décembre : il n'en reste qu'un, le 14 janvier
+    expect(cout).toMatchObject({ peakDayKwh: 14, enercoopPeakDays: 1 })
+  })
+
   it.each(['chronologique', 'inversé'])('retient les quinze premiers jours de chacune des deux saisons, ordre %s', ordre => {
     const rouges = [...rougesJanvier, ...jours('2026-01-02', '2026-01-29').filter(enSemaine)]
     const points = [
@@ -187,6 +195,8 @@ describe('Libellés et périmètre des offres Enercoop', () => {
   it.each([
     ['EDF', 'SEASONAL', 'Zen Week-End Option Flex'], ['Enercoop', 'HC_NUIT_WEEKEND', 'FlexiWatt Nuit & Week-end'],
     ['Octopus Energy', 'SEASONAL', 'Eco Fixe HPHC'],
+    // Offre fermée distincte : l'annexe d'Enercoop ne lui applique pas la grille FlexiWatt
+    ['Enercoop', 'SEASONAL', '2 saisons HP/HC'], ['Enercoop', 'SEASONAL', '2 saisons HP / HC - 6 kVA'],
   ])('écarte %s %s « %s »', (fournisseur, offer_type, name) => {
     expect(isEnercoopTwoSeasonsOffer({ offer_type, name }, fournisseur)).toBe(false)
   })

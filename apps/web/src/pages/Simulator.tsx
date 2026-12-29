@@ -32,7 +32,7 @@ import {
   aggregateTempoConsumption,
   findUncoloredDays,
   selectEjpPeakDays,
-  tempoColorsFetchStart,
+  seasonColorsFetchStart,
   tempoEnergyCost,
 } from '@/utils/simulatorCalendar'
 import { offerUncoloredDays, partitionSimulationResults } from '@/utils/simulatorRanking'
@@ -634,8 +634,9 @@ export default function Simulator() {
       let tempoColors: TempoDay[] = []
       try {
         // Dès la veille du premier jour : la première nuit (avant 06:00) appartient au jour Tempo
-        // précédent (journée Tempo 6 h-6 h, MED-267)
-        const tempoResponse = await tempoApi.getDays(tempoColorsFetchStart(startDate), endDate)
+        // précédent (journée Tempo 6 h-6 h, MED-267). En cours de saison, dès le 1er novembre : les 15 jours
+        // de pointe d'Enercoop se comptent depuis l'ouverture de la saison (MED-303)
+        const tempoResponse = await tempoApi.getDays(seasonColorsFetchStart(startDate), endDate)
         logger.log('[TEMPO API] Response:', tempoResponse)
         if (tempoResponse.success && Array.isArray(tempoResponse.data)) {
           tempoColors = tempoResponse.data
@@ -854,7 +855,9 @@ export default function Simulator() {
           peak_day_price: offer.peak_day_price
         })
 
-        const seasonal = computeSeasonalCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt, colorOf })
+        const seasonal = computeSeasonalCost(allConsumptionFinal, offer, {
+          providerName: provider?.name, offpeakConfigAt, colorOf, calendarDays: tempoColorMap.keys(),
+        })
         hcWinterKwh = seasonal.hcWinterKwh
         hpWinterKwh = seasonal.hpWinterKwh
         hcSummerKwh = seasonal.hcSummerKwh

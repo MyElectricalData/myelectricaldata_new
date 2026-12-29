@@ -26,6 +26,11 @@ export interface SeasonalContext {
   /** Heures creuses du compteur au jour du relevé (offpeakConfigResolver) */
   offpeakConfigAt: (day: string) => OffpeakConfig | undefined
   colorOf: (day: string) => TempoColor | undefined
+  /**
+   * Jours du calendrier Tempo chargé, dès l'ouverture de la saison (seasonColorsFetchStart) : le quota de jours
+   * de pointe compte aussi ceux d'avant la période et ceux sans relevé. Absent : les seuls jours relevés.
+   */
+  calendarDays?: Iterable<string>
 }
 
 export interface SeasonalCost {
@@ -34,7 +39,7 @@ export interface SeasonalCost {
   hcSummerKwh: number
   hpSummerKwh: number
   peakDayKwh: number
-  /** Jours de pointe retenus pour l'option Pointe Mobile d'Enercoop, null pour les autres offres */
+  /** Jours de pointe retenus et relevés pour l'option Pointe Mobile d'Enercoop, null pour les autres offres */
   enercoopPeakDays: number | null
   /** Offre chiffrée avec les heures creuses d'Enercoop, et non celles du compteur */
   isEnercoopTwoSeasons: boolean
@@ -64,16 +69,20 @@ function normalizeLabel(label: string | null | undefined): string {
 }
 
 /**
- * Offre « 2 saisons » d'Enercoop, avec ou sans option Pointe Mobile : toute offre SEASONAL du fournisseur
- * Enercoop, ou à défaut le libellé FlexiWatt 2 saisons sous ses diverses graphies. Le nom publié a déjà
- * changé (« Flexi WATT - 2 saisons », « FlexiWatt 2 saisons ») : ne pas revenir à une comparaison exacte.
+ * Offre « 2 saisons » d'Enercoop, avec ou sans option Pointe Mobile : le libellé FlexiWatt 2 saisons sous ses
+ * diverses graphies, ou toute autre offre SEASONAL du fournisseur Enercoop, car le nom publié a déjà changé
+ * (« Flexi WATT - 2 saisons », « FlexiWatt 2 saisons ») : ne pas revenir à une comparaison exacte.
+ * Exception : « 2 saisons HP/HC », offre fermée distincte, à laquelle l'annexe tarifaire n'applique pas ces
+ * horaires. Elle garde les heures creuses du compteur.
  */
 export function isEnercoopTwoSeasonsOffer(
   offer: Pick<SeasonalOffer, 'name' | 'offer_type'>,
   providerName: string | null | undefined,
 ): boolean {
   if (offer.offer_type !== 'SEASONAL' || isZenFlexOffer(offer)) return false
-  return normalizeLabel(providerName).includes('enercoop') || normalizeLabel(offer.name).includes('flexiwatt2saison')
+  const name = normalizeLabel(offer.name)
+  if (name.includes('flexiwatt2saison')) return true
+  return normalizeLabel(providerName).includes('enercoop') && !name.includes('hphc')
 }
 
 /** Week-end ou jour férié national, entièrement en heures creuses chez Enercoop. */
@@ -114,8 +123,9 @@ export function computeSeasonalCost(
   const hasPeakDayPricing = offer.peak_day_price !== null && offer.peak_day_price !== undefined && offer.peak_day_price > 0
 
   const isEnercoop = isEnercoopTwoSeasonsOffer(offer, context.providerName)
+  const readingDays = new Set(points.map(point => point.dateOnly))
   const enercoopPeakDays = isEnercoop && hasPeakDayPricing
-    ? selectEjpPeakDays(points.map(point => point.dateOnly), context.colorOf, ENERCOOP_PEAK_DAYS_PER_SEASON)
+    ? selectEjpPeakDays([...(context.calendarDays ?? []), ...readingDays], context.colorOf, ENERCOOP_PEAK_DAYS_PER_SEASON)
     : null
 
   points.forEach((item) => {
@@ -154,7 +164,7 @@ export function computeSeasonalCost(
   const energyCost = winterCost + summerCost + peakDayCost
   return {
     hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh,
-    enercoopPeakDays: enercoopPeakDays?.size ?? null, isEnercoopTwoSeasons: isEnercoop,
+    enercoopPeakDays: enercoopPeakDays && [...enercoopPeakDays].filter(day => readingDays.has(day)).length, isEnercoopTwoSeasons: isEnercoop,
     winterCost, summerCost, peakDayCost, energyCost,
   }
 }
