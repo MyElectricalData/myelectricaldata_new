@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { AxiosError, AxiosHeaders } from 'axios'
 import { pdlApi } from '@/api/pdl'
 import { ContractServer, renderCard } from '@/test/pdlContractServer'
+import type { PDL } from '@/types/api'
 
 const { toast } = vi.hoisted(() => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }))
 vi.mock('@/api/pdl', () => ({ pdlApi: { updateContract: vi.fn() } }))
@@ -46,7 +47,7 @@ async function afficher({ origine = 'enedis', differe = true, reforme = false, p
     contract_sources: Object.fromEntries(champs.map(champ => [champ.cle, {
       source: origine, since: origine === 'manual' ? '2026-12-29' : null,
       enedis: origine === 'account' ? null : champ.valeur, enedis_changed: reforme, differs: differe,
-    }])),
+    }])) as unknown as PDL['contract_sources'],
   })
   vi.mocked(pdlApi.updateContract).mockImplementation(serveur.update)
   renderCard(serveur, client)

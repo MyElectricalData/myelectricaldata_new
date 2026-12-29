@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from src.services import enedis_contract
+from src.services.effective_contract import without_marks
 from src.services.exporters.tariff import (
     DEFAULT_OFFPEAK_RANGES,
     SeasonalRanges,
@@ -240,8 +241,8 @@ async def _patch_contract(offpeak_before, body):
 
 @pytest.mark.asyncio
 async def test_route_contrat_conserve_les_saisons_quand_les_plages_habituelles_changent():
-    # PDLCard envoie une liste de plages : les saisons saisies restent
-    assert await _patch_contract(dict(RAW), {"offpeak_hours": ["23:00-07:00"]}) == {
+    # PDLCard envoie une liste de plages : les saisons saisies restent (marque de saisie : tests MED-295)
+    assert without_marks(await _patch_contract(dict(RAW), {"offpeak_hours": ["23:00-07:00"]})) == {
         "ranges": ["23:00-07:00"],
         "seasons": SEASONS,
     }

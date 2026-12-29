@@ -250,7 +250,8 @@ d'analyse commence en cours de mois.
 Les offres suivantes sont ventilées en heures pleines / heures creuses : `HC_HP`, `HC_WEEKEND`,
 `HC_NUIT_WEEKEND`, `WEEKEND`, `EJP`, `SEASONAL`, `ZEN_FLEX`. `HC_NUIT_WEEKEND` compte le samedi et le
 dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x période) et `BASE` une
-seule série. Les plages d'heures creuses sont celles du contrat Enedis. À défaut, le panneau Énergie
+seule série. Les plages d'heures creuses sont celles que vous avez saisies sur la carte du PDL
+(cf. [interface](../interface.md)), sinon celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
 
 Les **jours entièrement HC** cochés sur la carte du PDL (cf. [interface](../interface.md)) comptent toute la

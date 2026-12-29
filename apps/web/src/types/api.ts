@@ -74,6 +74,15 @@ export interface TokenResponse {
 // Ce type reste pour la compatibilité TypeScript mais les valeurs sont validées côté serveur
 export type PricingOption = 'BASE' | 'HC_HP' | 'TEMPO' | 'EJP' | 'WEEKEND' | 'SEASONAL' | 'HC_NUIT_WEEKEND' | string
 
+/** Origine d'une valeur du contrat, client seulement (cf. effective_contract.py) */
+export interface ContractSource<T> {
+  source: 'manual' | 'enedis' | 'account' // saisie suivie partout, exports sur Enedis, Enedis inconnu
+  since: string | null // Date de la saisie (AAAA-MM-JJ)
+  enedis: T | null
+  enedis_changed: boolean // Enedis a changé depuis la saisie
+  differs: boolean // Enedis indique une autre valeur que le PDL
+}
+
 export interface PDL {
   id: string
   usage_point_id: string
@@ -91,6 +100,10 @@ export interface PDL {
   linked_production_pdl_id?: string // Link to production PDL for combined graphs
   selected_offer_id?: string // Selected energy offer ID
   shared_owner_email?: string | null // Client : PDL partagé avec l'admin, e-mail du propriétaire (MED-112)
+  contract_sources?: { // Absent en mode serveur ; null : le PDL ne porte pas ce champ
+    subscribed_power: ContractSource<number> | null
+    offpeak_hours: ContractSource<string[]> | null
+  } | null
 }
 
 export interface CacheDeleteResponse {

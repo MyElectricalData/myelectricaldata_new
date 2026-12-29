@@ -178,6 +178,16 @@ Sous le sélecteur, le lien **« Mon offre n'est pas dans la liste : saisir mes 
 
 À l'enregistrement, l'offre est créée puis sélectionnée sur le PDL : la page Consommation (€), le simulateur et les exports l'utilisent comme les autres offres. Quand l'offre sélectionnée est une offre saisie, le lien devient **« Modifier mes prix »** et le formulaire propose aussi **« Supprimer cette offre »**. Masqué en mode serveur et en mode démo.
 
+### Origine de la puissance et des heures creuses (mode client)
+
+Sous chacun des deux champs, le composant `ContractSourceNotice` dit si la valeur est une saisie suivie partout, ou si les exports suivent une autre valeur, celle d'Enedis (MED-295, #293). Textes et boutons : [interface du client](../../local-client/interface.md).
+
+- Règle unique dans `services/effective_contract.py` : une saisie marquée l'emporte, sinon les pages lisent le PDL et les exports `ContractData`.
+- La marque vit dans la clé `manual` de `offpeak_hours`, transportée par la passerelle : `{"subscribed_power": {"at": "2026-12-29", "value": 6, "enedis": 9}, "offpeak_hours": {"at": "2026-12-29", "value": [[1200, 480]]}}` (plages en minutes). Elle ne vaut que si le PDL porte encore `value`.
+- `PATCH /pdl/{id}/contract` marque un champ modifié ; `keep: ["subscribed_power"]` marque la valeur en place sans la changer. Le client envoie toujours `manual`, même vide : sans cette clé, la passerelle prendrait un retour à Enedis pour une saisie.
+- `GET /pdl` : la passerelle rend `manual` tel quel ; le client le retire et rend `contract_sources` (`source`, `since`, `enedis`, `enedis_changed`, `differs`).
+- PDL partagé : message sans bouton. Offre Tempo ou Zen Flex : rien sous les heures creuses. Mode serveur : rien.
+
 ### Heures creuses saisonnières
 
 Sous les plages d'heures creuses, le bloc **« Heures creuses saisonnières »** (composant `SeasonalOffpeakEditor`) suit la réforme des heures creuses (TURPE 7) : plages d'**hiver** (1er novembre → 31 mars) et d'**été** (1er avril → 31 octobre), à partir d'une date.
