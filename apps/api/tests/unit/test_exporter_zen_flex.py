@@ -261,6 +261,49 @@ async def test_mqtt_remaining_matches_home_assistant(db: AsyncSession) -> None:
         assert messages[f"{base}/zen_flex_remaining_{kind}/state"] == str(remaining)
 
 
+async def test_mqtt_last_sobriete_day_is_deducted_when_announced(db: AsyncSession) -> None:
+    """19 jours passés : il en reste 1, puis 0 dès que demain est annoncé Sobriété"""
+    sobriete = {date(2025, 1, 6) + timedelta(days=n) for n in range(19)}
+    await add_days(db, full_year(TODAY, sobriete))
+    base = "homeassistant/sensor/myelectricaldata_edf"
+    data = await make_mqtt_exporter()._get_zen_flex_data(db)
+    assert data["remaining"]["sobriete"] == 1
+    assert (await ha_messages(db))[f"{base}/zen_flex_remaining_sobriete/state"] == "1"
+
+    await add_days(db, {TOMORROW: ZenFlexDayType.SOBRIETE})
+    data = await make_mqtt_exporter()._get_zen_flex_data(db)
+    assert data["remaining"] == {"sobriete": 0, "eco": 15}
+
+    messages = await ha_messages(db)
+    for kind, remaining in data["remaining"].items():
+        assert messages[f"{base}/zen_flex_remaining_{kind}/state"] == str(remaining)
+
+
+async def test_new_year_announcement_is_published_but_excluded_from_balance(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class NewYearsEve(datetime):
+        @classmethod
+        def now(cls, tz=None) -> datetime:  # type: ignore[override]
+            return datetime(2026, 12, 31, 12, tzinfo=UTC).astimezone(tz)
+
+    for module in (home_assistant, mqtt):
+        monkeypatch.setattr(module, "datetime", NewYearsEve)
+    # Le 31 décembre reste à attribuer, même si le 1er janvier est déjà connu.
+    sobriete = {date(2026, 1, 5) + timedelta(days=n) for n in range(19)}
+    await add_days(db, full_year(date(2026, 12, 30), sobriete) | {date(2027, 1, 1): ZenFlexDayType.SOBRIETE})
+
+    data = await make_mqtt_exporter()._get_zen_flex_data(db)
+    assert data["tomorrow"] == {"day_type": "SOBRIETE", "date": "2027-01-01"}
+    assert data["remaining"] == {"sobriete": 1, "eco": 0}
+
+    messages = await ha_messages(db)
+    base = "homeassistant/sensor/myelectricaldata_edf"
+    assert messages[f"{base}/zen_flex_tomorrow/state"] == "SOBRIETE"
+    assert json.loads(messages[f"{base}/zen_flex_tomorrow/attributes"])["date"] == "2027-01-01"
+    assert messages[f"{base}/zen_flex_remaining_sobriete/state"] == "1"
+
+
 async def test_mqtt_uses_paris_day_at_new_year(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
     """31/12 à 23 h 30 UTC : déjà le 1er janvier à Paris"""
 

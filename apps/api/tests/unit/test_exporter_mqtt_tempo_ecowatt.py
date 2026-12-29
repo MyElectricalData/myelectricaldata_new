@@ -23,9 +23,11 @@ TODAY = NOW.date()
 
 
 class FrozenDate(date):
+    current = TODAY
+
     @classmethod
     def today(cls) -> date:
-        return TODAY
+        return cls.current
 
 
 class FrozenDatetime(datetime):
@@ -74,10 +76,41 @@ async def test_tempo_today_tomorrow_and_remaining(db: AsyncSession) -> None:
     assert data is not None
     assert data["today"] == {"color": "RED", "date": "2026-10-05"}
     assert data["tomorrow"] == {"color": "WHITE", "date": "2026-10-06"}
-    # Jours consommés jusqu'à aujourd'hui inclus : demain (blanc) n'est pas encore décompté
-    assert data["remaining"] == {"blue": 299, "white": 43, "red": 21}
+    # Le blanc annoncé pour demain est déjà déduit du solde de la saison.
+    assert data["remaining"] == {"blue": 299, "white": 42, "red": 21}
     assert data["season"] == "2026/2027"
     json.dumps(data)  # publié tel quel sur le broker
+
+
+async def test_tempo_remaining_red_never_negative(db: AsyncSession) -> None:
+    db.add_all([tempo_day(TODAY - timedelta(days=n), TempoColor.RED) for n in range(23)])
+    await db.commit()
+
+    data = await make_exporter()._get_tempo_data(db)
+    assert data is not None
+    assert data["remaining"]["red"] == 0
+
+
+async def test_tempo_leap_season(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    today = date(2027, 9, 1)
+    monkeypatch.setattr(FrozenDate, "current", today)
+    db.add_all([tempo_day(today, TempoColor.WHITE), tempo_day(date(2028, 8, 31), TempoColor.RED)])
+    await db.commit()
+
+    data = await make_exporter()._get_tempo_data(db)
+    assert data is not None
+    assert data["remaining"] == {"blue": 301, "white": 42, "red": 21}
+
+
+async def test_tempo_august_31_excludes_next_season(db: AsyncSession, monkeypatch: pytest.MonkeyPatch) -> None:
+    today = date(2027, 8, 31)
+    monkeypatch.setattr(FrozenDate, "current", today)
+    db.add_all([tempo_day(today, TempoColor.WHITE), tempo_day(today + timedelta(days=1), TempoColor.WHITE)])
+    await db.commit()
+
+    data = await make_exporter()._get_tempo_data(db)
+    assert data is not None
+    assert data["remaining"]["white"] == 42
 
 
 async def test_tempo_nothing_without_days(db: AsyncSession) -> None:
