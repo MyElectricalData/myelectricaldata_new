@@ -32,9 +32,10 @@ type Options = {
   partage?: boolean
   client?: boolean
   offre?: string
+  vide?: boolean
 }
 
-async function afficher({ origine = 'enedis', differe = true, reforme = false, partage, client = true, offre }: Options = {}) {
+async function afficher({ origine = 'enedis', differe = true, reforme = false, partage, client = true, offre, vide }: Options = {}) {
   const serveur = new ContractServer({
     shared_owner_email: partage ? 'titulaire@example.invalid' : undefined,
     selected_offer_id: offre,
@@ -44,6 +45,7 @@ async function afficher({ origine = 'enedis', differe = true, reforme = false, p
   const instantane = serveur.snapshot
   serveur.snapshot = () => ({
     ...instantane(),
+    ...(vide && { subscribed_power: undefined, offpeak_hours: undefined }),
     contract_sources: Object.fromEntries(champs.map(champ => [champ.cle, {
       source: origine, since: origine === 'manual' ? '2026-12-29' : null,
       enedis: origine === 'account' ? null : champ.valeur, enedis_changed: reforme, differs: differe,
@@ -97,6 +99,13 @@ it.each(champs.flatMap(champ => ['garder', 'prendre'].map(geste => ({ ...champ, 
       garder ? { keep: [champ.cle] } : { [champ.cle]: champ.valeur }))
   },
 )
+
+it.each(champs)('annonce la valeur suivie par les exports quand la carte n\'en a pas pour $cle', async champ => {
+  await afficher({ vide: true })
+  const bloc = screen.getByTestId(champ.bloc)
+  expect(bloc).toHaveTextContent(`Les exports utilisent la valeur Enedis : ${champ.texte}`)
+  expect(within(bloc).getAllByRole('button').map(bouton => bouton.textContent)).toEqual(["Prendre celle d'Enedis"])
+})
 
 it.each(['manual', 'enedis'] as const)('informe le lecteur du partage sans bouton pour la source %s', async origine => {
   await afficher({ origine, partage: true })

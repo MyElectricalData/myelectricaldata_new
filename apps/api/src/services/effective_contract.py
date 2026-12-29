@@ -121,7 +121,7 @@ def _displayed(field: str, value: Any) -> Any:
 def contract_sources(
     pdl_power: int | None, pdl_offpeak: Any, enedis_power: int | None, enedis_offpeak: Any
 ) -> dict[str, dict[str, Any] | None]:
-    """Origine de chaque champ, pour l'écran du client. None : le PDL ne porte pas ce champ.
+    """Origine de chaque champ, pour l'écran du client. None : ni le PDL ni Enedis ne portent ce champ.
 
     source : « manual » (saisie, suivie partout depuis `since`), « enedis » (les exports suivent Enedis) ou
     « account » (Enedis inconnu, tout suit le PDL). enedis_changed : Enedis a changé depuis la saisie.
@@ -131,7 +131,7 @@ def contract_sources(
     sources: dict[str, dict[str, Any] | None] = {}
     for field in FIELDS:
         value, enedis, mark = values[field], references[field], marks.get(field)
-        if value is None:
+        if value is None and enedis is None:
             sources[field] = None
             continue
         differs = enedis is not None and enedis != value
@@ -152,13 +152,14 @@ def save_on_account(
     """Puissance et heures creuses à écrire sur la passerelle, marques comprises. None : champ non envoyé.
 
     Un client envoie toujours « manual » (vide : retour à Enedis), ses marques sont prises telles quelles si elles
-    valent encore. Sans cette clé (site de la passerelle, client plus ancien), un champ modifié est une saisie du
+    valent encore. Sans cette clé, ou si elle est illisible (site de la passerelle, client plus ancien), un champ modifié est une saisie du
     jour ; une valeur renvoyée à l'identique n'en est pas une.
     """
     new_power = current_power if power is None else power
     new_offpeak = current_offpeak if offpeak is None else merge_offpeak_hours(current_offpeak, offpeak)
     before, after = comparables(current_power, current_offpeak), comparables(new_power, new_offpeak)
-    received = offpeak.get(MANUAL_KEY) if isinstance(offpeak, dict) else None
+    sent = offpeak.get(MANUAL_KEY) if isinstance(offpeak, dict) else None
+    received = sent if isinstance(sent, dict) else None
     marks = read_marks(current_offpeak if received is None else offpeak, after)
     for field in FIELDS:
         withdrawn = received is not None and field not in received

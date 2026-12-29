@@ -75,6 +75,14 @@ async def test_priorite_du_calendrier_local_et_des_grilles_fournisseur(client, o
     assert profil.full_offpeak_days == jours
 
 
+async def test_tous_les_jours_decoches_ne_reprend_pas_ceux_du_contrat(client):
+    client.pdl.offpeak_hours = {"ranges": ["01:00-04:00"], "full_offpeak_weekdays": []}
+    client.contrat.offpeak_hours = {"ranges": ["23:00-07:00"], "full_offpeak_weekdays": [6]}
+    await client.db.commit()
+    profil, _, _ = await HomeAssistantExporter({})._get_pdl_contract_info(client.db, PRM)
+    assert profil.full_offpeak_days == frozenset()
+
+
 @pytest.mark.parametrize("manuelle", [False, True], ids=["sans-marque", "saisie"])
 async def test_repli_tarif_bleu_reste_sur_la_puissance_du_compte(client, manuelle):
     """Témoin : ce repli lit déjà le PDL. Une saisie marquée y est égale, et sans marque rien ne change."""

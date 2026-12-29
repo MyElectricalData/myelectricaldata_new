@@ -46,20 +46,22 @@ async def test_sources_independantes_et_marques_privees_sur_les_trois_routes(ban
 @pytest.mark.parametrize(
     "puissance,heures,reference,attendu",
     [
-        (None, None, 9, None),
+        (None, None, 9, source("enedis", 9, differe=True)),
+        (None, None, None, None),
         (6, {"manual": {P: marque(6)}}, 9, source("manual", 9, depuis=DATE, differe=True)),
         (6, {"manual": {P: marque(6, 9)}}, 6, source("manual", 6, depuis=DATE)),
         (6, None, None, source("account")),
         (6, None, 6, source("enedis", 6)),
     ],
-    ids=["pdl-vide", "reference-initiale-inconnue", "enedis-rejoint-la-saisie", "enedis-inconnu", "egalite"],
+    ids=["pdl-vide", "inconnue-partout", "reference-initiale-inconnue", "enedis-rejoint-la-saisie", "enedis-inconnu", "egalite"],
 )
 async def test_champs_absents_et_reference_de_puissance(banc, puissance, heures, reference, attendu):
     await compte(banc, puissance, heures)
     await contrat(banc, reference)
     vue = await page(banc)
     assert vue[H] is None
-    assert vue.get("contract_sources") == {P: attendu, H: None}
+    # Plages connues d'Enedis seul : les exports les suivent, la carte doit le dire
+    assert vue.get("contract_sources") == {P: attendu, H: source("enedis", ENEDIS, differe=True)}
 
 
 async def test_reforme_apres_saisie_conserve_les_valeurs_et_signale_le_changement(banc):

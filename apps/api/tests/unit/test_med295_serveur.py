@@ -56,3 +56,13 @@ async def test_champs_inchanges_sans_marque_sur_le_serveur(banc, monkeypatch):
     monkeypatch.setattr(settings, "SERVER_MODE", True)
     donnees(await banc.saisir({P: 6, H: PLAGES}))
     assert not (await banc.etat())[1].get("manual")
+
+
+@pytest.mark.parametrize("illisible", [False, 5, "x", [], [P]], ids=str)
+async def test_cle_manual_illisible_vaut_cle_absente(banc, monkeypatch, illisible):
+    monkeypatch.setattr(settings, "SERVER_MODE", True)
+    await compte(banc, heures={**HC, "manual": {H: marque(MIN_COMPTE)}})
+    donnees(await banc.saisir({P: 12, H: {"ranges": PLAGES, "manual": illisible}}))
+    puissance, heures = await banc.etat()
+    neuve = marque(12, jour=date.today().isoformat())
+    assert (puissance, heures["manual"]) == (12, {P: neuve, H: marque(MIN_COMPTE)})

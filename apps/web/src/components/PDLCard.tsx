@@ -732,6 +732,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
                   )}
                   <ContractSourceNotice
                     testId="contract-source-power"
+                    hasValue={!!pdl.subscribed_power}
                     source={powerSource}
                     enedisLabel={`${powerSource?.enedis} kVA`}
                     isReadOnly={isContractLocked}
@@ -813,6 +814,7 @@ export default function PDLCard({ pdl, onViewDetails, onDelete, isDemo = false, 
 
                     <ContractSourceNotice
                       testId="contract-source-offpeak"
+                      hasValue={parseOffpeakHours(pdl.offpeak_hours).length > 0}
                       source={offpeakSource}
                       enedisLabel={formatOffpeakRanges(parseOffpeakHours(offpeakSource?.enedis ?? []))}
                       isReadOnly={isContractLocked}

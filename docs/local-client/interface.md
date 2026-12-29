@@ -89,7 +89,7 @@ La puissance et les heures creuses modifiées sur la carte du PDL sont enregistr
 | « Votre saisie du JJ/MM/AAAA » | Votre valeur est utilisée partout. | |
 | « Enedis indique … » | Enedis a une autre valeur que votre saisie, qui reste utilisée. | **Revenir à Enedis** |
 | « Enedis a changé depuis votre saisie » | Enedis a modifié votre contrat (réforme des heures creuses, par exemple). Votre saisie reste utilisée tant que vous ne revenez pas à Enedis. | **Revenir à Enedis** |
-| « Les exports utilisent la valeur Enedis » | La carte et Enedis diffèrent, et la valeur de la carte n'est pas retenue comme une saisie. C'est le cas d'une correction faite avant cette version. | **Garder ma valeur partout**, **Prendre celle d'Enedis** |
+| « Les exports utilisent la valeur Enedis » | La carte et Enedis diffèrent, et la valeur de la carte n'est pas retenue comme une saisie. C'est le cas d'une correction faite avant cette version. Si la carte n'a pas de valeur, seul le second bouton est proposé. | **Garder ma valeur partout**, **Prendre celle d'Enedis** |
 
 - Aucun message : les deux valeurs sont les mêmes, ou Enedis n'en a pas fourni.
 - Saisir la valeur d'Enedis revient à la suivre de nouveau.

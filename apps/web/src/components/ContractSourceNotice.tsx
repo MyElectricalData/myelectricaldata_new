@@ -5,6 +5,8 @@ interface ContractSourceNoticeProps {
   /** Valeur d'Enedis lisible, « 9 kVA » ou « 23h54-8h54 » */
   enedisLabel: string
   testId: string
+  /** La carte porte une valeur ; sinon il n'y a rien à garder */
+  hasValue: boolean
   /** PDL partagé : la saisie est celle du propriétaire, et rien ne se modifie ici */
   isReadOnly: boolean
   isBusy: boolean
@@ -21,7 +23,7 @@ const buttonClass = 'px-2 py-1 font-medium text-blue-700 dark:text-blue-300 bord
  * partout, soit des exports qui suivent Enedis alors que la carte porte une autre valeur (MED-295).
  */
 export default function ContractSourceNotice({
-  source, enedisLabel, testId, isReadOnly, isBusy, onKeep, onUseEnedis,
+  source, enedisLabel, testId, hasValue, isReadOnly, isBusy, onKeep, onUseEnedis,
 }: ContractSourceNoticeProps) {
   if (!source) return null
   const isManual = source.source === 'manual'
@@ -49,7 +51,7 @@ export default function ContractSourceNotice({
       )}
       {source.differs && !isReadOnly && (
         <div className="flex flex-wrap gap-2">
-          {!isManual && (
+          {!isManual && hasValue && (
             <button type="button" onClick={onKeep} disabled={isBusy} className={buttonClass}>Garder ma valeur partout</button>
           )}
           <button type="button" onClick={onUseEnedis} disabled={isBusy} className={buttonClass}>

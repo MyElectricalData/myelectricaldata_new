@@ -175,11 +175,8 @@ class BaseExporter(ABC):
             contract.subscribed_power if contract else None,
             contract.offpeak_hours if contract else None,
         )
-        # Jours entièrement creux : saisis dans le client, Enedis ne les fournit pas. ContractData n'est lu que si
-        # le PDL n'en dit rien.
+        # Jours entièrement creux : saisis dans le client, Enedis ne les fournit pas
         full_days = parse_full_offpeak_days(pdl_data.offpeak_hours) if pdl_data else frozenset()
-        if not full_days and contract:
-            full_days = parse_full_offpeak_days(contract.offpeak_hours)
 
         offer = None
         selected_offer_id = getattr(pdl_data, "selected_offer_id", None) if pdl_data else None

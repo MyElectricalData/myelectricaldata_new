@@ -80,7 +80,7 @@ export interface ContractSource<T> {
   since: string | null // Date de la saisie (AAAA-MM-JJ)
   enedis: T | null
   enedis_changed: boolean // Enedis a changé depuis la saisie
-  differs: boolean // Enedis indique une autre valeur que le PDL
+  differs: boolean // Enedis indique une autre valeur que le PDL, ou le PDL n'en a pas
 }
 
 export interface PDL {
@@ -100,7 +100,7 @@ export interface PDL {
   linked_production_pdl_id?: string // Link to production PDL for combined graphs
   selected_offer_id?: string // Selected energy offer ID
   shared_owner_email?: string | null // Client : PDL partagé avec l'admin, e-mail du propriétaire (MED-112)
-  contract_sources?: { // Absent en mode serveur ; null : le PDL ne porte pas ce champ
+  contract_sources?: { // Absent en mode serveur ; null : ni le PDL ni Enedis ne portent ce champ
     subscribed_power: ContractSource<number> | null
     offpeak_hours: ContractSource<string[]> | null
   } | null
