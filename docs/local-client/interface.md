@@ -89,13 +89,15 @@ La puissance et les heures creuses modifiées sur la carte du PDL sont enregistr
 | « Votre saisie du JJ/MM/AAAA » | Votre valeur est utilisée partout. | |
 | « Enedis indique … » | Enedis a une autre valeur que votre saisie, qui reste utilisée. | **Revenir à Enedis** |
 | « Enedis a changé depuis votre saisie » | Enedis a modifié votre contrat (réforme des heures creuses, par exemple). Votre saisie reste utilisée tant que vous ne revenez pas à Enedis. | **Revenir à Enedis** |
-| « Les exports utilisent la valeur Enedis » | La carte et Enedis diffèrent, et la valeur de la carte n'est pas retenue comme une saisie. C'est le cas d'une correction faite avant cette version. Si la carte n'a pas de valeur, seul le second bouton est proposé. | **Garder ma valeur partout**, **Prendre celle d'Enedis** |
+| « Les exports utilisent la valeur Enedis » | La carte et Enedis diffèrent, et la valeur de la carte n'est pas retenue comme une saisie. C'est le cas d'une correction faite avant que cette fonction existe. Si la carte n'a pas de valeur, seul le second bouton est proposé. | **Garder ma valeur partout**, **Prendre celle d'Enedis** |
 
 - Aucun message : les deux valeurs sont les mêmes, ou Enedis n'en a pas fourni.
 - Saisir la valeur d'Enedis revient à la suivre de nouveau.
 - Relire le contrat Enedis depuis le site de la passerelle (bouton « Sync » du PDL) remplace votre saisie.
 - Avec une offre Tempo ou EDF Zen Flex, aucun message sur les heures creuses : celles de l'offre s'appliquent.
-- Une mise à jour du client ne change aucune valeur d'elle-même. Les heures déjà importées dans le panneau Énergie de Home Assistant gardent leur ancienne ventilation.
+- Une valeur ancienne n'est jamais prise d'office pour une saisie : tant que vous ne choisissez pas, les exports ne changent pas. Seule une correction déjà datée par la passerelle est suivie dès la mise à jour du client.
+- Sans offre choisie, le coût de la carte Linky de Home Assistant utilise le Tarif Bleu qui correspond à la puissance de la carte du PDL, même quand les autres exports suivent celle d'Enedis. Choisissez votre offre pour lever l'écart.
+- Les heures déjà importées dans le panneau Énergie de Home Assistant gardent leur ancienne ventilation.
 
 #### PDL partagés avec l'admin
 

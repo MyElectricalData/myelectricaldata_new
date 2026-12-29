@@ -193,8 +193,8 @@ sélectionnée sur le PDL, le capteur utilise les prix de la configuration de l'
 prix par défaut (0,2516 EUR/kWh en Base, grille par défaut en Tempo) : c'est une estimation, alors
 que l'import des statistiques n'invente aucun prix.
 
-La puissance maximale lit la puissance souscrite du contrat (et non celle du PDL, qui peut être
-périmée). Elle expose en attributs `value_kva`, `subscribed_power_kva`, `is_over_subscribed`,
+La puissance maximale est comparée à la puissance souscrite que vous avez saisie sur la carte du PDL
+(cf. [interface](../interface.md)), sinon à celle du contrat Enedis, à défaut à celle du PDL. Elle expose en attributs `value_kva`, `subscribed_power_kva`, `is_over_subscribed`,
 `load_ratio_percent`, `history_va` et `history_kva`. Sans historique de puissance maximale, aucun
 capteur n'est créé.
 

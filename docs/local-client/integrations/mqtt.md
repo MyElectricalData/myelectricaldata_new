@@ -141,7 +141,7 @@ Tempo, glissante, calendaire ou date personnalisée). Tant qu'aucune période n'
 1er janvier (année civile).
 
 `{prefix}/{pdl}/power/stats` publie la puissance maximale du jour le plus récent des 31 derniers :
-`date`, `event_time`, `value_va`, `value_kva`, `subscribed_power_kva` (puissance du contrat),
+`date`, `event_time`, `value_va`, `value_kva`, `subscribed_power_kva` (votre saisie sur la carte du PDL, sinon la puissance du contrat Enedis),
 `is_over_subscribed`, `load_ratio_percent`, ainsi que `history` (VA) et `history_kva` par jour.
 Rien n'est publié sans historique de puissance maximale.
 

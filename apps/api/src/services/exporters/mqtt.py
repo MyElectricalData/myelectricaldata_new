@@ -503,7 +503,7 @@ class MQTTExporter(BaseExporter):
         today = date.today()
         yesterday = today - timedelta(days=1)
 
-        # Puissance du contrat Enedis synchronisé (ContractData), sinon celle du PDL
+        # Puissance saisie par l'utilisateur, sinon celle d'Enedis (ContractData), sinon celle du PDL
         _, _, subscribed_power_kva = await self._get_pdl_contract_info(db, pdl)
 
         history = await stats.get_max_power_history(pdl, today - timedelta(days=31), yesterday)
