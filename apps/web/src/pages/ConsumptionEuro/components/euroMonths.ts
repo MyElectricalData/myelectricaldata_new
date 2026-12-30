@@ -39,7 +39,7 @@ export function euroMonthRows(
     ? Array.from({ length: ranks[ranks.length - 1] - ranks[0] + 1 }, (_, i) => ranks[0] + i)
     : MONTH_NAMES.map((_, calendarMonth) => ranks.find(rank => rank % 12 === calendarMonth) ?? calendarMonth)
 
-  return axis.map(rank => {
+  const rows = axis.map(rank => {
     const calendarMonth = rank % 12
     const months = aligned.map(period => period.get(rank))
     const row: EuroMonthRow = {
@@ -54,6 +54,15 @@ export function euroMonthRows(
     })
     return row
   })
+
+  // Historique court : chaque extrémité n'a qu'une période, et c'est le même mois réel, coupé en deux
+  const first = rows[0]
+  const last = rows[rows.length - 1]
+  if (first.month === last.month) {
+    first.month = `${first.month} (fin)`
+    last.month = `${last.month} (début)`
+  }
+  return rows
 }
 
 /** Nom d'une série dans l'infobulle, avec le mois exact et les jours couverts du point quand l'axe a un mois double */

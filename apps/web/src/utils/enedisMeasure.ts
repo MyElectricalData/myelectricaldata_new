@@ -87,24 +87,29 @@ export function dedupeReadings<T extends { date: string }>(readings: T[]): T[] {
 
 // Clé d'un horodatage : heure murale normalisée (T, secondes) s'il est naïf, instant UTC s'il porte un décalage.
 // Jamais d'instant pour une heure naïve : le navigateur y confondrait les deux 02:00 d'octobre (MED-308)
-const readingKey = (date: string): string => {
-  if (NAIVE_DATE_TIME.test(date)) return `${date.slice(0, 10)}T${date.slice(11)}${date.length === 16 ? ':00' : ''}`
-  const parsed = new Date(date)
-  return date.length > 10 && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : date
+// Date impossible : null, elle deviendrait une borne de période illisible et le découpage bouclerait sans fin
+const readingKey = (date: string): string | null => {
+  const parsed = new Date(date?.replace(' ', 'T'))
+  if (Number.isNaN(parsed.getTime())) return null
+  if (NAIVE_DATE_TIME.test(date)) return `${date.slice(0, 10)}T${date.slice(11, 16)}:${date.slice(17, 19) || '00'}`
+  return date.length > 10 ? parsed.toISOString() : date
 }
 
 /**
  * Relevés à compter dans chaque lot, quand plusieurs lots du cache se recouvrent : pour chaque horodatage, le lot
  * qui en porte le plus d'occurrences gagne (le premier à égalité), jamais l'addition (MED-308). Les lots restent
- * séparés, dans leur ordre, car chacun a son unité et son pas. Les relevés sans date ou sans valeur lisible sortent
+ * séparés, dans leur ordre, car chacun a son unité et son pas. Les relevés sans date ou valeur lisible sortent
  * AVANT ce choix, pour ne pas évincer la bonne valeur d'un autre lot.
  */
 export function dedupeLots(lots: MeasureReading[][]): MeasureReading[][] {
   const keyed = lots.map((readings) =>
     dedupeReadings(
       readings
-        .filter((reading) => reading.date && !Number.isNaN(reading.value))
-        .map((reading) => ({ date: readingKey(reading.date), reading })),
+        .filter((reading) => !Number.isNaN(reading.value))
+        .flatMap((reading) => {
+          const date = readingKey(reading.date)
+          return date === null ? [] : [{ date, reading }]
+        }),
     ),
   )
   const winners = new Map<string, { lot: number; count: number }>()

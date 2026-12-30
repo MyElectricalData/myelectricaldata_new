@@ -17,8 +17,13 @@ describe('dedupeLots (MED-308)', () => {
     expect(values(dedupeLots([[{ date, value: NaN }, { date: '', value: 9 }], [{ date, value: 5 }]]))).toEqual([[], [5]])
   })
 
-  it('une date invalide ne fait pas échouer le calcul et rend le relevé tel que reçu', () => {
-    const lot = [{ date: 'pas une date du tout', value: 1 }, { date: '2026-01-01 00:00', value: 2 }]
-    expect(dedupeLots([lot])).toEqual([lot])
+  it('une date impossible est écartée : elle ferait boucler sans fin le découpage en périodes', () => {
+    const dates = ['pas une date du tout', '2026-13-01T12:00:00', '2026-01-15T25:00:00', '2026-01-01 00:00']
+    expect(values(dedupeLots([dates.map((date, value) => ({ date, value }))]))).toEqual([[3]])
+  })
+
+  it('les fractions de seconde ne créent pas un second relevé', () => {
+    const lots = [[{ date: '2026-01-15T12:00:00', value: 1 }], [{ date: '2026-01-15T12:00:00.000', value: 2 }]]
+    expect(values(dedupeLots(lots))).toEqual([[1], []])
   })
 })

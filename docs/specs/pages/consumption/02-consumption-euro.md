@@ -97,7 +97,8 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Comparaison visuelle N vs N-1 (si données disponibles)
 - Mois présent deux fois (MED-308, `euroMonths.ts`) : une période coupée en cours de mois (année glissante, date
   personnalisée) touche deux fois le même mois du calendrier. L'axe devient chronologique, avec 13 points, et ce mois
-  en a deux, nommés avec l'année de chaque période (« déc. 2025 / 2024 » puis « déc. 2026 / 2025 »). Les périodes sont
+  en a deux, nommés avec l'année de chaque période (« déc. 2025 / 2024 » puis « déc. 2026 / 2025 »), ou « (fin) » et
+  « (début) » quand un historique court y montre deux parties du même mois. Les périodes sont
   alignées à un an d'écart. L'infobulle donne le mois exact et les jours couverts de chaque point. Les barres, le détail
   HC/HP, le tableau et la courbe du détail mensuel partagent ces lignes : leur somme est le total de la période.
   Sans mois double (année Tempo, calendaire), l'axe garde ses 12 mois de janvier à décembre
@@ -231,7 +232,7 @@ MED-273, la fenêtre était fixe (aujourd'hui moins 2 ans), donc un cache arrêt
 2025) laissait des jours sans couleur, facturés en Bleu sans avertissement.
 
 Relevés en double (MED-308, `dedupeLots`, `utils/enedisMeasure.ts`) : quand plusieurs lots du cache se recouvrent, le
-lot qui porte le plus d'occurrences d'un horodatage gagne, le premier à égalité. L'heure répétée du passage à l'heure
+lot qui porte le plus d'occurrences d'un horodatage gagne, le premier à égalité ; une date impossible est écartée. L'heure répétée du passage à l'heure
 d'hiver (02:xx, dernier dimanche d'octobre) compte deux fois, comme au simulateur, quel que soit le fuseau du navigateur.
 La répartition HC/HP de la page Consommation kWh suit la même règle.
 
