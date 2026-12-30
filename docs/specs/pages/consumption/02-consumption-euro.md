@@ -249,7 +249,11 @@ les deux pages : sur les mêmes relevés, elles donnent le même coût de l'éne
   est chiffré normalement
 - Écarts connus avec le simulateur : plage creuse à la demi-heure (prorata ici, heure entière au simulateur), jours du
   compteur cochés entièrement creux (ignorés au simulateur), heure répétée d'octobre (comptée une fois ici, deux au
-  simulateur), abonnement (prorata des jours couverts ici)
+  simulateur), abonnement (prorata des jours couverts ici), prix d'été absent (compté zéro au simulateur, aucune offre
+  du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de démonstration (ramenés à
+  l'heure de Paris ici, lus tels quels au simulateur)
+- Limite commune aux deux pages : un jour rouge absent du calendrier Tempo avant le premier relevé n'entre pas dans le
+  quota d'Enercoop, et un 16e jour rouge peut alors être chiffré au prix de pointe sans signalement
 
 ### Taxes incluses
 
