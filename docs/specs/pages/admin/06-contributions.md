@@ -125,6 +125,11 @@ Composant partage `ChatWhatsApp` :
   - Bouton "Rejeter" (rouge)
   - Bouton "Annuler"
 
+### Notification du résultat (FAIT, MED-312)
+
+- Refus de l'API (`success: false`) : notification rouge avec le message de l'API, liste relue, sélection d'un lot gardée pour réessayer
+- Lot : nombre de contributions traitées et ignorées d'après l'API (`processed`, `skipped`), pas d'après la sélection ; rouge si rien n'a été traité
+
 ### Auto-refresh (FAIT)
 
 - Rafraichissement toutes les 30 secondes

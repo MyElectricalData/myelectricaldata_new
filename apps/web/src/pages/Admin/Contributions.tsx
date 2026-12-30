@@ -4,6 +4,32 @@ import { Users, CheckCircle, XCircle, User, Package, DollarSign, ExternalLink, I
 import { energyApi } from '@/api/energy'
 import { isProviderOnlyContribution } from '@/pages/Contribute/utils/contribute.utils'
 import ChatWhatsApp, { type ChatMessage } from '@/components/ChatWhatsApp'
+import type { APIResponse } from '@/types/api'
+
+/** L'API répond 200 avec success=false quand elle refuse : le refus devient une erreur, avec son message. */
+function assertAccepted<T>(response: APIResponse<T>): APIResponse<T> {
+  if (!response.success) {
+    throw new Error(response.error?.message || 'La demande a été refusée')
+  }
+  return response
+}
+
+interface BulkResult {
+  processed: number
+  skipped: number
+}
+
+/** Bilan d'un lot d'après l'API : « 2 contributions approuvées, 1 ignorée (déjà traitée ou invalide) ». */
+function bulkNotification({ processed, skipped }: BulkResult, verb: string): { type: 'success' | 'error'; message: string } {
+  const plural = (count: number) => (count > 1 ? 's' : '')
+  const done = processed === 0
+    ? `Aucune contribution ${verb}`
+    : `${processed} contribution${plural(processed)} ${verb}${plural(processed)}`
+  const ignored = skipped > 0
+    ? `, ${skipped} ignorée${plural(skipped)} (déjà traitée${plural(skipped)} ou invalide${plural(skipped)})`
+    : ''
+  return { type: processed === 0 ? 'error' : 'success', message: `${done}${ignored}.` }
+}
 
 interface ExistingProvider {
   id: string
@@ -203,14 +229,16 @@ export default function Contributions() {
     })
   }
 
+  // Un refus vient souvent d'une liste périmée (contribution décidée ailleurs) : la relire
+  const refreshPending = () => {
+    queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
+    queryClient.invalidateQueries({ queryKey: ['admin-contribution-stats'] })
+  }
+
   // Approve mutation
   const approveMutation = useMutation({
     mutationFn: async (contributionId: string) => {
-      const response = await energyApi.approveContribution(contributionId)
-      if (!response.success) {
-        throw new Error(response.error?.message || 'Erreur lors de l\'approbation')
-      }
-      return response
+      return assertAccepted(await energyApi.approveContribution(contributionId))
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
@@ -222,6 +250,7 @@ export default function Contributions() {
       setShowApproveModal(false)
     },
     onError: (error: Error) => {
+      refreshPending()
       setNotification({ type: 'error', message: `Erreur: ${error.message || 'Une erreur est survenue'}` })
       setTimeout(() => setNotification(null), 5000)
       setShowApproveModal(false)
@@ -231,7 +260,7 @@ export default function Contributions() {
   // Reject mutation
   const rejectMutation = useMutation({
     mutationFn: async ({ id, reason }: { id: string; reason?: string }) => {
-      return await energyApi.rejectContribution(id, reason)
+      return assertAccepted(await energyApi.rejectContribution(id, reason))
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
@@ -243,6 +272,7 @@ export default function Contributions() {
       setShowRejectModal(false)
     },
     onError: (error: Error) => {
+      refreshPending()
       setNotification({ type: 'error', message: `Erreur: ${error.message || 'Une erreur est survenue'}` })
       setTimeout(() => setNotification(null), 5000)
       setShowRejectModal(false)
@@ -252,7 +282,7 @@ export default function Contributions() {
   // Info request mutation
   const infoRequestMutation = useMutation({
     mutationFn: async ({ id, message }: { id: string; message: string }) => {
-      return await energyApi.requestContributionInfo(id, message)
+      return assertAccepted(await energyApi.requestContributionInfo(id, message))
     },
     onSuccess: () => {
       setNotification({ type: 'success', message: 'Demande d\'information envoyée au contributeur.' })
@@ -275,7 +305,7 @@ export default function Contributions() {
   // Quick reply mutation (inline in message history)
   const quickReplyMutation = useMutation({
     mutationFn: async ({ id, message }: { id: string; message: string }) => {
-      return await energyApi.requestContributionInfo(id, message)
+      return assertAccepted(await energyApi.requestContributionInfo(id, message))
     },
     onSuccess: (_data, variables) => {
       // Reload messages for this contribution
@@ -292,17 +322,18 @@ export default function Contributions() {
   // Bulk approve mutation
   const bulkApproveMutation = useMutation({
     mutationFn: async (ids: string[]) => {
-      return await energyApi.bulkApproveContributions(ids)
+      return assertAccepted(await energyApi.bulkApproveContributions(ids)).data as BulkResult
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
       queryClient.invalidateQueries({ queryKey: ['admin-contribution-stats'] })
       queryClient.invalidateQueries({ queryKey: ['energy-offers'] })
-      setNotification({ type: 'success', message: `${selectedIds.size} contribution(s) approuvée(s) avec succès !` })
+      setNotification(bulkNotification(result, 'approuvée'))
       setTimeout(() => setNotification(null), 5000)
       setSelectedIds(new Set())
     },
     onError: (error: Error) => {
+      refreshPending()
       setNotification({ type: 'error', message: `Erreur: ${error.message || 'Une erreur est survenue'}` })
       setTimeout(() => setNotification(null), 5000)
     },
@@ -311,18 +342,19 @@ export default function Contributions() {
   // Bulk reject mutation
   const bulkRejectMutation = useMutation({
     mutationFn: async ({ ids, reason }: { ids: string[]; reason: string }) => {
-      return await energyApi.bulkRejectContributions(ids, reason)
+      return assertAccepted(await energyApi.bulkRejectContributions(ids, reason)).data as BulkResult
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
       queryClient.invalidateQueries({ queryKey: ['admin-contribution-stats'] })
-      setNotification({ type: 'success', message: `${selectedIds.size} contribution(s) rejetée(s).` })
+      setNotification(bulkNotification(result, 'rejetée'))
       setTimeout(() => setNotification(null), 5000)
       setSelectedIds(new Set())
       setBulkRejectReason('')
       setShowBulkRejectModal(false)
     },
     onError: (error: Error) => {
+      refreshPending()
       setNotification({ type: 'error', message: `Erreur: ${error.message || 'Une erreur est survenue'}` })
       setTimeout(() => setNotification(null), 5000)
       setShowBulkRejectModal(false)
@@ -714,17 +746,17 @@ export default function Contributions() {
 
       {/* Toast Notification */}
       {notification && (
-        <div className={`fixed top-4 right-4 z-50 max-w-md p-4 rounded-lg shadow-lg flex items-center gap-3 ${
+        <div role="status" className={`fixed top-4 left-4 right-4 sm:left-auto z-50 sm:max-w-md p-4 rounded-lg shadow-lg flex items-center gap-3 ${
           notification.type === 'success'
-            ? 'bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800'
-            : 'bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800'
+            ? 'bg-green-50 dark:bg-green-900 border border-green-200 dark:border-green-700'
+            : 'bg-red-50 dark:bg-red-900 border border-red-200 dark:border-red-700'
         }`}>
           {notification.type === 'success' ? (
-            <CheckCircle className="text-green-600 dark:text-green-400" size={24} />
+            <CheckCircle className="text-green-600 dark:text-green-400 shrink-0" size={24} />
           ) : (
-            <XCircle className="text-red-600 dark:text-red-400" size={24} />
+            <XCircle className="text-red-600 dark:text-red-400 shrink-0" size={24} />
           )}
-          <p className={`flex-1 ${
+          <p className={`flex-1 min-w-0 break-words ${
             notification.type === 'success'
               ? 'text-green-800 dark:text-green-200'
               : 'text-red-800 dark:text-red-200'
@@ -733,6 +765,7 @@ export default function Contributions() {
           </p>
           <button
             onClick={() => setNotification(null)}
+            aria-label="Fermer"
             className="text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200"
           >
             ✕
