@@ -20,6 +20,7 @@ import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCov
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
 import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
+import { computeWeekendCost, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
@@ -820,7 +821,13 @@ export default function Simulator() {
       let ejpNormalKwh = 0, ejpPeakKwh = 0
       let ejpPeakDaysCount = 0
 
-      if ((offer.offer_type === 'BASE' || offer.offer_type === 'BASE_WEEKEND') && offer.base_price) {
+      const weekendRule = weekendRuleOf(offer)
+      if (weekendRule && (weekendRule.kind === 'base' ? offer.base_price : offer.hc_price && offer.hp_price)) {
+        // Offres à tarif de week-end : règle partagée avec la page Euro (MED-306)
+        const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt })
+        ;({ baseWeekdayKwh, baseWeekendKwh, hcKwh, hpKwh, hcWeekendKwh, energyCost } = weekend)
+        logger.log(`[SIMULATOR] ${offer.offer_type} result for ${offer.name}:`, weekend)
+      } else if (offer.offer_type === 'BASE' && offer.base_price) {
         // BASE calculation with weekend pricing support
         if (offer.base_price_weekend) {
           // Separate weekday and weekend consumption
@@ -875,7 +882,7 @@ export default function Simulator() {
           peakDay: hasPeakDayPricing ? { kwh: peakDayKwh.toFixed(2), cost: peakDayCost.toFixed(2) } : null,
           totalEnergyCost: energyCost.toFixed(2)
         })
-      } else if ((offer.offer_type === 'HC_HP' || offer.offer_type === 'WEEKEND' || offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'HC_WEEKEND') && offer.hc_price && offer.hp_price) {
+      } else if (offer.offer_type === 'HC_HP' && offer.hc_price && offer.hp_price) {
         // HC/HP calculation using PDL offpeak hours configuration
         logger.log(`[SIMULATOR] ${offer.offer_type} calculation for ${offer.name}`)
 
@@ -883,11 +890,6 @@ export default function Simulator() {
         let hpCount = 0
         const hourSamples = new Set<number>()
         const hasWeekendPricing = !!(offer.hc_price_weekend || offer.hp_price_weekend)
-
-        // Check if this is a special HC type
-        // Note: 'WEEKEND' (Enercoop) has same behavior as 'HC_NUIT_WEEKEND': 23h-6h weekday + all weekend
-        const isHcNuitWeekend = offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'WEEKEND'
-        const isHcWeekend = offer.offer_type === 'HC_WEEKEND'
 
         allConsumptionFinal.forEach((item, index) => {
           const hour = item.hour || 0
@@ -899,53 +901,20 @@ export default function Simulator() {
             hourSamples.add(hour)
           }
 
-          let isOffpeak: boolean
-
-          // Handle special HC types
-          if (isHcNuitWeekend) {
-            // HC Nuit & Weekend: 23h-6h en semaine + tout le weekend
-            if (itemIsWeekend) {
-              hcWeekendKwh += kwh  // All weekend is HC
+          if (isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))) {
+            if (hasWeekendPricing && itemIsWeekend) {
+              hcWeekendKwh += kwh
             } else {
-              // Weekday follows 23h-6h rule
-              if (hour >= 23 || hour < 6) {
-                hcKwh += kwh
-              } else {
-                hpKwh += kwh
-              }
+              hcKwh += kwh
             }
-          } else if (isHcWeekend) {
-            // HC Weekend: tout le weekend + heures PDL en semaine
-            if (itemIsWeekend) {
-              hcWeekendKwh += kwh  // All weekend is HC
-            } else {
-              // Weekday follows PDL config
-              isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
-              if (isOffpeak) {
-                hcKwh += kwh
-              } else {
-                hpKwh += kwh
-              }
-            }
+            hcCount++
           } else {
-            // Standard HC/HP
-            isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
-
-            if (isOffpeak) {
-              if (hasWeekendPricing && itemIsWeekend) {
-                hcWeekendKwh += kwh
-              } else {
-                hcKwh += kwh
-              }
-              hcCount++
+            if (hasWeekendPricing && itemIsWeekend) {
+              hpWeekendKwh += kwh
             } else {
-              if (hasWeekendPricing && itemIsWeekend) {
-                hpWeekendKwh += kwh
-              } else {
-                hpKwh += kwh
-              }
-              hpCount++
+              hpKwh += kwh
             }
+            hpCount++
           }
         })
 
@@ -953,15 +922,9 @@ export default function Simulator() {
         const weekdayCost = (hcKwh * offer.hc_price) + (hpKwh * offer.hp_price)
         let weekendCost = 0
 
-        // For HC_NUIT_WEEKEND and WEEKEND offers, weekend kWh are stored in hcWeekendKwh
-        // and should be billed at HC price (since all weekend is considered off-peak)
         if (hasWeekendPricing) {
           weekendCost = (hcWeekendKwh * (offer.hc_price_weekend || offer.hc_price)) +
                         (hpWeekendKwh * (offer.hp_price_weekend || offer.hp_price))
-        } else if (isHcNuitWeekend || isHcWeekend) {
-          // For HC_NUIT_WEEKEND/WEEKEND/HC_WEEKEND without specific weekend pricing,
-          // bill weekend HC kWh at the regular HC price
-          weekendCost = hcWeekendKwh * offer.hc_price
         }
 
         energyCost = weekdayCost + weekendCost
@@ -972,7 +935,7 @@ export default function Simulator() {
             hpKwh: hpKwh.toFixed(2),
             cost: weekdayCost.toFixed(2)
           },
-          ...((hasWeekendPricing || isHcNuitWeekend || isHcWeekend) && {
+          ...(hasWeekendPricing && {
             weekend: {
               hcKwh: hcWeekendKwh.toFixed(2),
               hpKwh: hpWeekendKwh.toFixed(2),
