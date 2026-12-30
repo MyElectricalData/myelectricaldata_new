@@ -15,7 +15,7 @@ import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
 import { offerPriceMonth, sumTaxBreakdown } from '@/utils/electricityTaxes'
 import { EuroTaxBreakdown } from './EuroTaxBreakdown'
-import { euroMonthAxisProps, euroMonthRows, euroSeriesName } from './euroMonths'
+import { euroMonthAxisProps, euroMonthRows, euroSeriesName, euroTooltipStyles } from './euroMonths'
 
 interface EuroMonthlyBreakdownProps {
   yearlyCosts: YearlyCost[]
@@ -142,8 +142,10 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
                   contentStyle={{
                     backgroundColor: isDarkMode ? '#1f2937' : '#ffffff',
                     border: `1px solid ${isDarkMode ? '#374151' : '#e5e7eb'}`,
-                    borderRadius: '8px'
+                    borderRadius: '8px',
+                    ...euroTooltipStyles(comparisonData).content
                   }}
+                  itemStyle={euroTooltipStyles(comparisonData).item}
                   formatter={(value: number, name: string, item) => [formatCurrency(value), euroSeriesName(name, item)]}
                 />
                 {yearlyCosts.map((year, idx) => {

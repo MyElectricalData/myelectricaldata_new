@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import type { MonthlyCost, YearlyCost } from '../types/euro.types'
 
 const MONTH_NAMES = [
@@ -65,3 +66,9 @@ export function euroSeriesName(name: string, item?: { dataKey?: unknown; payload
 /** Axe des mois : treize points, dont deux libellés longs, tous affichés en entier même sur mobile */
 export const euroMonthAxisProps = (rows: EuroMonthRow[]) =>
   rows.length > MONTH_NAMES.length ? { height: 80, interval: 0 as const } : { height: 60 }
+
+/** Infobulle d'un axe à mois double : lignes plus longues, repliées sur mobile pour que le montant reste visible */
+export const euroTooltipStyles = (rows: EuroMonthRow[]): { content?: CSSProperties; item?: CSSProperties } =>
+  rows.length > MONTH_NAMES.length
+    ? { content: { fontSize: 12, whiteSpace: 'normal', maxWidth: 'calc(100vw - 165px)' }, item: { padding: '1px 0' } }
+    : {}

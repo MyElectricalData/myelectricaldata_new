@@ -13,7 +13,7 @@ import { toast } from '@/stores/notificationStore'
 import type { YearlyCost } from '../types/euro.types'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
-import { euroMonthAxisProps, euroMonthRows, euroSeriesName } from './euroMonths'
+import { euroMonthAxisProps, euroMonthRows, euroSeriesName, euroTooltipStyles } from './euroMonths'
 
 interface EuroYearlyChartProps {
   yearlyCosts: YearlyCost[]
@@ -251,8 +251,10 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
                 backgroundColor: isDarkMode ? '#1f2937' : '#ffffff',
                 border: `1px solid ${isDarkMode ? '#374151' : '#e5e7eb'}`,
                 borderRadius: '8px',
-                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
+                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+                ...euroTooltipStyles(chartData).content
               }}
+              itemStyle={euroTooltipStyles(chartData).item}
               labelStyle={{ color: isDarkMode ? '#f3f4f6' : '#111827', fontWeight: 'bold' }}
               formatter={(value: number, name: string, item) => {
                 if (name.includes('_kWh')) return [`${Math.round(value)} kWh`, name.replace('_kWh', '')]
