@@ -173,6 +173,41 @@ describe('Séries Zen Flex par type de jour dans les paramètres d\'import Home 
     expect(await screen.findByRole('checkbox', OPTION)).toBeInTheDocument()
   })
 
+  it.each([
+    { cas: 'des PDL', queryKey: ['pdls'], lecture: () => vi.mocked(pdlApi.list) },
+    { cas: 'des offres', queryKey: ['energy-offers'], lecture: () => vi.mocked(energyApi.getOffers) },
+  ])('affiche la case si le rafraîchissement $cas échoue, malgré les données en cache', async ({ queryKey, lecture }) => {
+    simulerPdls([pdlHcHp])
+    const client = afficherPage()
+    await ouvrirFormulaire(client)
+    expect(screen.queryByRole('checkbox', OPTION)).not.toBeInTheDocument()
+    lecture().mockRejectedValue(new Error('réseau'))
+    await client.invalidateQueries({ queryKey })
+    expect(await screen.findByRole('checkbox', OPTION)).toBeInTheDocument()
+  })
+
+  it('garde la case si elle est décochée pendant l\'enregistrement de la valeur true', async () => {
+    simulerConfiguration(true)
+    const client = afficherPage()
+    await ouvrirFormulaire(client)
+    const option = await screen.findByRole('checkbox', OPTION)
+    const repondre = vi.mocked(exportApi.updateConfig).getMockImplementation()!
+    let liberer = () => {}
+    vi.mocked(exportApi.updateConfig).mockImplementationOnce(async (id, donnees) => {
+      await new Promise<void>((resolve) => { liberer = resolve })
+      return repondre(id, donnees)
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(exportApi.updateConfig).toHaveBeenCalled())
+    fireEvent.click(option)
+    liberer()
+    await screen.findByRole('button', { name: 'Configurer' })
+
+    await ouvrirFormulaire(client)
+    // Le serveur a enregistré true : la case reste là, décochée, pour enregistrer le changement.
+    expect(await screen.findByRole('checkbox', OPTION)).not.toBeChecked()
+  })
+
   it('conserve la valeur false à l\'enregistrement quand la case est masquée', async () => {
     simulerPdls([pdlHcHp])
     await ouvrirFormulaire(afficherPage())

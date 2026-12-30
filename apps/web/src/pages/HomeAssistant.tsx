@@ -393,7 +393,7 @@ export default function HomeAssistant() {
   const { data: configsResponse, isLoading } = useQuery(exportConfigsQueryOptions())
 
   // Query PDLs for entity list
-  const { data: pdlsResponse, isLoading: pdlsLoading } = useQuery({
+  const { data: pdlsResponse, isLoading: pdlsLoading, isError: pdlsError } = useQuery({
     queryKey: ['pdls'],
     queryFn: () => pdlApi.list(),
   })
@@ -422,15 +422,16 @@ export default function HomeAssistant() {
   // La case « une série par type de jour » n'agit que sur un PDL dont l'offre choisie est Zen Flex.
   // Tous les PDL comptent, même inactifs : sans liste de PDL, l'export prend tous ceux qui ont des relevés.
   const selectedOfferIds = pdls.flatMap((pdl) => pdl.selected_offer_id ?? [])
-  const { data: offers, isLoading: offersLoading } = useQuery({
+  const { data: offers, isLoading: offersLoading, isError: offersError } = useQuery({
     ...offersWithHistoryQueryOptions(),
     staleTime: 5 * 60 * 1000,
     enabled: selectedOfferIds.length > 0,
   })
-  // PDL illisibles ou offre introuvable : dans le doute, la case reste visible
-  const mayHaveZenFlexPdl = !readPdls || selectedOfferIds.some((id) => {
+  // Lecture en échec (même si d'anciennes données restent en cache) ou offre introuvable :
+  // dans le doute, la case reste visible
+  const mayHaveZenFlexPdl = !readPdls || pdlsError || selectedOfferIds.some((id) => {
     const offer = offers?.find((o) => o.id === id)
-    return !offer || isZenFlexOffer(offer)
+    return offersError || !offer || isZenFlexOffer(offer)
   })
   // Option enregistrée ou cochée : toujours visible, pour pouvoir la décocher
   const showZenFlexDayTypes = savedZenFlexDayTypes || energyZenFlexDayTypes
@@ -597,9 +598,11 @@ export default function HomeAssistant() {
         return exportApi.createConfig(createData)
       }
     },
-    onSuccess: () => {
+    // Valeur envoyée, figée au départ : la case reste cliquable pendant la requête
+    onMutate: () => ({ zenFlexDayTypes: energyZenFlexDayTypes }),
+    onSuccess: (_data, _variables, sent) => {
       toast.success('Configuration sauvegardée')
-      setSavedZenFlexDayTypes(energyZenFlexDayTypes)
+      setSavedZenFlexDayTypes(sent.zenFlexDayTypes)
       queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
     },
