@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Users, CheckCircle, XCircle, User, Package, DollarSign, ExternalLink, Image, Zap, MessageCircle, Clock, ArrowUpDown, Award, ChevronDown, ChevronRight, Calendar } from 'lucide-react'
-import { energyApi } from '@/api/energy'
+import { energyApi, type BulkDecisionResult } from '@/api/energy'
 import { isProviderOnlyContribution } from '@/pages/Contribute/utils/contribute.utils'
 import ChatWhatsApp, { type ChatMessage } from '@/components/ChatWhatsApp'
 import type { APIResponse } from '@/types/api'
@@ -14,21 +14,19 @@ function assertAccepted<T>(response: APIResponse<T>): APIResponse<T> {
   return response
 }
 
-interface BulkResult {
-  processed: number
-  skipped: number
-}
-
-/** Bilan d'un lot d'après l'API : « 2 contributions approuvées, 1 ignorée (déjà traitée ou invalide) ». */
-function bulkNotification({ processed, skipped }: BulkResult, verb: string): { type: 'success' | 'error'; message: string } {
+/** Bilan d'un lot d'après l'API : « 2 contributions approuvées, 1 en échec, toujours en attente ». */
+function bulkNotification({ processed, skipped, errors }: BulkDecisionResult, verb: string): { type: 'success' | 'error'; message: string } {
   const plural = (count: number) => (count > 1 ? 's' : '')
   const done = processed === 0
     ? `Aucune contribution ${verb}`
     : `${processed} contribution${plural(processed)} ${verb}${plural(processed)}`
-  const ignored = skipped > 0
-    ? `, ${skipped} ignorée${plural(skipped)} (déjà traitée${plural(skipped)} ou invalide${plural(skipped)})`
+  const failed = errors?.length ?? 0
+  const ignored = skipped - failed
+  const ignoredText = ignored > 0
+    ? `, ${ignored} ignorée${plural(ignored)} (déjà traitée${plural(ignored)} ou invalide${plural(ignored)})`
     : ''
-  return { type: processed === 0 ? 'error' : 'success', message: `${done}${ignored}.` }
+  const failedText = failed > 0 ? `, ${failed} en échec, toujours en attente` : ''
+  return { type: processed === 0 || failed > 0 ? 'error' : 'success', message: `${done}${ignoredText}${failedText}.` }
 }
 
 interface ExistingProvider {
@@ -324,7 +322,7 @@ export default function Contributions() {
   // Bulk approve mutation
   const bulkApproveMutation = useMutation({
     mutationFn: async (ids: string[]) => {
-      return assertAccepted(await energyApi.bulkApproveContributions(ids)).data as BulkResult
+      return assertAccepted(await energyApi.bulkApproveContributions(ids)).data as BulkDecisionResult
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
@@ -344,7 +342,7 @@ export default function Contributions() {
   // Bulk reject mutation
   const bulkRejectMutation = useMutation({
     mutationFn: async ({ ids, reason }: { ids: string[]; reason: string }) => {
-      return assertAccepted(await energyApi.bulkRejectContributions(ids, reason)).data as BulkResult
+      return assertAccepted(await energyApi.bulkRejectContributions(ids, reason)).data as BulkDecisionResult
     },
     onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ['admin-pending-contributions'] })
@@ -715,11 +713,11 @@ export default function Contributions() {
 
       {/* Bulk Actions Bar */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-300 dark:border-gray-700 p-4 flex items-center gap-4">
+        <div className="fixed bottom-6 left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-300 dark:border-gray-700 p-3 sm:p-4 flex flex-col sm:flex-row items-center gap-2 sm:gap-4">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
             {selectedIds.size} sélectionnée{selectedIds.size > 1 ? 's' : ''}
           </span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-center gap-2">
             <button
               onClick={handleBulkApprove}
               className="btn bg-green-600 hover:bg-green-700 text-white flex items-center gap-2"
@@ -1073,7 +1071,7 @@ export default function Contributions() {
           {sortedContributors.map(([email, contributorContributions]) => (
             <div key={email} className="card">
               {/* Header du contributeur */}
-              <div className="flex items-center justify-between mb-4 pb-4 border-b border-gray-200 dark:border-gray-700">
+              <div className="flex flex-wrap items-center justify-between gap-3 mb-4 pb-4 border-b border-gray-200 dark:border-gray-700">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-full bg-primary-100 dark:bg-primary-900/30 flex items-center justify-center">
                     <User size={20} className="text-primary-600 dark:text-primary-400" />
@@ -1125,7 +1123,7 @@ export default function Contributions() {
                     <div key={contribution.id} className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
                       {/* Ligne compacte cliquable */}
                       <div
-                        className="flex items-center gap-3 p-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                        className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 p-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
                         onClick={() => toggleOfferExpansion(contribution.id)}
                       >
                         {/* Checkbox */}
@@ -1150,13 +1148,13 @@ export default function Contributions() {
                         {/* Infos principales */}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium truncate">{contribution.offer_name}</span>
+                            <span className="font-medium min-w-0 break-words sm:truncate">{contribution.offer_name}</span>
                             <span className="text-xs text-gray-500 dark:text-gray-400">({providerName})</span>
                           </div>
                         </div>
 
-                        {/* Badges */}
-                        <div className="flex items-center gap-2 flex-shrink-0">
+                        {/* Badges et date : sous le nom sur mobile, à sa droite ensuite */}
+                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-nowrap sm:flex-shrink-0">
                           {!providerOnly && (
                             <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
                               {getOfferTypeLabel(contribution.offer_type)}
@@ -1176,12 +1174,10 @@ export default function Contributions() {
                               <span className="relative inline-flex rounded-full h-2 w-2 bg-orange-500"></span>
                             </span>
                           )}
+                          <span className="ml-auto sm:ml-1 text-xs text-gray-500 dark:text-gray-400">
+                            {new Date(contribution.created_at).toLocaleDateString('fr-FR')}
+                          </span>
                         </div>
-
-                        {/* Date */}
-                        <span className="text-xs text-gray-500 dark:text-gray-400 flex-shrink-0">
-                          {new Date(contribution.created_at).toLocaleDateString('fr-FR')}
-                        </span>
                       </div>
 
                       {/* Détails dépliés */}

@@ -259,6 +259,13 @@ export interface SyncStatus {
   progress: number
 }
 
+/** Bilan d'un lot de décisions. `skipped` compte aussi les échecs, détaillés dans `errors` et toujours en attente. */
+export interface BulkDecisionResult {
+  processed: number
+  skipped: number
+  errors?: { contribution_id: string; error: string }[] | null
+}
+
 export const energyApi = {
   // Public endpoints
 
