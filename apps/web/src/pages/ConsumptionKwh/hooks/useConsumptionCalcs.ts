@@ -2,7 +2,7 @@ import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { meterOffpeakHours, offerOffpeakRule, type OfferWithProvider } from '@/utils/offerOffpeak'
-import { zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
+import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
@@ -458,21 +458,15 @@ export function useConsumptionCalcs({
 
     // Group readings by day
     const dayMap: Record<string, any[]> = {}
+    // Rang de chaque horodatage dans l'ordre d'arrivée : l'heure répétée d'octobre donne deux instants (MED-319)
+    const passes = new Map<string, number>()
 
     readings.forEach((reading: any) => {
       if (!reading.date) return
 
-      // Parse the API datetime
       // NOTE: Backend already shifted timestamps to interval START (not END)
-      let measurementDateTime: Date
-
-      if (reading.date.includes('T')) {
-        measurementDateTime = new Date(reading.date)
-      } else if (reading.date.includes(' ')) {
-        measurementDateTime = new Date(reading.date.replace(' ', 'T'))
-      } else {
-        measurementDateTime = new Date(reading.date + 'T00:00:00')
-      }
+      const pass = passes.get(reading.date) ?? 0
+      passes.set(reading.date, pass + 1)
 
       // Jour et heure de Paris, quel que soit le fuseau du navigateur (MED-313)
       const dateStr = zenFlexDateKey(reading.date)
@@ -497,7 +491,7 @@ export function useConsumptionCalcs({
         // Durée du relevé (pas variable, MED-126) : DetailedCurve en tire la part HC du créneau
         durationMinutes: readingHours(reading, intervalLength) * 60,
         rawValue,
-        datetime: measurementDateTime.toISOString(),
+        datetime: parisInstant(reading.date, pass).toISOString(),
         apiDatetime: reading.date
       })
     })
