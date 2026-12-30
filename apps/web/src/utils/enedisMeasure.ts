@@ -72,7 +72,8 @@ export function maxOccurrences(date: string): number {
 /**
  * Relevés dédoublonnés sur (date, rang d'occurrence), dans l'ordre d'arrivée, le premier gagne : une date
  * n'est gardée qu'une fois, sauf l'heure répétée du passage à l'heure d'hiver, gardée deux fois (50 demi-heures
- * ce jour-là). Ne s'applique qu'à UN lot : deux lots se fusionnent par `mergeMeasures`.
+ * ce jour-là). Ne s'applique qu'à UN lot : deux lots se fusionnent par `mergeMeasures`,
+ * ou se départagent par `dedupeLots`.
  */
 export function dedupeReadings<T extends { date: string }>(readings: T[]): T[] {
   const seen = new Map<string, number>()
@@ -82,6 +83,41 @@ export function dedupeReadings<T extends { date: string }>(readings: T[]): T[] {
     seen.set(reading.date, count + 1)
     return true
   })
+}
+
+// Clé d'un horodatage : heure murale normalisée (T, secondes) s'il est naïf, instant UTC s'il porte un décalage.
+// Jamais d'instant pour une heure naïve : le navigateur y confondrait les deux 02:00 d'octobre (MED-308)
+const readingKey = (date: string): string => {
+  if (NAIVE_DATE_TIME.test(date)) return `${date.slice(0, 10)}T${date.slice(11)}${date.length === 16 ? ':00' : ''}`
+  const parsed = new Date(date)
+  return date.length > 10 && !Number.isNaN(parsed.getTime()) ? parsed.toISOString() : date
+}
+
+/**
+ * Relevés à compter dans chaque lot, quand plusieurs lots du cache se recouvrent : pour chaque horodatage, le lot
+ * qui en porte le plus d'occurrences gagne (le premier à égalité), jamais l'addition (MED-308). Les lots restent
+ * séparés, dans leur ordre, car chacun a son unité et son pas. Les relevés sans date ou sans valeur lisible sortent
+ * AVANT ce choix, pour ne pas évincer la bonne valeur d'un autre lot.
+ */
+export function dedupeLots(lots: MeasureReading[][]): MeasureReading[][] {
+  const keyed = lots.map((readings) =>
+    dedupeReadings(
+      readings
+        .filter((reading) => reading.date && !Number.isNaN(reading.value))
+        .map((reading) => ({ date: readingKey(reading.date), reading })),
+    ),
+  )
+  const winners = new Map<string, { lot: number; count: number }>()
+  keyed.forEach((readings, lot) => {
+    const counts = new Map<string, number>()
+    for (const { date } of readings) counts.set(date, (counts.get(date) ?? 0) + 1)
+    counts.forEach((count, date) => {
+      if (count > (winners.get(date)?.count ?? 0)) winners.set(date, { lot, count })
+    })
+  })
+  return keyed.map((readings, lot) =>
+    readings.filter(({ date }) => winners.get(date)?.lot === lot).map(({ reading }) => reading),
+  )
 }
 
 // Relevés d'un lot groupés par date, dans l'ordre d'arrivée
