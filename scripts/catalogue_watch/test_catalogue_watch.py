@@ -558,6 +558,29 @@ def test_comparaison_des_signaux_seuls():
     assert not cw.changed(cw.render(panne, AVANT.date()), rapport)
 
 
+def test_panne_passagere_sans_aller_retour():
+    # Le document tombe : son signal est caché, pas résolu. Ni sa disparition ni son retour ne notifient.
+    normal = cw.Report((EDITION,), 1, 1)
+    en_panne = cw.Report((replace(PANNE, provider=ALPHA),), 1, 0)
+    avant = cw.render(normal, JOUR)
+    assert not cw.changed(avant, en_panne)
+    pendant = cw.render(en_panne, JOUR, avant)
+    assert not cw.changed(pendant, en_panne) and not cw.changed(pendant, normal)
+    # Un vrai changement reste vu, pendant la panne et après elle
+    assert cw.changed(avant, replace(en_panne, signals=(*en_panne.signals, replace(EDITION, offer="Azur"))))
+    assert cw.changed(pendant, replace(normal, signals=()))
+    # La panne d'un autre fournisseur ne cache rien
+    assert cw.changed(avant, replace(normal, signals=(PANNE,)))
+
+
+def test_page_fermee_commune_a_deux_grilles():
+    pages = [PAGE_OFFRE, PAGE_OFFRE | {"offer": "Azur"}]
+    rapport = controle(
+        {PDF: grille(), PAGE: cw.Response(403)}, [offre(), offre(id="2", name="Azur")], offer_pages=pages
+    )
+    assert unique(rapport, cw.MANUAL).offer == f"Azur · {NOM}"
+
+
 OFFRES, NOMS = "https://catalogue.example/offres", "http://catalogue.example/fournisseurs"
 
 

@@ -361,6 +361,7 @@ class _Watch:
         self.strong: dict[tuple[str, str], Signal] = {}
         self.others: list[Signal] = []
         self.pending: list[tuple[str, str, list[dict]]] = []  # Documents illisibles : (motif, adresse, offres)
+        self.closed_pages: dict[tuple[str, str, str], list[dict]] = defaultdict(list)
         self.linked: set[tuple[str, str]] = set()
         self.set_aside = 0
 
@@ -407,7 +408,7 @@ class _Watch:
             return  # Catalogue corrigé : plus rien à suivre
         response, problem = self.reader.get(url)
         if problem:
-            self.manual(provider, offer, len(offers), url, problem)
+            self.closed_pages[provider, url, problem].extend(offers)
         elif says_withdrawn(_Page(response.body).text, offer):
             self.keep(Signal(WITHDRAWN, provider, offer, len(offers), len(offers), url))
 
@@ -487,6 +488,8 @@ class _Watch:
                     by_provider[self.key[id(offer)][0]].append(offer)
             for provider, touched in by_provider.items():
                 self.manual(provider, self._names(touched), len(touched), url, reason)
+        for (provider, url, reason), offers in self.closed_pages.items():
+            self.manual(provider, self._names(offers), len(offers), url, reason)
         for provider, offers in self.by_provider.items():
             if missing := [offer for offer in offers if not offer.get("offer_url")]:
                 signal = Signal(
@@ -549,17 +552,28 @@ def _line(signal: Signal) -> str:
     return f"- **{LABELS[signal.kind]}**, {_safe(signal.provider)}, {_safe(signal.offer)} : {', '.join(parts)}"
 
 
-MARKER = re.compile(r"<!-- catalogue-watch:([0-9a-f]{64}|vide) -->")
+MARKER = re.compile(r"<!-- catalogue-watch:([0-9a-f: ]*) -->")
 
 
-def _fingerprint(report: Report) -> str:
-    """Empreinte des signaux qui durent : une panne d'un jour n'est pas un changement"""
-    lasting = sorted(repr(signal) for signal in report.signals if signal.reason != "unreachable")
-    return hashlib.sha256("\n".join(lasting).encode()).hexdigest() if lasting else "vide"
+def _digest(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
-def render(report: Report, today: date) -> str:
-    """Présente le bilan en Markdown français."""
+def _lasting(previous: str | None, report: Report) -> tuple[set[str], set[str]]:
+    """
+    Empreintes « fournisseur:signal » du rapport précédent et de celui-ci, pannes neutralisées
+
+    Un site injoignable cache ses signaux sans les résoudre : ceux du rapport précédent sont reportés jusqu'à son retour.
+    """
+    marker = MARKER.search(previous or "")
+    before = set(marker.group(1).split()) if marker else set()
+    down = {_digest(signal.provider) for signal in report.signals if signal.reason == "unreachable"}
+    now = {f"{_digest(s.provider)}:{_digest(repr(s))}" for s in report.signals if s.reason != "unreachable"}
+    return before, now | {entry for entry in before if entry.split(":")[0] in down}
+
+
+def render(report: Report, today: date, previous: str | None = None) -> str:
+    """Présente le bilan en Markdown français ; `previous` garde la trace des signaux qu'une panne cache."""
     sections = (
         ("Écarts à vérifier", [s for s in report.signals if s.kind not in (PRICES_MISSING, MANUAL)]),
         ("L'adresse citée ne porte pas nos prix", [s for s in report.signals if s.kind == PRICES_MISSING]),
@@ -580,13 +594,13 @@ def render(report: Report, today: date) -> str:
     lines += ["", f"Grilles vues et écartées (plus anciennes que notre saisie, ou mêmes prix) : {report.set_aside}."]
     if report.hints_updated:
         lines.append(f"Dernière mise à jour du projet tiers qui sert d'indice : {report.hints_updated:%d/%m/%Y}.")
-    return "\n".join([*lines, "", f"<!-- catalogue-watch:{_fingerprint(report)} -->", ""])
+    return "\n".join([*lines, "", f"<!-- catalogue-watch:{' '.join(sorted(_lasting(previous, report)[1]))} -->", ""])
 
 
 def changed(previous: str | None, report: Report) -> bool:
     """Compare les signaux durables au rapport précédent."""
-    marker = MARKER.search(previous or "")
-    return _fingerprint(report) != (marker.group(1) if marker else "vide")
+    before, now = _lasting(previous, report)
+    return before != now
 
 
 # --- Exécution ---
@@ -671,7 +685,7 @@ def main(argv: list[str], fetch=public_fetch, sleep=time.sleep) -> int:
         print(f"Contrôle impossible : aucun des {report.documents} documents n'a pu être lu", file=sys.stderr)
         return 1
     previous = args.previous.read_text(encoding="utf-8") if args.previous and args.previous.exists() else None
-    args.output.write_text(render(report, date.today()), encoding="utf-8")
+    args.output.write_text(render(report, date.today(), previous), encoding="utf-8")
     print(f"changed={str(changed(previous, report)).lower()}")
     return 0
 

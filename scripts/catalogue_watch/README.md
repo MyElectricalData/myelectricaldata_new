@@ -14,13 +14,14 @@ Chaque semaine, compare le catalogue public aux grilles publiées par les fourni
 | Prix introuvables | le document cité, plus ancien que notre saisie, ne porte pas nos prix |
 | À vérifier | site qui refuse les robots, lien mort, tableau en image, offre sans adresse, prix ailleurs que dans un PDF |
 
-Une ligne par grille. Sans état : une ligne disparaît quand le catalogue est corrigé.
+Une ligne par écart, plus les pages à ouvrir à la main : elles restent tant qu'elles sont dans `pages.json`. Un écart
+disparaît quand le catalogue est corrigé. Un site injoignable cache ses écarts sans déclencher de notification.
 
 ## Limites
 
 - Un document plus récent que notre saisie n'est pas forcément le dernier publié.
 - EDF_Simulateur_Prix sert d'indice, rien n'en est recopié. S'il prend du retard, le contrôle aussi : le rapport donne
-  la date de sa dernière mise à jour.
+  la date de sa dernière mise à jour, qui ne dit rien d'une grille précise.
 - Octopus publie chaque grille à une adresse neuve et refuse les robots sur ses pages de vente : le rapport en donne
   le lien, à ouvrir à la main. La ligne « Nouvelle adresse » peut donc montrer une grille intermédiaire.
 - Une offre seulement absente de la page de vente n'est pas signalée.
