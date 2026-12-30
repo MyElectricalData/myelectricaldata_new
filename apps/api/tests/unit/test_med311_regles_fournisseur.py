@@ -1,0 +1,310 @@
+"""MED-311, règles fournisseur des exports comparées à la page Euro.
+
+Garde-fous déjà verts : OHM (deux graphies), HC_HP, Tempo, Zen Flex et PDL sans offre.
+Dans la table, Octopus, LLUM, l'ancienne offre Enercoop HP/HC et la Base du fournisseur
+inconnu passent aussi, ainsi que les prix hors fériés EDF/Engie et Pointe Mobile.
+La carte Linky doit encore apprendre à chiffrer les offres saisonnières.
+"""
+
+import json
+from collections.abc import AsyncIterator, Iterable
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
+
+from src.config import settings
+from src.models import PDL, Base, EnergyOffer, EnergyProvider, User
+from src.models.client_mode import ConsumptionData, DataGranularity
+from src.models.tempo_day import TempoColor, TempoDay
+from src.services import statistics
+from src.services.exporters import home_assistant, tariff, victoriametrics
+from src.services.exporters.home_assistant import HomeAssistantExporter
+from src.services.statistics import StatisticsService
+
+PRM = "12345678901234"
+TABLE = json.loads((Path(__file__).parents[1] / "fixtures" / "offer_rules_web.json").read_text(encoding="utf-8"))
+EDF_BASE = "EDF Zen Week-End"
+EDF_HC = "EDF Zen Week-End HC/HP"
+NUIT = "Enercoop Nuit & Week-end"
+SAISONS = "Enercoop 2 saisons"
+OHM = "OHM Week-end"
+OFFRES = {
+    **TABLE["offers"],
+    "HC_HP": dict(provider="EDF", name="Tarif Bleu", offer_type="HC_HP", hc_price=0.16, hp_price=0.23),
+    "Tempo": dict(provider="EDF", name="Tempo", offer_type="TEMPO"),
+    "Zen Flex": dict(provider="EDF", name="Zen Week-End Option Flex", offer_type="SEASONAL"),
+}
+
+
+@pytest.fixture(scope="module")
+async def moteur() -> AsyncIterator[AsyncEngine]:
+    moteur = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with moteur.begin() as connexion:
+            await connexion.run_sync(Base.metadata.create_all)
+        async with AsyncSession(moteur) as session:
+            session.add(
+                User(
+                    id="client", email="client@example.invalid", hashed_password="x", client_id="id", client_secret="x"
+                )
+            )
+            jour = date(2025, 11, 1)
+            while jour <= date(2026, 12, 31):
+                couleur = TempoColor.RED if jour.isoformat() in TABLE["red_days"] else TempoColor.BLUE
+                session.add(TempoDay(id=jour.isoformat(), date=datetime.combine(jour, time(), UTC), color=couleur))
+                jour += timedelta(days=1)
+            await session.commit()
+        yield moteur
+    finally:
+        await moteur.dispose()
+
+
+@pytest.fixture
+async def db(moteur: AsyncEngine, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[AsyncSession]:
+    """Chaque session annule ses ajouts à la fermeture. Seuls le calendrier et le client sont communs."""
+    monkeypatch.setattr(settings, "SERVER_MODE", False)
+    async with AsyncSession(moteur) as session:
+        yield session
+
+
+async def installer(db: AsyncSession, offre: str, compteur: str = "22h-6h", *, choisie: bool = True) -> None:
+    champs = OFFRES[offre].copy()
+    db.add(EnergyProvider(id="fournisseur", name=champs.pop("provider")))
+    await db.flush()
+    db.add(EnergyOffer(id="offre", provider_id="fournisseur", power_kva=9, subscription_price=10, **champs))
+    await db.flush()
+    db.add(
+        PDL(
+            user_id="client",
+            usage_point_id=PRM,
+            subscribed_power=9,
+            pricing_option=champs["offer_type"],
+            selected_offer_id="offre" if choisie else None,
+            offpeak_hours=TABLE["meters"][compteur],
+        )
+    )
+    await db.flush()
+
+
+def figer(monkeypatch: pytest.MonkeyPatch, aujourd_hui: date) -> None:
+    instant = datetime.combine(aujourd_hui, time(12), ZoneInfo("Europe/Paris"))
+
+    class DateFixe(date):
+        @classmethod
+        def today(cls) -> date:
+            return aujourd_hui
+
+    class Horloge(datetime):
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> datetime:
+            return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+    for module in (home_assistant, statistics, victoriametrics):
+        monkeypatch.setattr(module, "date", DateFixe)
+        monkeypatch.setattr(module, "datetime", Horloge)
+
+
+async def releves(db: AsyncSession, jours: Iterable[date]) -> None:
+    """Puissance constante de 1 kW, soit 24 kWh par jour."""
+    for jour in jours:
+        champs = {"usage_point_id": PRM, "date": jour}
+        db.add(ConsumptionData(**champs, granularity=DataGranularity.DAILY, value=24000))
+        for heure in range(24):
+            db.add(
+                ConsumptionData(
+                    **champs,
+                    granularity=DataGranularity.DETAILED,
+                    interval_start=f"{heure:02}:00",
+                    raw_data={"p": "PT60M"},
+                    value=1000,
+                )
+            )
+    await db.flush()
+
+
+def horaire(minute: int) -> str:
+    return f"{minute // 60:02}:{minute % 60:02}"
+
+
+def plages_du_jour(jour: date, profil: tariff.TariffProfile, plages: list[tuple[int, int]]) -> str:
+    plages = plages or tariff.DEFAULT_OFFPEAK_RANGES
+    texte = []
+    debut = None
+    for minute in range(1440):
+        creuse = tariff.offpeak_fraction(jour, minute, 1, plages, profil.weekend_offpeak, profil.full_offpeak_days)
+        if creuse and debut is None:
+            debut = minute
+        elif not creuse and debut is not None:
+            texte.append(f"{horaire(debut)}-{horaire(minute)}")
+            debut = None
+    if debut is not None:
+        texte.append(f"{horaire(debut)}-24:00")
+    return " ".join(texte)
+
+
+@pytest.mark.parametrize("offre", [nom for nom, o in TABLE["offers"].items() if o["offer_type"] != "BASE_WEEKEND"])
+@pytest.mark.parametrize("compteur", TABLE["meters"])
+async def test_plages_page_euro(db, offre, compteur):
+    await installer(db, offre, compteur)
+    profil, plages, _ = await HomeAssistantExporter({})._get_pdl_contract_info(db, PRM)
+    ecarts = []
+    for jour, (attendu, _, _) in TABLE["expected"][offre][compteur].items():
+        obtenu = plages_du_jour(date.fromisoformat(jour), profil, plages)
+        if obtenu != attendu:
+            ecarts.append(f"{jour} obtenu {obtenu!r}, attendu {attendu!r}")
+    if ecarts:
+        pytest.fail("\n".join(ecarts[:3]))
+
+
+@pytest.mark.parametrize("offre", TABLE["offers"])
+@pytest.mark.parametrize("compteur", TABLE["meters"])
+async def test_prix_page_euro(db, offre, compteur):
+    await installer(db, offre, compteur)
+    ha = HomeAssistantExporter({})
+    ecarts = []
+    for jour, (plages, hc, hp) in TABLE["expected"][offre][compteur].items():
+        prix = await ha._get_pdl_prices(db, PRM, date.fromisoformat(jour))
+        if OFFRES[offre]["offer_type"] == "BASE_WEEKEND":
+            attendus = {"base": hc}
+        else:
+            attendus = {"hc": hc} if plages else {}
+            if plages != "00:00-24:00":
+                attendus["hp"] = hp
+        for periode, attendu in attendus.items():
+            if prix.get(periode) != pytest.approx(attendu):
+                ecarts.append(f"{jour} {periode} obtenu {prix.get(periode)}, attendu {attendu}")
+    if ecarts:
+        pytest.fail("\n".join(ecarts[:3]))
+
+
+@pytest.fixture
+def publication(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
+    capteur = AsyncMock()
+    monkeypatch.setattr(HomeAssistantExporter, "_publish_sensor_old_format", capteur)
+    return capteur
+
+
+@pytest.mark.parametrize(
+    "offre,attendus",
+    [
+        (EDF_BASE, {"total": 3.60}),
+        (EDF_HC, {"total": 3.36, "HC": 3.36, "HP": 0}),
+        (NUIT, {"total": 4.08, "HC": 4.08, "HP": 0}),
+        (SAISONS, {"total": 2.88, "HC": 2.88, "HP": 0}),
+        (OHM, {"total": 5.20, "HC": 1.36, "HP": 3.84}),
+    ],
+)
+async def test_capteurs_du_14_juillet(db, monkeypatch, publication, offre, attendus):
+    figer(monkeypatch, date(2026, 7, 15))
+    await installer(db, offre)
+    await releves(db, [date(2026, 7, 14)])
+    ha = HomeAssistantExporter({})
+    await ha._export_cost_sensors(MagicMock(), StatisticsService(db), db, PRM)
+    couts = {
+        appel.kwargs["attributes"].get("tariff", "total"): appel.kwargs["state"]
+        for appel in publication.await_args_list
+    }
+    assert couts == pytest.approx(attendus)
+
+
+@pytest.mark.parametrize(
+    "offre,compteur,hc,hp",
+    [
+        (EDF_HC, "22h-6h", 104, 64),
+        (NUIT, "22h-6h", 100, 68),
+        (SAISONS, "22h-6h", 96, 72),
+        (OHM, "22h-6h", 88, 80),
+        (NUIT, "sans plage", 100, 68),
+        (SAISONS, "sans plage", 96, 72),
+    ],
+)
+async def test_resume_semaine_du_14_juillet(db, offre, compteur, hc, hp):
+    """Du lundi 13 au dimanche 19, trois jours entièrement creux, deux chez OHM."""
+    await installer(db, offre, compteur)
+    await releves(db, [date(2026, 7, j) for j in range(13, 20)])
+    resume = await HomeAssistantExporter({})._get_hp_hc_summary(db, PRM, date(2026, 7, 19))
+    obtenu = (resume["this_week_hc_kwh"], resume["this_week_hp_kwh"]) if resume else None
+    assert obtenu == (hc, hp)
+
+
+async def test_panneau_energie_edf_weekend_et_armistice(db):
+    """Les 11, 14 et 15 sont intégralement à 0,14 €/kWh. Les 13 et 16 ont chacun 8 HC et 16 HP."""
+    await installer(db, EDF_HC)
+    await releves(db, [date(2026, 11, j) for j in (11, 13, 14, 15, 16)])
+    ha = HomeAssistantExporter({})
+    conso = await ha._get_consumption_statistics_by_tariff(db, PRM)
+    cout = await ha._get_cost_statistics_by_tariff(db, PRM, conso)
+    sommes = {
+        (unite, periode): sum(point["state"] for point in points)
+        for unite, series in (("kWh", conso), ("EUR", cout))
+        for periode, points in series.items()
+    }
+    assert sommes == pytest.approx({("kWh", "hc"): 88, ("kWh", "hp"): 32, ("EUR", "hc"): 12.64, ("EUR", "hp"): 7.36})
+
+
+# Coûts (total, HC, HP) du 11 novembre, des 2 et 1er novembre, des 31 et 30 octobre.
+JOURS_CARTE = [date(2026, 11, j) for j in (11, 2, 1)] + [date(2026, 10, j) for j in (31, 30)]
+ORDINAIRE = (4.96, 1.28, 3.68)
+REDUIT = (3.36, 3.36, 0)
+SEMAINE_OHM = (5.20, 1.36, 3.84)
+WEEKEND_OHM = (4.08, 4.08, 0)
+HIVER = (5.60, 1.44, 4.16)
+ETE = (4.16, 0.96, 3.20)
+
+
+@pytest.mark.parametrize(
+    "offre,attendus",
+    [
+        (EDF_HC, [REDUIT, ORDINAIRE, REDUIT, REDUIT, ORDINAIRE]),
+        ("Octopus Eco Fixe", [HIVER, HIVER, HIVER, ETE, ETE]),
+        ("LLUM", [HIVER, HIVER, HIVER, ETE, ETE]),
+        (SAISONS, [(4.32, 4.32, 0), (5.44, 1.80, 3.64), (4.32, 4.32, 0), (2.88, 2.88, 0), (4.32, 0.72, 3.60)]),
+        ("HC_HP", [ORDINAIRE] * 5),
+        (OHM, [SEMAINE_OHM, SEMAINE_OHM, WEEKEND_OHM, WEEKEND_OHM, SEMAINE_OHM]),
+    ],
+)
+async def test_carte_linky_changement_de_saison(db, monkeypatch, publication, offre, attendus):
+    hier = JOURS_CARTE[0]
+    figer(monkeypatch, hier + timedelta(days=1))
+    await installer(db, offre)
+    await releves(db, JOURS_CARTE)
+    ha = HomeAssistantExporter({})
+    await ha._export_linky_card_stats(MagicMock(), StatisticsService(db), db, PRM)
+    attributs = publication.await_args.kwargs["attributes"]
+    obtenus = {"daily_cost": attributs["daily_cost"]}
+    prix = {"daily_cost": attendus[0][0]}
+    for i, cle in enumerate(("dailyweek_cost", "dailyweek_costHC", "dailyweek_costHP")):
+        historique = attributs[cle].split(",")
+        for jour, couts in zip(JOURS_CARTE, attendus, strict=True):
+            libelle = f"{jour} {cle}"
+            obtenus[libelle] = float(historique[(hier - jour).days])
+            prix[libelle] = couts[i]
+    assert obtenus == pytest.approx(prix)
+
+
+@pytest.mark.parametrize("offre,samedi,semaine", [(NUIT, (24, 0), (30, 18)), (SAISONS, (6, 18), (12, 36))])
+async def test_sans_offre_choisie(db, offre, samedi, semaine):
+    """Seule l'option du PDL compte, même avec une offre Enercoop au catalogue."""
+    await installer(db, offre, "23h32-5h32", choisie=False)
+    await releves(db, [date(2026, 7, j) for j in (14, 18)])
+    ha = HomeAssistantExporter({})
+    resume = await ha._get_hp_hc_summary(db, PRM, date(2026, 7, 19))
+    assert (resume["yesterday_hc_kwh"], resume["yesterday_hp_kwh"]) == samedi
+    assert (resume["this_week_hc_kwh"], resume["this_week_hp_kwh"]) == semaine
+    conso = await ha._get_consumption_statistics_by_tariff(db, PRM)
+    assert await ha._get_cost_statistics_by_tariff(db, PRM, conso) == {}
+
+
+@pytest.mark.parametrize(
+    "offre,attendu",
+    [("Tempo", "00:00-06:00 22:00-24:00"), ("Zen Flex", "00:00-08:00 13:00-18:00 20:00-24:00")],
+)
+async def test_grilles_fixes_edf(db, offre, attendu):
+    await installer(db, offre, "23h32-5h32")
+    profil, plages, _ = await HomeAssistantExporter({})._get_pdl_contract_info(db, PRM)
+    for jour in (date(2026, 7, 14), date(2026, 7, 18)):
+        assert plages_du_jour(jour, profil, plages) == attendu
