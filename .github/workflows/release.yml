@@ -166,6 +166,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          # Le tag porte le commit chore(release) : sans lui, l'image s'annonce avec la version précédente,
+          # et un message « avant X » (MED-317) viserait les clients déjà en X
+          ref: refs/tags/${{ needs.release.outputs.new_release_version }}
 
       # Download pre-built frontend for faster Docker build
       - name: Download frontend build
