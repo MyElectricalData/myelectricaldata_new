@@ -914,6 +914,17 @@ async def is_privileged_contributor(user: User, db: AsyncSession) -> bool:
     return user.is_admin or await get_role_name(user, db) in ("admin", "moderator")
 
 
+def check_offer_identity(contribution_data: dict) -> ErrorDetail | None:
+    """Nom et type de l'offre, colonnes obligatoires : refus clair au lieu d'une erreur 500."""
+    for key, label in (("offer_name", "Le nom de l'offre"), ("offer_type", "Le type de l'offre")):
+        value = contribution_data.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return ErrorDetail(code="MISSING_FIELD", message=f"{label} est obligatoire")
+        if not isinstance(value, str):
+            return ErrorDetail(code="INVALID_FORMAT", message=f"{label} doit être un texte")
+    return None
+
+
 # Contribution endpoints
 @router.post("/contribute", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def create_contribution(
@@ -930,12 +941,16 @@ async def create_contribution(
     if not contribution_data.get("price_sheet_url") and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="Le lien vers la fiche des prix est obligatoire"))
 
+    identity_error = check_offer_identity(contribution_data)
+    if identity_error:
+        return APIResponse(success=False, error=identity_error)
+
     # Check if using new format (power_variants) or legacy format (power_kva)
     power_variants = contribution_data.get("power_variants")
     power_kva_legacy = contribution_data.get("power_kva")
 
     # Les suppressions (fournisseur ou offre obsolète) n'ont pas besoin de puissance
-    offer_name = contribution_data.get("offer_name", "")
+    offer_name = contribution_data["offer_name"]
     is_deletion = "[SUPPRESSION" in offer_name
     # Un fournisseur seul n'a ni offre ni puissance
     provider_only = is_provider_only(contribution_data.get("contribution_type"), offer_name)
@@ -1028,6 +1043,14 @@ async def create_contributions_batch(
     auto_approve = batch_data.get("auto_approve", False)
     if auto_approve and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="FORBIDDEN", message="L'application directe est réservée aux administrateurs et modérateurs"))
+
+    # Lus avant la boucle (réactivations, tri) : illisibles, ils arrêtent tout le lot, sans rien écrire
+    for i, offre in enumerate(contributions_list, 1):
+        if not isinstance(offre, dict):
+            return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message=f"Contribution {i} : un objet est attendu"))
+        for cle in ("offer_name", "valid_from"):
+            if not isinstance(offre.get(cle), str | None):
+                return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message=f"Contribution {i} : {cle} doit être un texte"))
 
     # Un nom ou une date à null se traite comme une clé absente (tri, réactivations, lecture)
     contributions_list = [
@@ -1179,12 +1202,16 @@ async def update_contribution(
     if not contribution_data.get("price_sheet_url") and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="Le lien vers la fiche des prix est obligatoire"))
 
+    identity_error = check_offer_identity(contribution_data)
+    if identity_error:
+        return APIResponse(success=False, error=identity_error)
+
     # Check if using new format (power_variants) or legacy format (power_kva)
     power_variants = contribution_data.get("power_variants")
     power_kva_legacy = contribution_data.get("power_kva")
 
     # Les suppressions (fournisseur ou offre obsolète) n'ont pas besoin de puissance
-    offer_name = contribution_data.get("offer_name", "")
+    offer_name = contribution_data["offer_name"]
     is_deletion = "[SUPPRESSION" in offer_name
     provider_only = is_provider_only(contribution_data.get("contribution_type", contribution.contribution_type), offer_name)
 
