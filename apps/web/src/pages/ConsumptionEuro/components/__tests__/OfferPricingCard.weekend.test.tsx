@@ -45,10 +45,10 @@ describe('OfferPricingCard : offre à tarif de week-end', () => {
     expect(screen.getByText(/En semaine, les heures creuses sont fixées par l'offre : 23h-6h\./)).toBeInTheDocument()
   })
 
-  it("précise qu'OHM peut fixer d'autres heures creuses et ne compte pas les jours fériés", () => {
-    afficher(ohm)
+  it.each(['OHM', 'Ohm Énergie'])("précise que %s peut fixer d'autres heures creuses et ne compte pas les jours fériés", providerName => {
+    afficher({ ...ohm, providerName })
     expect(prixDe('Week-end')).toBe('14.50 c€')
-    expect(screen.getByText(/OHM peut en fixer d'autres/)).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(`${providerName} peut en fixer d'autres`))).toBeInTheDocument()
     expect(screen.queryByText(/fériés/)).not.toBeInTheDocument()
   })
 

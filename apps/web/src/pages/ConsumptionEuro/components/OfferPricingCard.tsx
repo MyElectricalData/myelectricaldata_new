@@ -80,7 +80,6 @@ export function OfferPricingCard({
   const hasPeakDays = isSeasonal && Number(selectedOffer.peak_day_price) > 0
   // Offre à tarif de week-end (MED-306) : même règle que le calcul des coûts
   const weekendRule = weekendRuleOf(selectedOffer, selectedOffer.providerName)
-  const isOhmWeekend = weekendRule?.kind === 'hc' && weekendRule.weekday === 'meter' && selectedOffer.providerName?.trim().toLowerCase() === 'ohm'
   const isZenWeekendPlus = !!weekendRule && /week-?end plus/i.test(selectedOffer.name)
 
   // Format subscription for compact view
@@ -397,9 +396,9 @@ export function OfferPricingCard({
               ? " En semaine, les heures creuses sont fixées par l'offre : 23h-6h."
               : ' En semaine, les heures creuses sont celles de votre compteur.')}
           </p>
-          {isOhmWeekend && (
+          {weekendRule.meterIsDefault && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
-              Ce sont les heures creuses par défaut : OHM peut en fixer d'autres, indiquées dans votre contrat. Le coût réel peut alors différer.
+              Ce sont les heures creuses par défaut : {selectedOffer.providerName} peut en fixer d'autres, indiquées dans votre contrat. Le coût réel peut alors différer.
             </p>
           )}
           {isZenWeekendPlus && (

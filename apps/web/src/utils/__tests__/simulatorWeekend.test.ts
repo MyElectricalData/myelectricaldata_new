@@ -117,6 +117,15 @@ it.each([edfHc, enercoop, ohm])('$providerName applique le prix creux ordinaire 
   expect(resultat.energyCost).toBeCloseTo(1)
 })
 
+// Graphies de l'import du dépôt (import_github_offers.py) et du formulaire de contribution
+it.each(['OHM', ' ohm ', 'Ohm Énergie', 'OHM Energie'])('reconnaît OHM sous le nom « %s »', providerName => {
+  expect(bilan({ ...ohm, providerName }, semaine, compteurMidi).energyCost).toBeCloseTo(17.5)
+})
+
+it.each(['Énergie', 'Ohmega', 'La Belle Énergie'])('ne confond pas « %s » avec un fournisseur connu', providerName => {
+  expect(bilan({ ...enercoop, providerName }).energyCost).toBeCloseTo(19.5)
+})
+
 it.each([null, undefined])('applique la règle historique avec un fournisseur %s', providerName => {
   expect(bilan({ ...enercoop, providerName }).energyCost).toBeCloseTo(19.5)
 })

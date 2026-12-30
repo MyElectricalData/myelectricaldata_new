@@ -27,6 +27,8 @@ export interface WeekendRule {
   weekday: 'meter' | 'night'
   /** Jours fériés nationaux au prix réduit, comme le week-end */
   holidays: boolean
+  /** Heures creuses du compteur prises par défaut : le fournisseur peut en fixer d'autres */
+  meterIsDefault?: boolean
 }
 
 export interface WeekendContext {
@@ -68,8 +70,13 @@ const PROVIDER_RULES = new Map<string, WeekendRule>([
   ['enercoop|HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'night', holidays: true }],
   // Week-end : grille d'OHM du 04/09/2026, notes 2 et 3. Heures creuses du compteur par défaut (OHM peut en fixer
   // d'autres), week-end du samedi 0h au dimanche 23h59, jours fériés non cités
-  ['ohm|HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'meter', holidays: false }],
+  ['ohm|HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'meter', holidays: false, meterIsDefault: true }],
 ])
+
+/** Clé d'un fournisseur : « OHM », « Ohm Énergie » et « OHM Energie » (import, contributions) donnent « ohm ». */
+function providerKey(name: string | null | undefined): string {
+  return (name ?? '').normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '').replace(/energie$/, '')
+}
 
 /** Règle d'une offre à tarif de week-end, null pour les autres types d'offre. */
 export function weekendRuleOf(
@@ -77,8 +84,7 @@ export function weekendRuleOf(
   providerName: string | null | undefined,
 ): WeekendRule | null {
   const type = offer.offer_type ?? ''
-  const provider = (providerName ?? '').trim().toLowerCase()
-  return PROVIDER_RULES.get(`${provider}|${type}`) ?? DEFAULT_RULES.get(type) ?? null
+  return PROVIDER_RULES.get(`${providerKey(providerName)}|${type}`) ?? DEFAULT_RULES.get(type) ?? null
 }
 
 /** Jour (YYYY-MM-DD, jour de Paris) entièrement au prix réduit : samedi, dimanche et, selon l'offre, férié national. */

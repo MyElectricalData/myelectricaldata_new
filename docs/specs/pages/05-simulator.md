@@ -177,7 +177,7 @@ Le simulateur calcule sur les seuls jours présents en cache. `handleSimulation`
 
 ### Offres à tarif de week-end (MED-306)
 
-Calcul pur dans `apps/web/src/utils/simulatorWeekend.ts` (`weekendRuleOf`, `computeWeekendCost`), dont la règle sert aussi à la page Consommation (€). Elle dépend du **fournisseur et du type** : `HC_NUIT_WEEKEND` couvre Enercoop et OHM, qui n'ont pas la même.
+Calcul pur dans `apps/web/src/utils/simulatorWeekend.ts` (`weekendRuleOf`, `computeWeekendCost`), dont la règle sert aussi à la page Consommation (€). Elle dépend du **fournisseur et du type** : `HC_NUIT_WEEKEND` couvre Enercoop et OHM, qui n'ont pas la même. Le nom du fournisseur est comparé sans accent, casse, ponctuation ni « énergie » final (« OHM », « Ohm Énergie »).
 
 | Offre | Type | Semaine | Jours entiers au prix réduit | Source |
 | --- | --- | --- | --- | --- |
