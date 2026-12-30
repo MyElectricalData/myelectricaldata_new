@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { announcementsApi, type Announcement } from '@/api/announcements'
-import { dismiss, isDismissed, isDismissible } from '@/utils/announcementDismissal'
+import { dismiss, isDismissed, isDismissible, stillHides } from '@/utils/announcementDismissal'
 import AnnouncementCard from './AnnouncementCard'
 
 const keyOf = (announcement: Announcement) => `${announcement.id}:${announcement.revision}`
@@ -11,10 +11,12 @@ const keyOf = (announcement: Announcement) => `${announcement.id}:${announcement
  * Aucun état de chargement ni d'erreur : un bandeau indisponible ne doit pas gêner la page.
  */
 export default function AnnouncementBanner() {
-  // Fermés depuis cet affichage, pour le cas où le navigateur refuse le stockage
-  const [closed, setClosed] = useState<ReadonlySet<string>>(new Set())
+  // Instant des fermetures faites depuis cet affichage, pour le cas où le navigateur refuse le stockage
+  const [closed, setClosed] = useState<ReadonlyMap<string, number>>(new Map())
 
-  const { data } = useQuery({
+  // L'instant de la dernière lecture sert d'horloge. Le lire redessine le bandeau à chaque relecture, même
+  // d'une liste inchangée : un avertissement fermé revient ainsi dans un onglet resté ouvert
+  const { data, dataUpdatedAt: readAt } = useQuery({
     queryKey: ['announcements'],
     queryFn: async () => {
       const response = await announcementsApi.list()
@@ -27,12 +29,16 @@ export default function AnnouncementBanner() {
     refetchInterval: 60 * 60 * 1000,
   })
 
-  const visible = (data ?? []).filter((a) => !closed.has(keyOf(a)) && !isDismissed(a))
+  const visible = (data ?? []).filter((a) => {
+    const closedAt = closed.get(keyOf(a))
+    if (closedAt !== undefined && stillHides(a.severity, closedAt, readAt)) return false
+    return !isDismissed(a, readAt)
+  })
   if (visible.length === 0) return null
 
   const close = (announcement: Announcement) => {
     dismiss(announcement)
-    setClosed((previous) => new Set(previous).add(keyOf(announcement)))
+    setClosed((previous) => new Map(previous).set(keyOf(announcement), Date.now()))
   }
 
   return (

@@ -25,6 +25,11 @@ export function isDismissible(severity: string): boolean {
   return severity !== 'end_of_support'
 }
 
+/** Vrai tant qu'une fermeture faite à l'instant `at` masque encore un message de cette gravité */
+export function stillHides(severity: string, at: number, now: number = Date.now()): boolean {
+  return isDismissible(severity) && (severity !== 'warning' || now - at < WARNING_SNOOZE_MS)
+}
+
 export function dismiss(announcement: Dismissable, now: number = Date.now()): void {
   if (!isDismissible(announcement.severity)) return
   try {
@@ -36,8 +41,7 @@ export function dismiss(announcement: Dismissable, now: number = Date.now()): vo
 }
 
 export function isDismissed(announcement: Dismissable, now: number = Date.now()): boolean {
-  if (!isDismissible(announcement.severity)) return false
   const entry = read()[announcement.id]
   if (!entry || entry.revision !== announcement.revision) return false
-  return announcement.severity !== 'warning' || now - entry.at < WARNING_SNOOZE_MS
+  return stillHides(announcement.severity, entry.at, now)
 }

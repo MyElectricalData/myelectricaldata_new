@@ -366,3 +366,29 @@ print(json.dumps([r.path_format for r in routes if hasattr(r, "path_format")]))
     chemins = set(json.loads(resultat.stdout.splitlines()[-1]))
     attendus = {SITE, CLIENT, ADMIN} if serveur else {SITE}
     assert chemins & {SITE, CLIENT, ADMIN} == attendus
+
+
+async def test_identifiant_jamais_reutilise(banc):
+    """Le navigateur retient un message fermé par identifiant : SQLite ne doit pas le redonner au suivant."""
+    ancien = await banc.publier()
+    await banc.admin("DELETE", f"{ADMIN}/{ancien['id']}")
+    assert (await banc.publier())["id"] > ancien["id"]
+
+
+async def test_revision_apres_une_ecriture_concurrente(banc, monkeypatch):
+    """Deux contenus différents ne portent jamais la même révision, même lus au même instant."""
+    annonce = await banc.publier()
+    routes = import_module("src.routers.announcements")
+    lire = routes._get_or_404
+
+    async def lire_puis_un_autre_ecrit(db, identifiant):
+        ligne = await lire(db, identifiant)
+        async with banc.sessions() as autre:
+            concurrente = await lire(autre, identifiant)
+            concurrente.title, concurrente.revision = "Entre-temps", 2
+            await autre.commit()
+        return ligne
+
+    monkeypatch.setattr(routes, "_get_or_404", lire_puis_un_autre_ecrit)
+    reponse = await banc.admin("PUT", f"{ADMIN}/{annonce['id']}", {**MESSAGE, "title": "Report"})
+    assert reponse["revision"] == 3

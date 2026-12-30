@@ -18,6 +18,8 @@ class Announcement(Base, TimestampMixin):
     """
 
     __tablename__ = "announcements"
+    # SQLite redonnerait l'identifiant du dernier message supprimé : fermé dans un navigateur, le suivant n'y paraîtrait pas
+    __table_args__ = {"sqlite_autoincrement": True}
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     title: Mapped[str] = mapped_column(String(120), nullable=False)

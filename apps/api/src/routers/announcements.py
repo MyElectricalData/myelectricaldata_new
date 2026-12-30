@@ -119,7 +119,8 @@ async def replace(
     row = await _get_or_404(db, announcement_id)
     values = body.model_dump()
     if any(getattr(row, field) != values[field] for field in CONTENT_FIELDS):
-        row.revision += 1
+        # Calculée par la base : deux écritures simultanées ne donnent pas le même numéro à deux contenus
+        row.revision = Announcement.revision + 1
     for field, value in values.items():
         setattr(row, field, value)
     await db.commit()

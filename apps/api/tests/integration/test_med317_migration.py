@@ -82,6 +82,9 @@ async def test_aller_retour_sans_perte(url_base):
         assert apres == tables | {"announcements"}
         assert conserve == compte and tete != PARENT
         async with moteur.connect() as conn:
+            if moteur.dialect.name == "sqlite":  # sans AUTOINCREMENT, un identifiant supprimé est redonné
+                ddl = await conn.scalar(text("SELECT sql FROM sqlite_master WHERE name = 'announcements'"))
+                assert "AUTOINCREMENT" in ddl
             colonnes = await conn.run_sync(lambda c: inspect(c).get_columns("announcements"))
             assert {c["name"] for c in colonnes} == {
                 "id", "title", "body", "severity", "link", "before_version", "starts_at", "ends_at",

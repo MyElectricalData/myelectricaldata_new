@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -30,7 +30,7 @@ async function afficher() {
     expect(get).toHaveBeenCalledWith('announcements')
     expect(client.getQueryState(['announcements'])?.fetchStatus).toBe('idle')
   })
-  return vue
+  return { ...vue, client }
 }
 
 it('announcementsApi.list utilise le chemin relatif et conserve la réponse', async () => {
@@ -105,6 +105,22 @@ describe('Bandeau des annonces', () => {
     await afficher()
     expect(await screen.findAllByTestId('announcement')).toHaveLength(2)
     expect(screen.getByText(message.title)).toBeVisible()
+  })
+
+  it('ramène un avertissement fermé après sept jours dans un onglet resté ouvert', async () => {
+    const user = userEvent.setup()
+    const depart = Date.now()
+    const horloge = vi.spyOn(Date, 'now').mockReturnValue(depart)
+    get.mockResolvedValue(reponse({ ...message, severity: 'warning' }))
+    const { client } = await afficher()
+    await user.click(await screen.findByRole('button', fermer))
+    expect(screen.queryByTestId('announcement')).not.toBeInTheDocument()
+
+    // La liste relue est identique : seul le temps a passé
+    horloge.mockReturnValue(depart + 7 * 24 * 60 * 60 * 1000)
+    await act(() => client.refetchQueries({ queryKey: ['announcements'] }))
+    expect(await screen.findByTestId('announcement')).toHaveTextContent(message.title)
+    horloge.mockRestore()
   })
 
   it.each(['vide', 'erreur', 'échec'])('ne rend rien si la réponse est en état %s', async (cas) => {
