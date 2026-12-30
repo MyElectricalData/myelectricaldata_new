@@ -1,12 +1,13 @@
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, func, text, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
@@ -99,14 +100,123 @@ async def lock_contributions(db: AsyncSession, contribution_ids: list) -> set[st
     Verrous pris dans l'ordre des ids : deux lots qui se recoupent ne s'interbloquent pas. Un id illisible
     est écarté avant la requête, sinon son erreur annulerait tout le lot. Seuls les ids sont lus : relire
     ensuite chaque contribution avec populate_existing.
+
+    SQLite n'a pas de verrou de ligne : la transaction d'écriture du lot est ouverte ici. Sans elle, libérer
+    un point de sauvegarde vaut commit ; IMMEDIATE, car une écriture qui suit une lecture échoue sans attendre
+    si une autre connexion a écrit entre les deux. Même borne d'attente que PostgreSQL.
     """
     ids = {i for i in contribution_ids if isinstance(i, str) and is_searchable_text(i)}
     if not ids:
         return set()
+    if db.get_bind().dialect.name == "sqlite":
+        usual_wait = await db.scalar(text("PRAGMA busy_timeout"))
+        await db.execute(text(f"PRAGMA busy_timeout = {int(CONTRIBUTION_LOCK_WAIT_MS)}"))
+        try:
+            try:
+                await db.execute(text("BEGIN IMMEDIATE"))
+            finally:
+                # Réglage de la connexion, pas de la transaction : à rendre avant son retour au pool
+                await db.execute(text(f"PRAGMA busy_timeout = {int(usual_wait)}"))
+        except OperationalError as e:
+            if getattr(e.orig, "sqlite_errorname", None) != "SQLITE_BUSY":
+                raise
+            await db.rollback()
+            raise ContributionLockedError from e
     query = select(OfferContribution.id).where(OfferContribution.id.in_(ids)).order_by(OfferContribution.id)
     async with bounded_lock_wait(db):
         result = await db.execute(query.with_for_update())
     return set(result.scalars())
+
+
+class ContributionIgnoredError(Exception):
+    """Contribution d'un lot à laisser telle quelle (inconnue, déjà traitée, sans fournisseur) : pas un échec."""
+
+
+@dataclass(frozen=True)
+class DecidedOffer:
+    """Ce que les mails de décision citent d'une contribution, copié avant qu'un échec suivant du lot n'expire l'objet."""
+
+    offer_name: str
+    offer_type: str
+    created_at: datetime | None
+
+
+@dataclass
+class BatchOutcome:
+    """Bilan d'un lot, exact une fois le commit passé. `skipped` compte aussi les échecs, détaillés dans `errors`."""
+
+    processed: int = 0
+    skipped: int = 0
+    errors: list[dict[str, str]] = field(default_factory=list)
+    # Un seul mail par contributeur
+    by_contributor: dict[str, tuple[User, list[DecidedOffer]]] = field(default_factory=dict)
+
+    @property
+    def message(self) -> str:
+        message = f"{self.processed} contributions traitées"
+        ignored = self.skipped - len(self.errors)
+        if ignored > 0:
+            s = "s" if ignored > 1 else ""
+            message += f", {ignored} ignorée{s} (déjà traitée{s} ou invalide{s})"
+        if self.errors:
+            message += f", {len(self.errors)} en échec, toujours en attente"
+        return message
+
+
+async def decide_batch(
+    db: AsyncSession,
+    contribution_ids: list,
+    locked_ids: set[str],
+    decide: Callable[[OfferContribution], Awaitable[None]],
+    log_prefix: str,
+) -> BatchOutcome:
+    """Applique `decide` à chaque contribution d'un lot verrouillé, sans commit.
+
+    Un point de sauvegarde par contribution (MED-314) : son échec n'annule que ses écritures. Toute requête d'un
+    élément y reste, lecture comprise : en PostgreSQL, une erreur SQL au dehors annule le lot entier et le commit
+    n'écrit rien, sans erreur.
+
+    Lève une erreur si un échec a emporté la transaction du lot (point de sauvegarde refusé, disque plein en
+    SQLite, connexion perdue) : les contributions déjà comptées ne seraient pas écrites, l'appelant doit tout annuler.
+    """
+    outcome = BatchOutcome()
+    to_decide = set(locked_ids)
+    # Témoin de la transaction du lot : le libérer échoue si elle est perdue, en PostgreSQL comme en SQLite
+    await db.execute(text("SAVEPOINT batch_alive"))
+    for contribution_id in contribution_ids:
+        try:
+            async with db.begin_nested():
+                contribution = None
+                if isinstance(contribution_id, str) and contribution_id in to_decide:
+                    # Un id répété n'est pas retenté : il serait compté en échec et traité à la fois
+                    to_decide.remove(contribution_id)
+                    query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+                    result = await db.execute(query.execution_options(populate_existing=True))
+                    contribution = result.scalar_one_or_none()
+                if not contribution:
+                    raise ContributionIgnoredError("not found or repeated")
+                if contribution.status != "pending":
+                    raise ContributionIgnoredError(f"already reviewed (status: {contribution.status})")
+                await decide(contribution)
+                # get : pas de requête pour un contributeur déjà lu dans le lot, verrous tenus moins longtemps
+                contributor = await db.get(User, contribution.contributor_user_id)
+                offer = DecidedOffer(contribution.offer_name, contribution.offer_type, contribution.created_at)
+        except ContributionIgnoredError as e:
+            outcome.skipped += 1
+            logger.warning(f"{log_prefix} Contribution {contribution_id} {e}")
+            continue
+        except Exception as e:
+            logger.error(f"{log_prefix} Error processing contribution {contribution_id}: {str(e)}")
+            outcome.errors.append({"contribution_id": contribution_id, "error": str(e) or type(e).__name__})
+            outcome.skipped += 1
+            await db.execute(text("RELEASE SAVEPOINT batch_alive"))
+            await db.execute(text("SAVEPOINT batch_alive"))
+            continue
+        # Après la sortie du point de sauvegarde, qui envoie les écritures et peut encore échouer
+        outcome.processed += 1
+        if contributor:
+            outcome.by_contributor.setdefault(str(contributor.id), (contributor, []))[1].append(offer)
+    return outcome
 
 
 def contribution_offer_url(contribution: OfferContribution, log_prefix: str) -> str | None:
@@ -308,7 +418,7 @@ async def apply_new_offer_contribution(
       (id et PDL rattachés gardés, aucune clôture) ;
     - sinon : clôture de la grille précédente (sauf grille historique) puis création.
 
-    Tout est lu et validé avant la première écriture : le lot attrape une erreur sans rollback.
+    Tout est lu et validé avant la première écriture.
     """
     pricing = contribution.pricing_data or {}
     valid_to_date = None
@@ -322,7 +432,6 @@ async def apply_new_offer_contribution(
     historical = valid_to_date is not None
     valid_from = contribution.valid_from or datetime.now(UTC)
     name = clean_offer_name(contribution.offer_name)
-    # Avant toute écriture : le lot attrape l'erreur sans rollback
     await check_weekend_family(db, provider_id, name, contribution.offer_type)
     grids = contribution_grids(contribution)
     sheet_url = contribution_offer_url(contribution, log_prefix)
@@ -846,6 +955,20 @@ async def is_privileged_contributor(user: User, db: AsyncSession) -> bool:
     return user.is_admin or await get_role_name(user, db) in ("admin", "moderator")
 
 
+OFFER_IDENTITY = {"offer_name": "Le nom de l'offre", "offer_type": "Le type de l'offre"}
+
+
+def check_offer_identity(contribution_data: dict) -> ErrorDetail | None:
+    """Nom et type de l'offre, colonnes obligatoires : refus clair au lieu d'une erreur 500."""
+    for key, label in OFFER_IDENTITY.items():
+        value = contribution_data.get(key)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return ErrorDetail(code="MISSING_FIELD", message=f"{label} est obligatoire")
+        if not isinstance(value, str):
+            return ErrorDetail(code="INVALID_FORMAT", message=f"{label} doit être un texte")
+    return None
+
+
 # Contribution endpoints
 @router.post("/contribute", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def create_contribution(
@@ -862,12 +985,16 @@ async def create_contribution(
     if not contribution_data.get("price_sheet_url") and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="Le lien vers la fiche des prix est obligatoire"))
 
+    identity_error = check_offer_identity(contribution_data)
+    if identity_error:
+        return APIResponse(success=False, error=identity_error)
+
     # Check if using new format (power_variants) or legacy format (power_kva)
     power_variants = contribution_data.get("power_variants")
     power_kva_legacy = contribution_data.get("power_kva")
 
     # Les suppressions (fournisseur ou offre obsolète) n'ont pas besoin de puissance
-    offer_name = contribution_data.get("offer_name", "")
+    offer_name = contribution_data["offer_name"]
     is_deletion = "[SUPPRESSION" in offer_name
     # Un fournisseur seul n'a ni offre ni puissance
     provider_only = is_provider_only(contribution_data.get("contribution_type"), offer_name)
@@ -967,6 +1094,14 @@ async def create_contributions_batch(
     if auto_approve and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="FORBIDDEN", message="L'application directe est réservée aux administrateurs et modérateurs"))
 
+    # Lus avant la boucle (réactivations, tri) : illisibles, ils arrêtent tout le lot, sans rien écrire
+    for i, offre in enumerate(contributions_list, 1):
+        if not isinstance(offre, dict):
+            return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message=f"Contribution {i} : un objet est attendu"))
+        for cle in ("offer_name", "valid_from"):
+            if not isinstance(offre.get(cle), str | None):
+                return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message=f"Contribution {i} : {cle} doit être un texte"))
+
     # Un nom ou une date à null se traite comme une clé absente (tri, réactivations, lecture)
     contributions_list = [
         {cle: valeur for cle, valeur in offre.items() if valeur is not None or cle not in ("offer_name", "valid_from")}
@@ -1021,6 +1156,12 @@ async def create_contributions_batch(
                 if not isinstance(power_variants, list) or len(power_variants) == 0:
                     errors.append(f"Contribution {i + 1}: power_variants invalide")
                     continue
+
+            # Un type illisible ferait échouer le commit de tout le lot ; une clé absente est refusée à la construction
+            identity_error = check_offer_identity(contribution_data)
+            if identity_error and OFFER_IDENTITY.keys() <= contribution_data.keys():
+                errors.append(f"Contribution {i + 1}: {identity_error.message}")
+                continue
 
             # Vérifier que existing_offer_id existe en DB (sinon FK violation)
             raw_offer_id = contribution_data.get("existing_offer_id")
@@ -1119,12 +1260,16 @@ async def update_contribution(
     if not contribution_data.get("price_sheet_url") and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="Le lien vers la fiche des prix est obligatoire"))
 
+    identity_error = check_offer_identity(contribution_data)
+    if identity_error:
+        return APIResponse(success=False, error=identity_error)
+
     # Check if using new format (power_variants) or legacy format (power_kva)
     power_variants = contribution_data.get("power_variants")
     power_kva_legacy = contribution_data.get("power_kva")
 
     # Les suppressions (fournisseur ou offre obsolète) n'ont pas besoin de puissance
-    offer_name = contribution_data.get("offer_name", "")
+    offer_name = contribution_data["offer_name"]
     is_deletion = "[SUPPRESSION" in offer_name
     provider_only = is_provider_only(contribution_data.get("contribution_type", contribution.contribution_type), offer_name)
 
@@ -1167,8 +1312,8 @@ async def update_contribution(
     contribution.price_sheet_url = contribution_data.get("price_sheet_url") or ""  # colonne NOT NULL
     contribution.screenshot_url = contribution_data.get("screenshot_url")
     contribution.valid_from = parse_iso_datetime(contribution_data.get("valid_from"))  # Date de mise en service
-    for field, value in source_fields.items():
-        setattr(contribution, field, value)
+    for column, value in source_fields.items():
+        setattr(contribution, column, value)
 
     # Reset status to pending if it was rejected
     if contribution.status == "rejected":
@@ -1711,60 +1856,18 @@ async def bulk_approve_contributions(
     except ContributionLockedError:
         return contribution_locked_response()
 
-    processed = 0
-    skipped = 0
-    errors = []
-    email_errors = []
-    # Regrouper les contributions approuvées par contributeur pour envoyer 1 email par personne
-    approved_by_contributor: dict[str, tuple[User, list[OfferContribution]]] = {}
-
-    for contribution_id in contribution_ids:
-        try:
-            contribution = None
-            if isinstance(contribution_id, str) and contribution_id in locked_ids:
-                query = select(OfferContribution).where(OfferContribution.id == contribution_id)
-                result = await db.execute(query.execution_options(populate_existing=True))
-                contribution = result.scalar_one_or_none()
-
-            if not contribution:
-                skipped += 1
-                logger.warning(f"[BULK APPROVE] Contribution {contribution_id} not found")
-                continue
-
-            if contribution.status != "pending":
-                skipped += 1
-                logger.info(f"[BULK APPROVE] Contribution {contribution_id} already reviewed (status: {contribution.status})")
-                continue
-
-            has_provider = contribution.existing_provider_id or (
-                contribution.contribution_type == "NEW_PROVIDER" and contribution.provider_name
-            )
-            if not has_provider:
-                skipped += 1
-                logger.warning(f"[BULK APPROVE] Contribution {contribution_id} has no provider_id")
-                continue
-
-            # Même règle que l'approbation unitaire : fournisseur, grilles (variantes, doublon,
-            # grille du jour, clôture), mises à jour, suppressions et statut approuvé
-            await apply_contribution_changes(contribution, db, current_user.id)
-            processed += 1
-
-            # Collecter pour envoi groupé
-            contributor_result = await db.execute(select(User).where(User.id == contribution.contributor_user_id))
-            contributor = contributor_result.scalar_one_or_none()
-            if contributor:
-                user_id = str(contributor.id)
-                if user_id not in approved_by_contributor:
-                    approved_by_contributor[user_id] = (contributor, [])
-                approved_by_contributor[user_id][1].append(contribution)
-
-        except Exception as e:
-            logger.error(f"[BULK APPROVE] Error processing contribution {contribution_id}: {str(e)}")
-            errors.append({"contribution_id": contribution_id, "error": str(e)})
-            skipped += 1
-            continue
+    async def approve(contribution: OfferContribution) -> None:
+        has_provider = contribution.existing_provider_id or (
+            contribution.contribution_type == "NEW_PROVIDER" and contribution.provider_name
+        )
+        if not has_provider:
+            raise ContributionIgnoredError("has no provider_id")
+        # Même règle que l'approbation unitaire : fournisseur, grilles (variantes, doublon,
+        # grille du jour, clôture), mises à jour, suppressions et statut approuvé
+        await apply_contribution_changes(contribution, db, current_user.id)
 
     try:
+        outcome = await decide_batch(db, contribution_ids, locked_ids, approve, "[BULK APPROVE]")
         await db.commit()
     except Exception as e:
         await db.rollback()
@@ -1772,26 +1875,23 @@ async def bulk_approve_contributions(
         return APIResponse(success=False, error=ErrorDetail(code="DATABASE_ERROR", message=f"Failed to commit changes: {str(e)}"))
 
     # Envoyer un seul email groupé par contributeur (après le commit)
-    for user_id, (contributor, contributions_list) in approved_by_contributor.items():
+    email_errors = []
+    for contributor, contributions_list in outcome.by_contributor.values():
         try:
             await send_batch_approval_notification(contributions_list, contributor)
         except Exception as e:
             logger.error(f"[BULK APPROVE] Failed to send approval notification to {contributor.email}: {str(e)}")
             email_errors.append({"email": contributor.email, "count": len(contributions_list), "error": str(e)})
 
-    message = f"{processed} contributions traitées"
-    if skipped > 0:
-        message += f", {skipped} ignorée{'s' if skipped > 1 else ''} (déjà traitée{'s' if skipped > 1 else ''} ou invalide{'s' if skipped > 1 else ''})"
-
-    logger.info(f"[BULK APPROVE] {message} by admin {current_user.email}")
+    logger.info(f"[BULK APPROVE] {outcome.message} by admin {current_user.email}")
 
     return APIResponse(
         success=True,
         data={
-            "processed": processed,
-            "skipped": skipped,
-            "message": message,
-            "errors": errors if errors else None,
+            "processed": outcome.processed,
+            "skipped": outcome.skipped,
+            "message": outcome.message,
+            "errors": outcome.errors or None,
             "email_errors": email_errors if email_errors else None,
         }
     )
@@ -1821,55 +1921,14 @@ async def bulk_reject_contributions(
     except ContributionLockedError:
         return contribution_locked_response()
 
-    processed = 0
-    skipped = 0
-    email_errors = []
-    # Regrouper les contributions rejetées par contributeur pour envoyer 1 email par personne
-    rejected_by_contributor: dict[str, tuple[User, list[OfferContribution]]] = {}
-
-    for contribution_id in contribution_ids:
-        try:
-            contribution = None
-            if isinstance(contribution_id, str) and contribution_id in locked_ids:
-                query = select(OfferContribution).where(OfferContribution.id == contribution_id)
-                result = await db.execute(query.execution_options(populate_existing=True))
-                contribution = result.scalar_one_or_none()
-
-            if not contribution:
-                skipped += 1
-                logger.warning(f"[BULK REJECT] Contribution {contribution_id} not found")
-                continue
-
-            if contribution.status != "pending":
-                skipped += 1
-                logger.info(f"[BULK REJECT] Contribution {contribution_id} already reviewed (status: {contribution.status})")
-                continue
-
-            # Get the contributor to send them an email
-            contributor_result = await db.execute(select(User).where(User.id == contribution.contributor_user_id))
-            contributor = contributor_result.scalar_one_or_none()
-
-            # Mark contribution as rejected
-            contribution.status = "rejected"
-            contribution.reviewed_by = current_user.id
-            contribution.reviewed_at = datetime.now(UTC)
-            contribution.review_comment = reason
-
-            processed += 1
-
-            # Collecter pour envoi groupé
-            if contributor:
-                user_id = str(contributor.id)
-                if user_id not in rejected_by_contributor:
-                    rejected_by_contributor[user_id] = (contributor, [])
-                rejected_by_contributor[user_id][1].append(contribution)
-
-        except Exception as e:
-            logger.error(f"[BULK REJECT] Error processing contribution {contribution_id}: {str(e)}")
-            skipped += 1
-            continue
+    async def reject(contribution: OfferContribution) -> None:
+        contribution.status = "rejected"
+        contribution.reviewed_by = current_user.id
+        contribution.reviewed_at = datetime.now(UTC)
+        contribution.review_comment = reason
 
     try:
+        outcome = await decide_batch(db, contribution_ids, locked_ids, reject, "[BULK REJECT]")
         await db.commit()
     except Exception as e:
         await db.rollback()
@@ -1877,7 +1936,8 @@ async def bulk_reject_contributions(
         return APIResponse(success=False, error=ErrorDetail(code="DATABASE_ERROR", message=f"Failed to commit changes: {str(e)}"))
 
     # Envoyer un seul email groupé par contributeur (après le commit)
-    for user_id, (contributor, contributions_list) in rejected_by_contributor.items():
+    email_errors = []
+    for contributor, contributions_list in outcome.by_contributor.values():
         try:
             if len(contributions_list) == 1:
                 await send_rejection_notification(contributions_list[0], contributor, reason)
@@ -1887,18 +1947,15 @@ async def bulk_reject_contributions(
             logger.error(f"[BULK REJECT] Failed to send rejection notification to {contributor.email}: {str(e)}")
             email_errors.append({"email": contributor.email, "count": len(contributions_list), "error": str(e)})
 
-    message = f"{processed} contributions traitées"
-    if skipped > 0:
-        message += f", {skipped} ignorée{'s' if skipped > 1 else ''} (déjà traitée{'s' if skipped > 1 else ''})"
-
-    logger.info(f"[BULK REJECT] {message} by admin {current_user.email}")
+    logger.info(f"[BULK REJECT] {outcome.message} by admin {current_user.email}")
 
     return APIResponse(
         success=True,
         data={
-            "processed": processed,
-            "skipped": skipped,
-            "message": message,
+            "processed": outcome.processed,
+            "skipped": outcome.skipped,
+            "message": outcome.message,
+            "errors": outcome.errors or None,
             "email_errors": email_errors if email_errors else None,
         }
     )
@@ -2431,7 +2488,7 @@ MyElectricalData
             logger.error(f"[CONTRIBUTION] Erreur envoi batch à {admin_email}: {str(e)}")
 
 
-async def send_rejection_notification(contribution: OfferContribution, contributor: User, reason: str) -> None:
+async def send_rejection_notification(contribution: OfferContribution | DecidedOffer, contributor: User, reason: str) -> None:
     """Send email notification to contributor about rejection"""
     contributions_url = f"{settings.FRONTEND_URL}/contribute"
 
@@ -2519,7 +2576,7 @@ MyElectricalData - Base de données communautaire des offres d'électricité
 
 
 async def send_batch_rejection_notification(
-    contributions: list[OfferContribution], contributor: User, reason: str
+    contributions: list[DecidedOffer], contributor: User, reason: str
 ) -> None:
     """Envoie un seul email de rejet groupé pour plusieurs contributions d'un même contributeur."""
     contributions_url = f"{settings.FRONTEND_URL}/contribute"
@@ -2626,7 +2683,7 @@ MyElectricalData - Base de données communautaire des offres d'électricité
 
 
 async def send_batch_approval_notification(
-    contributions: list[OfferContribution], contributor: User
+    contributions: list[DecidedOffer], contributor: User
 ) -> None:
     """Envoie un seul email d'approbation groupé pour plusieurs contributions d'un même contributeur."""
     contributions_url = f"{settings.FRONTEND_URL}/contribute"

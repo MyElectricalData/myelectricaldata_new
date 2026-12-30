@@ -751,5 +751,8 @@ Response: { "created": 96, "errors": 0, "error_details": [], "message": "..." }
 - Tout compte non démo peut proposer. Sont privilégiés : `is_admin`, ou le rôle `admin` ou `moderator`.
 - `auto_approve: true` est réservé aux comptes privilégiés, sinon `FORBIDDEN`.
 - Le `price_sheet_url` du lot est obligatoire pour les autres comptes, même si chaque offre a le sien (`MISSING_FIELD`), sauf si toutes les offres sont des `[REACTIVATION]`.
+- `offer_name` et `offer_type` sont obligatoires à la création et à la modification : `MISSING_FIELD` si absents, null ou vides, `INVALID_FORMAT` si ce n'est pas du texte (MED-314).
+- Un lot est refusé en entier (`INVALID_FORMAT`, rien d'écrit) si un élément n'est pas un objet, ou si son `offer_name` ou sa `valid_from` n'est pas du texte. Un nom ou un type absent, vide, ou un type qui n'est pas du texte n'écarte que l'offre concernée (`error_details`). Limite connue : un `existing_provider_id` inconnu fait encore échouer tout le lot.
+- « Appliquer directement » annonce le nombre d'offres réellement appliquées. Les échecs, toujours en attente dans l'administration des contributions, sont signalés à part des offres ignorées (déjà traitées par quelqu'un d'autre, ou invalides).
 - Une offre du lot sans `price_sheet_url` (absent, null ou vide) prend celui du lot. Sans aucune fiche, la colonne reçoit une chaîne vide.
 - `offer_name` ou `valid_from` à null se traite comme une clé absente. Une offre sans nom est refusée dans `error_details`, les autres sont créées. Les offres sans date sont créées après les offres datées, dans l'ordre reçu.
