@@ -391,21 +391,17 @@ export function DetailedCurve({
 
       const isInRange = dayDate && dayDate <= yesterdayUTC && dayDate >= calendarStartUTC
 
-      // Check if data exists for this day
-      let hasData = false
-      if (isInRange && dayDate) {
-        const dateStr = dayDate.getFullYear() + '-' +
-                       String(dayDate.getMonth() + 1).padStart(2, '0') + '-' +
-                       String(dayDate.getDate()).padStart(2, '0')
-        hasData = cachedDays.has(dateStr)
-      }
-
-      const isSelected = dayDate !== null && dayDate.toISOString().slice(0, 10) === displayedDay
+      // La case est construite à minuit UTC : relue dans le fuseau du navigateur, elle désignerait la veille
+      // à l'ouest de Greenwich
+      const day = dayDate?.toISOString().slice(0, 10) ?? ''
+      const hasData = Boolean(isInRange) && cachedDays.has(day)
+      const isSelected = day !== '' && day === displayedDay
 
       calendarDays.push({
         dayNumber,
         isValidDay,
         isInRange,
+        day,
         hasData,
         isSelected,
         date: dayDate
@@ -460,24 +456,20 @@ export function DetailedCurve({
               disabled={!day.isValidDay || !day.hasData}
               onClick={() => {
                 if (day.date && day.hasData) {
-                  const clickedDateStr = day.date.getUTCFullYear() + '-' +
-                                        String(day.date.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                                        String(day.date.getUTCDate()).padStart(2, '0')
-
                   const daysDiff = Math.floor((yesterdayUTC.getTime() - day.date.getTime()) / (1000 * 60 * 60 * 24))
                   const newWeekOffset = Math.floor(daysDiff / 7)
 
-                  const currentDataIndex = detailByDayData.findIndex(d => d.date === clickedDateStr)
+                  const currentDataIndex = detailByDayData.findIndex(d => d.date === day.day)
 
                   if (currentDataIndex !== -1) {
                     setSelectedDetailDay(currentDataIndex)
                     setShowDatePicker(false)
-                    toast.success(`Date sélectionnée : ${day.date.toLocaleDateString('fr-FR')}`)
+                    toast.success(`Date sélectionnée : ${frenchDay(day.day)}`)
                   } else {
-                    setPendingDateSelection(clickedDateStr)
+                    setPendingDateSelection(day.day)
                     onWeekOffsetChange(newWeekOffset)
                     setShowDatePicker(false)
-                    toast.success(`Chargement de ${day.date.toLocaleDateString('fr-FR')}...`)
+                    toast.success(`Chargement de ${frenchDay(day.day)}...`)
                   }
                 }
               }}

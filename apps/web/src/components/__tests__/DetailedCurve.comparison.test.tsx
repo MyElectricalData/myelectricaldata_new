@@ -9,6 +9,8 @@ import { buildMeasure } from '@/utils/enedisMeasure'
 import { DetailedCurve } from '../DetailedCurve'
 
 vi.mock('@/hooks/useResponsiveDayCount', () => ({ useResponsiveDayCount: () => 7 }))
+const notify = vi.hoisted(() => ({ success: vi.fn() }))
+vi.mock('@/stores/notificationStore', () => ({ toast: notify }))
 
 type Point = { power: number; powerWeekAgo?: number; powerYearAgo?: number }
 const chart = vi.hoisted(() => ({ data: [] as Point[] }))
@@ -170,5 +172,38 @@ describe.each(pages)('$page, comparaisons du jour affiché', ({ Curve, prefix, g
     fireEvent.click(button(/24 décembre 2026/))
     const cells = screen.getAllByRole('button', { name: /^\d{1,2}$/ })
     expect(cells.filter(cell => cell.classList.contains('bg-primary-600')).map(cell => cell.textContent)).toEqual(['24'])
+  })
+
+  // Les cases sont construites à minuit UTC : relues dans le fuseau du navigateur, elles désignaient la veille
+  describe.each(['Europe/Paris', 'America/New_York', 'Pacific/Auckland'])('calendrier, navigateur à %s', zone => {
+    beforeEach(() => vi.stubEnv('TZ', zone))
+
+    const cells = () => screen.getAllByRole('button', { name: /^\d{1,2}$/ })
+    const cell = (day: number) => button(new RegExp(`^${day}$`))
+
+    it('sans le 26, seuls les jours qui ont une courbe sont sélectionnables', () => {
+      open(december.filter(date => date !== '2026-12-26'))
+      fireEvent.click(button(/29 décembre 2026/))
+      expect(cells().filter(item => !item.hasAttribute('disabled')).map(item => item.textContent))
+        .toEqual(['16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '27', '28', '29'])
+    })
+
+    it('un clic sélectionne le jour de la case et l’annonce à la même date', () => {
+      open(december.filter(date => date !== '2026-12-26'))
+      fireEvent.click(button(/29 décembre 2026/))
+      fireEvent.click(cell(27))
+      expectDay('power', '2026-12-27')
+      expect(notify.success).toHaveBeenLastCalledWith('Date sélectionnée : 27/12/2026')
+    })
+
+    it('un clic sur un jour en cache mais pas encore affiché demande ce jour-là', () => {
+      const measure = (days: string[]) => buildMeasure(days.flatMap(readings), { grandeurMetier, unite: 'W', pas: 'PT30M' })
+      client.setQueryData([prefix, pdl, 'lot'], { data: measure(december) })
+      render(<QueryClientProvider client={client}><Curve detailData={measure(december.slice(-7))} /></QueryClientProvider>)
+      fireEvent.click(button(/29 décembre 2026/))
+      fireEvent.click(cell(18))
+      expect(notify.success).toHaveBeenLastCalledWith('Chargement de 18/12/2026...')
+      expect(common.onWeekOffsetChange).toHaveBeenLastCalledWith(1)
+    })
   })
 })
