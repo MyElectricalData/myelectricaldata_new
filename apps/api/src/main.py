@@ -21,6 +21,7 @@ from .models.database import get_db, init_db
 from .routers import (
     accounts_router,
     admin_router,
+    announcements_router,
     consumption_france_router,
     ecowatt_router,
     enedis_router,
@@ -50,6 +51,7 @@ if settings.CLIENT_MODE:
     from .routers.accounts_client import router as accounts_client_router
     from .routers.enedis_client import router as enedis_client_router
     from .routers.debug import router as debug_router
+    from .routers.announcements_client import router as announcements_client_router
     from .scheduler import scheduler as sync_scheduler
     from .services.client_auth import get_or_create_local_user
     from .models.database import async_session_maker
@@ -341,6 +343,7 @@ if settings.CLIENT_MODE:
     app.include_router(consumption_france_router)  # France national data via gateway
     app.include_router(generation_forecast_router)  # Renewable generation via gateway
     app.include_router(debug_router)  # Rapport de debug (MED-251) : jamais en mode serveur (logs de la passerelle)
+    app.include_router(announcements_client_router)  # Bandeau d'information lu à la passerelle (MED-317)
 else:
     # Server mode: all routers
     app.include_router(accounts_router)
@@ -357,6 +360,7 @@ else:
     app.include_router(roles_router)
     app.include_router(logs_router)
     app.include_router(admin_rte_router)
+    app.include_router(announcements_router)
 
 
 # OpenAPI spec filtered by caller (MED-163): replaces FastAPI's built-in route, which serves the same
