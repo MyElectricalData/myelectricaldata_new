@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import type { ProductionAPIResponse, DetailAPIResponse } from '../types/production.types'
 import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
-import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
+import { analysisPeriodBlocks, isDayInRange, monthLabelOf } from '@/utils/historyRange'
 import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 
@@ -127,7 +127,7 @@ export function useProductionCalcs({
     const byMonth = Object.entries(monthlyData)
       .map(([month, value]) => ({
         month,
-        monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' }),
+        monthLabel: monthLabelOf(month, { year: 'numeric', month: 'short' }),
         production: Math.round(value),
       }))
       .sort((a, b) => a.month.localeCompare(b.month))
@@ -154,7 +154,7 @@ export function useProductionCalcs({
       const byMonth = Object.entries(periodMonths)
         .map(([month, value]) => ({
           month,
-          monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' }),
+          monthLabel: monthLabelOf(month, { year: 'numeric', month: 'short' }),
           production: Math.round(value),
         }))
         .sort((a, b) => a.month.localeCompare(b.month))

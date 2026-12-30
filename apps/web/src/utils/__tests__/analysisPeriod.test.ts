@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { analysisPeriodBlocks, analysisReferenceDate, overlayMonthsByNumber } from '../historyRange'
 
 // MED-38 : helper unique des périodes d'analyse (Consommation, HC/HP, Production, Consommation en euros, Bilan).
@@ -192,5 +192,22 @@ describe('overlayMonthsByNumber : courbes annuelles superposées par numéro de 
     expect(rows[0]).toMatchObject({ consumption_2026: 7, consumption_2025: 9 })
     expect(rows[1]).toMatchObject({ consumption_2026: 5 })
     expect(rows[1].consumption_2025).toBeUndefined()
+  })
+
+  // MED-319 : « 2000-03-01 » vaut minuit UTC, à l'ouest de Greenwich la courbe annuelle commençait en décembre
+  describe.each(['Europe/Paris', 'America/New_York', 'Pacific/Auckland'])('libellés depuis %s', (zone) => {
+    afterEach(() => vi.unstubAllEnvs())
+
+    it('chaque colonne porte le nom de son mois', () => {
+      vi.stubEnv('TZ', zone)
+      const months = Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0'))
+      const byMonth = months.map((month) => ({ month: `2026-${month}`, production: 1 }))
+      const rows = overlayMonthsByNumber([{ label: '2026', byMonth }], 'production', 'production')
+
+      expect(rows.map((row) => row.monthNum)).toEqual(months)
+      expect(rows.map((row) => row.monthLabel)).toEqual([
+        'janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.',
+      ])
+    })
   })
 })

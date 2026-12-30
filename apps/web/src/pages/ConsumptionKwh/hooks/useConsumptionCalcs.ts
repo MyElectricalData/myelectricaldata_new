@@ -6,7 +6,7 @@ import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
-import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
+import { analysisPeriodBlocks, isDayInRange, monthLabelOf } from '@/utils/historyRange'
 import type { ConsumptionAPIResponse, MaxPowerAPIResponse, DetailAPIResponse } from '../types/consumption.types'
 
 interface UseConsumptionCalcsProps {
@@ -37,10 +37,6 @@ function sortDayPoints<T extends { time: string }>(points: T[]): T[] {
     .sort((a, b) => (a.rank === b.rank ? a.point.time.localeCompare(b.point.time) : a.rank < b.rank ? -1 : 1))
     .map(({ point }) => point)
 }
-
-/** Libellé d'un mois YYYY-MM, sans passer par le fuseau du navigateur (à l'ouest de Greenwich : le mois d'avant) */
-const monthLabelOf = (month: string, options: Intl.DateTimeFormatOptions) =>
-  new Date(`${month}-01`).toLocaleDateString('fr-FR', { ...options, timeZone: 'UTC' })
 
 export function useConsumptionCalcs({
   consumptionData,

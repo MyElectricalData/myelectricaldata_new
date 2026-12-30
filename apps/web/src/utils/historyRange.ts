@@ -151,6 +151,10 @@ export function formatPeriodDay(date: Date): string {
   return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
 }
 
+/** Libellé d'un mois YYYY-MM, sans passer par le fuseau du navigateur (à l'ouest de Greenwich : le mois d'avant) */
+export const monthLabelOf = (month: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(`${month}-01`).toLocaleDateString('fr-FR', { ...options, timeZone: 'UTC' })
+
 /** Jours comparés au jour affiché d'une courbe : 7 jours avant, et la même date un an avant */
 export interface ComparedDays {
   week: string
@@ -233,7 +237,7 @@ export function overlayMonthsByNumber<M extends { month: string }>(
       let row = rows.get(monthNum)
       if (!row) {
         row = {
-          monthLabel: new Date(`2000-${monthNum}-01`).toLocaleDateString('fr-FR', { month: 'short' }),
+          monthLabel: monthLabelOf(monthData.month, { month: 'short' }),
           monthNum,
         }
         rows.set(monthNum, row)
