@@ -1,5 +1,24 @@
 # Changelog
 
+## [2.71.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.70.0...2.71.0) (2026-12-30)
+
+### Features
+
+* **api:** MED-298 / conventions tarifaires annoncées par l'API des offres ([#295](https://github.com/MyElectricalData/myelectricaldata_new/issues/295)) ([a9dad2f](https://github.com/MyElectricalData/myelectricaldata_new/commit/a9dad2f1a21c992695d9dce86b7bbbaa2238dfd1))
+
+### Bug Fixes
+
+* **api:** MED-307 / application directe refusée avant la lecture des offres ([2abbae8](https://github.com/MyElectricalData/myelectricaldata_new/commit/2abbae8ec7d61499309a3c3dbb6cf14530942b9a))
+* **api:** MED-307 / contributions et emprunt d'identité pour un compte à rôle sans is_admin ([068ddfe](https://github.com/MyElectricalData/myelectricaldata_new/commit/068ddfebaa1f215e986021a2ec4a7532d1d759a2))
+* **api:** MED-307 / fiche des prix absente ou nulle acceptée d'un compte privilégié ([352fd43](https://github.com/MyElectricalData/myelectricaldata_new/commit/352fd433dce9d82412fd39dd10a263bde95e5d9d))
+* **api:** MED-307 / fiche des prix nulle dans un lot de contributions ([ab7597d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab7597dd575ca5db6cee1963b18b2e65ca350ea4))
+* **api:** MED-307 / nom ou date nuls dans un lot de contributions ([34f1d3c](https://github.com/MyElectricalData/myelectricaldata_new/commit/34f1d3c447417d1f0797562d3276d8ac201d3783))
+* **api:** MED-312 / un lot relit le statut après le verrou, délai du serveur reconnu ([5a85c81](https://github.com/MyElectricalData/myelectricaldata_new/commit/5a85c81fe3c37313c977d11c1d8c9cbfcc015ca0))
+* **api:** MED-312 / une contribution n'est appliquée qu'une fois au catalogue ([82d29b2](https://github.com/MyElectricalData/myelectricaldata_new/commit/82d29b277c215c4663d90d7b2df13fc0aa131f80))
+* **web:** MED-312 / un refus de l'API ne s'affiche plus comme une réussite ([4b3bb0c](https://github.com/MyElectricalData/myelectricaldata_new/commit/4b3bb0cb0d9092cb46c0b81708917b3a5e195791))
+* **web:** MED-312 / une demande d'information refusée relit la liste ([ac6f8db](https://github.com/MyElectricalData/myelectricaldata_new/commit/ac6f8db38928a1bcc19d1bbe3d1e8a1c77a2c88f))
+* **web:** MED-312 / une suppression refusée affiche la raison donnée par l'API ([fd5378b](https://github.com/MyElectricalData/myelectricaldata_new/commit/fd5378b2cb5bbfefd61ec18f557579da70e9434d))
+
 ## [2.70.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.69.0...2.70.0) (2026-12-29)
 
 ### Features
