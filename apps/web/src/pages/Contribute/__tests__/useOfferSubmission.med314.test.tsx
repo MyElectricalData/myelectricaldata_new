@@ -10,7 +10,7 @@ const { energyApi, toast } = vi.hoisted(() => ({
     submitContributionBatch: vi.fn(),
     bulkApproveContributions: vi.fn(),
   },
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 vi.mock('@/api/energy', () => ({ energyApi }))
 vi.mock('@/stores/notificationStore', () => ({ toast }))
@@ -34,10 +34,10 @@ beforeEach(() => {
   })
 })
 
-async function appliquer(processed: number, echecs: string[]) {
+async function appliquer(processed: number, echecs: string[], ignorees = 0) {
   const errors = echecs.map(contribution_id => ({ contribution_id, error: 'Traitement impossible' }))
   energyApi.bulkApproveContributions.mockResolvedValue({
-    success: true, data: { processed, skipped: echecs.length, errors: errors.length ? errors : null },
+    success: true, data: { processed, skipped: echecs.length + ignorees, errors: errors.length ? errors : null },
   })
 
   const client = createTestQueryClient()
@@ -67,9 +67,23 @@ describe('Appliquer directement', () => {
     expect(toast.error.mock.calls[0]?.[0]).toMatch(/\b1\b\D*\bnon\s+appliquée/i)
   })
 
+  it('ne dit pas « non appliquée » d\'une contribution déjà approuvée par quelqu\'un d\'autre', async () => {
+    await appliquer(2, [], 1)
+    expect(toast.success.mock.calls[0]?.[0]).toMatch(/\b2\b\D*\bappliquée/i)
+    expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.warning.mock.calls[0]?.[0]).toMatch(/\b1\b\D*\bignorée.*déjà traitée/i)
+  })
+
+  it('sépare les échecs des contributions ignorées', async () => {
+    await appliquer(1, ['b'], 1)
+    expect(toast.error.mock.calls[0]?.[0]).toMatch(/\b1\b\D*\bnon\s+appliquée/i)
+    expect(toast.warning.mock.calls[0]?.[0]).toMatch(/\b1\b\D*\bignorée/i)
+  })
+
   it('annonce les trois modifications appliquées sans erreur', async () => {
     await appliquer(3, [])
     expect(toast.success.mock.calls[0]?.[0]).toMatch(/\b3\b\D*\bappliquée/i)
     expect(toast.error).not.toHaveBeenCalled()
+    expect(toast.warning).not.toHaveBeenCalled()
   })
 })

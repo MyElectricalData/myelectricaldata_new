@@ -299,14 +299,18 @@ export function useOfferSubmission(state: AllOffersState) {
           try {
             const approveResponse = await energyApi.bulkApproveContributions(contributionIds)
             if (approveResponse.success) {
-              // Le nombre réellement écrit, même nul ; le reste est créé et se retrouve dans l'administration
-              const { processed } = approveResponse.data as BulkDecisionResult
-              const notApplied = contributionIds.length - processed
+              // Le nombre réellement écrit, même nul. Un échec reste en attente ; une ignorée a pu être décidée entre-temps
+              const { processed, skipped, errors: failures } = approveResponse.data as BulkDecisionResult
+              const failed = failures?.length ?? 0
+              const ignored = skipped - failed
               if (processed > 0) {
                 toast.success(`${processed} modification(s) appliquée(s) directement !`)
               }
-              if (notApplied > 0) {
-                toast.error(`${notApplied} modification(s) non appliquée(s) : à vérifier dans l'administration des contributions`)
+              if (failed > 0) {
+                toast.error(`${failed} modification(s) non appliquée(s), toujours en attente dans l'administration des contributions`)
+              }
+              if (ignored > 0) {
+                toast.warning(`${ignored} modification(s) ignorée(s) : déjà traitée(s) ou invalide(s)`)
               }
             } else {
               toast.error('Erreur lors de l\'application directe des contributions')
