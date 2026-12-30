@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, it, expect } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { afterEach, beforeEach, describe, it, expect, onTestFinished } from 'vitest'
+import { cleanup, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { EnergyOffer } from '@/api/energy'
 import type { APIResponse, EnedisMeasure } from '@/types/api'
@@ -11,6 +11,8 @@ import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 // PR #221 (MED-127) : le coût moyen mensuel se calcule sur les JOURS COUVERTS par les données.
 // Une période glissante de 365 jours touche 13 mois du calendrier (deux mois partiels), mais ne
 // représente que 12 mois de données : diviser par le nombre de mois du calendrier sous-estimait de 8 %.
+
+declare const process: { env: { TZ?: string } }
 
 const PDL = '12345678901234'
 const MONTH_DAYS = 365.25 / 12
@@ -72,7 +74,10 @@ describe('useConsumptionEuroCalcs : moyennes sur les jours couverts (MED-127)', 
   // Périodes de 365 jours = année glissante : depuis MED-38 elles suivent la période d'analyse (Tempo par défaut)
   const originalPreset = useDatePreferencesStore.getState().preset
   beforeEach(() => useDatePreferencesStore.setState({ preset: 'rolling' }))
-  afterEach(() => useDatePreferencesStore.setState({ preset: originalPreset }))
+  afterEach(() => {
+    cleanup()
+    useDatePreferencesStore.setState({ preset: originalPreset })
+  })
 
   it("une période de 365 jours sur 13 mois du calendrier vaut 12 mois, pas 13", () => {
     // 14/11/2025 au 13/11/2026 : novembre 2025 et novembre 2026 sont deux mois partiels
@@ -129,8 +134,14 @@ describe('useConsumptionEuroCalcs : moyennes sur les jours couverts (MED-127)', 
   })
 
   it('courbe au pas de 30 min horodatée en début d\'intervalle (00:00 à 23:30) : aucun relevé perdu entre les périodes', () => {
-    // La passerelle recule chaque point de la courbe à DÉBUT d'intervalle (enedis_format.py) : le dernier relevé
-    // d'une journée est à 23:30. Instants réels pas à pas (changements d'heure compris : 46 ou 50 relevés ces jours-là)
+    const originalTZ = process.env.TZ
+    process.env.TZ = 'Europe/Paris'
+    onTestFinished(() => {
+      if (originalTZ === undefined) delete process.env.TZ
+      else process.env.TZ = originalTZ
+    })
+
+    // Début de créneau à l'heure de Paris, de 00:00 à 23:30, y compris les deux passages à 02:00 et 02:30.
     const WH = 100
     const readings: { date: string; value: number }[] = []
     const pad = (n: number) => String(n).padStart(2, '0')
@@ -144,10 +155,6 @@ describe('useConsumptionEuroCalcs : moyennes sur les jours couverts (MED-127)', 
 
     expect(recent.days).toBe(365)
     expect(previous.days).toBe(365)
-    // Avant le correctif, les relevés de 00:00 à 23:00 du premier jour de la période récente sortaient des deux
-    // Attendu : les instants distincts. Au passage à l'heure d'hiver, « 02:00 » et « 02:30 » sans décalage existent
-    // deux fois et le hook les dédoublonne par instant (comportement antérieur, hors MED-127)
-    const instants = new Set(readings.map((r) => new Date(r.date).toISOString())).size
-    expect(recent.totalKwh + previous.totalKwh).toBeCloseTo((instants * WH) / 1000, 6)
+    expect(recent.totalKwh + previous.totalKwh).toBeCloseTo((readings.length * WH) / 1000, 6)
   })
 })
