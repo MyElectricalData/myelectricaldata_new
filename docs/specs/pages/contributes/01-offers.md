@@ -744,3 +744,9 @@ Response: { "created": 96, "errors": 0, "error_details": [], "message": "..." }
 - Nouvelles puissances (`power_variants` sans `existing_offer_id`)
 - Suppressions de fournisseurs (`offer_name` contient `[SUPPRESSION FOURNISSEUR]`)
 - Offres obsoletes (`offer_name` contient `[SUPPRESSION]`, `power_kva: 0`)
+
+**Droits et champs facultatifs :**
+
+- Tout compte non démo peut proposer. Sont privilégiés : `is_admin`, ou le rôle `admin` ou `moderator`. Eux seuls peuvent omettre la fiche des prix et demander l'application directe (`auto_approve: true`, sinon `FORBIDDEN`).
+- Une offre du lot sans `price_sheet_url` (absent, null ou vide) prend celui du lot. Sans aucune fiche, la colonne reçoit une chaîne vide.
+- `offer_name` ou `valid_from` à null se traite comme une clé absente. Les offres sans date sont créées après les offres datées, dans l'ordre reçu.
