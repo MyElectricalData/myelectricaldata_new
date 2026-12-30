@@ -15,6 +15,7 @@ import { ejpSeasonOf, seasonColorsFetchStart, tempoColorsFetchStart, tempoDayOf 
 import {
   enercoopOffpeakRanges, hasPeakDayPrice, isEnercoopTwoSeasonsOffer, seasonalDayPrices, seasonalPeakDays, type SeasonalOffer,
 } from '@/utils/simulatorSeasonal'
+import { weekendDayPrices, weekendOffpeakRanges, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { gridForDay } from '@/utils/regulatedTariff'
 
 interface UseConsumptionEuroCalcsProps {
@@ -86,13 +87,6 @@ const getOfferPrices = (offer: EnergyOffer | null): { hcPrice: number; hpPrice: 
         hcPrice: parsePrice(offer.ejp_normal),
         hpPrice: parsePrice(offer.ejp_normal),
         basePrice: parsePrice(offer.ejp_normal)
-      }
-    case 'WEEKEND':
-      // Use weekday prices as default
-      return {
-        hcPrice: parsePrice(offer.hc_price),
-        hpPrice: parsePrice(offer.hp_price),
-        basePrice: parsePrice(offer.base_price)
       }
     case 'SEASONAL':
       // Prix d'hiver : repli de toSeasonalOffer, qui donne le prix de chaque saison (MED-304)
@@ -178,6 +172,11 @@ export function useConsumptionEuroCalcs({
   const isEnercoop = !!seasonalOffer && isEnercoopTwoSeasonsOffer(seasonalOffer, selectedOffer?.providerName)
   // Prix de jour de pointe (Pointe Mobile) : les jours rouges Tempo servent de jours de pointe
   const hasPeakDays = !!seasonalOffer && hasPeakDayPrice(seasonalOffer)
+  // Offres à tarif de week-end (MED-306) : jours au prix réduit et heures creuses, comme au simulateur
+  const weekendRule = useMemo(
+    () => (selectedOffer ? weekendRuleOf(selectedOffer, selectedOffer.providerName) : null),
+    [selectedOffer]
+  )
 
   // Relevés dédoublonnés et périodes analysées, hors du calcul des coûts (MED-273) : la fenêtre des couleurs Tempo
   // en dépend, et le calcul reprend exactement les mêmes périodes
@@ -187,11 +186,15 @@ export function useConsumptionEuroCalcs({
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
     // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293).
     // Enercoop 2 saisons : heures creuses de l'offre, selon la saison, les week-ends et les jours fériés (MED-304)
+    // Tarif de week-end : jours réduits entièrement en heures creuses, 23h-6h si le fournisseur les fixe (MED-306)
+    const meterRangesAt = offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
       : isEnercoop
         ? enercoopOffpeakRanges
-        : offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
+        : weekendRule
+          ? (day: string) => weekendOffpeakRanges(weekendRule, day) ?? meterRangesAt(day)
+          : meterRangesAt
 
     const allReadings: Array<{
       date: Date
@@ -276,7 +279,7 @@ export function useConsumptionEuroCalcs({
 
     if (periods.length === 0) return null
     return { periods }
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, isEnercoop, detailResponses, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, isEnercoop, weekendRule, detailResponses, preset, customDate])
 
   // Couleurs Tempo depuis la veille du début de la plus ancienne période analysée (MED-273, MED-269 : les relevés
   // de 0 h à 6 h de ce premier jour appartiennent au jour Tempo précédent) jusqu'à aujourd'hui. Une fenêtre fixe de
@@ -400,6 +403,10 @@ export function useConsumptionEuroCalcs({
           const seasonalPrices = seasonalDayPrices(seasonalOffer, dayKey, { isEnercoop, isPeakDay: peakDays.has(dayKey) })
           hcPrice = seasonalPrices.hcPrice
           hpPrice = seasonalPrices.hpPrice
+        } else if (weekendRule) {
+          const weekendPrices = weekendDayPrices(selectedOffer, weekendRule, dayKey)
+          hcPrice = weekendPrices.hcPrice
+          hpPrice = weekendPrices.hpPrice
         } else if (grid) {
           const gridPrices = getOfferPrices(grid)
           hcPrice = gridPrices.hcPrice
@@ -440,9 +447,9 @@ export function useConsumptionEuroCalcs({
         const data = monthlyData[monthKey]
         const totalKwh = data.hcKwh + data.hpKwh
 
-        // Tempo, Zen Flex, offres saisonnières et tarif réglementé : coûts calculés relevé par relevé (prix du jour)
+        // Tempo, Zen Flex, offres saisonnières, à tarif de week-end et tarif réglementé : coûts calculés relevé par relevé (prix du jour)
         // Autres types : calculés ici
-        const pricedPerReading = isTempo || isZenFlex || isRegulated || !!seasonalOffer
+        const pricedPerReading = isTempo || isZenFlex || isRegulated || !!seasonalOffer || !!weekendRule
         const hcCost = pricedPerReading ? data.hcCost : data.hcKwh * defaultPrices.hcPrice
         const hpCost = pricedPerReading ? data.hpCost : data.hpKwh * defaultPrices.hpPrice
         const consumptionCost = hcCost + hpCost
@@ -507,7 +514,7 @@ export function useConsumptionEuroCalcs({
     }) // Période gardée même entièrement sans couleur Tempo : le bandeau dit pourquoi elle est à zéro
 
     return result
-  }, [selectedOffer, regulatedGrids, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar, seasonalOffer, isEnercoop, hasPeakDays, peakDays])
+  }, [selectedOffer, regulatedGrids, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar, seasonalOffer, isEnercoop, hasPeakDays, peakDays, weekendRule])
 
   return {
     yearlyCosts
