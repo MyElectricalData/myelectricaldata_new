@@ -373,7 +373,7 @@ sur les deux, et dans les exports du client.
 
 ### Jour et heure de Paris (MED-313)
 
-Répartitions HC/HP, courbe détaillée et ses comparaisons (prop `isParisTime` de `DetailedCurve`, absente en Production) lisent le jour et l'heure de Paris (`zenFlexDateKey`, `zenFlexClock`), jamais ceux
+Répartitions HC/HP, courbe détaillée et ses comparaisons (celles de la page Production aussi, MED-319) lisent le jour et l'heure de Paris (`zenFlexDateKey`, `zenFlexClock`), jamais ceux
 du navigateur : `getHours` et `getMonth` classaient mal des relevés depuis un autre fuseau. Les libellés de mois et le rang
 des mois sont calculés en UTC à partir de `YYYY-MM`. Le jour du passage à l'heure d'hiver, le second passage à 2 h suit le
 premier sur la courbe et dans son export. Les pics de puissance et les sélecteurs de dates suivent encore le
