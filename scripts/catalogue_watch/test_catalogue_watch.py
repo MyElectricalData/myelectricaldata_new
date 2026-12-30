@@ -118,7 +118,7 @@ def test_chaque_prix_du_kwh_compte(champ):
 
 @pytest.mark.parametrize(
     "prix,voisin",
-    [("0.20160", "10.20160"), ("0,2016", "0,20161"), ("20,16", "120,16"), ("20.1600", "20.16001"), ("20,16", "20,165")],
+    [("0.20160", "10.20160"), ("0,2016", "0,20161"), ("20,16", "120,16"), ("20.1600", "20.1606"), ("20,16", "20,165")],
 )
 def test_euros_ou_centimes_sans_abonnement(prix, voisin):
     assert not controle({PDF: grille(prix)}).signals
@@ -126,7 +126,11 @@ def test_euros_ou_centimes_sans_abonnement(prix, voisin):
 
 
 @pytest.mark.parametrize(
-    "prix,egal", [("0,201604", True), ("0,201595", True), ("0,201606", False), ("0,201594", False)]
+    "prix,egal",
+    [
+        *[("0,201604", True), ("0,201595", True), ("0,201606", False), ("0,201594", False)],
+        *[("20,1604", True), ("20,1595", True), ("20,1606", False), ("20,1594", False)],
+    ],
 )
 def test_document_plus_precis_que_le_catalogue(prix, egal):
     # ALPIQ publie six décimales, le catalogue en garde cinq
@@ -140,6 +144,11 @@ def test_texte_sans_aucun_prix_a_lire_a_la_main(nombres):
     assert unique(rapport, cw.MANUAL).reason == "image"
     assert (rapport.documents, rapport.documents_read) == (2, 1)
     unique(controle({PDF: grille(nombres + " 0,312")}), cw.NEW_EDITION)
+
+
+def test_nombre_demesure_sans_effet():
+    # Un identifiant de 24 chiffres faisait échouer tout le passage
+    assert not controle({PDF: grille(f"0,2016 {'1' * 24} 0,{'1' * 40}")}).signals
 
 
 @pytest.mark.parametrize("champ", ["price_updated_at", "created_at", "valid_from"])
@@ -166,6 +175,34 @@ def test_offres_en_cours_seulement(exclusion):
     assert lire.appels == [PDF]
     signal = unique(controle(lire, [offre(), autre]), cw.NEW_EDITION)
     assert (signal.affected, signal.total) == (1, 2)
+
+
+A_VENIR = {"id": "2", "valid_from": "2099-01-01T00:00:00Z", "base_price": "0.31200"}
+
+
+def test_grille_a_venir_ni_controlee_ni_signalee_comme_neuve():
+    # La grille en vigueur reste en ligne : celle de janvier, déjà saisie, ne compte ni en prix ni en date
+    lire = faux_web({PDF: grille(), AUTRE: grille("0,312")})
+    assert controle(lire, [offre(), offre(**A_VENIR, offer_url=AUTRE)]) == cw.Report((), 1, 1)
+    assert lire.appels == [PDF]
+    # Le fournisseur publie janvier à la même adresse : nous l'avons déjà
+    web = {PDF: grille("0,312")}
+    assert not controle(web, [offre(), offre(**A_VENIR)]).signals
+    # Une autre puissance n'est pas couverte par cette saisie
+    signal = unique(controle(web, [offre(), offre(**A_VENIR, power_kva=9)]), cw.NEW_EDITION)
+    assert (signal.affected, signal.total) == (1, 1)
+    unique(controle(web, [offre(), offre(**A_VENIR | {"base_price": "0.31300"})]), cw.NEW_EDITION)
+
+
+@pytest.mark.parametrize("cle,url", [("offer_pages", PAGE), ("grid_pages", LISTE)])
+@pytest.mark.parametrize("adresse", [AUTRE, "https://alpha.example/ancienne.pdf"])
+def test_page_qui_lie_une_grille_a_venir_deja_saisie(cle, url, adresse):
+    web = {PDF: grille(), url: cw.Response(200, f'<a href="{AUTRE}">A</a>'.encode()), AUTRE: grille("0,312 13,47")}
+    config = {cle: [PAGE_OFFRE | {"url": url, "links": "b.pdf$"}]}
+    lire = faux_web(web)
+    assert not controle(lire, [offre(), offre(**A_VENIR, offer_url=adresse)], **config).signals
+    assert (AUTRE in lire.appels) == (adresse != AUTRE)
+    assert len(controle(web, **config).signals) == 1
 
 
 RETRAIT = "L'offre Standard Fixe n'est plus disponible"
@@ -196,6 +233,8 @@ def test_retrait_visible_de_toute_la_grille(phrase):
         f"<script>{RETRAIT}</script>",
         f"<template>{RETRAIT}</template>",
         f"<!-- {RETRAIT} -->",
+        f"<p hidden>{RETRAIT}</p>",
+        f'<div style="color: red; display : none"><div>Autre</div>{RETRAIT}</div>',
         "Autres offres",
     ],
 )
@@ -205,6 +244,38 @@ def test_seul_le_retrait_explicite_et_visible_compte(contenu):
 
     assert not lire(contenu).signals
     unique(lire(RETRAIT), cw.WITHDRAWN)
+
+
+@pytest.mark.parametrize("avant", ["<p hidden>x</p>", "<input hidden>", "<div hidden><div/>x</div>", "<svg hidden/>"])
+def test_element_masque_referme(avant):
+    web = {PDF: grille(), PAGE: cw.Response(200, f"{avant}<p>{RETRAIT}</p>".encode())}
+    unique(controle(web, offer_pages=[PAGE_OFFRE]), cw.WITHDRAWN)
+
+
+def test_page_de_l_offre_lie_une_nouvelle_grille():
+    # TotalEnergies : l'ancien PDF reste en ligne, la page lie le nouveau
+    html = f'<a href="{PDF}">A</a><a href="b.pdf">B</a><a href="cgv.pdf">C</a><a href="http://[x">D</a>'
+    web = {PDF: grille(), PAGE: cw.Response(200, html.encode()), AUTRE: grille("0,312 13,47")}
+    pages = [PAGE_OFFRE | {"links": r"/[ab]\.pdf$"}]
+    # La saisie récente d'une autre offre du fournisseur ne cache rien
+    offres = [offre(), offre(id="2", name="Azur", created_at=APRES)]
+    lire = faux_web(web)
+    attendu = cw.Signal(cw.NEW_ADDRESS, ALPHA, NOM, 1, 1, AUTRE, DEPOT.date())
+    assert unique(controle(lire, offres, offer_pages=pages), cw.NEW_ADDRESS) == attendu
+    assert sorted(lire.appels) == sorted(web)
+    assert not controle(web, offres, offer_pages=[PAGE_OFFRE]).signals
+    for ecart in (grille("0,2016 13,47"), grille("0,312", AVANT), grille("0,312", None)):
+        rapport = controle(web | {AUTRE: ecart}, offres, offer_pages=pages)
+        assert not rapport.signals and rapport.set_aside == 1
+    assert unique(controle(web | {AUTRE: cw.Response(404)}, offres, offer_pages=pages), cw.MANUAL).url == AUTRE
+
+
+def test_deux_nouvelles_grilles_sans_double_compte():
+    html = '<a href="b.pdf">B</a><a href="c.pdf">C</a>'
+    web = {PDF: grille(), PAGE: cw.Response(200, html.encode()), AUTRE: grille("0,312")}
+    web["https://alpha.example/c.pdf"] = grille("0,313")
+    signal = unique(controle(web, offer_pages=[PAGE_OFFRE | {"links": "pdf$"}]), cw.NEW_ADDRESS)
+    assert (signal.affected, signal.total, signal.url) == (1, 1, AUTRE)
 
 
 def test_page_disparue():
@@ -241,11 +312,10 @@ def test_page_illisible_jamais_passee_sous_silence(cle, url, reponse, motif):
 
 
 @pytest.mark.parametrize("lien", ["elec.pdf", LISTE + "elec.pdf"])
-@pytest.mark.parametrize("ecart", [grille("0,312", AVANT), grille("0,312", None), grille()])
-def test_nouvelle_grille_du_fournisseur(lien, ecart):
+def test_nouvelle_grille_du_fournisseur(lien):
     config = [{"provider": ALPHA, "url": LISTE, "links": r"^https://alpha\.example/grilles/elec.*\.pdf$"}]
     cite = LISTE + "elec-citee.pdf"
-    html = f'<a href="{lien}">A</a><a href="{cite}">B</a><a href="gaz.pdf">C</a>'
+    html = f'<a href="{lien}">A</a><a href="{cite}">B</a><a href="gaz.pdf">C</a><a href="http://[x">D</a>'
     offres = [offre(offer_url=cite), offre(id="2", name="Azur", provider_id="b", offer_url=AUTRE, created_at=APRES)]
     url = LISTE + "elec.pdf"
     web = {LISTE: cw.Response(200, html.encode()), cite: grille(), AUTRE: grille(), url: grille("0,312")}
@@ -254,11 +324,24 @@ def test_nouvelle_grille_du_fournisseur(lien, ecart):
     assert (rapport.documents, rapport.documents_read, rapport.set_aside) == (2, 2, 0)
     assert unique(rapport, cw.NEW_GRID) == cw.Signal(cw.NEW_GRID, ALPHA, "elec.pdf", 0, 0, url, DEPOT.date())
     assert sorted(lire.appels) == sorted(web)
-    ignore = controle(web | {url: ecart}, offres, grid_pages=config)
+    ignore = controle(web | {url: grille()}, offres, grid_pages=config)
     assert not ignore.signals and ignore.set_aside == 1
+    # Ni la saisie récente d'une autre offre, ni un dépôt ancien ou sans date ne cachent une grille jamais saisie
     offres[1].update(provider_id="a")
-    tardif = controle(web, offres, grid_pages=config)
-    assert not tardif.signals and tardif.set_aside == 1
+    for depot in (DEPOT, AVANT, None):
+        rapport = controle(web | {url: grille("0,312", depot)}, offres, grid_pages=config)
+        assert unique(rapport, cw.NEW_GRID).deposited == (depot and depot.date())
+
+
+@pytest.mark.parametrize("depot,neuve", [(DEPOT, True), (AVANT, False), (None, False)])
+def test_autre_adresse_du_meme_fichier(depot, neuve):
+    # OHM range chaque édition par mois sous le même nom : une plus ancienne encore liée n'est pas nouvelle
+    citee, liee = LISTE + "2026/03/ELEC-Eco.pdf", LISTE + "2026/06/elec-eco.pdf"
+    web = {citee: grille(), LISTE: cw.Response(200, f'<a href="{liee}">A</a>'.encode()), liee: grille("0,312", depot)}
+    offres = [offre(offer_url=citee), offre(id="2", name="Azur", offer_url=None, created_at=APRES)]
+    rapport = controle(web, offres, grid_pages=[{"provider": ALPHA, "url": LISTE, "links": "pdf$"}])
+    assert [s.kind for s in rapport.signals] == [cw.NEW_GRID] * neuve + [cw.MANUAL]
+    assert rapport.set_aside == (not neuve)
 
 
 def test_grille_liee_par_deux_pages_comptee_une_fois():
@@ -279,7 +362,32 @@ def test_redirection_suivie_mais_jamais_vers_un_site_exclu():
     assert unique(controle(lire, never_contact=interdit), cw.MANUAL).reason == "refused"
     assert lire.appels == [PDF]
     boucle = faux_web({PDF: cw.Response(302, location=PDF)})
-    assert unique(controle(boucle), cw.MANUAL).reason == "unreachable" and len(boucle.appels) < 10
+    assert unique(controle(boucle), cw.MANUAL).reason == "unreachable" and boucle.appels == [PDF]
+    # Une adresse atteinte par rebond et citée par ailleurs n'est lue qu'une fois
+    lire = faux_web(web)
+    assert controle(lire, [offre(), offre(id="2", name="Azur", offer_url=AUTRE)]).documents_read == 2
+    assert sorted(lire.appels) == [PDF, AUTRE]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://exclu.example/prix/a.pdf",
+        "https://EXCLU.example/prix/a.pdf",
+        "https://www.exclu.example./prix/a.pdf",
+        "https://exclu.example:443//prix/a.pdf",
+        "https://exclu.example/autre/../%70rix/a.pdf",
+    ],
+)
+def test_site_exclu_sous_toutes_ses_ecritures(url):
+    interdit = [{"prefix": "https://exclu.example/prix", "seen": "403"}]
+    lire = faux_web({url: grille(), PDF: cw.Response(302, location=url)})
+    for cite in (url, PDF):
+        assert unique(controle(lire, [offre(offer_url=cite)], never_contact=interdit), cw.MANUAL).reason == "refused"
+    assert lire.appels == [PDF]
+    # Le reste du site et ses sous-domaines se lisent
+    for libre in ("https://exclu.example/pdf/a.pdf", "https://cdn.exclu.example/prix/a.pdf"):
+        assert not controle({libre: grille()}, [offre(offer_url=libre)], never_contact=interdit).signals
 
 
 @pytest.mark.parametrize(
@@ -512,7 +620,8 @@ def test_ligne_du_signal(nature, libelle):
     texte = cw.render(cw.Report((signal,), 4, 3), JOUR)
     (ligne,) = [ligne for ligne in texte.splitlines() if signal.offer in ligne]
     assert all(mot in ligne for mot in (libelle, ALPHA, signal.url))
-    assert f"{signal.affected} offres sur {signal.total}" in ligne
+    assert ("offres sur" in ligne) == (nature != cw.NEW_GRID)
+    assert nature == cw.NEW_GRID or f"{signal.affected} offres sur {signal.total}" in ligne
 
 
 @pytest.mark.parametrize(
@@ -766,8 +875,15 @@ def publier(tmp_path, *args, numero="", echec="", sortie="issue"):
     )
     faux.chmod(0o755)
     env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "CATALOGUE_WATCH_OUTPUT": sortie}
+    env["GITHUB_STEP_SUMMARY"] = str(tmp_path / "resume.md")
     fini = subprocess.run([DOSSIER / "publish.sh", *args], env=env, capture_output=True, text=True)
     return fini.returncode, journal.read_text().splitlines() if journal.exists() else []
+
+
+def rapport(tmp_path):
+    fichier = tmp_path / "rapport.md"
+    fichier.write_text("LISTE\n")
+    return str(fichier)
 
 
 @pytest.mark.parametrize(
@@ -780,11 +896,12 @@ def publier(tmp_path, *args, numero="", echec="", sortie="issue"):
     ],
 )
 def test_une_seule_issue_et_commentaire_si_changement(tmp_path, numero, change, attendu):
-    assert publier(tmp_path, "send", "rapport.md", change, numero=numero) == (0, attendu)
+    assert publier(tmp_path, "send", rapport(tmp_path), change, numero=numero) == (0, attendu)
+    assert (tmp_path / "resume.md").read_text() == "LISTE\n"
 
 
 def test_commentaire_en_echec_garde_l_ancien_rapport(tmp_path):
-    code, appels = publier(tmp_path, "send", "rapport.md", "true", numero="7", echec="comment")
+    code, appels = publier(tmp_path, "send", rapport(tmp_path), "true", numero="7", echec="comment")
     assert code != 0 and appels == ["issue list", "issue comment"]
 
 
@@ -794,11 +911,14 @@ def test_rapport_precedent(tmp_path):
     assert publier(tmp_path, "previous", str(fichier), numero="7")[0] == 0 and fichier.read_text() == "corps\n"
 
 
-@pytest.mark.parametrize("sortie", ["", "slack"])
-def test_sortie_non_choisie_ne_publie_rien(tmp_path, sortie):
-    for args in (["previous", str(tmp_path / "p.md")], ["send", "rapport.md", "true"]):
-        code, appels = publier(tmp_path, *args, sortie=sortie)
-        assert code == 1 and not appels
+def test_sortie_non_choisie_rapport_dans_le_resume_seulement(tmp_path):
+    assert publier(tmp_path, "previous", str(tmp_path / "p.md"), sortie="") == (0, [])
+    assert publier(tmp_path, "send", rapport(tmp_path), "true", sortie="") == (0, [])
+    assert (tmp_path / "resume.md").read_text().startswith("LISTE\n")
+
+
+def test_sortie_inconnue_refusee_avant_toute_lecture(tmp_path):
+    assert publier(tmp_path, "previous", str(tmp_path / "p.md"), sortie="slack") == (1, [])
 
 
 def test_table_des_pages():
@@ -810,6 +930,13 @@ def test_table_des_pages():
     # Octopus : pages de vente à ouvrir à la main, jamais par l'outil
     octopus = [page["url"] for page in config["offer_pages"] if page["provider"] == "Octopus"]
     assert len(octopus) == 5 and all(url.startswith(exclus) for url in octopus)
+    total = [page for page in config["offer_pages"] if page["provider"] == "TotalEnergies"]
+    racine = "https://www.totalenergies.fr/fileadmin/Digital/"
+    grilles = ("Documents-contractuels/GT/X_PART_1.pdf", "Groupe/PDF/x/Tarifs_TotalEnergies/fr/grille-x.pdf")
+    assert len(total) == 5
+    for page in total:
+        assert all(re.search(page["links"], racine + chemin) for chemin in grilles)
+        assert not re.search(page["links"], racine + "Documents-contractuels/CGV/Conditions.pdf")
     for page in config["grid_pages"]:
         assert re.search(page["links"], "https://ohm-energie.com/grilles/elec/2026/12/ELEC-X.pdf")
         assert not re.search(page["links"], "https://ohm-energie.com/grilles/gaz/2026/12/GAZ-X.pdf")

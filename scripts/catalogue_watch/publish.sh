@@ -8,11 +8,19 @@ set -euo pipefail
 LABEL=catalogue-grilles
 TITLE="Catalogue : grilles à vérifier"
 
-# Destination non choisie : échouer avant de solliciter les fournisseurs, et ne rien publier
-if [ "${CATALOGUE_WATCH_OUTPUT:-}" != issue ]; then
-  echo "::error::Sortie non choisie : variable de dépôt CATALOGUE_WATCH_OUTPUT à « issue »"
-  exit 1
-fi
+case "${CATALOGUE_WATCH_OUTPUT:-}" in
+  issue) ;;
+  "")
+    # Destination non choisie : le contrôle tourne, son rapport reste dans le résumé du passage
+    [ "$1" = send ] && cat "$2" >> "$GITHUB_STEP_SUMMARY"
+    echo "::notice::Rien de publié : variable de dépôt CATALOGUE_WATCH_OUTPUT absente"
+    exit 0
+    ;;
+  *)
+    echo "::error::CATALOGUE_WATCH_OUTPUT inconnue : « issue », ou variable absente"
+    exit 1
+    ;;
+esac
 
 # Seul un mainteneur pose un label : l'issue d'un inconnu ne peut pas être prise pour la nôtre
 open_issue() {
@@ -27,6 +35,7 @@ case "$1" in
     fi
     ;;
   send)
+    cat "$2" >> "$GITHUB_STEP_SUMMARY"
     number=$(open_issue)
     if [ -n "$number" ]; then
       # Commentaire d'abord : s'il échoue, l'ancien rapport reste et le changement sera signalé au passage suivant

@@ -10,27 +10,32 @@
     {
       "provider": "TotalEnergies",
       "offer": "Standard Fixe Electricité",
-      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-standard-fixe-electricite"
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-standard-fixe-electricite",
+      "links": "^https://www\\.totalenergies\\.fr/fileadmin/.+/(GT|Tarifs_TotalEnergies)/.+\\.pdf$"
     },
     {
       "provider": "TotalEnergies",
       "offer": "Verte Fixe Electricité",
-      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-verte-fixe-electricite"
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-verte-fixe-electricite",
+      "links": "^https://www\\.totalenergies\\.fr/fileadmin/.+/(GT|Tarifs_TotalEnergies)/.+\\.pdf$"
     },
     {
       "provider": "TotalEnergies",
       "offer": "Fixe 3 ans Electricité",
-      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-fixe-3-ans-electricite"
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-fixe-3-ans-electricite",
+      "links": "^https://www\\.totalenergies\\.fr/fileadmin/.+/(GT|Tarifs_TotalEnergies)/.+\\.pdf$"
     },
     {
       "provider": "TotalEnergies",
       "offer": "Heures Eco Electricité",
-      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-heures-eco-electricite"
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-heures-eco-electricite",
+      "links": "^https://www\\.totalenergies\\.fr/fileadmin/.+/(GT|Tarifs_TotalEnergies)/.+\\.pdf$"
     },
     {
       "provider": "TotalEnergies",
       "offer": "Charge'Heures",
-      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-charge-heures"
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-charge-heures",
+      "links": "^https://www\\.totalenergies\\.fr/fileadmin/.+/(GT|Tarifs_TotalEnergies)/.+\\.pdf$"
     },
     {
       "provider": "Gaz de bordeaux",

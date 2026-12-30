@@ -9,6 +9,7 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -111,16 +112,20 @@ class Report:
 
 @dataclass(frozen=True)
 class Document:
-    """Texte utile d'une grille ; `problem` dit pourquoi elle n'a pas pu être lue."""
+    """Nombres d'une grille, en euros ; `problem` dit pourquoi elle n'a pas pu être lue."""
 
     problem: str = ""
     numbers: frozenset[Decimal] = frozenset()
     has_image: bool = False  # Un tableau au moins est une image : un prix absent ne prouve rien
     modified: datetime | None = None
 
+    @property
+    def deposited(self) -> date | None:
+        return self.modified.date() if self.modified else None
+
     def lacks(self, offer: dict, fields: tuple[str, ...]) -> bool:
-        """Un des prix de l'offre n'y figure ni en euros ni en centimes"""
-        return any(p not in self.numbers and p * 100 not in self.numbers for p in prices(offer, fields))
+        """Un des prix de l'offre n'y figure pas"""
+        return any(price not in self.numbers for price in prices(offer, fields))
 
     def deposited_after(self, offers: list[dict]) -> bool:
         return self.modified is not None and self.modified > max(map(entered_at, offers))
@@ -170,8 +175,14 @@ def entered_at(offer: dict) -> datetime:
     return max(_instant(offer[field]) for field in ENTRY_FIELDS if offer.get(field))
 
 
-def is_current(offer: dict, now: datetime) -> bool:
-    return offer.get("is_active", True) and not (offer.get("valid_to") and _instant(offer["valid_to"]) <= now)
+def in_force(offers: list[dict], now: datetime) -> tuple[list[dict], list[dict]]:
+    """Offres en vigueur, puis offres saisies à l'avance"""
+    current, coming = [], []
+    for offer in offers:
+        if offer.get("is_active", True) and not (offer.get("valid_to") and _instant(offer["valid_to"]) <= now):
+            later = offer.get("valid_from") and _instant(offer["valid_from"]) > now
+            (coming if later else current).append(offer)
+    return current, coming
 
 
 def prices(offer: dict, fields: tuple[str, ...]) -> list[Decimal]:
@@ -198,15 +209,30 @@ def is_web_address(url: str) -> bool:
     return False
 
 
+def _joined(base: str, link: str) -> str:
+    """Adresse absolue, vide si le lien est mal formé : une page fautive n'arrête pas le passage"""
+    try:
+        return urldefrag(urljoin(base, link)).url
+    except ValueError:
+        return ""
+
+
+def _place(url: str) -> tuple[str, str]:
+    """Hôte et chemin normalisés : un site exclu le reste quelle que soit l'écriture de son adresse"""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").rstrip(".").removeprefix("www.")
+    return host, posixpath.normpath("/" + unquote(parts.path).lstrip("/")).casefold()
+
+
 class Reader:
     """Lit chaque adresse une seule fois, avec une pause, sans jamais insister auprès d'un site qui refuse."""
 
     def __init__(self, fetch, never_contact: list[dict], pause: float, sleep) -> None:
         self._fetch = fetch
-        self._never = tuple(entry["prefix"] for entry in never_contact)
+        self._never = [_place(entry["prefix"]) for entry in never_contact]
         self._pause = pause
         self._sleep = sleep
-        self._started = False
+        self._answers: dict[str, Response] = {}
         self._refusing: set[str] = set()
         self._seen: dict[str, tuple[Response, str]] = {}
         self._documents: dict[str, Document] = {}
@@ -222,13 +248,15 @@ class Reader:
         for _ in range(MAX_REDIRECTS + 1):
             if not is_web_address(url):
                 return Response(None), "bad_address"
-            host = urlsplit(url).hostname or ""
-            if url.startswith(self._never) or host in self._refusing:
+            host, path = _place(url)
+            excluded = any(host == site and path.startswith(prefix) for site, prefix in self._never)
+            if excluded or host in self._refusing:
                 return Response(None), "refused"
-            if self._started:
-                self._sleep(self._pause)
-            self._started = True
-            response = self._fetch(url)
+            if url not in self._answers:
+                if self._answers:
+                    self._sleep(self._pause)
+                self._answers[url] = self._fetch(url)
+            response = self._answers[url]
             if response.status == 200:
                 return response, ""
             if response.status in (401, 403, 429):
@@ -238,7 +266,7 @@ class Reader:
                 return response, "dead_link"
             if response.status not in (301, 302, 303, 307, 308) or not response.location:
                 break
-            url = urljoin(url, response.location)
+            url = _joined(url, response.location)
         return Response(None), "unreachable"
 
     def document(self, url: str) -> Document:
@@ -276,10 +304,12 @@ def parse_document(response: Response) -> Document:
     words = [len(page.split()) for page in text.split("\f")[:-1]]
     if not any(count >= MIN_WORDS for count in words):
         return Document("image")
-    found = re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)?(?!\d)", text)
-    numbers = {_rounded(Decimal(number.replace(",", "."))) for number in found}
+    # Six chiffres au plus avant la virgule : un numéro de contrat n'est pas un prix
+    found = re.findall(r"(?<![\d.,])\d{1,6}(?:[.,]\d+)?(?!\d)", text)
+    numbers = {Decimal(number.replace(",", ".")) for number in found}
     return Document(
-        numbers=frozenset(numbers),
+        # Lus en euros et en centimes, convertis avant l'arrondi
+        numbers=frozenset(_rounded(value) for number in numbers for value in (number, number / 100)),
         # La première page peut être une couverture
         has_image=any(count < MIN_WORDS for count in words[1:]) or not any(map(_looks_like_price, numbers)),
         modified=response.modified,
@@ -290,11 +320,13 @@ class _Page(HTMLParser):
     """Texte visible et liens d'une page ; un bloc coupe la phrase, une mise en forme non."""
 
     HIDDEN = frozenset({"script", "style", "template", "noscript"})
+    VOID = frozenset({"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "wbr"})
     INLINE = frozenset({"a", "b", "strong", "i", "em", "u", "span", "small", "sup", "sub", "font", "mark"})
 
     def __init__(self, content: bytes) -> None:
         super().__init__()
-        self._hidden = 0
+        self._hidden = ""  # Balise masquée en cours, et ses semblables ouvertes à l'intérieur
+        self._depth = 0
         self._parts: list[str] = []
         self.links: list[str] = []
         self.feed(content.decode("utf-8", "replace"))
@@ -302,20 +334,27 @@ class _Page(HTMLParser):
         self.text = "".join(self._parts)
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag in self.HIDDEN:
-            self._hidden += 1
-        elif tag == "a" and (link := dict(attrs).get("href")):
+        if self._hidden:
+            self._depth += tag == self._hidden
+        elif tag in self.HIDDEN or (tag not in self.VOID and self._masked(dict(attrs))):
+            self._hidden, self._depth = tag, 1
+        self.handle_startendtag(tag, attrs)
+
+    @staticmethod
+    def _masked(attrs: dict[str, str | None]) -> bool:
+        return "hidden" in attrs or bool(re.search(r"display\s*:\s*none", attrs.get("style") or "", re.IGNORECASE))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "a" and (link := dict(attrs).get("href")):
             self.links.append(link)
         if tag not in self.INLINE:
             self._parts.append(" " if tag == "br" else "\n")
 
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag not in self.HIDDEN:
-            self.handle_starttag(tag, attrs)
-
     def handle_endtag(self, tag: str) -> None:
-        if tag in self.HIDDEN:
-            self._hidden = max(0, self._hidden - 1)
+        if tag == self._hidden:
+            self._depth -= 1
+            if not self._depth:
+                self._hidden = ""
         if tag not in self.INLINE:
             self._parts.append("\n")
 
@@ -342,10 +381,14 @@ def says_withdrawn(text: str, offer: str) -> bool:
 # --- Règles ---
 
 
+def _file_name(url: str) -> str:
+    return unquote(urlsplit(url).path.rsplit("/", 1)[-1]) if is_web_address(url) else ""
+
+
 class _Watch:
     """Un passage : applique chaque règle et ne garde qu'une ligne par grille."""
 
-    def __init__(self, offers: list[dict], providers: dict[str, str], reader: Reader) -> None:
+    def __init__(self, offers: list[dict], coming: list[dict], providers: dict[str, str], reader: Reader) -> None:
         self.reader = reader
         self.grids: dict[tuple[str, str], list[dict]] = defaultdict(list)
         self.by_provider: dict[str, list[dict]] = defaultdict(list)
@@ -358,6 +401,11 @@ class _Watch:
             self.by_provider[provider].append(offer)
             if offer.get("offer_url"):
                 self.by_url[offer["offer_url"]].append(offer)
+        # Grilles saisies à l'avance : ni contrôlées ni comptées, mais déjà connues
+        self.coming: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        for offer in coming:
+            self.coming[providers.get(offer["provider_id"], "Fournisseur inconnu"), offer["name"]].append(offer)
+        self.known_urls = self.by_url.keys() | {offer.get("offer_url") for offer in coming}
         self.strong: dict[tuple[str, str], Signal] = {}
         self.others: list[Signal] = []
         self.pending: list[tuple[str, str, list[dict]]] = []  # Documents illisibles : (motif, adresse, offres)
@@ -370,12 +418,26 @@ class _Watch:
         key = (signal.provider, signal.offer)
         known = self.strong.get(key)
         if known and known.kind == signal.kind:
+            if signal.kind == NEW_ADDRESS:
+                return  # Mêmes offres, déjà comptées
             # Une grille répartie sur plusieurs documents : le premier lien suffit à la retrouver
             affected = known.affected + signal.affected
             signal = Signal(**{**vars(known), "affected": affected})
         elif known and KINDS.index(known.kind) < KINDS.index(signal.kind):
             return
         self.strong[key] = signal
+
+    def outdated(self, document: Document, offers: list[dict], fields: tuple[str, ...]) -> list[dict]:
+        """Offres dont un prix manque au document, sauf si leur version à venir, déjà saisie, s'y trouve en entier"""
+
+        def awaited(offer: dict) -> bool:
+            return any(
+                all(later.get(field) == offer.get(field) for field in ("offer_type", "power_kva"))
+                and not document.lacks(later, fields)
+                for later in self.coming.get(self.key[id(offer)], [])
+            )
+
+        return [offer for offer in offers if document.lacks(offer, fields) and not awaited(offer)]
 
     def manual(self, provider: str, offer: str, count: int, url: str, reason: str) -> None:
         self.others.append(Signal(MANUAL, provider, offer, count, count, url, reason=reason))
@@ -388,7 +450,7 @@ class _Watch:
             if document.problem:
                 self.pending.append((document.problem, url, offers))
                 continue
-            missing = [offer for offer in offers if document.lacks(offer, KWH_FIELDS)]
+            missing = self.outdated(document, offers, KWH_FIELDS)
             if missing and document.has_image:
                 self.pending.append(("image", url, missing))
                 continue
@@ -398,19 +460,28 @@ class _Watch:
                 by_grid[self.key[id(offer)]].append(offer)
             for key, touched in by_grid.items():
                 kind = NEW_EDITION if document.deposited_after(touched) else PRICES_MISSING
-                deposited = document.modified.date() if document.modified else None
-                self.keep(Signal(kind, *key, len(touched), len(self.grids[key]), url, deposited))
+                self.keep(Signal(kind, *key, len(touched), len(self.grids[key]), url, document.deposited))
         return len(self.by_url), read
 
-    def offer_page(self, provider: str, offer: str, url: str) -> None:
+    def new_links(self, url: str, page: _Page, links: str) -> list[str]:
+        """Grilles liées par la page et absentes du catalogue"""
+        found = {_joined(url, link) for link in page.links} - self.known_urls
+        return sorted(link for link in found if re.search(links, link))
+
+    def offer_page(self, provider: str, offer: str, url: str, links: str | None) -> None:
         offers = self.grids.get((provider, offer))
         if not offers:
             return  # Catalogue corrigé : plus rien à suivre
         response, problem = self.reader.get(url)
         if problem:
             self.closed_pages[provider, url, problem].extend(offers)
-        elif says_withdrawn(_Page(response.body).text, offer):
+            return
+        page = _Page(response.body)
+        if says_withdrawn(page.text, offer):
             self.keep(Signal(WITHDRAWN, provider, offer, len(offers), len(offers), url))
+        elif links:
+            for link in self.new_links(url, page, links):
+                self.other_address(provider, offer, link)
 
     def grid_page(self, provider: str, url: str, links: str) -> None:
         offers = self.by_provider.get(provider)
@@ -420,27 +491,29 @@ class _Watch:
         if problem:
             self.manual(provider, "page des grilles", len(offers), url, problem)
             return
-        found = {urldefrag(urljoin(url, link)).url for link in _Page(response.body).links}
-        for link in sorted(found - self.by_url.keys()):
-            if re.search(links, link):
-                self.new_grid(provider, link)
+        for link in self.new_links(url, _Page(response.body), links):
+            self.new_grid(provider, link)
 
     def new_grid(self, provider: str, url: str) -> None:
         if (provider, url) in self.linked:
             return  # Déjà vue sur une autre page du fournisseur
         self.linked.add((provider, url))
-        name = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
+        name = _file_name(url)
+        # Autre édition d'un fichier cité : seule la saisie de ses offres compte, pas celle du fournisseur entier
+        same = [
+            o for o in self.by_provider[provider] if _file_name(o.get("offer_url") or "").casefold() == name.casefold()
+        ]
         document = self.reader.document(url)
         if document.problem:
             self.manual(provider, name, 0, url, document.problem)
-        elif not document.deposited_after(self.by_provider[provider]) or self._already_known(provider, document):
+        elif (same and not document.deposited_after(same)) or self._already_known(provider, document):
             self.set_aside += 1
         else:
-            self.others.append(Signal(NEW_GRID, provider, name, 0, 0, url, document.modified.date()))
+            self.others.append(Signal(NEW_GRID, provider, name, 0, 0, url, document.deposited))
 
     def _already_known(self, provider: str, document: Document) -> bool:
         """Une grille du catalogue s'y retrouve en entier : seule l'adresse a changé"""
-        for (owner, _), offers in self.grids.items():
+        for (owner, _), offers in (*self.grids.items(), *self.coming.items()):
             priced = [offer for offer in offers if prices(offer, KWH_FIELDS)]
             if owner == provider and priced and not any(document.lacks(offer, KWH_FIELDS) for offer in priced):
                 return True
@@ -460,25 +533,26 @@ class _Watch:
         if not is_web_address(lead) or urlsplit(lead).scheme != "https" or urlsplit(lead).hostname not in hosts:
             self.manual(provider, offer, len(offers), url, "hint")
             return True
+        if all(o.get("offer_url") != lead for o in offers):
+            self.other_address(provider, offer, lead)
+        return True
+
+    def other_address(self, provider: str, offer: str, url: str) -> None:
+        """Grille d'une offre trouvée à une autre adresse que celle du catalogue"""
+        offers = self.grids[provider, offer]
         # Nos offres sans adresse ne prétendent pas suivre cette grille
         followed = [o for o in offers if o.get("offer_url")] or offers
-        if any(o.get("offer_url") == lead for o in followed):
-            return True
-        document = self.reader.document(lead)
+        document = self.reader.document(url)
         # L'abonnement compte ici : une nouvelle édition peut ne changer que lui
-        missing = (
-            [] if document.problem else [o for o in followed if document.lacks(o, (*KWH_FIELDS, "subscription_price"))]
-        )
+        missing = [] if document.problem else self.outdated(document, followed, (*KWH_FIELDS, "subscription_price"))
         if document.problem:
-            self.manual(provider, offer, len(offers), lead, document.problem)
+            self.manual(provider, offer, len(offers), url, document.problem)
         elif not missing or not document.deposited_after(followed):
             self.set_aside += 1
         elif document.has_image:
-            self.manual(provider, offer, len(offers), lead, "image")
+            self.manual(provider, offer, len(offers), url, "image")
         else:
-            deposited = document.modified.date()
-            self.keep(Signal(NEW_ADDRESS, provider, offer, len(missing), len(offers), lead, deposited))
-        return True
+            self.keep(Signal(NEW_ADDRESS, provider, offer, len(missing), len(offers), url, document.deposited))
 
     def signals(self) -> tuple[Signal, ...]:
         for reason, url, offers in self.pending:
@@ -517,10 +591,10 @@ def run(offers, providers, config: dict, fetch, *, pause: float = 3.0, sleep=tim
     """Vérifie les grilles sans conserver les documents."""
     now = datetime.now(UTC)
     reader = Reader(fetch, config.get("never_contact", []), pause, sleep)
-    watch = _Watch([offer for offer in offers if is_current(offer, now)], providers, reader)
+    watch = _Watch(*in_force(offers, now), providers, reader)
     documents, read = watch.cited_documents()
     for page in config.get("offer_pages", []):
-        watch.offer_page(page["provider"], page["offer"], page["url"])
+        watch.offer_page(page["provider"], page["offer"], page["url"], page.get("links"))
     for page in config.get("grid_pages", []):
         watch.grid_page(page["provider"], page["url"], page["links"])
     hints = config.get("hints", {})
@@ -541,7 +615,7 @@ def _safe(text: str) -> str:
 
 def _line(signal: Signal) -> str:
     noun = "offre" if signal.affected == 1 else "offres"
-    parts = [f"{signal.affected} {noun} sur {signal.total}"]
+    parts = [f"{signal.affected} {noun} sur {signal.total}"] if signal.total else []
     if signal.reason:
         parts.insert(0, REASONS[signal.reason])
     if signal.deposited:

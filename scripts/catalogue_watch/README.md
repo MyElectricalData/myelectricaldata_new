@@ -9,13 +9,15 @@ Chaque semaine, compare le catalogue public aux grilles publiées par les fourni
 | --- | --- |
 | Offre retirée | la page de l'offre écrit elle-même qu'elle n'est plus disponible ; une absence ne compte jamais |
 | Nouvelle édition | un prix du kWh a disparu du document cité, déposé après notre saisie |
-| Nouvelle adresse | un document plus récent, cité par [EDF_Simulateur_Prix](https://github.com/JC144/EDF_Simulateur_Prix), porte d'autres prix |
-| Nouvelle grille | une page du fournisseur lie une grille récente, absente du catalogue |
+| Nouvelle adresse | un document plus récent, lié par la page de l'offre ou cité par [EDF_Simulateur_Prix](https://github.com/JC144/EDF_Simulateur_Prix), porte d'autres prix |
+| Nouvelle grille | une page du fournisseur lie une grille absente du catalogue ; une édition plus ancienne d'un fichier déjà cité est écartée |
 | Prix introuvables | le document cité, plus ancien que notre saisie, ne porte pas nos prix |
 | À vérifier | site qui refuse les robots, lien mort, tableau en image, offre sans adresse, prix ailleurs que dans un PDF |
 
 Une ligne par écart, plus les pages à ouvrir à la main : elles restent tant qu'elles sont dans `pages.json`. Un écart
-disparaît quand le catalogue est corrigé. Un site injoignable cache ses écarts sans déclencher de notification.
+disparaît quand le catalogue est corrigé. Une grille saisie à l'avance est connue sans être contrôlée avant sa date.
+Un site injoignable cache ses écarts sans déclencher de notification ; pendant sa panne, un écart corrigé chez le même
+fournisseur ne notifie qu'à son retour.
 
 ## Limites
 
@@ -36,9 +38,10 @@ disparaît quand le catalogue est corrigé. Un site injoignable cache ses écart
 ## Fichiers
 
 - `pages.json` : pages d'offres, pages de grilles, indices et sites jamais contactés. Seul fichier à tenir à jour.
-  Une page d'offre sur un site jamais contacté devient un lien à ouvrir à la main.
-- `publish.sh` : seul endroit qui connaît la destination du signalement. Sans la variable de dépôt
-  `CATALOGUE_WATCH_OUTPUT` à `issue`, il échoue avant toute lecture.
+  Une page d'offre sur un site jamais contacté devient un lien à ouvrir à la main. `links` dit quels liens d'une page
+  sont des grilles.
+- `publish.sh` : seul endroit qui connaît la destination du signalement. Le rapport est toujours dans le résumé du
+  passage ; la variable de dépôt `CATALOGUE_WATCH_OUTPUT` à `issue` y ajoute une issue tenue à jour.
 - `.github/workflows/catalogue-watch.yml` : passage du lundi, ou à la demande.
 
 ## Lancer à la main
