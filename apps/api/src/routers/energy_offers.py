@@ -941,7 +941,7 @@ async def create_contributions_batch(
                 pricing_data=contribution_data.get("pricing_data") if not power_variants else None,
                 hc_schedules=contribution_data.get("hc_schedules"),
                 power_kva=power_kva_legacy if not power_variants else None,
-                price_sheet_url=contribution_data.get("price_sheet_url", price_sheet_url),
+                price_sheet_url=contribution_data.get("price_sheet_url") or price_sheet_url or "",  # colonne NOT NULL
                 screenshot_url=contribution_data.get("screenshot_url"),
                 valid_from=parse_iso_datetime(contribution_data.get("valid_from")),
             )
