@@ -11,11 +11,11 @@ function weekdayText(rule: OfferOffpeakRule): string {
   const rangesOf = (day: string) => formatOffpeakRanges(rule.rangesAt(day) ?? [])
   switch (rule.weekday) {
     case 'season':
-      return `de ${rangesOf(WINTER_WEEKDAY)} de novembre à mars, ${rangesOf(SUMMER_WEEKDAY)} d'avril à octobre`
+      return `${rangesOf(WINTER_WEEKDAY)} de novembre à mars, ${rangesOf(SUMMER_WEEKDAY)} d'avril à octobre`
     case 'night':
-      return `de ${rangesOf(WINTER_WEEKDAY)}`
+      return rangesOf(WINTER_WEEKDAY)
     case 'meter':
-      return 'de votre compteur'
+      return 'heures creuses de votre compteur'
   }
 }
 
@@ -33,7 +33,7 @@ export function OfferOffpeakNotice({ rule, meterHours }: { rule: OfferOffpeakRul
         <div className="space-y-1 text-xs text-blue-800 dark:text-blue-300">
           <p>
             Répartition selon les règles de votre offre : {rule.holidays ? 'week-ends et jours fériés' : 'week-ends'} entièrement
-            en heures creuses ; en semaine, heures creuses {weekdayText(rule)}.
+            en heures creuses ; en semaine : {weekdayText(rule)}.
             {rule.weekday !== 'meter' && ' Les plages enregistrées pour votre compteur ne sont pas utilisées ici.'}
           </p>
           {isMeterUnknown && (

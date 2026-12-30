@@ -360,6 +360,9 @@ sur les deux, et dans les exports du client.
   creuses ni heures pleines : sa répartition suit le compteur.
 - **Écart connu, option Pointe Mobile** : la page Euro écarte les jours d'hiver dont la couleur Tempo est inconnue, qu'elle
   ne peut pas chiffrer. Cette page les garde. Les kWh sont les mêmes dès que le calendrier Tempo est complet.
+- **Écart connu, exports avec OHM Week-end et un compteur sans aucune plage** : MQTT et VictoriaMetrics comptent la semaine
+  entière en HP, au lieu du 22h-6h supposé ici. Avec des jours cochés seulement, Home Assistant suppose 22h-6h les autres
+  jours, au lieu de HP ici.
 
 ### Jour et heure de Paris (MED-313)
 
