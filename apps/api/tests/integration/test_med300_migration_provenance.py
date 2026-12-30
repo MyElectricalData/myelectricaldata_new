@@ -71,10 +71,11 @@ def catalogue():
             option = grille["offer_type"]
             prix = {cle: Decimal(grille[cle]) for cle in ("subscription_price", *KWH[option])}
             identifiant = str(uuid4())
+            # Tempo s'appelle « Tarif Bleu » dans l'historique ajouté par MED-284, comme en production.
             # Même jour civil, y compris si l'offre n'a pas commencé à minuit pile.
             heure = time(12) if grille["power_kva"] == 3 else time.min
             grilles[identifiant] = dict(
-                provider_id="edf", name="Tempo" if option == "TEMPO" else "Tarif Bleu",
+                provider_id="edf", name="Tempo" if option == "TEMPO" and fin is None else "Tarif Bleu",
                 offer_type=option, power_kva=grille["power_kva"], is_active=fin is None,
                 valid_from=a_paris(debut, heure), valid_to=a_paris(fin, time(23, 59, 59)) if fin else None,
                 offer_url="https://example.test/vente", price_updated_at=a_paris("2026-12-01"),
@@ -135,13 +136,14 @@ async def test_migration_reprise_rejeu_et_retour_arriere(url_base, serveur):
         for identifiant, lecture in attendues.items():
             assert tuple(apres[identifiant][c] for c in COLONNES[EnergyOffer]) == (lecture if serveur else VIDE), identifiant
 
-        # Au rejeu, même une adresse seule doit rester intacte.
+        # Au rejeu, même une adresse seule doit rester intacte. updated_at fixé : le modèle l'avancerait (onupdate).
         async with base.begin() as conn:
             for identifiant, lecture in zip(list(grilles)[:2], [
                 ("https://example.test/a", None, None), ("https://example.test/b", date(2025, 1, 1), "ab" * 32),
             ], strict=True):
                 await conn.execute(sa.update(EnergyOffer).where(EnergyOffer.id == identifiant)
-                                   .values(**dict(zip(COLONNES[EnergyOffer], lecture, strict=True))))
+                                   .values(updated_at=avant[identifiant]["updated_at"],
+                                           **dict(zip(COLONNES[EnergyOffer], lecture, strict=True))))
         temoin = await photo(base, True)
         alembic(base, "stamp", PARENT, serveur)
         alembic(base, "upgrade", "head", serveur)

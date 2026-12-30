@@ -7,14 +7,15 @@ import sys
 from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
-from pathlib import Path
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from alembic.script import ScriptDirectory
-from sqlalchemy import delete, insert, select, text, update
+from sqlalchemy import Column, delete, insert, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from src.models import EnergyOffer, EnergyProvider, PDL, User
@@ -30,14 +31,8 @@ def scripts():
     return ScriptDirectory.from_config(Config(str(API / "alembic.ini")))
 
 
-def migrations_edf():
-    return [rev for rev in scripts().walk_revisions() if "edf_tarifs_reglementes" in Path(rev.path).read_text("utf-8")]
-
-
 def revision():
-    migrations = migrations_edf()
-    assert len(migrations) == 1, f"Une migration edf_tarifs_reglementes attendue, {len(migrations)} trouvée(s)"
-    return migrations[0]
+    return scripts().get_revision("b4d7f1a9c6e2")
 
 
 def alembic(base, action, cible, serveur=True):
@@ -50,6 +45,20 @@ def alembic(base, action, cible, serveur=True):
 
 def migrer(base, serveur=True):
     alembic(base, "upgrade", revision().revision, serveur)
+
+
+async def completer_schema(base):
+    """Ajoute les colonnes plus récentes que la révision migrée : ces tests lisent les offres par le modèle courant"""
+    def ajouter(connexion):
+        operations = Operations(MigrationContext.configure(connexion))
+        for table in (EnergyOffer.__table__, PDL.__table__):
+            presentes = {c["name"] for c in inspect(connexion).get_columns(table.name)}
+            for colonne in table.c:
+                if colonne.name not in presentes:
+                    operations.add_column(table.name, Column(colonne.name, colonne.type, nullable=True))
+
+    async with base.begin() as conn:
+        await conn.run_sync(ajouter)
 
 
 async def administrer(url, sql):
@@ -79,13 +88,12 @@ def url_base(request, tmp_path):
 async def base(url_base):
     moteur = create_async_engine(url_base)
     try:
-        # En phase RED, la tête initiale permet déjà de vérifier le semis et les lectures.
-        migrations = migrations_edf()
-        parent = migrations[0].down_revision if len(migrations) == 1 else TETE_INITIALE
+        parent = revision().down_revision
         alembic(moteur, "upgrade", parent)
         if moteur.dialect.name == "sqlite":
             # Sur base vide, env.py crée le schéma courant et marque la tête, quelle que soit la cible.
             alembic(moteur, "stamp", parent)
+        await completer_schema(moteur)
         yield moteur
     finally:
         await moteur.dispose()

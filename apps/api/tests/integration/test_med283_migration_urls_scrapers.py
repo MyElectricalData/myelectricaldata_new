@@ -9,7 +9,9 @@ from sqlalchemy import JSON, insert, null, select, text, update
 from sqlalchemy.ext.asyncio import create_async_engine
 
 from src.models import EnergyOffer, EnergyProvider
-from tests.integration.test_med284_migration_tarifs_reglementes import alembic, scripts, url_base as base_de_test
+from tests.integration.test_med284_migration_tarifs_reglementes import (
+    alembic, completer_schema, scripts, url_base as base_de_test,
+)
 from tests.unit.postgres_reel import postgres_url  # noqa: F401
 
 url_base = base_de_test
@@ -53,6 +55,7 @@ async def base(url_base):
         if moteur.dialect.name == "sqlite":
             # SQLite marque la tête lors de la création du schéma.
             alembic(moteur, "stamp", PARENT)
+        await completer_schema(moteur)
         yield moteur
     finally:
         await moteur.dispose()
