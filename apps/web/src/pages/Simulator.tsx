@@ -19,6 +19,8 @@ import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, t
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
+import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
+import { computeWeekendCost, weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
@@ -31,7 +33,7 @@ import {
   aggregateTempoConsumption,
   findUncoloredDays,
   selectEjpPeakDays,
-  tempoColorsFetchStart,
+  seasonColorsFetchStart,
   tempoEnergyCost,
 } from '@/utils/simulatorCalendar'
 import { offerUncoloredDays, partitionSimulationResults } from '@/utils/simulatorRanking'
@@ -40,48 +42,6 @@ import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } f
 import { useDataFetchStore } from '@/stores/dataFetchStore'
 import { useUnifiedDataFetch } from '@/hooks/useUnifiedDataFetch'
 import { useAllPdls } from '@/hooks/useAllPdls'
-
-// Helper function to check if a date is weekend (Saturday or Sunday)
-function isWeekend(dateString: string): boolean {
-  const date = new Date(dateString)
-  const dayOfWeek = date.getDay()
-  return dayOfWeek === 0 || dayOfWeek === 6 // 0 = Sunday, 6 = Saturday
-}
-
-
-// Helper function to check if a date is in winter season (November to March)
-function isWinterSeason(dateString: string): boolean {
-  const date = new Date(dateString)
-  const month = date.getMonth() // 0 = January, 11 = December
-  // Winter: November (10), December (11), January (0), February (1), March (2)
-  return month >= 10 || month <= 2
-}
-
-// Helper function to determine offpeak hours for specific Enercoop offers
-function getEnerocoopOffpeakHours(offerName: string, hour: number, isWeekendOrHoliday: boolean, isWinter: boolean): boolean {
-  // Flexi Watt nuit & week-end: 23h-6h en semaine, tout le week-end/jours fériés
-  if (offerName.includes('nuit & weekend') || offerName.includes('nuit & week-end')) {
-    if (isWeekendOrHoliday) return true
-    return hour >= 23 || hour < 6
-  }
-
-  // Flexi Watt 2 saisons (et option Jours de pointe):
-  // Hiver: 0h-7h et 13h-16h en semaine, tout le week-end/jours fériés
-  // Été: 11h-17h en semaine, tout le week-end/jours fériés
-  if (offerName.includes('2 saisons') || offerName.includes('Pointe')) {
-    if (isWeekendOrHoliday) return true
-
-    if (isWinter) {
-      // Hiver: minuit-7h et 13h-16h
-      return (hour >= 0 && hour < 7) || (hour >= 13 && hour < 16)
-    } else {
-      // Été: 11h-17h
-      return hour >= 11 && hour < 17
-    }
-  }
-
-  return false // Not an Enercoop special offer
-}
 
 // Durée couverte par un résultat de simulation (#279) : libellés « 12 mois / annuel » seulement
 // quand la période vaut une année, sinon « N mois » et « sur la période (N jours) ».
@@ -675,8 +635,9 @@ export default function Simulator() {
       let tempoColors: TempoDay[] = []
       try {
         // Dès la veille du premier jour : la première nuit (avant 06:00) appartient au jour Tempo
-        // précédent (journée Tempo 6 h-6 h, MED-267)
-        const tempoResponse = await tempoApi.getDays(tempoColorsFetchStart(startDate), endDate)
+        // précédent (journée Tempo 6 h-6 h, MED-267). En cours de saison, dès le 1er novembre : les 15 jours
+        // de pointe d'Enercoop se comptent depuis l'ouverture de la saison (MED-303)
+        const tempoResponse = await tempoApi.getDays(seasonColorsFetchStart(startDate), endDate)
         logger.log('[TEMPO API] Response:', tempoResponse)
         if (tempoResponse.success && Array.isArray(tempoResponse.data)) {
           tempoColors = tempoResponse.data
@@ -848,6 +809,9 @@ export default function Simulator() {
       let whiteHcKwh = 0, whiteHpKwh = 0
       let redHcKwh = 0, redHpKwh = 0
       let peakDayKwh = 0
+      // Offres Enercoop 2 saisons (MED-303) : heures creuses du fournisseur, jours de pointe retenus
+      let isEnercoopTwoSeasons = false
+      let enercoopPeakDays: number | null = null
       // ZEN_FLEX breakdown: Eco days (normal) vs Sobriété days (peak pricing)
       let zenFlexEcoHcKwh = 0, zenFlexEcoHpKwh = 0
       let zenFlexSobrietyHcKwh = 0, zenFlexSobrietyHpKwh = 0
@@ -857,7 +821,13 @@ export default function Simulator() {
       let ejpNormalKwh = 0, ejpPeakKwh = 0
       let ejpPeakDaysCount = 0
 
-      if ((offer.offer_type === 'BASE' || offer.offer_type === 'BASE_WEEKEND') && offer.base_price) {
+      const weekendRule = weekendRuleOf(offer, provider?.name)
+      if (weekendRule && (weekendRule.kind === 'base' ? offer.base_price : offer.hc_price && offer.hp_price)) {
+        // Offres à tarif de week-end : règle partagée avec la page Euro (MED-306)
+        const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt })
+        ;({ baseWeekdayKwh, baseWeekendKwh, hcKwh, hpKwh, hcWeekendKwh, energyCost } = weekend)
+        logger.log(`[SIMULATOR] ${offer.offer_type} result for ${offer.name}:`, weekend)
+      } else if (offer.offer_type === 'BASE' && offer.base_price) {
         // BASE calculation with weekend pricing support
         if (offer.base_price_weekend) {
           // Separate weekday and weekend consumption
@@ -882,7 +852,7 @@ export default function Simulator() {
           energyCost = totalKwh * offer.base_price
         }
       } else if (offerType === 'SEASONAL' && offer.hc_price_winter && offer.hp_price_winter) {
-        // SEASONAL calculation (Enercoop Flexi WATT 2 saisons)
+        // SEASONAL calculation : heures creuses d'Enercoop pour ses offres 2 saisons, du compteur sinon (MED-303)
         logger.log(`[SIMULATOR] SEASONAL calculation for ${offer.name}`)
         logger.log(`[SIMULATOR] Seasonal prices:`, {
           hc_price_winter: offer.hc_price_winter,
@@ -892,66 +862,19 @@ export default function Simulator() {
           peak_day_price: offer.peak_day_price
         })
 
-        // Reset seasonal variables
-        hcWinterKwh = 0
-        hpWinterKwh = 0
-        hcSummerKwh = 0
-        hpSummerKwh = 0
-        peakDayKwh = 0
-
-        // Check if this offer has peak day pricing (Flexi WATT 2 saisons Pointe)
-        const hasPeakDayPricing = offer.peak_day_price !== null && offer.peak_day_price !== undefined && offer.peak_day_price > 0
-
-        // Check if this is an Enercoop offer with special offpeak rules
-        const isEnerocoopSpecialOffer = offer.name.includes('Flexi WATT') &&
-          (offer.name.includes('nuit & weekend') || offer.name.includes('2 saisons') || offer.name.includes('Pointe'))
-
-        allConsumptionFinal.forEach((item) => {
-          const hour = item.hour || 0
-          const kwh = item.value / 1000
-          const itemIsWinter = isWinterSeason(item.date)
-          const tempoColor = tempoColorMap.get(item.dateOnly)
-          const isRedDay = tempoColor === 'RED'
-          const itemIsWeekend = isWeekend(item.date)
-
-          // For offers with peak day pricing, use RED TEMPO days as approximation for peak days
-          if (hasPeakDayPricing && isRedDay) {
-            // On peak days (jours de pointe), use peak day pricing
-            peakDayKwh += kwh
-          } else {
-            // Normal seasonal pricing
-            let isOffpeak: boolean
-
-            // Use Enercoop-specific offpeak logic if applicable
-            if (isEnerocoopSpecialOffer) {
-              isOffpeak = getEnerocoopOffpeakHours(offer.name, hour, itemIsWeekend, itemIsWinter)
-            } else {
-              // Use standard PDL offpeak configuration
-              isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
-            }
-
-            if (isOffpeak) {
-              // Heures Creuses
-              if (itemIsWinter) {
-                hcWinterKwh += kwh
-              } else {
-                hcSummerKwh += kwh
-              }
-            } else {
-              // Heures Pleines
-              if (itemIsWinter) {
-                hpWinterKwh += kwh
-              } else {
-                hpSummerKwh += kwh
-              }
-            }
-          }
+        const seasonal = computeSeasonalCost(allConsumptionFinal, offer, {
+          providerName: provider?.name, offpeakConfigAt, colorOf, calendarDays: tempoColorMap.keys(),
         })
-
-        const winterCost = (hcWinterKwh * offer.hc_price_winter) + (hpWinterKwh * offer.hp_price_winter)
-        const summerCost = (hcSummerKwh * (offer.hc_price_summer || 0)) + (hpSummerKwh * (offer.hp_price_summer || 0))
-        const peakDayCost = hasPeakDayPricing ? (peakDayKwh * offer.peak_day_price!) : 0
-        energyCost = winterCost + summerCost + peakDayCost
+        hcWinterKwh = seasonal.hcWinterKwh
+        hpWinterKwh = seasonal.hpWinterKwh
+        hcSummerKwh = seasonal.hcSummerKwh
+        hpSummerKwh = seasonal.hpSummerKwh
+        peakDayKwh = seasonal.peakDayKwh
+        isEnercoopTwoSeasons = seasonal.isEnercoopTwoSeasons
+        enercoopPeakDays = seasonal.enercoopPeakDays
+        energyCost = seasonal.energyCost
+        const { winterCost, summerCost, peakDayCost } = seasonal
+        const hasPeakDayPricing = (offer.peak_day_price ?? 0) > 0
 
         logger.log(`[SIMULATOR] SEASONAL result for ${offer.name}:`, {
           winter: { hcKwh: hcWinterKwh.toFixed(2), hpKwh: hpWinterKwh.toFixed(2), cost: winterCost.toFixed(2) },
@@ -959,7 +882,7 @@ export default function Simulator() {
           peakDay: hasPeakDayPricing ? { kwh: peakDayKwh.toFixed(2), cost: peakDayCost.toFixed(2) } : null,
           totalEnergyCost: energyCost.toFixed(2)
         })
-      } else if ((offer.offer_type === 'HC_HP' || offer.offer_type === 'WEEKEND' || offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'HC_WEEKEND') && offer.hc_price && offer.hp_price) {
+      } else if (offer.offer_type === 'HC_HP' && offer.hc_price && offer.hp_price) {
         // HC/HP calculation using PDL offpeak hours configuration
         logger.log(`[SIMULATOR] ${offer.offer_type} calculation for ${offer.name}`)
 
@@ -967,11 +890,6 @@ export default function Simulator() {
         let hpCount = 0
         const hourSamples = new Set<number>()
         const hasWeekendPricing = !!(offer.hc_price_weekend || offer.hp_price_weekend)
-
-        // Check if this is a special HC type
-        // Note: 'WEEKEND' (Enercoop) has same behavior as 'HC_NUIT_WEEKEND': 23h-6h weekday + all weekend
-        const isHcNuitWeekend = offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'WEEKEND'
-        const isHcWeekend = offer.offer_type === 'HC_WEEKEND'
 
         allConsumptionFinal.forEach((item, index) => {
           const hour = item.hour || 0
@@ -983,53 +901,20 @@ export default function Simulator() {
             hourSamples.add(hour)
           }
 
-          let isOffpeak: boolean
-
-          // Handle special HC types
-          if (isHcNuitWeekend) {
-            // HC Nuit & Weekend: 23h-6h en semaine + tout le weekend
-            if (itemIsWeekend) {
-              hcWeekendKwh += kwh  // All weekend is HC
+          if (isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))) {
+            if (hasWeekendPricing && itemIsWeekend) {
+              hcWeekendKwh += kwh
             } else {
-              // Weekday follows 23h-6h rule
-              if (hour >= 23 || hour < 6) {
-                hcKwh += kwh
-              } else {
-                hpKwh += kwh
-              }
+              hcKwh += kwh
             }
-          } else if (isHcWeekend) {
-            // HC Weekend: tout le weekend + heures PDL en semaine
-            if (itemIsWeekend) {
-              hcWeekendKwh += kwh  // All weekend is HC
-            } else {
-              // Weekday follows PDL config
-              isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
-              if (isOffpeak) {
-                hcKwh += kwh
-              } else {
-                hpKwh += kwh
-              }
-            }
+            hcCount++
           } else {
-            // Standard HC/HP
-            isOffpeak = isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))
-
-            if (isOffpeak) {
-              if (hasWeekendPricing && itemIsWeekend) {
-                hcWeekendKwh += kwh
-              } else {
-                hcKwh += kwh
-              }
-              hcCount++
+            if (hasWeekendPricing && itemIsWeekend) {
+              hpWeekendKwh += kwh
             } else {
-              if (hasWeekendPricing && itemIsWeekend) {
-                hpWeekendKwh += kwh
-              } else {
-                hpKwh += kwh
-              }
-              hpCount++
+              hpKwh += kwh
             }
+            hpCount++
           }
         })
 
@@ -1037,15 +922,9 @@ export default function Simulator() {
         const weekdayCost = (hcKwh * offer.hc_price) + (hpKwh * offer.hp_price)
         let weekendCost = 0
 
-        // For HC_NUIT_WEEKEND and WEEKEND offers, weekend kWh are stored in hcWeekendKwh
-        // and should be billed at HC price (since all weekend is considered off-peak)
         if (hasWeekendPricing) {
           weekendCost = (hcWeekendKwh * (offer.hc_price_weekend || offer.hc_price)) +
                         (hpWeekendKwh * (offer.hp_price_weekend || offer.hp_price))
-        } else if (isHcNuitWeekend || isHcWeekend) {
-          // For HC_NUIT_WEEKEND/WEEKEND/HC_WEEKEND without specific weekend pricing,
-          // bill weekend HC kWh at the regular HC price
-          weekendCost = hcWeekendKwh * offer.hc_price
         }
 
         energyCost = weekdayCost + weekendCost
@@ -1056,7 +935,7 @@ export default function Simulator() {
             hpKwh: hpKwh.toFixed(2),
             cost: weekdayCost.toFixed(2)
           },
-          ...((hasWeekendPricing || isHcNuitWeekend || isHcWeekend) && {
+          ...(hasWeekendPricing && {
             weekend: {
               hcKwh: hcWeekendKwh.toFixed(2),
               hpKwh: hpWeekendKwh.toFixed(2),
@@ -1173,7 +1052,7 @@ export default function Simulator() {
       // Prepare detailed breakdown by offer type
       let breakdown: any = {}
       if (offerType === 'SEASONAL') {
-        breakdown = { hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh }
+        breakdown = { hcWinterKwh, hpWinterKwh, hcSummerKwh, hpSummerKwh, peakDayKwh, isEnercoopTwoSeasons, enercoopPeakDays }
       } else if (offer.offer_type === 'HC_HP' || offer.offer_type === 'WEEKEND' || offer.offer_type === 'HC_NUIT_WEEKEND' || offer.offer_type === 'HC_WEEKEND') {
         breakdown = { hcKwh, hpKwh, hcWeekendKwh, hpWeekendKwh }
       } else if (offer.offer_type === 'TEMPO') {
@@ -1948,7 +1827,7 @@ export default function Simulator() {
         if (result.offer?.base_price_weekend) {
           pdf.text(`Prix Base (semaine): ${formatPrice(result.offer.base_price, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
-          pdf.text(`Prix Base (week-end): ${formatPrice(result.offer.base_price_weekend, 5)} € / kWh`, margin + 3, detailY)
+          pdf.text(`Prix Base (${weekendLabel(result.offer, result.providerName).toLowerCase()}): ${formatPrice(result.offer.base_price_weekend, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         } else {
           pdf.text(`Prix Base: ${formatPrice(result.offer?.base_price, 5)} € / kWh`, margin + 3, detailY)
@@ -1960,11 +1839,11 @@ export default function Simulator() {
         pdf.text(`Prix Heures Pleines: ${formatPrice(result.offer?.hp_price, 5)} € / kWh`, margin + 3, detailY)
         detailY += 5
         if (result.offer?.hc_price_weekend) {
-          pdf.text(`Prix HC Week-end: ${formatPrice(result.offer.hc_price_weekend, 5)} € / kWh`, margin + 3, detailY)
+          pdf.text(`Prix HC ${weekendLabel(result.offer, result.providerName)}: ${formatPrice(result.offer.hc_price_weekend, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         }
         if (result.offer?.hp_price_weekend) {
-          pdf.text(`Prix HP Week-end: ${formatPrice(result.offer.hp_price_weekend, 5)} € / kWh`, margin + 3, detailY)
+          pdf.text(`Prix HP ${weekendLabel(result.offer, result.providerName)}: ${formatPrice(result.offer.hp_price_weekend, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         }
       } else if (result.offerType === 'SEASONAL') {
@@ -1986,7 +1865,7 @@ export default function Simulator() {
         detailY += 5
         if (result.offer?.peak_day_price) {
           pdf.setFont('helvetica', 'bold')
-          pdf.text('Jours de pointe:', margin + 3, detailY)
+          pdf.text(`${peakDayLabel(result.breakdown)}:`, margin + 3, detailY)
           pdf.setFont('helvetica', 'normal')
           detailY += 5
           pdf.text(`  ${formatPrice(result.offer.peak_day_price, 5)} € / kWh`, margin + 3, detailY)
@@ -2067,7 +1946,7 @@ export default function Simulator() {
           if (result.breakdown.baseWeekendKwh > 0) {
             pdf.text(`Semaine: ${result.breakdown.baseWeekdayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price, 5)} € = ${calcPrice(result.breakdown.baseWeekdayKwh, result.offer.base_price)} €`, margin + 3, detailY)
             detailY += 5
-            pdf.text(`Week-end: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} € = ${calcPrice(result.breakdown.baseWeekendKwh, result.offer.base_price_weekend)} €`, margin + 3, detailY)
+            pdf.text(`${weekendLabel(result.offer, result.providerName)}: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} € = ${calcPrice(result.breakdown.baseWeekendKwh, result.offer.base_price_weekend)} €`, margin + 3, detailY)
             detailY += 5
           } else {
             pdf.text(`Total: ${result.totalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price, 5)} € = ${result.energyCost.toFixed(2)} €`, margin + 3, detailY)
@@ -2084,7 +1963,7 @@ export default function Simulator() {
             pdf.text(`  HP: ${result.breakdown.hpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price, 5)} € = ${calcPrice(result.breakdown.hpKwh, result.offer.hp_price)} €`, margin + 3, detailY)
             detailY += 5
             pdf.setFont('helvetica', 'bold')
-            pdf.text('Week-end:', margin + 3, detailY)
+            pdf.text(`${weekendLabel(result.offer, result.providerName)}:`, margin + 3, detailY)
             pdf.setFont('helvetica', 'normal')
             detailY += 5
             const weekendPrice = result.offer.hc_price_weekend || result.offer.hc_price
@@ -2115,7 +1994,7 @@ export default function Simulator() {
           detailY += 5
           if (result.breakdown.peakDayKwh > 0) {
             pdf.setFont('helvetica', 'bold')
-            pdf.text('Jours de pointe:', margin + 3, detailY)
+            pdf.text(`${peakDayLabel(result.breakdown)}:`, margin + 3, detailY)
             pdf.setFont('helvetica', 'normal')
             detailY += 5
             pdf.text(`  ${result.breakdown.peakDayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.peak_day_price, 5)} € = ${calcPrice(result.breakdown.peakDayKwh, result.offer.peak_day_price)} €`, margin + 3, detailY)
@@ -2317,7 +2196,7 @@ export default function Simulator() {
       if (result.offerType === 'BASE' || result.offerType === 'BASE_WEEKEND') {
         if (result.offer?.base_price_weekend && result.breakdown.baseWeekendKwh > 0) {
           pdf.setFont('helvetica', 'bold')
-          pdf.text('Tarif Base avec différenciation Semaine/Week-end:', margin + 3, y)
+          pdf.text(`Tarif Base avec différenciation Semaine/${weekendLabel(result.offer, result.providerName)}:`, margin + 3, y)
           pdf.setFont('helvetica', 'normal')
           y += 6
 
@@ -2326,7 +2205,7 @@ export default function Simulator() {
           y += 5
 
           const weekendCost = result.breakdown.baseWeekendKwh * result.offer.base_price_weekend
-          pdf.text(`  -> Week-end: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh = ${weekendCost.toFixed(2)} €`, margin + 3, y)
+          pdf.text(`  -> ${weekendLabel(result.offer, result.providerName)}: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh = ${weekendCost.toFixed(2)} €`, margin + 3, y)
           y += 5
 
           pdf.setFont('helvetica', 'bold')
@@ -2361,7 +2240,7 @@ export default function Simulator() {
           pdf.text(`    -> Heures Pleines: ${result.breakdown.hpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price, 5)} €/kWh = ${hpCost.toFixed(2)} €`, margin + 3, y)
           y += 6
 
-          pdf.text('  🌴 WEEK-END (tout en HC):', margin + 3, y)
+          pdf.text(`  🌴 ${weekendLabel(result.offer, result.providerName).toUpperCase()} (tout en HC):`, margin + 3, y)
           y += 5
 
           const weekendPrice = result.offer.hc_price_weekend || result.offer.hc_price
@@ -2393,6 +2272,11 @@ export default function Simulator() {
         pdf.setFont('helvetica', 'normal')
         y += 6
 
+        if (result.breakdown.isEnercoopTwoSeasons) {
+          pdf.text('  Heures creuses de l\'offre : 0h-7h et 13h-16h l\'hiver, 11h-17h l\'été, week-ends et jours fériés.', margin + 3, y)
+          y += 6
+        }
+
         pdf.text('  ❄️ HIVER (novembre à mars):', margin + 3, y)
         y += 5
 
@@ -2418,12 +2302,16 @@ export default function Simulator() {
         let totalEnergy = hcWinterCost + hpWinterCost + hcSummerCost + hpSummerCost
         let peakCost = 0
         if (result.breakdown.peakDayKwh > 0 && result.offer.peak_day_price) {
-          pdf.text('  ** JOURS DE POINTE:', margin + 3, y)
+          pdf.text(`  ** ${peakDayLabel(result.breakdown).toUpperCase()}:`, margin + 3, y)
           y += 5
           peakCost = result.breakdown.peakDayKwh * result.offer.peak_day_price
           pdf.text(`    -> ${result.breakdown.peakDayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.peak_day_price, 5)} €/kWh = ${peakCost.toFixed(2)} €`, margin + 3, y)
           y += 6
           totalEnergy += peakCost
+          if (result.breakdown.isEnercoopTwoSeasons) {
+            pdf.text(`    Jours estimés : ${ENERCOOP_PEAK_DAYS_PER_SEASON} premiers jours rouges Tempo de chaque saison, Enercoop ne publie pas les siens.`, margin + 3, y)
+            y += 6
+          }
         }
 
         pdf.setFont('helvetica', 'bold')
@@ -2588,7 +2476,7 @@ export default function Simulator() {
         pdf.text(`Prix Base: ${formatPrice(result.offer.base_price, 5)} €/kWh`, margin + 3, y)
         y += 5
         if (result.offer.base_price_weekend) {
-          pdf.text(`Prix Base Week-end: ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh`, margin + 3, y)
+          pdf.text(`Prix Base ${weekendLabel(result.offer, result.providerName)}: ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh`, margin + 3, y)
           y += 5
         }
       }
@@ -3228,7 +3116,7 @@ export default function Simulator() {
                                           <div className="flex items-center justify-between p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20">
                                             <span className="text-sm text-amber-700 dark:text-amber-300 flex items-center gap-2">
                                               <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                                              Week-end
+                                              {weekendLabel(result.offer, result.providerName)}
                                             </span>
                                             <span className="text-sm font-semibold text-amber-800 dark:text-amber-200">{result.breakdown.baseWeekendKwh?.toFixed(0)} kWh → {calcPrice(result.breakdown.baseWeekendKwh, result.offer.base_price_weekend)} €</span>
                                           </div>
@@ -3275,7 +3163,7 @@ export default function Simulator() {
                                           </div>
                                           {/* Week-end */}
                                           <div className="space-y-2">
-                                            <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">🌴 Week-end (tout HC)</div>
+                                            <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">🌴 {weekendLabel(result.offer, result.providerName)} (tout HC)</div>
                                             <div className="p-2 rounded-lg bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-900/20 dark:to-yellow-900/20 border border-amber-200 dark:border-amber-800">
                                               <div className="flex justify-between items-center">
                                                 <div>
@@ -3356,7 +3244,7 @@ export default function Simulator() {
                                       {result.breakdown.peakDayKwh > 0 && (
                                         <div className="space-y-2">
                                           <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide flex items-center gap-1">
-                                            <span>⚡</span> Jours de pointe
+                                            <span>⚡</span> {peakDayLabel(result.breakdown)}
                                           </div>
                                           <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                             <div className="flex justify-between items-center">
@@ -3368,7 +3256,10 @@ export default function Simulator() {
                                             </div>
                                           </div>
                                           <div className="p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20 border-l-4 border-amber-400 text-xs text-amber-700 dark:text-amber-300">
-                                            <strong>⚠️ Note :</strong> Simulation basée sur les jours rouges Tempo.
+                                            <strong>⚠️ Note :</strong>{' '}
+                                            {result.breakdown.isEnercoopTwoSeasons
+                                              ? `Enercoop ne publie pas ses jours de pointe : ils sont estimés par les ${ENERCOOP_PEAK_DAYS_PER_SEASON} premiers jours rouges Tempo de chaque saison (novembre à mars). Vos jours réels peuvent différer.`
+                                              : 'Simulation basée sur les jours rouges Tempo.'}
                                           </div>
                                         </div>
                                       )}
@@ -3653,7 +3544,7 @@ export default function Simulator() {
                                           {result.offer.peak_day_price && (
                                             <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                               <div className="flex justify-between items-center">
-                                                <span className="text-sm text-red-600 dark:text-red-400 font-medium">⚡ Jours de pointe</span>
+                                                <span className="text-sm text-red-600 dark:text-red-400 font-medium">⚡ {peakDayLabel(result.breakdown)}</span>
                                                 <span className="text-sm font-bold text-red-800 dark:text-red-200">{formatPrice(result.offer.peak_day_price, 5)} €/kWh</span>
                                               </div>
                                             </div>
@@ -3847,7 +3738,7 @@ export default function Simulator() {
                                                       <span className="font-bold">{calcPrice(result.breakdown.baseWeekdayKwh, result.offer.base_price)} €</span>
                                                     </div>
                                                     <div className="p-2 bg-white dark:bg-gray-800 rounded border border-amber-300 dark:border-amber-700 font-mono text-xs">
-                                                      <div className="text-gray-600 dark:text-gray-400 mb-1">Week-end :</div>
+                                                      <div className="text-gray-600 dark:text-gray-400 mb-1">{weekendLabel(result.offer, result.providerName)} :</div>
                                                       <span className="text-amber-600 dark:text-amber-400">{result.breakdown.baseWeekendKwh?.toFixed(0)} kWh</span>
                                                       <span className="text-gray-500"> × </span>
                                                       <span className="text-amber-600 dark:text-amber-400">{formatPrice(result.offer.base_price_weekend, 5)} €</span>
@@ -3887,7 +3778,7 @@ export default function Simulator() {
                                                 </div>
                                                 {result.breakdown.hcWeekendKwh > 0 && (
                                                   <div className="p-2 bg-white dark:bg-gray-800 rounded border border-amber-300 dark:border-amber-700 font-mono text-xs">
-                                                    <div className="text-gray-600 dark:text-gray-400 mb-1">Week-end (tout en HC) :</div>
+                                                    <div className="text-gray-600 dark:text-gray-400 mb-1">{weekendLabel(result.offer, result.providerName)} (tout en HC) :</div>
                                                     <span className="text-amber-600 dark:text-amber-400">{result.breakdown.hcWeekendKwh?.toFixed(0)} kWh</span>
                                                     <span className="text-gray-500"> × </span>
                                                     <span className="text-amber-600 dark:text-amber-400">{formatPrice(result.offer?.hc_price_weekend || result.offer?.hc_price, 5)} €</span>
@@ -3927,6 +3818,9 @@ export default function Simulator() {
                                               <div className="space-y-2">
                                                 <p className="text-xs text-gray-600 dark:text-gray-400 italic">
                                                   Le tarif saisonnier applique des prix différents selon la saison (Hiver/Été) et l'heure (HC/HP).
+                                                  {result.breakdown.isEnercoopTwoSeasons && (
+                                                    <> Les heures creuses sont celles d'Enercoop, pas celles de votre compteur : 0h-7h et 13h-16h l'hiver, 11h-17h l'été, plus les week-ends et jours fériés entiers.</>
+                                                  )}
                                                 </p>
                                                 <div className="p-2 bg-blue-50 dark:bg-blue-900/20 rounded border border-blue-300 dark:border-blue-700 font-mono text-xs">
                                                   <div className="text-blue-700 dark:text-blue-300 font-semibold mb-1">❄️ Hiver (nov-mars)</div>
@@ -3940,7 +3834,7 @@ export default function Simulator() {
                                                 </div>
                                                 {result.breakdown.peakDayKwh > 0 && (
                                                   <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-300 dark:border-red-700 font-mono text-xs">
-                                                    <div className="text-red-700 dark:text-red-300 font-semibold mb-1">⚡ Jours de pointe</div>
+                                                    <div className="text-red-700 dark:text-red-300 font-semibold mb-1">⚡ {peakDayLabel(result.breakdown)}</div>
                                                     <div>{result.breakdown.peakDayKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.peak_day_price, 5)} € = {calcPrice(result.breakdown.peakDayKwh, result.offer?.peak_day_price)} €</div>
                                                   </div>
                                                 )}
