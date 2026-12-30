@@ -193,7 +193,7 @@ def _day_price(
     - EDF Zen Flex (ZEN_FLEX, ou SEASONAL nommée « Option Flex ») : prix Sobriété les jours Sobriété,
       prix Éco les jours Éco et Bonus ; aucun prix pour un jour absent du calendrier
     - SEASONAL : prix d'hiver (novembre-mars) ou d'été (avril-octobre), prix de pointe aux heures pleines d'un
-      jour de pointe
+      jour de pointe, prix des heures creuses pour tout un jour réduit (FlexiWatt 2 saisons)
     - offre de week-end : samedi, dimanche et, selon le fournisseur, jour férié au prix de week-end, ou à défaut au
       prix de base ou des heures creuses. Ce jour est entièrement creux : hp_price_weekend n'est jamais lu
     - autres offres : prix unique de la série
@@ -208,6 +208,8 @@ def _day_price(
         season = sobriete if zen_flex_day == ZenFlexDayType.SOBRIETE else eco
         price = getattr(offer, f"{tariff_tag}_price_{season}", None)
     elif option == "SEASONAL":
+        if rule and rule.is_reduced(day):
+            tariff_tag = "hc"
         price = getattr(offer, f"{tariff_tag}_price_{season_of(day)}", None)
         if peak and tariff_tag == "hp":
             price = offer.peak_day_price
@@ -4301,7 +4303,9 @@ class HomeAssistantExporter(BaseExporter):
                 # oldest_date, so the database is read back far enough
                 missing = [stat_id for stat_id in statistic_ids if stat_id not in last_dates]
                 if missing:
-                    error = await self._resume_points_beyond_window(ws, missing, last_dates, last_sums, tz_paris)
+                    error = await self._resume_points_beyond_window(
+                        ws, missing, last_dates, last_sums, tz_paris, statistic_ids
+                    )
                     if error:
                         logger.error(f"[HA-WS] {error}")
                         return failure(error)
@@ -4399,6 +4403,17 @@ class HomeAssistantExporter(BaseExporter):
         if point[1] is not None:
             last_sums[stat_id] = point[1]
 
+    @staticmethod
+    def _other_period_ids(statistic_ids: Collection[str]) -> set[str]:
+        """Pour chaque série hc (ou hp), l'autre période : sa consommation, et son coût pour une série de coût"""
+        others: set[str] = set()
+        for stat_id in statistic_ids:
+            if match := re.fullmatch(r"(.+:)(consumption|cost)_([^_]+)_(hc|hp)", stat_id):
+                prefix, category, pdl, tag = match.groups()
+                other = "hp" if tag == "hc" else "hc"
+                others |= {f"{prefix}{kind}_{pdl}_{other}" for kind in {category, "consumption"}}
+        return others
+
     async def _resume_points_beyond_window(
         self,
         ws: websockets.WebSocketClientProtocol,
@@ -4406,6 +4421,7 @@ class HomeAssistantExporter(BaseExporter):
         last_dates: dict[str, datetime],
         last_sums: dict[str, float],
         tz: ZoneInfo,
+        known_ids: Collection[str],
     ) -> str | None:
         """Dernière heure et dernière somme de séries absentes de la fenêtre récente ; rend l'erreur
 
@@ -4413,8 +4429,9 @@ class HomeAssistantExporter(BaseExporter):
         réponse n'a que quelques lignes par série), puis la dernière heure exacte d'une requête horaire
         sur ce mois, une requête par mois de départ : une série arrêtée depuis longtemps n'alourdit pas
         celle d'une série arrêtée récemment. Une série absente de l'historique mensuel n'a jamais eu de
-        ligne (création à vide) : elle part de 0.
+        ligne (création à vide) : elle part de 0. `known_ids` : toutes les séries des PDL importés.
         """
+        known_ids = set(known_ids)
         monthly = await self._ws_send_and_receive(
             ws,
             {
@@ -4439,7 +4456,8 @@ class HomeAssistantExporter(BaseExporter):
                 {
                     "type": "recorder/statistics_during_period",
                     "start_time": month_start.isoformat(),
-                    "statistic_ids": sorted(ids),
+                    # Avec l'autre période : ses heures d'avant la fenêtre récente servent à _hours_in_other_period
+                    "statistic_ids": sorted({*ids, *self._other_period_ids(ids)} & known_ids),
                     "period": "hour",
                 },
                 msg_id=msg_id,
@@ -4448,7 +4466,8 @@ class HomeAssistantExporter(BaseExporter):
                 return f"Recherche horaire depuis {month_start.date()} impossible pour {ids} : {hourly.get('error')}"
 
             rows_by_id = self._rows_by_statistic(hourly.get("result") or {}, tz)
-            self._written_values |= self._values_by_statistic(hourly.get("result") or {}, tz)
+            for stat_id, values in self._values_by_statistic(hourly.get("result") or {}, tz).items():
+                self._written_values[stat_id] = values | self._written_values.get(stat_id, {})
             for stat_id in ids:
                 rows = rows_by_id.get(stat_id)
                 if not rows:
@@ -4548,8 +4567,8 @@ class HomeAssistantExporter(BaseExporter):
         Chaque série reprend à SA dernière heure. Quand la répartition change (nouvelle règle d'une offre, plages
         modifiées), une heure rangée hier en HP peut passer en HC, après le point de reprise de HC : elle serait
         comptée deux fois. Sa présence dans l'autre série ne suffit pas à l'écarter : une heure à cheval (plage
-        23h32-5h32) a une part dans chacune, et la part refusée par HA doit être rattrapée. L'énergie déjà écrite
-        tranche : plus proche de l'heure entière que de la part de l'autre série selon la répartition actuelle, elle est
+        23h32-5h32) a une part dans chacune, et la part refusée par HA doit être rattrapée. Pour elle, l'énergie déjà
+        écrite tranche : plus proche de l'heure entière que de la part de l'autre série selon la répartition actuelle, elle est
         complète. Le coût se décide sur cette énergie aussi, jamais en euros : les prix changent avec la règle.
 
         `points` : points de reprise de la catégorie, vides pour un import complet (rien n'est à écarter).
@@ -4570,10 +4589,10 @@ class HomeAssistantExporter(BaseExporter):
             for hour in exported.keys() & kwh[tag].keys():
                 share = kwh[other].get(hour, 0.0)
                 written = energy.get(hour)
-                if written is None:
-                    # Énergie inconnue : seule une heure que la répartition actuelle ne donne pas à l'autre série
-                    # vient sûrement de l'ancienne
-                    whole = share == 0
+                if written is None or hour not in kwh[other]:
+                    # Heure que la répartition actuelle ne donne pas à l'autre série : elle vient de l'ancienne, entière,
+                    # même si son énergie a changé depuis (courbe arrivée après le relevé quotidien)
+                    whole = share == 0 and written != 0
                 else:
                     whole = abs(written - share - kwh[tag][hour]) < abs(written - share)
                 if whole:

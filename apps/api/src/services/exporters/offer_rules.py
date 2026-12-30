@@ -27,6 +27,7 @@ from .tariff import (
 Ranges = list[tuple[int, int]]
 
 FULL_DAY: Ranges = [(0, 24 * 60)]
+NEVER: Ranges = [(0, 0)]
 NIGHT: Ranges = [(23 * 60, 6 * 60)]
 ENERCOOP_WINTER: Ranges = [(0, 7 * 60), (13 * 60, 16 * 60)]
 ENERCOOP_SUMMER: Ranges = [(11 * 60, 17 * 60)]
@@ -124,7 +125,8 @@ def offer_rule_of(offer_type: str | None, name: str | None, provider_name: str |
 class OfferRanges(DayRanges):
     """Plages HC d'une offre dont la règle s'écarte du compteur
 
-    La liste n'est jamais vide (22h-6h sans plage connue) : un appelant qui a son propre repli ne peut donc pas
+    La liste n'est jamais vide (sans plage connue : 22h-6h, ou aucune heure creuse si le client n'a coché que des jours
+    entièrement creux, comme la page Euro) : un appelant qui a son propre repli ne peut donc pas
     remplacer l'objet et perdre les jours réduits.
     meter, meter_profile: plages et profil d'avant cette règle, pour reconnaître un export déjà fait
     (cf. victoriametrics.hchp_fingerprint).
@@ -134,7 +136,7 @@ class OfferRanges(DayRanges):
         self.rule = rule
         self.meter = meter
         self.meter_profile = meter_profile
-        self.weekday = meter or DEFAULT_OFFPEAK_RANGES
+        self.weekday = meter or (NEVER if meter_profile.full_offpeak_days else DEFAULT_OFFPEAK_RANGES)
         super().__init__(NIGHT if rule.night else ENERCOOP_WINTER if rule.two_seasons else self.weekday)
 
     def for_day(self, day: date) -> Ranges:

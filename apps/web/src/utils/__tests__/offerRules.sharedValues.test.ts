@@ -24,6 +24,8 @@ const METERS: Record<string, unknown> = {
   '23h32-5h32': { ranges: ['23:32-05:32'] },
   'sans plage': null,
   '22h-6h, mercredi coché creux': { ranges: ['22:00-06:00'], full_offpeak_weekdays: [2] },
+  // Sans autre plage : heures pleines les autres jours, pas 22h-6h
+  'mercredi coché creux, sans plage': { ranges: [], full_offpeak_weekdays: [2] },
   'saisons du compteur': {
     ranges: ['22:00-06:00'],
     seasons: { since: '2025-11-01', winter: ['00:00-06:00', '22:00-24:00'], summer: ['02:00-06:00', '11:00-15:00'] },

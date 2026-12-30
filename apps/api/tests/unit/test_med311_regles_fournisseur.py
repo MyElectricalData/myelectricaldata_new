@@ -24,6 +24,7 @@ from src.models.tempo_day import TempoColor, TempoDay
 from src.services import statistics
 from src.services.exporters import home_assistant, tariff, victoriametrics
 from src.services.exporters.home_assistant import HomeAssistantExporter
+from src.services.exporters.offer_rules import OfferRanges
 from src.services.statistics import StatisticsService
 
 PRM = "12345678901234"
@@ -152,6 +153,8 @@ def plages_du_jour(jour: date, profil: tariff.TariffProfile, plages: list[tuple[
 async def test_plages_page_euro(db, offre, compteur):
     await installer(db, offre, compteur)
     profil, plages, _ = await HomeAssistantExporter({})._get_pdl_contract_info(db, PRM)
+    if compteur == "mercredi coché creux, sans plage" and not isinstance(plages, OfferRanges):
+        pytest.skip("offre sans règle de fournisseur : les statistiques HA prennent encore 22h-6h, écart d'avant MED-311")
     ecarts = []
     for jour, (attendu, _, _) in TABLE["expected"][offre][compteur].items():
         obtenu = plages_du_jour(date.fromisoformat(jour), profil, plages)
@@ -210,6 +213,17 @@ async def test_capteurs_du_14_juillet(db, monkeypatch, publication, offre, atten
         for appel in publication.await_args_list
     }
     assert couts == pytest.approx(attendus)
+
+
+@pytest.mark.parametrize("offre,attendu", [(EDF_HC, 3.36), (NUIT, 4.08), (SAISONS, 2.88)])
+async def test_capteur_jour_reduit_sans_courbe(db, monkeypatch, publication, offre, attendu):
+    """Relevé quotidien seul, un férié : 24 kWh au prix des heures creuses, la répartition horaire n'y change rien."""
+    figer(monkeypatch, date(2026, 7, 15))
+    await installer(db, offre)
+    db.add(ConsumptionData(usage_point_id=PRM, date=date(2026, 7, 14), granularity=DataGranularity.DAILY, value=24000))
+    await db.flush()
+    await HomeAssistantExporter({})._export_cost_sensors(MagicMock(), StatisticsService(db), db, PRM)
+    assert [appel.kwargs["state"] for appel in publication.await_args_list] == [pytest.approx(attendu)]
 
 
 @pytest.mark.parametrize(

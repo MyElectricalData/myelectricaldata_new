@@ -403,3 +403,60 @@ async def test_reprise_ha_plages_modifiees(catalogue, importer, monkeypatch):
     for jour in jours[7:]:
         jour_ha(attendu, jour, HC_MIDI, 0.20, 0.30)
     await verifier_reprise(importer, historique, attendu)
+
+
+@pytest.mark.parametrize(
+    "offre,dernier,plages",
+    [
+        pytest.param("nuit", MER_18, NUIT, id="22h"),
+        pytest.param("edf", FERIE, MIDI, id="ferie"),
+    ],
+)
+async def test_reprise_ha_courbe_apres_quotidien(catalogue, importer, monkeypatch, offre, dernier, plages):
+    """Dernier jour exporté depuis son relevé quotidien (1 kWh par heure), dont la courbe à 3 kWh n'arrive qu'après.
+
+    Ses heures changées de période restent celles de l'ancien export, même si leur énergie a changé.
+    """
+    figer(monkeypatch, dernier + timedelta(days=2))
+    choisir(catalogue, offre, plages)
+    historique = ancienne_version([dernier], offre, plages, (0.20, 0.30))
+    ajouter_courbe(catalogue, dernier, range(24))
+    ajouter_courbe(catalogue, dernier + timedelta(days=1), range(24))
+    for objet in catalogue.db.new:
+        if isinstance(objet, ConsumptionData) and objet.date == dernier:
+            objet.value = 3000
+    await catalogue.db.commit()
+    recorder = Recorder()
+    recorder.rows = deepcopy(historique)
+    recorder.metadata = {cle: {"statistic_id": cle, "source": "med311"} for cle in historique}
+    await importer(recorder)
+    for prefixe in (CONSO, COUT):
+        for tag in ("hc", "hp"):
+            cle = f"{prefixe}_{tag}"
+            jour = {t: v for t, v in recorder.rows[cle].items() if t.astimezone(PARIS).date() == dernier}
+            assert jour == historique[cle], cle
+    assert sum(max(recorder.rows[f"{CONSO}_{t}"].items())[1]["sum"] for t in ("hc", "hp")) == pytest.approx(48)
+
+
+async def test_reprise_ha_au_bord_de_la_fenetre(catalogue, importer, monkeypatch):
+    """Dernier export il y a 30 jours pile, un férié : HC reprend avant la fenêtre récente, HP dedans.
+
+    Les heures de HP d'avant la fenêtre comptent aussi pour écarter celles que la règle range en HC.
+    """
+    figer(monkeypatch, FERIE + timedelta(days=30))
+    monkeypatch.setattr(Horloge, "instant", datetime.combine(FERIE + timedelta(days=30), time(18), PARIS))
+    choisir(catalogue, "edf", MIDI)
+    jours = [FERIE - timedelta(days=1), FERIE, FERIE + timedelta(days=1)]
+    for jour in jours:
+        ajouter_courbe(catalogue, jour, range(24))
+    await catalogue.db.commit()
+    historique = ancienne_version(jours[:2], "edf", MIDI, (0.20, 0.30))
+    attendu = deepcopy(historique)
+    jour_ha(attendu, jours[2], HC_MIDI, 0.20, 0.30)
+    recorder = Recorder()
+    recorder.rows = deepcopy(historique)
+    recorder.metadata = {cle: {"statistic_id": cle, "source": "med311"} for cle in historique}
+    await importer(recorder)
+    for cle, lignes in attendu.items():
+        assert recorder.rows[cle].keys() == lignes.keys(), cle
+        assert max(recorder.rows[cle].items())[1] == pytest.approx(max(lignes.items())[1]), cle
