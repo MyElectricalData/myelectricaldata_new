@@ -343,6 +343,8 @@ export default function HomeAssistant() {
   const [energyIntervalMinutes, setEnergyIntervalMinutes] = useState<number | null>(null)
   // Offre EDF Zen Flex : 6 séries type de jour × HC/HP au lieu de hc / hp
   const [energyZenFlexDayTypes, setEnergyZenFlexDayTypes] = useState(false)
+  // Valeur enregistrée, gardée à part : la liste des configurations ne donne pas le champ `config`
+  const [savedZenFlexDayTypes, setSavedZenFlexDayTypes] = useState(false)
 
   // Séries du panneau Énergie changées, par PDL : gardées par le serveur jusqu'à leur fermeture (MED-293, #294)
   const [seriesChanges, setSeriesChanges] = useState<Record<string, string>>({})
@@ -431,8 +433,7 @@ export default function HomeAssistant() {
     return !offer || isZenFlexOffer(offer)
   })
   // Option enregistrée ou cochée : toujours visible, pour pouvoir la décocher
-  const savedZenFlexDayTypes = (existingConfig?.config as HomeAssistantConfig | undefined)?.energy_zen_flex_day_types
-  const showZenFlexDayTypes = !!savedZenFlexDayTypes || energyZenFlexDayTypes
+  const showZenFlexDayTypes = savedZenFlexDayTypes || energyZenFlexDayTypes
     || (!pdlsLoading && !offersLoading && mayHaveZenFlexPdl)
 
   // Toujours utiliser les PDLs de l'API s'ils sont disponibles (même si on a des detectedPdls)
@@ -532,6 +533,7 @@ export default function HomeAssistant() {
         setIncrementalImport(cfg.incremental_import ?? true)
         setEnergyIntervalMinutes(cfg.energy_interval_minutes ?? null)
         setEnergyZenFlexDayTypes(cfg.energy_zen_flex_day_types ?? false)
+        setSavedZenFlexDayTypes(cfg.energy_zen_flex_day_types ?? false)
       }
     } catch {
       toast.error('Erreur lors du chargement de la configuration')
@@ -597,6 +599,7 @@ export default function HomeAssistant() {
     },
     onSuccess: () => {
       toast.success('Configuration sauvegardée')
+      setSavedZenFlexDayTypes(energyZenFlexDayTypes)
       queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
     },

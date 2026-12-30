@@ -50,7 +50,8 @@ function simulerConfiguration(optionEnregistree: boolean) {
   }
 
   // Les deux lectures reflètent la dernière configuration réellement envoyée à l'enregistrement.
-  vi.mocked(exportApi.listConfigs).mockImplementation(async () => ok({ configs: [config], count: 1 }))
+  // Comme l'API, la liste ne contient pas `config` : seule la lecture détaillée la donne.
+  vi.mocked(exportApi.listConfigs).mockImplementation(async () => ok({ configs: [{ ...config, config: undefined }], count: 1 }))
   vi.mocked(exportApi.getConfig).mockImplementation(async () => ok(config))
   vi.mocked(exportApi.updateConfig).mockImplementation(async (_id, donnees) => {
     config = { ...config, ...donnees }
