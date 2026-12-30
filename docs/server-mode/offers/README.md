@@ -138,7 +138,7 @@ elle ne survit donc jamais à un prix qui change :
 - `offer_url` est définie comme la page de l'offre, mais beaucoup d'offres y portent encore l'adresse d'un PDF : ne pas
   la supposer toujours page de vente.
 - Les grilles d'avant MED-300 restent à `null` jusqu'à leur prochain changement de prix, sauf Tarif Bleu et Tempo
-  (voir [EDF](./edf.md#source-des-grilles-reglementees)).
+  (voir [EDF](./edf.md#source-des-grilles-réglementées)).
 - Un client suit la passerelle : un champ `null` s'efface chez lui, un champ absent (passerelle plus ancienne) garde la
   valeur locale tant que les prix ne changent pas, et la vide avec eux.
 - Une mise à jour par contribution (`UPDATE_OFFER`) se déclare par `pricing_data` : avec `power_variants`,
