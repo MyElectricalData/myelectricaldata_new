@@ -47,4 +47,4 @@ def valkey_url():
     except (OSError, subprocess.SubprocessError):
         pytest.skip("docker/valkey indisponible")
     finally:
-        subprocess.run(["docker", "rm", "-f", nom], capture_output=True, timeout=15, check=False)
+        subprocess.run(["docker", "rm", "-f", "-v", nom], capture_output=True, timeout=15, check=False)
