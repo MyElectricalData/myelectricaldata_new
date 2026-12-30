@@ -74,8 +74,8 @@ it.each([
   expect(offresCompteur.map(offre => coutAffiche(page, offre))).toEqual(montants)
 })
 
-async function couts(compteur: Compteur, offres: EnergyOffer[]) {
-  const page = await simuler(compteur, offres)
+async function couts(compteur: Compteur, offres: EnergyOffer[], ...reste: [pas?: 30 | 60, options?: Parameters<typeof simuler>[3]]) {
+  const page = await simuler(compteur, offres, ...reste)
   const montants = offres.map(offre => coutAffiche(page, offre))
   page.unmount()
   return montants
@@ -93,4 +93,14 @@ it('Zen Week-End Plus ne compte pas deux fois le samedi et le dimanche cochés',
   const reference = await couts(nuit, [zen])
   expect(reference[0]).toBeGreaterThan(0)
   expect(await couts({ ...nuit, full_offpeak_weekdays: [5, 6] }, [zen])).toEqual(reference)
+})
+
+it('attend la configuration du compteur avant le lancement automatique', async () => {
+  const reference = await couts(demiHeure, offresCompteur)
+  expect(await couts(demiHeure, offresCompteur, 30, { compteurEnRetard: true })).toEqual(reference)
+})
+
+it('garde le pas porté par la mesure seule', async () => {
+  const reference = await couts(demiHeure, offresCompteur, 60)
+  expect(await couts(demiHeure, offresCompteur, 60, { pasGlobal: true })).toEqual(reference)
 })

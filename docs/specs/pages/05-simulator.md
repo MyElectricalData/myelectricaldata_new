@@ -116,7 +116,7 @@ Les raccourcis restent disponibles pour changer de periode apres initialisation.
 - Page 1 : Résumé + Top 10
 - Pages suivantes : Détails complets (1 page/offre)
 - Footer avec pagination et branding
-- Police Helvetica : aucun émoji ni caractère hors Windows-1252 dans un `pdf.text` (testé sur chaque type d'offre)
+- Police Helvetica : aucun émoji ni caractère hors Windows-1252 dans un `pdf.text` (testé sur chaque type d'offre) ; les textes libres (nom du compteur, offre, fournisseur) passent par `pdfText`
 
 ### Informations additionnelles (FAIT)
 

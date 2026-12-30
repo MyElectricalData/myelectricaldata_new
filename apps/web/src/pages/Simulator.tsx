@@ -18,11 +18,12 @@ import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
-import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
+import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
 import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
 import { computeWeekendCost, weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { computeHcHpCost, meterOffpeakShare } from '@/utils/simulatorOffpeak'
+import { pdfText } from '@/utils/pdfText'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
@@ -625,7 +626,12 @@ export default function Simulator() {
       // Create response structure compatible with the rest of the code
       const response = {
         success: true,
-        data: buildMeasure(allPoints, { grandeurMetier: 'CONS', unite: getUnit(cachedConsumptionData.data) ?? 'W' })
+        data: buildMeasure(allPoints, {
+          grandeurMetier: 'CONS',
+          unite: getUnit(cachedConsumptionData.data) ?? 'W',
+          // Pas des relevés qui n'ont pas le leur : sans lui, une courbe horaire serait lue comme demi-horaire
+          pas: getIntervalLength(cachedConsumptionData.data),
+        })
       }
 
       const allData = [response.data]
@@ -1058,7 +1064,9 @@ export default function Simulator() {
     if (offersLoading || providersLoading || isConsumptionCacheLoading) return
 
     // Don't auto-launch if PDL data, offers, or providers are not loaded yet
-    if (!pdlsData || offersData.length === 0 || providersData.length === 0) return
+    // Compteur choisi pas encore reçu : le calcul se ferait sans ses heures creuses ni sa puissance
+    if (!pdlsData.some((p) => p.usage_point_id === selectedPdl)) return
+    if (offersData.length === 0 || providersData.length === 0) return
 
     // Use cachedConsumptionData from state (populated via subscription, handles IndexedDB hydration)
     if (!hasReadings(cachedConsumptionData?.data)) return
@@ -1517,7 +1525,7 @@ export default function Simulator() {
     pdf.text(`PDL: ${currentPdl?.usage_point_id || selectedPdl || 'N/A'}`, margin, infoY)
     infoY += 5
     if (currentPdl?.name) {
-      pdf.text(`Nom: ${currentPdl.name}`, margin, infoY)
+      pdf.text(`Nom: ${pdfText(currentPdl.name)}`, margin, infoY)
       infoY += 5
     }
     if (currentPdl?.subscribed_power) {
@@ -1555,7 +1563,7 @@ export default function Simulator() {
       pdf.text(`• Offres non chiffrables (jours sans couleur Tempo), hors classement: ${unpriceableResults.length}`, margin + 3, infoY)
       infoY += 5
     }
-    pdf.text(`• Meilleure offre: ${bestOffer.providerName} - ${bestOffer.offerName}`, margin + 3, infoY)
+    pdf.text(`• Meilleure offre: ${pdfText(`${bestOffer.providerName} - ${bestOffer.offerName}`)}`, margin + 3, infoY)
     infoY += 5
     pdf.text(`  Coût ${periodWording(summaryPeriod)}: ${bestOffer.totalCost.toFixed(2)} €`, margin + 3, infoY)
     infoY += 5
@@ -1579,7 +1587,7 @@ export default function Simulator() {
       pdf.text('>> Votre offre actuelle', margin + 3, infoY + 3)
       pdf.setFont('helvetica', 'normal')
       pdf.setFontSize(8)
-      pdf.text(`${currentOfferResult.providerName} - ${currentOfferResult.offerName}`, margin + 3, infoY + 8)
+      pdf.text(pdfText(`${currentOfferResult.providerName} - ${currentOfferResult.offerName}`), margin + 3, infoY + 8)
       pdf.text(`Cout: ${currentOfferResult.totalCost.toFixed(2)} EUR${periodAscii(summaryPeriod)}  |  Rang: ${currentOfferRank}/${simulationResult.length}`, margin + 3, infoY + 13)
       if (savingsVsCurrent > 0) {
         pdf.setTextColor(22, 163, 74) // Green
@@ -1649,8 +1657,8 @@ export default function Simulator() {
 
       const rankLabel = isBestOffer ? `${index + 1} *` : isCurrentOffer ? `${index + 1} >>` : `${index + 1}`
       pdf.text(rankLabel, margin, infoY)
-      pdf.text(result.providerName.substring(0, 14), margin + 12, infoY)
-      pdf.text(result.offerName.substring(0, 24), margin + 40, infoY)
+      pdf.text(pdfText(result.providerName).substring(0, 14), margin + 12, infoY)
+      pdf.text(pdfText(result.offerName).substring(0, 24), margin + 40, infoY)
       pdf.text(getTypeLabel(result.offerType).substring(0, 8), margin + 85, infoY)
       pdf.text(`${result.subscriptionCost.toFixed(0)} €`, margin + 105, infoY)
       pdf.text(`${result.energyCost.toFixed(0)} €`, margin + 122, infoY)
@@ -1704,11 +1712,11 @@ export default function Simulator() {
       // Offer title
       pdf.setFontSize(14)
       pdf.setTextColor(37, 99, 235)
-      pdf.text(`${index + 1}. ${result.providerName}`, margin, detailY)
+      pdf.text(`${index + 1}. ${pdfText(result.providerName)}`, margin, detailY)
       detailY += 7
       pdf.setFontSize(11)
       pdf.setTextColor(0, 0, 0)
-      pdf.text(result.offerName, margin, detailY)
+      pdf.text(pdfText(result.offerName), margin, detailY)
       detailY += 10
 
       // Cost summary box
@@ -2063,7 +2071,7 @@ export default function Simulator() {
     pdf.setFontSize(12)
     pdf.setTextColor(0, 0, 0)
     pdf.setFont('helvetica', 'bold')
-    pdf.text(`${result.providerName} - ${result.offerName}`, margin, y)
+    pdf.text(pdfText(`${result.providerName} - ${result.offerName}`), margin, y)
     pdf.setFont('helvetica', 'normal')
     y += 10
 

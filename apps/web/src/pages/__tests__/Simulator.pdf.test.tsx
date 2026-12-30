@@ -72,3 +72,13 @@ it.each([...offresCompteur, ...offresIndependantes, pointe])('le PDF individuel 
   expect(textes.length).toBeGreaterThan(10)
   verifierPolice(textes)
 })
+
+it('écrit sans émoji un nom de compteur et une offre qui en portent', async () => {
+  const offre = { ...zen, name: 'Zen ⚡ Week-End' }
+  const page = await simuler(nuit, [offre], 30, { nom: 'Maison 🏠 d’été' })
+  const general = exporter(screen.getByRole('button', { name: 'Exporter en PDF' }))
+  expect(general).toContain('Nom: Maison d’été')
+  const detail = exporter(page.deplier(offre).getAllByRole('button', { name: /Exporter en PDF/ })[0])
+  expect(detail).toContain('EDF - Zen Week-End')
+  verifierPolice([...general, ...detail])
+})

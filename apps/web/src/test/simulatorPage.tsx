@@ -71,7 +71,16 @@ export type Compteur = {
   seasons?: { since: string; winter: string[]; summer: string[] }
 } | null
 
-function courbe(pas: 30 | 60) {
+interface Options {
+  /** Nom du compteur */
+  nom?: string
+  /** Pas porté par la mesure seule, pas par chaque relevé */
+  pasGlobal?: boolean
+  /** Compteur déjà choisi, dont la configuration arrive après les offres */
+  compteurEnRetard?: boolean
+}
+
+function courbe(pas: 30 | 60, pasGlobal: boolean) {
   // Neuf semaines au pas horaire pour dépasser les 1 440 relevés du lancement automatique.
   const jours = pas === 30 ? 35 : 63
   const dates = Array.from({ length: jours + 1 }, (_, j) =>
@@ -83,19 +92,19 @@ function courbe(pas: 30 | 60) {
     return {
       date: `${jour}T${String(heure).padStart(2, '0')}:${minute ? '30' : '00'}:00`,
       value: 1000 + ((j * 179 + i * 307) % 1600) + (heure >= 20 || heure < 4 ? 3500 : 0),
-      interval_length,
+      ...(pasGlobal ? {} : { interval_length }),
     }
   })).filter(({ date }) => !date.startsWith('2026-03-29T02'))
   const mesure = buildMeasure(releves, { grandeurMetier: 'CONS', unite: 'W', pas: interval_length })
   return { jours, dates, mesure }
 }
 
-export async function simuler(compteur: Compteur, offres: EnergyOffer[], pas: 30 | 60 = 30) {
+export async function simuler(compteur: Compteur, offres: EnergyOffer[], pas: 30 | 60 = 30, options: Options = {}) {
   // La page sélectionne le compteur une fois sa configuration chargée.
-  usePdlStore.setState({ selectedPdl: '' })
-  const { jours, dates, mesure } = courbe(pas)
+  usePdlStore.setState({ selectedPdl: options.compteurEnRetard ? PDL_ID : '' })
+  const { jours, dates, mesure } = courbe(pas, options.pasGlobal ?? false)
   const pdl: PDL = {
-    id: 'pdl', usage_point_id: PDL_ID, created_at: '2025-01-01', has_consumption: true,
+    id: 'pdl', name: options.nom, usage_point_id: PDL_ID, created_at: '2025-01-01', has_consumption: true,
     // Le type historique du PDL ne décrit pas les saisons et les jours cochés.
     offpeak_hours: compteur as unknown as PDL['offpeak_hours'],
   }
@@ -110,6 +119,8 @@ export async function simuler(compteur: Compteur, offres: EnergyOffer[], pas: 30
   }
   vi.mocked(apiClient.get).mockImplementation(async path => {
     if (!(path in reponses)) throw new Error(`Chemin inattendu ${path}`)
+    // Au-delà des 100 ms du lancement automatique
+    if (path === 'pdl' && options.compteurEnRetard) await new Promise(resolve => setTimeout(resolve, 300))
     return { success: true, timestamp: TS, data: reponses[path] }
   })
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })

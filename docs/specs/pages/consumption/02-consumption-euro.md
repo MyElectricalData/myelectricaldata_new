@@ -268,7 +268,8 @@ s'appliquait tous les jours, avec les heures creuses du compteur.
   civil de Paris. Ils comptent entièrement en HC, sauf en `BASE_WEEKEND` où la répartition HC/HP reste celle du compteur
 - **Prix relevé par relevé**, comme en Tempo : les totaux du mois gardent le prix de chaque jour
 - Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (heure répétée d'octobre,
-  abonnement)
+  abonnement). Une offre `HC_HP` à prix de week-end serait chiffrée avec ce prix au simulateur et sans lui ici : aucune
+  au catalogue le 30/12/2026
 
 ### Taxes incluses
 
