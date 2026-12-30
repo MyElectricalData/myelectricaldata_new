@@ -1,8 +1,29 @@
-"""Contrôle hebdomadaire des grilles du catalogue."""
+"""Contrôle hebdomadaire des grilles du catalogue.
 
+Compare le catalogue public aux documents et aux pages des fournisseurs, puis rend une ligne par grille à vérifier.
+Ne corrige rien, n'écrit aucun prix et ne garde aucun document. Voir README.md.
+"""
+
+import argparse
+import hashlib
+import http.client
+import ipaddress
+import json
+import re
+import subprocess
+import sys
 import time
+import unicodedata
+import urllib.error
+import urllib.request
+from collections import defaultdict
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import quote, unquote, urldefrag, urljoin, urlsplit
 
 WITHDRAWN, NEW_EDITION, NEW_ADDRESS, NEW_GRID, PRICES_MISSING, MANUAL = (
     "withdrawn",
@@ -12,7 +33,40 @@ WITHDRAWN, NEW_EDITION, NEW_ADDRESS, NEW_GRID, PRICES_MISSING, MANUAL = (
     "prices_missing",
     "manual",
 )
-# Motifs manuels : refused, dead_link, unreachable, image, not_pdf, no_address, bad_address, hint.
+# Ordre d'affichage, et priorité quand une même grille a plusieurs signaux
+KINDS = (WITHDRAWN, NEW_EDITION, NEW_ADDRESS, NEW_GRID, PRICES_MISSING, MANUAL)
+LABELS = {
+    WITHDRAWN: "Offre retirée",
+    NEW_EDITION: "Nouvelle édition",
+    NEW_ADDRESS: "Nouvelle adresse",
+    NEW_GRID: "Nouvelle grille",
+    PRICES_MISSING: "Prix introuvables",
+    MANUAL: "À vérifier",
+}
+REASONS = {
+    "refused": "le site refuse les robots, à lire à la main",
+    "dead_link": "lien mort",
+    "unreachable": "site injoignable à ce passage",
+    "image": "tableau en image, illisible par l'outil",
+    "not_pdf": "l'adresse citée ne rend pas un PDF",
+    "no_address": "aucune adresse de grille au catalogue",
+    "bad_address": "adresse inexploitable au catalogue",
+    "hint": "indice tiers inexploitable",
+}
+
+API = "https://www.v2.myelectricaldata.fr/api/energy"
+USER_AGENT = "Mozilla/5.0 (compatible; catalogue-watch/1.0)"
+MAX_BYTES = 20 * 1024 * 1024
+MAX_REDIRECTS = 5
+MIN_WORDS = 40  # Une page de grille en porte des centaines : en dessous, son tableau est une image
+
+KWH_FIELDS = (
+    *("base_price", "hc_price", "hp_price", "base_price_weekend", "hc_price_weekend", "hp_price_weekend"),
+    *("hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer", "peak_day_price"),
+    *("tempo_blue_hc", "tempo_blue_hp", "tempo_white_hc", "tempo_white_hp", "tempo_red_hc", "tempo_red_hp"),
+    *("ejp_normal", "ejp_peak"),
+)
+ENTRY_FIELDS = ("price_updated_at", "created_at", "valid_from")
 
 
 class CatalogueError(Exception):
@@ -26,6 +80,7 @@ class Response:
     status: int | None
     body: bytes = b""
     modified: datetime | None = None
+    location: str = ""
 
 
 @dataclass(frozen=True)
@@ -53,31 +108,527 @@ class Report:
     hints_updated: date | None = None
 
 
+@dataclass(frozen=True)
+class Document:
+    """Texte utile d'une grille ; `problem` dit pourquoi elle n'a pas pu être lue."""
+
+    problem: str = ""
+    numbers: frozenset[Decimal] = frozenset()
+    has_image_page: bool = False
+    modified: datetime | None = None
+
+    def lacks(self, offer: dict, fields: tuple[str, ...]) -> bool:
+        """Un des prix de l'offre n'y figure ni en euros ni en centimes"""
+        return any(p not in self.numbers and p * 100 not in self.numbers for p in prices(offer, fields))
+
+    def deposited_after(self, offers: list[dict]) -> bool:
+        return self.modified is not None and self.modified > max(map(entered_at, offers))
+
+
+# --- Catalogue ---
+
+
+def _source(origin: str, fetch) -> list[dict]:
+    if origin.startswith(("http://", "https://")):
+        response = fetch(origin)
+        if response.status != 200:
+            raise CatalogueError(f"{origin} : statut {response.status}")
+        content = response.body
+    else:
+        try:
+            content = Path(origin).read_bytes()
+        except OSError as error:
+            raise CatalogueError(f"{origin} : {error.strerror}") from error
+    try:
+        payload = json.loads(content)
+    except ValueError as error:
+        raise CatalogueError(f"{origin} : JSON illisible") from error
+    data = payload.get("data") if isinstance(payload, dict) and payload.get("success") else None
+    if not isinstance(data, list) or not data:
+        raise CatalogueError(f"{origin} : aucune donnée")
+    return data
+
+
 def load_catalogue(offers: str, providers: str, fetch) -> tuple[list[dict], dict[str, str]]:
-    """Charge les offres et les noms des fournisseurs depuis des URL ou des fichiers."""
-    raise NotImplementedError
+    """
+    Charge les offres et les noms des fournisseurs depuis des URL ou des fichiers
+
+    Raises:
+        CatalogueError: If a source is missing, unreadable, unsuccessful or empty
+    """
+    return _source(offers, fetch), {p["id"]: p["name"] for p in _source(providers, fetch)}
+
+
+def _instant(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def entered_at(offer: dict) -> datetime:
+    """Notre dernière saisie : `price_updated_at` peut précéder le début de validité"""
+    return max(_instant(offer[field]) for field in ENTRY_FIELDS if offer.get(field))
+
+
+def is_current(offer: dict, now: datetime) -> bool:
+    return offer.get("is_active", True) and not (offer.get("valid_to") and _instant(offer["valid_to"]) <= now)
+
+
+def prices(offer: dict, fields: tuple[str, ...]) -> list[Decimal]:
+    # Un prix nul n'est pas un prix : il ne figure dans aucune grille
+    return [price for field in fields if offer.get(field) and (price := Decimal(str(offer[field])))]
+
+
+# --- Lecture ---
+
+
+def is_web_address(url: str) -> bool:
+    """Adresse d'un site public. Le catalogue est nourri par des contributions : pas d'adresse locale ni d'IP nue."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https") or parts.username is not None or "." not in host:
+        return False
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return not re.search(r"[\s\x00-\x1f]", url)
+    return False
+
+
+class Reader:
+    """Lit chaque adresse une seule fois, avec une pause, sans jamais insister auprès d'un site qui refuse."""
+
+    def __init__(self, fetch, never_contact: list[dict], pause: float, sleep) -> None:
+        self._fetch = fetch
+        self._never = tuple(entry["prefix"] for entry in never_contact)
+        self._pause = pause
+        self._sleep = sleep
+        self._started = False
+        self._refusing: set[str] = set()
+        self._seen: dict[str, tuple[Response, str]] = {}
+        self._documents: dict[str, Document] = {}
+
+    def get(self, url: str) -> tuple[Response, str]:
+        """Réponse finale et motif d'échec, vide si la page a été lue"""
+        if url not in self._seen:
+            self._seen[url] = self._follow(url)
+        return self._seen[url]
+
+    def _follow(self, url: str) -> tuple[Response, str]:
+        # Les redirections passent ici, pas dans http_fetch : un site exclu ne doit pas être atteint par rebond
+        for _ in range(MAX_REDIRECTS + 1):
+            if not is_web_address(url):
+                return Response(None), "bad_address"
+            host = urlsplit(url).hostname or ""
+            if url.startswith(self._never) or host in self._refusing:
+                return Response(None), "refused"
+            if self._started:
+                self._sleep(self._pause)
+            self._started = True
+            response = self._fetch(url)
+            if response.status == 200:
+                return response, ""
+            if response.status in (401, 403, 429):
+                self._refusing.add(host)
+                return response, "refused"
+            if response.status in (404, 410):
+                return response, "dead_link"
+            if response.status not in (301, 302, 303, 307, 308) or not response.location:
+                break
+            url = urljoin(url, response.location)
+        return Response(None), "unreachable"
+
+    def document(self, url: str) -> Document:
+        if url not in self._documents:
+            response, problem = self.get(url)
+            self._documents[url] = Document(problem) if problem else parse_document(response)
+        return self._documents[url]
+
+
+def parse_document(response: Response) -> Document:
+    """Nombres d'un PDF, lu par l'entrée standard : rien n'est écrit sur disque"""
+    if not response.body.startswith(b"%PDF"):
+        return Document("not_pdf")
+    try:
+        output = subprocess.run(
+            ["pdftotext", "-layout", "-enc", "UTF-8", "-", "-"],
+            input=response.body,
+            capture_output=True,
+            check=True,
+            timeout=60,
+        ).stdout
+    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return Document("not_pdf")
+    text = output.decode("utf-8", "replace")
+    words = [len(page.split()) for page in text.split("\f")[:-1]]
+    if not any(count >= MIN_WORDS for count in words):
+        return Document("image")
+    numbers = re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)?(?!\d)", text)
+    return Document(
+        numbers=frozenset(Decimal(number.replace(",", ".")) for number in numbers),
+        has_image_page=any(count < MIN_WORDS for count in words[1:]),  # La première page peut être une couverture
+        modified=response.modified,
+    )
+
+
+class _Page(HTMLParser):
+    """Texte visible et liens d'une page ; un bloc coupe la phrase, une mise en forme non."""
+
+    HIDDEN = frozenset({"script", "style", "template", "noscript"})
+    INLINE = frozenset({"a", "b", "strong", "i", "em", "u", "span", "small", "sup", "sub", "font", "mark"})
+
+    def __init__(self, content: bytes) -> None:
+        super().__init__()
+        self._hidden = 0
+        self._parts: list[str] = []
+        self.links: list[str] = []
+        self.feed(content.decode("utf-8", "replace"))
+        self.close()
+        self.text = "".join(self._parts)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in self.HIDDEN:
+            self._hidden += 1
+        elif tag == "a" and (link := dict(attrs).get("href")):
+            self.links.append(link)
+        if tag not in self.INLINE:
+            self._parts.append(" " if tag == "br" else "\n")
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag not in self.HIDDEN:
+            self.handle_starttag(tag, attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in self.HIDDEN:
+            self._hidden = max(0, self._hidden - 1)
+        if tag not in self.INLINE:
+            self._parts.append("\n")
+
+    def handle_data(self, data: str) -> None:
+        if not self._hidden:
+            self._parts.append(re.sub(r"\s+", " ", data))
+
+
+def plain(text: str) -> str:
+    """Sans accents, casse ni apostrophe typographique"""
+    decomposed = unicodedata.normalize("NFKD", text.replace("’", "'"))
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def says_withdrawn(text: str, offer: str) -> bool:
+    """La page écrit elle-même que CETTE offre n'est plus vendue. Une simple absence ne compte jamais."""
+    named = re.findall(
+        r"l'offre +((?:(?!l'offre )[^\n]){2,60}?) +n'est +plus +(?:disponible|commercialise|propose|en vente)",
+        plain(text),
+    )
+    return any(re.match(rf"{re.escape(' '.join(name.split()))}\b", plain(offer)) for name in named)
+
+
+# --- Règles ---
+
+
+class _Watch:
+    """Un passage : applique chaque règle et ne garde qu'une ligne par grille."""
+
+    def __init__(self, offers: list[dict], providers: dict[str, str], reader: Reader) -> None:
+        self.reader = reader
+        self.grids: dict[tuple[str, str], list[dict]] = defaultdict(list)
+        self.by_provider: dict[str, list[dict]] = defaultdict(list)
+        self.by_url: dict[str, list[dict]] = defaultdict(list)
+        self.key: dict[int, tuple[str, str]] = {}
+        for offer in offers:
+            provider = providers.get(offer["provider_id"], "Fournisseur inconnu")
+            self.key[id(offer)] = (provider, offer["name"])
+            self.grids[provider, offer["name"]].append(offer)
+            self.by_provider[provider].append(offer)
+            if offer.get("offer_url"):
+                self.by_url[offer["offer_url"]].append(offer)
+        self.strong: dict[tuple[str, str], Signal] = {}
+        self.others: list[Signal] = []
+        self.pending: list[tuple[str, str, list[dict]]] = []  # Documents illisibles : (motif, adresse, offres)
+        self.linked: set[tuple[str, str]] = set()
+        self.set_aside = 0
+
+    def keep(self, signal: Signal) -> None:
+        """Garde le signal le plus parlant de la grille ; à nature égale, cumule ses documents"""
+        key = (signal.provider, signal.offer)
+        known = self.strong.get(key)
+        if known and known.kind == signal.kind:
+            # Une grille répartie sur plusieurs documents : le premier lien suffit à la retrouver
+            affected = known.affected + signal.affected
+            signal = Signal(**{**vars(known), "affected": affected})
+        elif known and KINDS.index(known.kind) < KINDS.index(signal.kind):
+            return
+        self.strong[key] = signal
+
+    def manual(self, provider: str, offer: str, count: int, url: str, reason: str) -> None:
+        self.others.append(Signal(MANUAL, provider, offer, count, count, url, reason=reason))
+
+    def cited_documents(self) -> tuple[int, int]:
+        """Documents cités et documents lus"""
+        read = 0
+        for url, offers in sorted(self.by_url.items()):
+            document = self.reader.document(url)
+            if document.problem:
+                self.pending.append((document.problem, url, offers))
+                continue
+            read += 1
+            missing = [offer for offer in offers if document.lacks(offer, KWH_FIELDS)]
+            if missing and document.has_image_page:
+                self.pending.append(("image", url, missing))
+                continue
+            by_grid = defaultdict(list)
+            for offer in missing:
+                by_grid[self.key[id(offer)]].append(offer)
+            for key, touched in by_grid.items():
+                kind = NEW_EDITION if document.deposited_after(touched) else PRICES_MISSING
+                deposited = document.modified.date() if document.modified else None
+                self.keep(Signal(kind, *key, len(touched), len(self.grids[key]), url, deposited))
+        return len(self.by_url), read
+
+    def offer_page(self, provider: str, offer: str, url: str) -> None:
+        offers = self.grids.get((provider, offer))
+        if not offers:
+            return  # Catalogue corrigé : plus rien à suivre
+        response, problem = self.reader.get(url)
+        if problem:
+            self.manual(provider, offer, len(offers), url, problem)
+        elif says_withdrawn(_Page(response.body).text, offer):
+            self.keep(Signal(WITHDRAWN, provider, offer, len(offers), len(offers), url))
+
+    def grid_page(self, provider: str, url: str, links: str) -> None:
+        offers = self.by_provider.get(provider)
+        if not offers:
+            return
+        response, problem = self.reader.get(url)
+        if problem:
+            self.manual(provider, "page des grilles", len(offers), url, problem)
+            return
+        found = {urldefrag(urljoin(url, link)).url for link in _Page(response.body).links}
+        for link in sorted(found - self.by_url.keys()):
+            if re.search(links, link):
+                self.new_grid(provider, link)
+
+    def new_grid(self, provider: str, url: str) -> None:
+        if (provider, url) in self.linked:
+            return  # Déjà vue sur une autre page du fournisseur
+        self.linked.add((provider, url))
+        name = unquote(urlsplit(url).path.rsplit("/", 1)[-1])
+        document = self.reader.document(url)
+        if document.problem:
+            self.manual(provider, name, 0, url, document.problem)
+        elif not document.deposited_after(self.by_provider[provider]) or self._already_known(provider, document):
+            self.set_aside += 1
+        else:
+            self.others.append(Signal(NEW_GRID, provider, name, 0, 0, url, document.modified.date()))
+
+    def _already_known(self, provider: str, document: Document) -> bool:
+        """Une grille du catalogue s'y retrouve en entier : seule l'adresse a changé"""
+        for (owner, _), offers in self.grids.items():
+            priced = [offer for offer in offers if prices(offer, KWH_FIELDS)]
+            if owner == provider and priced and not any(document.lacks(offer, KWH_FIELDS) for offer in priced):
+                return True
+        return False
+
+    def hint(self, provider: str, offer: str, url: str, hosts: list[str]) -> bool:
+        """Adresse plus récente citée par un projet tiers : un indice, vérifié sur le document du fournisseur"""
+        offers = self.grids.get((provider, offer))
+        if not offers:
+            return False
+        response, problem = self.reader.get(url)
+        if problem:
+            self.manual(provider, offer, len(offers), url, "hint" if problem == "dead_link" else problem)
+            return True
+        found = re.search(rb"price_url:\s*[\"']([^\"'\s]+)[\"']", response.body)
+        lead = found.group(1).decode("utf-8", "replace") if found else ""
+        if not is_web_address(lead) or urlsplit(lead).scheme != "https" or urlsplit(lead).hostname not in hosts:
+            self.manual(provider, offer, len(offers), url, "hint")
+            return True
+        # Nos offres sans adresse ne prétendent pas suivre cette grille
+        followed = [o for o in offers if o.get("offer_url")] or offers
+        if any(o.get("offer_url") == lead for o in followed):
+            return True
+        document = self.reader.document(lead)
+        # L'abonnement compte ici : une nouvelle édition peut ne changer que lui
+        missing = (
+            [] if document.problem else [o for o in followed if document.lacks(o, (*KWH_FIELDS, "subscription_price"))]
+        )
+        if document.problem:
+            self.manual(provider, offer, len(offers), lead, document.problem)
+        elif not missing or not document.deposited_after(followed):
+            self.set_aside += 1
+        elif document.has_image_page:
+            self.manual(provider, offer, len(offers), lead, "image")
+        else:
+            deposited = document.modified.date()
+            self.keep(Signal(NEW_ADDRESS, provider, offer, len(missing), len(offers), lead, deposited))
+        return True
+
+    def signals(self) -> tuple[Signal, ...]:
+        for reason, url, offers in self.pending:
+            by_provider = defaultdict(list)
+            for offer in offers:
+                if self.key[id(offer)] not in self.strong:  # La grille a déjà sa ligne
+                    by_provider[self.key[id(offer)][0]].append(offer)
+            for provider, touched in by_provider.items():
+                self.manual(provider, self._names(touched), len(touched), url, reason)
+        for provider, offers in self.by_provider.items():
+            if missing := [offer for offer in offers if not offer.get("offer_url")]:
+                signal = Signal(
+                    MANUAL, provider, self._names(missing), len(missing), len(offers), "", reason="no_address"
+                )
+                self.others.append(signal)
+        found = {*self.strong.values(), *self.others}
+        return tuple(sorted(found, key=lambda s: (KINDS.index(s.kind), s.provider, s.offer, s.reason, s.url)))
+
+    @staticmethod
+    def _names(offers: list[dict]) -> str:
+        return " · ".join(sorted({offer["name"] for offer in offers}))
+
+
+def _activity(reader: Reader, url: str) -> date | None:
+    """Date du dernier commit du projet tiers, facultative : elle dit seulement s'il vit encore"""
+    response, problem = reader.get(url)
+    try:
+        return None if problem else _instant(json.loads(response.body)[0]["commit"]["committer"]["date"]).date()
+    except (ValueError, LookupError, TypeError):
+        return None
 
 
 def run(offers, providers, config: dict, fetch, *, pause: float = 3.0, sleep=time.sleep) -> Report:
     """Vérifie les grilles sans conserver les documents."""
-    raise NotImplementedError
+    now = datetime.now(UTC)
+    reader = Reader(fetch, config.get("never_contact", []), pause, sleep)
+    watch = _Watch([offer for offer in offers if is_current(offer, now)], providers, reader)
+    documents, read = watch.cited_documents()
+    for page in config.get("offer_pages", []):
+        watch.offer_page(page["provider"], page["offer"], page["url"])
+    for page in config.get("grid_pages", []):
+        watch.grid_page(page["provider"], page["url"], page["links"])
+    hints = config.get("hints", {})
+    followed = [watch.hint(f["provider"], f["offer"], f["url"], hints["hosts"]) for f in hints.get("files", [])]
+    updated = _activity(reader, hints["activity"]) if any(followed) and hints.get("activity") else None
+    return Report(watch.signals(), documents, read, watch.set_aside, updated)
+
+
+# --- Rapport ---
+
+
+def _safe(text: str) -> str:
+    """Nom du catalogue rendu inerte : ni mise en forme, ni lien, ni mention, ni renvoi vers une issue"""
+    text = re.sub(r"([\\`*_{}\[\]<>|~&])", r"\\\1", " ".join(text.split()))
+    # GitHub notifie et crée ses liens d'après le texte rendu : échapper ne suffit pas, il faut couper le motif
+    return re.sub(r"(@|#|:(?=//)|www(?=\.))", "\\1\u200b", text)
+
+
+def _line(signal: Signal) -> str:
+    noun = "offre" if signal.affected == 1 else "offres"
+    parts = [f"{signal.affected} {noun} sur {signal.total}"]
+    if signal.reason:
+        parts.insert(0, REASONS[signal.reason])
+    if signal.deposited:
+        parts.insert(0, f"document déposé le {signal.deposited:%d/%m/%Y}")
+    if signal.url.startswith(("http://", "https://")):
+        # `%` gardé : l'adresse du catalogue est déjà encodée
+        parts.append(f"[lien]({quote(signal.url, safe=':/?#&=+,;%~$!')})")
+    return f"- **{LABELS[signal.kind]}**, {_safe(signal.provider)}, {_safe(signal.offer)} : {', '.join(parts)}"
+
+
+MARKER = re.compile(r"<!-- catalogue-watch:([0-9a-f]{64}|vide) -->")
+
+
+def _fingerprint(report: Report) -> str:
+    """Empreinte des signaux qui durent : une panne d'un jour n'est pas un changement"""
+    lasting = sorted(repr(signal) for signal in report.signals if signal.reason != "unreachable")
+    return hashlib.sha256("\n".join(lasting).encode()).hexdigest() if lasting else "vide"
 
 
 def render(report: Report, today: date) -> str:
     """Présente le bilan en Markdown français."""
-    raise NotImplementedError
+    sections = (
+        ("Écarts à vérifier", [s for s in report.signals if s.kind not in (PRICES_MISSING, MANUAL)]),
+        ("L'adresse citée ne porte pas nos prix", [s for s in report.signals if s.kind == PRICES_MISSING]),
+        ("À lire à la main", [s for s in report.signals if s.kind == MANUAL]),
+    )
+    lines = [
+        f"Dernier passage : {today:%d/%m/%Y}. Documents lus : {report.documents_read} / {report.documents}.",
+        "",
+        "Contrôle automatique des grilles citées par le catalogue. Il ne corrige rien : chaque ligne est à vérifier "
+        "avant de toucher à une offre. Un lien montre un document plus récent que notre saisie, "
+        "pas forcément le dernier publié.",
+    ]
+    for title, signals in sections:
+        if signals:
+            lines += ["", f"### {title}", "", *map(_line, signals)]
+    if not report.signals:
+        lines += ["", "Aucun écart."]
+    lines += ["", f"Grilles vues et écartées (plus anciennes que notre saisie, ou mêmes prix) : {report.set_aside}."]
+    if report.hints_updated:
+        lines.append(f"Dernière mise à jour du projet tiers qui sert d'indice : {report.hints_updated:%d/%m/%Y}.")
+    return "\n".join([*lines, "", f"<!-- catalogue-watch:{_fingerprint(report)} -->", ""])
 
 
 def changed(previous: str | None, report: Report) -> bool:
     """Compare les signaux durables au rapport précédent."""
-    raise NotImplementedError
+    marker = MARKER.search(previous or "")
+    return _fingerprint(report) != (marker.group(1) if marker else "vide")
+
+
+# --- Exécution ---
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
 
 
 def http_fetch(url: str, timeout: float = 40) -> Response:
-    """Lit une adresse et sa date de dernière modification."""
-    raise NotImplementedError
+    """Lit une adresse et sa date de dernière modification, sans relance ni redirection suivie."""
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout) as reply:
+            body = reply.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:
+                return Response(None)
+            try:
+                modified = parsedate_to_datetime(reply.headers["Last-Modified"])
+            except (TypeError, ValueError):
+                modified = None
+            if modified and not modified.tzinfo:
+                modified = modified.replace(tzinfo=UTC)
+            return Response(reply.status, body, modified)
+    except urllib.error.HTTPError as error:
+        with error:
+            return Response(error.code, location=error.headers.get("Location") or "")
+    except (OSError, http.client.HTTPException, ValueError):
+        return Response(None)
 
 
 def main(argv: list[str], fetch=http_fetch, sleep=time.sleep) -> int:
     """Effectue le contrôle et écrit le rapport en cas de succès."""
-    raise NotImplementedError
+    parser = argparse.ArgumentParser(description="Contrôle les grilles du catalogue, sans rien corriger")
+    parser.add_argument("--catalogue", default=f"{API}/offers", help="URL ou fichier des offres")
+    parser.add_argument("--providers", default=f"{API}/providers", help="URL ou fichier des fournisseurs")
+    parser.add_argument("--config", type=Path, default=Path(__file__).with_name("pages.json"))
+    parser.add_argument("--previous", type=Path, help="rapport du passage précédent, s'il existe")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    try:
+        offers, providers = load_catalogue(args.catalogue, args.providers, fetch)
+    except CatalogueError as error:
+        print(f"Contrôle impossible : {error}", file=sys.stderr)
+        return 1
+    report = run(offers, providers, json.loads(args.config.read_text(encoding="utf-8")), fetch, sleep=sleep)
+    if not report.documents_read:
+        print(f"Contrôle impossible : aucun des {report.documents} documents n'a pu être lu", file=sys.stderr)
+        return 1
+    previous = args.previous.read_text(encoding="utf-8") if args.previous and args.previous.exists() else None
+    args.output.write_text(render(report, date.today()), encoding="utf-8")
+    print(f"changed={str(changed(previous, report)).lower()}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -244,6 +244,44 @@ def test_nouvelle_grille_du_fournisseur(lien, ecart):
     assert not tardif.signals and tardif.set_aside == 1
 
 
+def test_grille_liee_par_deux_pages_comptee_une_fois():
+    seconde, neuve, connue = "https://alpha.example/gaz", LISTE + "elec.pdf", LISTE + "elec-meme.pdf"
+    config = [{"provider": ALPHA, "url": url, "links": "elec"} for url in (LISTE, seconde)]
+    html = cw.Response(200, f'<a href="{neuve}">A</a><a href="{connue}">B</a>'.encode())
+    web = {PDF: grille(), LISTE: html, seconde: html, neuve: grille("0,312"), connue: grille()}
+    rapport = controle(web, grid_pages=config)
+    assert unique(rapport, cw.NEW_GRID).url == neuve and rapport.set_aside == 1
+
+
+def test_redirection_suivie_mais_jamais_vers_un_site_exclu():
+    exclu = "https://exclu.example/a.pdf"
+    web = {PDF: cw.Response(302, location="/b.pdf"), AUTRE: grille("0,312"), exclu: grille()}
+    assert unique(controle(web), cw.NEW_EDITION).url == PDF
+    lire = faux_web(web | {PDF: cw.Response(301, location=exclu)})
+    interdit = [{"prefix": "https://exclu.example", "seen": "403"}]
+    assert unique(controle(lire, never_contact=interdit), cw.MANUAL).reason == "refused"
+    assert lire.appels == [PDF]
+    boucle = faux_web({PDF: cw.Response(302, location=PDF)})
+    assert unique(controle(boucle), cw.MANUAL).reason == "unreachable" and len(boucle.appels) < 10
+
+
+@pytest.mark.parametrize(
+    "url", ["http://127.0.0.1/a.pdf", "http://localhost/a.pdf", "http://169.254.169.254/x", "https://u:p@a.example/"]
+)
+def test_adresse_interne_jamais_contactee(url):
+    lire = faux_web({})
+    assert unique(controle(lire, [offre(offer_url=url)]), cw.MANUAL).reason == "bad_address"
+    assert not lire.appels
+
+
+def test_grille_deja_signalee_sans_seconde_ligne():
+    # Document cité mort, mais page de retrait lue : une seule ligne pour la grille
+    web = {PDF: cw.Response(404), PAGE: cw.Response(200, RETRAIT.encode())}
+    unique(controle(web, offer_pages=[PAGE_OFFRE]), cw.WITHDRAWN)
+    # Lien mort seul : à vérifier, jamais « périmée » (cas Enercoop)
+    assert unique(controle({}), cw.MANUAL).reason == "dead_link"
+
+
 INDICES = {"files": [PAGE_OFFRE | {"url": INDICE}], "hosts": ["pdf.example"], "activity": ACTIVITE}
 
 

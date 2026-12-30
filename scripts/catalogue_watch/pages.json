@@ -1,0 +1,79 @@
+{
+  "never_contact": [
+    { "prefix": "https://octopusenergy.fr", "seen": "429 le 30/12/2026" },
+    { "prefix": "https://www.ecodigo.fr", "seen": "403 le 30/12/2026" },
+    { "prefix": "https://ecodigo.fr", "seen": "même site" },
+    { "prefix": "https://particuliers.engie.fr/electricite", "seen": "403 le 30/12/2026" },
+    { "prefix": "https://www.faq.enercoop.fr/hc/fr/articles", "seen": "403 le 30/12/2026" }
+  ],
+  "offer_pages": [
+    {
+      "provider": "TotalEnergies",
+      "offer": "Standard Fixe Electricité",
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-standard-fixe-electricite"
+    },
+    {
+      "provider": "TotalEnergies",
+      "offer": "Verte Fixe Electricité",
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-verte-fixe-electricite"
+    },
+    {
+      "provider": "TotalEnergies",
+      "offer": "Fixe 3 ans Electricité",
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-fixe-3-ans-electricite"
+    },
+    {
+      "provider": "TotalEnergies",
+      "offer": "Heures Eco Electricité",
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-heures-eco-electricite"
+    },
+    {
+      "provider": "TotalEnergies",
+      "offer": "Charge'Heures",
+      "url": "https://www.totalenergies.fr/particuliers/electricite/offres-d-electricite/offre-charge-heures"
+    },
+    {
+      "provider": "Gaz de bordeaux",
+      "offer": "NovaFlex Élec",
+      "url": "https://www.gazdebordeaux.fr/nos-offres-d-energie/electricite/offre-electricite-verte-prix-indexe"
+    },
+    {
+      "provider": "Gaz de bordeaux",
+      "offer": "NovaFixe Élec",
+      "url": "https://www.gazdebordeaux.fr/nos-offres-d-energie/electricite/offre-electricite-prix-fixe"
+    }
+  ],
+  "grid_pages": [
+    {
+      "provider": "OHM",
+      "url": "https://ohm-energie.com/offre/electricite",
+      "links": "^https://ohm-energie\\.com/grilles/elec/.+\\.pdf$"
+    },
+    {
+      "provider": "OHM",
+      "url": "https://ohm-energie.com/offre/gaz-et-electricite",
+      "links": "^https://ohm-energie\\.com/grilles/elec/.+\\.pdf$"
+    }
+  ],
+  "hints": {
+    "hosts": ["a.storyblok.com"],
+    "activity": "https://api.github.com/repos/JC144/EDF_Simulateur_Prix/commits?per_page=1",
+    "files": [
+      {
+        "provider": "Octopus",
+        "offer": "Eco Fixe Base",
+        "url": "https://raw.githubusercontent.com/JC144/EDF_Simulateur_Prix/HEAD/scripts/tarifs/octopus/ecoFixeBase.js"
+      },
+      {
+        "provider": "Octopus",
+        "offer": "Eco Fixe HPHC",
+        "url": "https://raw.githubusercontent.com/JC144/EDF_Simulateur_Prix/HEAD/scripts/tarifs/octopus/ecoFixeHC.js"
+      },
+      {
+        "provider": "Octopus",
+        "offer": "Octopus Go",
+        "url": "https://raw.githubusercontent.com/JC144/EDF_Simulateur_Prix/HEAD/scripts/tarifs/octopus/go.js"
+      }
+    ]
+  }
+}
