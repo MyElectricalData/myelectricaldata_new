@@ -7,7 +7,7 @@ import { TEMPO_DEFAULT_OFFPEAK, ZEN_FLEX_DEFAULT_OFFPEAK } from '@/utils/offpeak
 
 // MED-237 : câblage de la page kWh. Le hook rend ce que la page passe au déclencheur HC/HP,
 // aux blocs et à la courbe. Contrat : useKwhOffpeak(selectedPDLDetails) rend
-// { selectedOffer, offpeakHours, curveOffpeakHours, ignoreSeasons } avec
+// { selectedOffer, offpeakHours, curveOffpeakHours, offerOffpeakRangesAt, ignoreSeasons } avec
 //  - selectedOffer : offre de selected_offer_id lue dans le catalogue AVEC historique (offres closes comprises), sinon null ;
 //  - offpeakHours : effectiveOffpeakHours(offpeak_hours, pricing_option, selectedOffer) ;
 //  - curveOffpeakHours : undefined pour une option BASE, sauf offre choisie à heures creuses (Zen Flex, Tempo, HC/HP :
@@ -86,6 +86,26 @@ describe('useKwhOffpeak : non-régression', () => {
   it('HC_HP sans plage ni offre : pas de configuration', () => {
     const { result } = setup({ selected_offer_id: null, pricing_option: 'HC_HP', offpeak_hours: null })
     expect(result.current.offpeakHours).toBeNull()
+  })
+})
+
+describe('useKwhOffpeak : offre qui impose ses heures creuses (MED-313)', () => {
+  const weekend = { ...base, id: 'weekend', name: 'Zen Week-End Plus', offer_type: 'HC_WEEKEND' }
+
+  // Option Tempo périmée et jours cochés sans plage : la saisie du compteur, pas le repli 22h-6h, comme la page Euro
+  it.each(['TEMPO', 'BASE', 'HC_HP'])('garde la saisie du compteur pour la courbe en option %s', option => {
+    const config = { ranges: [], full_offpeak_weekdays: [2] }
+    const { result } = setup({ selected_offer_id: 'weekend', pricing_option: option, offpeak_hours: config }, [weekend])
+    expect(result.current.offpeakHours).toBe(config)
+    expect(result.current.curveOffpeakHours).toBe(config)
+    expect(result.current.ignoreSeasons).toBe(false)
+    expect(result.current.offerOffpeakRangesAt('2026-07-18')).toEqual([{ startHour: 0, startMin: 0, endHour: 24, endMin: 0 }])
+    expect(result.current.offerOffpeakRangesAt('2026-07-16')).toBeNull()
+  })
+
+  it.each([zen, base])('ne transmet aucune règle pour $name', offre => {
+    const { result } = setup({ selected_offer_id: offre.id, pricing_option: 'HC_HP', offpeak_hours: null })
+    expect(result.current.offerOffpeakRangesAt).toBeUndefined()
   })
 })
 

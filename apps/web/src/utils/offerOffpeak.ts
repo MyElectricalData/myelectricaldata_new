@@ -3,7 +3,7 @@
  * page Euro et la page kWh pour qu'elles donnent les mêmes kWh HC et HP (MED-313).
  * Zen Flex et Tempo n'y sont pas : leur grille ne dépend pas du jour, chaque page l'applique déjà.
  */
-import type { OffpeakOffer, OffpeakRange } from './offpeakHours'
+import { effectiveOffpeakHours, type OffpeakOffer, type OffpeakRange } from './offpeakHours'
 import { enercoopOffpeakRanges, isEnercoopTwoSeasonsOffer } from './simulatorSeasonal'
 import { weekendOffpeakRanges, weekendRuleOf } from './simulatorWeekend'
 import { isZenFlexOffer, zenFlexDateKey } from './zenFlex'
@@ -41,4 +41,13 @@ export function offerOffpeakRule(offer: OfferWithProvider | null | undefined): O
     holidays: rule.holidays,
     rangesAt: day => weekendOffpeakRanges(rule, zenFlexDateKey(day)),
   }
+}
+
+/**
+ * Heures creuses du compteur à combiner avec la règle de l'offre. Avec une règle : la saisie du compteur telle quelle,
+ * comme la page Euro (une option Tempo périmée remplacerait des jours cochés sans plage par 22h-6h).
+ * Sans règle : la configuration habituelle (grille Zen Flex, Tempo, sinon compteur).
+ */
+export function meterOffpeakHours<T>(offpeakConfig: T, option: string | null | undefined, offer: OfferWithProvider | null | undefined) {
+  return offerOffpeakRule(offer) ? offpeakConfig : effectiveOffpeakHours(offpeakConfig, option, offer)
 }

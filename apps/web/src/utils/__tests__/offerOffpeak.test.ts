@@ -71,6 +71,8 @@ it.each([
   null, undefined,
   { offer_type: 'BASE' }, { offer_type: 'HC_HP' }, { offer_type: 'TEMPO' }, { offer_type: 'EJP' },
   { offer_type: 'SEASONAL', providerName: 'EDF', name: 'Zen Week-End - Option Flex' },
+  // Zen Flex passe avant tout, comme sur la page Euro, même typée week-end.
+  { offer_type: 'HC_WEEKEND', providerName: 'EDF', name: 'Zen Week-End - Option Flex' },
   { offer_type: 'SEASONAL', providerName: 'Autre', name: 'Tarif saisonnier' },
   { offer_type: 'SEASONAL', providerName: 'Enercoop', name: '2 saisons HP/HC' },
   { offer_type: 'BASE_WEEKEND', providerName: 'EDF' },

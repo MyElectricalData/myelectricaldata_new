@@ -166,8 +166,9 @@ export default function ConsumptionKwh() {
     return allActivePdls.filter(pdl => pdl.has_consumption === true)
   }, [allActivePdls])
 
-  // Heures creuses de la page : offre Zen Flex choisie (grille EDF, MED-237), repli Tempo, plages du PDL
-  const { selectedOffer, offpeakHours, curveOffpeakHours, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
+  // Heures creuses de la page : offre Zen Flex choisie (grille EDF, MED-237), règle de l'offre (MED-313),
+  // repli Tempo, plages du PDL
+  const { selectedOffer, offpeakHours, curveOffpeakHours, offerOffpeakRangesAt, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
 
   const {
     chartData,
@@ -738,6 +739,7 @@ export default function ConsumptionKwh() {
                 onWeekOffsetChange={setDetailWeekOffset}
                 detailWeekOffset={detailWeekOffset}
                 offpeakHours={curveOffpeakHours}
+                offerOffpeakRangesAt={offerOffpeakRangesAt}
                 ignoreSeasons={ignoreSeasons}
               />
 

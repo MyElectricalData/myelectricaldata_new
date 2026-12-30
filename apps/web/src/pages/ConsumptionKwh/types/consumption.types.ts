@@ -1,4 +1,4 @@
-import type { OffpeakOffer } from '@/utils/offpeakHours'
+import type { OfferWithProvider } from '@/utils/offerOffpeak'
 import type { EnedisMeasure, PDL } from '@/types/api'
 
 // Date range type
@@ -129,8 +129,8 @@ export interface HcHpPeriodData {
 export interface HcHpDistributionProps {
   hcHpByYear: HcHpPeriodData[]
   selectedPDLDetails: any
-  /** Offre choisie pour le PDL : une offre Zen Flex impose la grille EDF (MED-237) */
-  selectedOffer?: OffpeakOffer | null
+  /** Offre choisie pour le PDL : elle peut imposer ses heures creuses (Zen Flex MED-237, week-end et saisons MED-313) */
+  selectedOffer?: OfferWithProvider | null
 }
 
 export interface AnnualCurveProps {
