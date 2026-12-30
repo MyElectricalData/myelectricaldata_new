@@ -54,3 +54,14 @@ async def test_nom_nul_sans_fiche(banc, nom):
     resultat = await proposer(banc, [{"offer_type": "BASE", "power_kva": 6, **nom}])
     assert resultat["error"]["code"] == "MISSING_FIELD"
     assert await banc.contributions() == []
+
+
+@pytest.mark.parametrize("profil", ["visitor", "sans_role"])
+async def test_application_directe_refusee_avant_de_lire_les_offres(banc, profil):
+    """Un compte sans droits reçoit le refus, même avec un élément qui n'est pas un objet."""
+    compte = await banc.compte(profil)
+    reponse = await banc.client.post("/energy/contribute/batch", headers=autorisation(compte),
+                                     json={"contributions": ["x"], "auto_approve": True})
+    assert reponse.status_code == 201, reponse.text
+    assert reponse.json()["error"]["code"] == "FORBIDDEN"
+    assert await banc.contributions() == []
