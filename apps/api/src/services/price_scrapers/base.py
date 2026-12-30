@@ -1,8 +1,10 @@
 """Base class for energy provider price scrapers"""
 from abc import ABC, abstractmethod
 from typing import List, Dict, Any, Callable, Iterable, Sequence, TypeVar
-from datetime import datetime, UTC
+from dataclasses import dataclass
+from datetime import date, datetime, UTC
 from concurrent.futures import ProcessPoolExecutor
+import hashlib
 import multiprocessing
 import asyncio
 import logging
@@ -10,6 +12,7 @@ import re
 from urllib.parse import unquote, urlsplit
 
 from . import safe_download
+from ..offer_grids import paris_day
 from .pdf_lines import read_lines
 
 logger = logging.getLogger(__name__)
@@ -100,6 +103,15 @@ def admin_reason(reason: str) -> str:
     return re.sub(r"\(HTTP (404|410)\)", r"(adresse introuvable, HTTP \1)", text)
 
 
+@dataclass(frozen=True)
+class ReadDocument:
+    """Texte d'un document, avec le jour (Paris) et l'empreinte de sa lecture ; ses octets ne sont pas gardés."""
+
+    pages: list[list[str]]
+    read_on: date
+    sha256: str
+
+
 class OfferData:
     """Data class for energy offer information"""
 
@@ -133,6 +145,9 @@ class OfferData:
         valid_from: datetime | None = None,
         valid_to: datetime | None = None,
         offer_url: str | None = None,
+        source_url: str | None = None,
+        source_read_on: date | None = None,
+        source_sha256: str | None = None,
     ):
         self.name = name
         self.offer_type = offer_type
@@ -162,13 +177,16 @@ class OfferData:
         self.valid_from = valid_from
         self.valid_to = valid_to
         self.offer_url = offer_url
+        self.source_url = source_url
+        self.source_read_on = source_read_on
+        self.source_sha256 = source_sha256
 
     def to_dict(self, for_json: bool = False) -> Dict[str, Any]:
         """
         Convert to dictionary for database insertion or JSON serialization.
 
         Args:
-            for_json: If True, convert datetime to ISO strings for JSON serialization
+            for_json: If True, convert dates to ISO strings for JSON serialization
         """
         result = {
             "name": self.name,
@@ -197,6 +215,8 @@ class OfferData:
             "hc_schedules": self.hc_schedules,
             "power_kva": self.power_kva,
             "offer_url": self.offer_url,
+            "source_url": self.source_url,
+            "source_sha256": self.source_sha256,
             "is_active": True,
         }
 
@@ -204,11 +224,13 @@ class OfferData:
             # Convert datetime to ISO string for JSON serialization (cache)
             result["valid_from"] = self.valid_from.isoformat() if self.valid_from else None
             result["valid_to"] = self.valid_to.isoformat() if self.valid_to else None
+            result["source_read_on"] = self.source_read_on.isoformat() if self.source_read_on else None
             result["price_updated_at"] = datetime.now(UTC).isoformat()
         else:
             # Keep native datetime for database insertion
             result["valid_from"] = self.valid_from  # type: ignore
             result["valid_to"] = self.valid_to  # type: ignore
+            result["source_read_on"] = self.source_read_on  # type: ignore
             result["price_updated_at"] = datetime.now(UTC)  # type: ignore
 
         return result
@@ -266,7 +288,7 @@ class BasePriceScraper(ABC):
             self.unread.append(f"{offer}, option {option} : {', '.join(f'{power} kVA' for power in missing)}")
             self.unread_powers.update((offer, offer_type, power) for power in missing)
 
-    async def _read_documents(self) -> list[list[list[str]] | str]:
+    async def _read_documents(self) -> list[ReadDocument | str]:
         """
         Download and read the documents, a few at a time, in the order of `scraper_urls`
 
@@ -275,12 +297,14 @@ class BasePriceScraper(ABC):
         """
         slots = asyncio.Semaphore(PARALLEL_DOCUMENTS)
 
-        async def read(url: str) -> list[list[str]] | str:
+        async def read(url: str) -> ReadDocument | str:
             # Le motif et non l'erreur, dont la trace garderait le document en mémoire jusqu'au dernier lu
             async with slots:
                 try:
+                    content = await safe_download.download(url)
+                    read_on, sha256 = paris_day(datetime.now(UTC)), hashlib.sha256(content).hexdigest()
                     # Lecture du PDF dans un autre processus ; `parse_document` reste ici, `unread` y serait perdu
-                    return await run_sync_in_process(self.read_document, await safe_download.download(url))
+                    return ReadDocument(await run_sync_in_process(self.read_document, content), read_on, sha256)
                 except (safe_download.AdresseRefuseeError, safe_download.DocumentIndisponibleError) as error:
                     return admin_reason(f"Document {document_name(url)} non lu ({error})")
                 except GrilleInattendueError as error:
@@ -315,7 +339,7 @@ class BasePriceScraper(ABC):
             # Ce que `parse_document` signale ne vaut que si le document est retenu
             self.unread, self.unread_powers = [], set()
             try:
-                document_offers = self.parse_document(document)
+                document_offers = self.parse_document(document.pages)
                 if not await self.validate_data(document_offers):
                     raise GrilleInattendueError("les tarifs lus sont incomplets ou incohérents")
             except GrilleInattendueError as error:
@@ -330,7 +354,9 @@ class BasePriceScraper(ABC):
                 continue
             grids |= grid
             for offer in document_offers:
-                offer.offer_url = url
+                # Adresse demandée, même redirigée : l'empreinte dit quelle édition a été lue
+                offer.offer_url = offer.source_url = url
+                offer.source_read_on, offer.source_sha256 = document.read_on, document.sha256
             offers.extend(document_offers)
             unread += self.unread
             unread_powers |= self.unread_powers

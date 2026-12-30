@@ -1,6 +1,6 @@
 """Service for updating energy provider prices"""
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, UTC
+from datetime import date, datetime, timedelta, UTC
 from typing import Any, Collection, Dict, List, Set, Tuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -10,6 +10,7 @@ import logging
 
 from ..models import EnergyProvider, EnergyOffer
 from .offer_grids import PRICE_FIELDS, end_of_day, paris_day, start_of_day
+from .offer_source import PriceSource
 from .offer_sync_plan import Change, Creation, OfferKey, SyncPlan, build_plan, stored_price
 from .price_scrapers import (
     AlpiqScraper,
@@ -58,6 +59,8 @@ class Reading:
             for name in ("valid_from", "valid_to"):
                 if values.get(name):
                     values[name] = datetime.fromisoformat(values[name])
+            if values.get("source_read_on"):
+                values["source_read_on"] = date.fromisoformat(values["source_read_on"])
             offers.append(OfferData(**values))
         unread_powers = {(name, offer_type, power) for name, offer_type, power in cached["unread_powers"]}
         return cls(offers, cached["unread"], unread_powers)
@@ -247,22 +250,29 @@ class PriceUpdateService:
         }
 
     def _create_offer(self, provider_id: str, creation: Creation, previous: EnergyOffer | None = None) -> None:
-        """Ouvre une grille à minuit, heure de Paris ; une information non lue est reprise de la grille remplacée."""
+        """Ouvre une grille à minuit, heure de Paris ; une information non lue est reprise de la grille remplacée.
+
+        La source, elle, ne l'est jamais : celle de l'ancienne grille ne prouve pas les nouveaux prix.
+        """
         scraped = creation.scraped
-        self.db.add(
-            EnergyOffer(
-                provider_id=provider_id,
-                name=creation.key.name,
-                offer_type=creation.key.offer_type,
-                power_kva=creation.key.power_kva,
-                description=scraped.description or (previous.description if previous else None),
-                hc_schedules=scraped.hc_schedules or (previous.hc_schedules if previous else None),
-                offer_url=scraped.offer_url or (previous.offer_url if previous else None),
-                valid_from=start_of_day(creation.day),
-                price_updated_at=datetime.now(UTC),
-                **{name: stored_price(getattr(scraped, name)) for name in PRICE_FIELDS},
-            )
+        offer = EnergyOffer(
+            provider_id=provider_id,
+            name=creation.key.name,
+            offer_type=creation.key.offer_type,
+            power_kva=creation.key.power_kva,
+            description=scraped.description or (previous.description if previous else None),
+            hc_schedules=scraped.hc_schedules or (previous.hc_schedules if previous else None),
+            offer_url=scraped.offer_url or (previous.offer_url if previous else None),
+            valid_from=start_of_day(creation.day),
+            price_updated_at=datetime.now(UTC),
+            **{name: stored_price(getattr(scraped, name)) for name in PRICE_FIELDS},
         )
+        self._scraped_source(scraped).write(offer)
+        self.db.add(offer)
+
+    @staticmethod
+    def _scraped_source(scraped: OfferData) -> PriceSource:
+        return PriceSource(scraped.source_url, scraped.source_read_on, scraped.source_sha256)
 
     def _correct_offer(self, change: Change) -> None:
         """Corrige les prix de la grille du même jour : id, dates et PDL rattachés gardés."""
@@ -270,6 +280,7 @@ class PriceUpdateService:
             setattr(change.offer, name, stored_price(getattr(change.scraped, name)))
         if change.scraped.offer_url:
             change.offer.offer_url = change.scraped.offer_url
+        self._scraped_source(change.scraped).write(change.offer)
         change.offer.price_updated_at = datetime.now(UTC)
 
     def _replace_offer(self, change: Change) -> None:

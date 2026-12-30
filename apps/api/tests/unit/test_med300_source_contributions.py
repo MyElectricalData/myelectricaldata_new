@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import select
 
 from src.models import EnergyOffer, OfferContribution
+from src.services.offer_grids import end_of_day
 from src.services.price_scrapers import safe_download
 
 from .med312_support import FEVRIER, FICHE
@@ -181,6 +182,7 @@ async def test_grille_du_meme_jour(banc, approuver, initiale, prix, champs, atte
     pytest.param({}, {"offer_url": PAGE}, ANCIENNE, id="page-seule"),
     pytest.param({}, {}, ANCIENNE, id="fiche-seule"),
     pytest.param({"valid_to": "2026-01-31"}, DECLARATION, ANCIENNE, id="cloture"),
+    pytest.param({"valid_to": "2026-01-31", "base_price": 0.21}, DECLARATION, SOURCE, id="cloture-et-prix"),
 ])
 async def test_mise_a_jour_d_une_offre(banc, approuver, modifications, champs, attendu):
     await ajouter(banc, source=ANCIENNE, offer_url=AUTRE)
@@ -208,3 +210,26 @@ async def test_operation_sans_changement_tarifaire(banc, approuver, action):
     else:
         assert offre.valid_to is not None
     assert source(offre) == ANCIENNE
+
+
+async def test_nouvelle_lecture_d_une_grille_deja_close(banc, approuver):
+    """La fin renvoyée telle quelle n'est pas une clôture : la lecture déclarée prouve les prix de cette grille."""
+    await ajouter(banc, source=ANCIENNE, valid_to=end_of_day(date(2026, 1, 31)))
+    offre, = await approuver(contribution_type="UPDATE_OFFER", existing_offer_id="a",
+                             pricing_data=PRIX | {"valid_to": "2026-01-31"}, **DECLARATION)
+    assert source(offre) == SOURCE
+
+
+@pytest.mark.parametrize("champs", [
+    {"offer_url": "https://example.test/" + "a" * 1024},
+    {"offer_url": "https://example.test/\0"},
+    {"source_read_on": 20251212},
+    {"source_read_on": "20251212"},
+    {"source_read_on": JOUR.isoformat(), "source_sha256": ["a"]},
+], ids=["page-trop-longue", "octet-nul", "date-nombre", "date-compacte", "empreinte-liste"])
+async def test_valeur_hors_norme_refusee_sans_perdre_le_lot(banc, champs):
+    donnees = succes(await banc.client.post("/energy/contribute/batch", json={
+        "contributions": [proposition(banc, offer_name="Refusée", **champs), proposition(banc)],
+    }))
+    assert (donnees["created"], donnees["errors"]) == (1, 1), donnees
+    assert [c["offer_name"] for c in (await photo(banc)).values()] == ["Azur"]

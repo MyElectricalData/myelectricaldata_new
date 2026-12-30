@@ -26,13 +26,19 @@ from ..services.offer_grids import (
     to_price as to_price,
 )
 from ..services.offer_names import clean_offer_name
+from ..services.offer_source import (
+    NO_SOURCE,
+    PriceSource,
+    contribution_source_fields,
+    edited_source,
+    safe_offer_url as safe_offer_url,
+)
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
 from ..services.price_scrapers.safe_download import AdresseRefuseeError, check_url
 from ..services.price_update_service import PriceUpdateService
 from ..utils.auth import is_searchable_text
 from ..config import settings
 import logging
-from urllib.parse import urlparse
 
 
 logger = logging.getLogger(__name__)
@@ -103,18 +109,6 @@ async def lock_contributions(db: AsyncSession, contribution_ids: list) -> set[st
     return set(result.scalars())
 
 
-def safe_offer_url(value: object) -> str | None:
-    """URL de grille affichable en lien : http(s) avec un hôte, sinon ValueError ; vide = None."""
-    if value is None or value == "":
-        return None
-    if not isinstance(value, str):
-        raise ValueError("URL de grille illisible")
-    parsed = urlparse(value.strip())
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise ValueError("URL de grille refusée : http ou https attendu")
-    return value.strip()
-
-
 def contribution_offer_url(contribution: OfferContribution, log_prefix: str) -> str | None:
     """URL de la contribution reportée sur l'offre, écartée (journalisée) si ce n'est pas du http(s)."""
     try:
@@ -122,6 +116,13 @@ def contribution_offer_url(contribution: OfferContribution, log_prefix: str) -> 
     except ValueError:
         logger.warning(f"{log_prefix} URL de grille écartée pour la contribution {contribution.id}")
         return None
+
+
+def contribution_source(contribution: OfferContribution, sheet_url: str | None) -> PriceSource:
+    """Lecture déclarée par la contribution ; sans adresse http(s) de fiche, aucune source"""
+    if not sheet_url:
+        return NO_SOURCE
+    return PriceSource(sheet_url, contribution.source_read_on, contribution.source_sha256)
 
 
 def parse_iso_datetime(value: str | None) -> datetime | None:
@@ -302,8 +303,8 @@ async def apply_new_offer_contribution(
 ) -> None:
     """Applique une contribution NEW_OFFER / NEW_PROVIDER, puissance par puissance.
 
-    - grille du même jour de Paris aux prix identiques : rien n'est créé, URL complétée si absente ;
-    - grille du même jour aux prix différents : prix, URL et price_updated_at mis à jour en place
+    - grille du même jour de Paris aux prix identiques : rien n'est créé, URL et source complétées si absentes ;
+    - grille du même jour aux prix différents : prix, source, URL et price_updated_at mis à jour en place
       (id et PDL rattachés gardés, aucune clôture) ;
     - sinon : clôture de la grille précédente (sauf grille historique) puis création.
 
@@ -324,7 +325,9 @@ async def apply_new_offer_contribution(
     # Avant toute écriture : le lot attrape l'erreur sans rollback
     await check_weekend_family(db, provider_id, name, contribution.offer_type)
     grids = contribution_grids(contribution)
-    offer_url = contribution_offer_url(contribution, log_prefix)
+    sheet_url = contribution_offer_url(contribution, log_prefix)
+    source = contribution_source(contribution, sheet_url)
+    offer_url = contribution.offer_url or sheet_url
 
     for power_kva, prices in grids:
         same_day = await find_same_day_offer(
@@ -334,12 +337,15 @@ async def apply_new_offer_contribution(
             if all(same_price(getattr(same_day, field), prices[field]) for field in PRICE_FIELDS):
                 if not same_day.offer_url and offer_url:
                     same_day.offer_url = offer_url
+                if PriceSource.of(same_day) == NO_SOURCE:
+                    source.write(same_day)
                 logger.info(f"{log_prefix} Doublon identique ignoré: {name} {power_kva} kVA (id={same_day.id})")
             else:
                 for field in PRICE_FIELDS:
                     setattr(same_day, field, prices[field])
                 if offer_url:
                     same_day.offer_url = offer_url
+                source.write(same_day)
                 same_day.price_updated_at = datetime.now(UTC)
                 same_day.updated_at = datetime.now(UTC)
                 logger.info(f"{log_prefix} Grille du jour corrigée en place: {name} {power_kva} kVA (id={same_day.id})")
@@ -349,7 +355,7 @@ async def apply_new_offer_contribution(
             count = await deactivate_previous_offers(db, provider_id, contribution.offer_type, name, power_kva, valid_from)
             if count > 0:
                 logger.info(f"{log_prefix} Désactivé {count} offre(s) remplacée(s) par {name} {power_kva} kVA")
-        db.add(EnergyOffer(
+        new_offer = EnergyOffer(
             provider_id=provider_id,
             name=name,
             offer_type=contribution.offer_type,
@@ -361,7 +367,9 @@ async def apply_new_offer_contribution(
             offer_url=offer_url,
             price_updated_at=datetime.now(UTC),
             **prices,
-        ))
+        )
+        source.write(new_offer)
+        db.add(new_offer)
     if historical:
         logger.info(f"{log_prefix} Created historical offers: {contribution.offer_name} valid_to={valid_to_date}")
 
@@ -555,6 +563,12 @@ async def apply_contribution_changes(
             if offer_maybe:
                 pricing = contribution.pricing_data or {}
                 offer = offer_maybe
+                # Avant l'écriture des prix ; un abonnement absent vaut 0, comme ci-dessous
+                prices_changed = not all(
+                    same_price(getattr(offer, field), pricing.get(field, 0 if field == "subscription_price" else None))
+                    for field in PRICE_FIELDS
+                )
+                previous_end = offer.valid_to
                 await propagate_offer_type(db, offer.id, offer.offer_type, contribution.offer_type)
                 offer.name = clean_offer_name(contribution.offer_name)
                 offer.offer_type = contribution.offer_type
@@ -584,6 +598,13 @@ async def apply_contribution_changes(
                     offer.valid_from = contribution.valid_from
                 # Gérer valid_to depuis pricing_data
                 apply_valid_to(offer, pricing, "[CONTRIBUTION]")
+                if contribution.offer_url:
+                    offer.offer_url = contribution.offer_url
+                # La fiche d'une clôture ne prouve pas les anciens prix : la source ne suit que des prix changés, ou
+                # une nouvelle lecture déclarée des mêmes prix
+                closing = offer.valid_to is not None and offer.valid_to != previous_end
+                if prices_changed or (contribution.source_read_on and not closing):
+                    contribution_source(contribution, contribution_offer_url(contribution, "[CONTRIBUTION]")).write(offer)
                 offer.updated_at = datetime.now(UTC)
 
     # Marquer la contribution comme approuvée
@@ -687,6 +708,9 @@ def _offer_to_dict(o: EnergyOffer) -> dict:
         "valid_from": o.valid_from.isoformat() if o.valid_from else None,
         "valid_to": o.valid_to.isoformat() if o.valid_to else None,
         "offer_url": o.offer_url,
+        "source_url": o.source_url,
+        "source_read_on": o.source_read_on.isoformat() if o.source_read_on else None,
+        "source_sha256": o.source_sha256,
         "is_active": o.is_active,
         "created_at": o.created_at.isoformat() if o.created_at else None,
     }
@@ -870,6 +894,11 @@ async def create_contribution(
         if existing:
             return APIResponse(success=False, error=ErrorDetail(code="PROVIDER_EXISTS", message=f"Le fournisseur {existing.name} existe déjà"))
 
+    try:
+        source_fields = contribution_source_fields(contribution_data, contribution_data.get("price_sheet_url"))
+    except ValueError as e:
+        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATA", message=str(e)))
+
     # Create contribution
     contribution = OfferContribution(
         contributor_user_id=current_user.id,
@@ -891,6 +920,7 @@ async def create_contribution(
         price_sheet_url=contribution_data.get("price_sheet_url") or "",  # colonne NOT NULL
         screenshot_url=contribution_data.get("screenshot_url"),
         valid_from=parse_iso_datetime(contribution_data.get("valid_from")),  # Date de mise en service de l'offre
+        **source_fields,
     )
 
     db.add(contribution)
@@ -999,6 +1029,7 @@ async def create_contributions_batch(
                 if not offer_check.scalar_one_or_none():
                     raw_offer_id = None
 
+            sheet_url = contribution_data.get("price_sheet_url") or price_sheet_url or ""  # colonne NOT NULL
             contribution = OfferContribution(
                 contributor_user_id=current_user.id,
                 contribution_type=contribution_data.get("contribution_type", "NEW_OFFER"),
@@ -1014,9 +1045,10 @@ async def create_contributions_batch(
                 pricing_data=contribution_data.get("pricing_data") if not power_variants else None,
                 hc_schedules=contribution_data.get("hc_schedules"),
                 power_kva=power_kva_legacy if not power_variants else None,
-                price_sheet_url=contribution_data.get("price_sheet_url") or price_sheet_url or "",  # colonne NOT NULL
+                price_sheet_url=sheet_url,
                 screenshot_url=contribution_data.get("screenshot_url"),
                 valid_from=parse_iso_datetime(contribution_data.get("valid_from")),
+                **contribution_source_fields(contribution_data, sheet_url),
             )
             db.add(contribution)
             created_contributions.append(contribution)
@@ -1110,6 +1142,11 @@ async def update_contribution(
             if "power_kva" not in variant or "subscription_price" not in variant:
                 return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="Chaque variante doit contenir power_kva et subscription_price"))
 
+    try:
+        source_fields = contribution_source_fields(contribution_data, contribution_data.get("price_sheet_url"))
+    except ValueError as e:
+        return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATA", message=str(e)))
+
     logger.info(f"[CONTRIBUTION] Updating contribution {contribution_id} from user: {current_user.email}")
 
     # Update fields
@@ -1130,6 +1167,8 @@ async def update_contribution(
     contribution.price_sheet_url = contribution_data.get("price_sheet_url") or ""  # colonne NOT NULL
     contribution.screenshot_url = contribution_data.get("screenshot_url")
     contribution.valid_from = parse_iso_datetime(contribution_data.get("valid_from"))  # Date de mise en service
+    for field, value in source_fields.items():
+        setattr(contribution, field, value)
 
     # Reset status to pending if it was rejected
     if contribution.status == "rejected":
@@ -1259,6 +1298,9 @@ async def list_my_contributions(current_user: User = Depends(get_current_user), 
             # Documentation
             "price_sheet_url": c.price_sheet_url,
             "screenshot_url": c.screenshot_url,
+            "source_read_on": c.source_read_on.isoformat() if c.source_read_on else None,
+            "source_sha256": c.source_sha256,
+            "offer_url": c.offer_url,
             "valid_from": c.valid_from.isoformat() if c.valid_from else None,  # Date de mise en service
             # Timestamps
             "created_at": c.created_at.isoformat(),
@@ -1495,6 +1537,9 @@ async def list_pending_contributions(current_user: User = Depends(require_permis
                 "power_variants": c.power_variants,
                 "price_sheet_url": c.price_sheet_url,
                 "screenshot_url": c.screenshot_url,
+                "source_read_on": c.source_read_on.isoformat() if c.source_read_on else None,
+                "source_sha256": c.source_sha256,
+                "offer_url": c.offer_url,
                 "valid_from": c.valid_from.isoformat() if c.valid_from else None,
                 "created_at": c.created_at.isoformat(),
             }
@@ -1965,6 +2010,7 @@ async def update_offer(
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offer not found"))
 
     try:
+        source = edited_source(offer_data)
         old_type = offer.offer_type
         # Métadonnées : jamais une modification tarifaire
         for field in ("name", "offer_type", "description", "is_active", "hc_schedules"):
@@ -1983,6 +2029,9 @@ async def update_offer(
                 if new_price != to_price(getattr(offer, field)):
                     setattr(offer, field, new_price)
                     prices_changed = True
+        # Source remplacée en bloc ; des prix changés sans nouvelle source n'en ont plus
+        if source or prices_changed:
+            (source or NO_SOURCE).write(offer)
 
         # Bornes : date seule = minuit Paris (début) ou 23:59:59 Paris (fin), instant ISO gardé
         if "valid_from" in offer_data:
