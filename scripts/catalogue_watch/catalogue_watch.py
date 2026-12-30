@@ -584,11 +584,44 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def http_fetch(url: str, timeout: float = 40) -> Response:
+class _PublicPeer:
+    """Refuse une IP interne une fois connecté, avant toute requête : le nom ne peut plus changer d'IP ensuite"""
+
+    def connect(self) -> None:
+        super().connect()
+        if not ipaddress.ip_address(self.sock.getpeername()[0].split("%")[0]).is_global:
+            self.close()
+            raise OSError("adresse interne refusée")
+
+
+class _PublicHTTP(_PublicPeer, http.client.HTTPConnection):
+    pass
+
+
+class _PublicHTTPS(_PublicPeer, http.client.HTTPSConnection):
+    pass
+
+
+class _PublicHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(_PublicHTTP, req)
+
+
+class _PublicHTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(_PublicHTTPS, req)
+
+
+def public_fetch(url: str) -> Response:
+    """Lecture réelle : les adresses viennent de contributions, elles ne doivent mener qu'à des sites publics."""
+    return http_fetch(url, handlers=(_PublicHTTPHandler, _PublicHTTPSHandler))
+
+
+def http_fetch(url: str, timeout: float = 40, handlers: tuple = ()) -> Response:
     """Lit une adresse et sa date de dernière modification, sans relance ni redirection suivie."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.build_opener(_NoRedirect).open(request, timeout=timeout) as reply:
+        with urllib.request.build_opener(_NoRedirect, *handlers).open(request, timeout=timeout) as reply:
             body = reply.read(MAX_BYTES + 1)
             if len(body) > MAX_BYTES:
                 return Response(None)
@@ -606,7 +639,7 @@ def http_fetch(url: str, timeout: float = 40) -> Response:
         return Response(None)
 
 
-def main(argv: list[str], fetch=http_fetch, sleep=time.sleep) -> int:
+def main(argv: list[str], fetch=public_fetch, sleep=time.sleep) -> int:
     """Effectue le contrôle et écrit le rapport en cas de succès."""
     parser = argparse.ArgumentParser(description="Contrôle les grilles du catalogue, sans rien corriger")
     parser.add_argument("--catalogue", default=f"{API}/offers", help="URL ou fichier des offres")

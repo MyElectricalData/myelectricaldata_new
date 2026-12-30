@@ -305,6 +305,19 @@ def test_indice_abonnement_seul_et_saisie_de_toute_la_grille():
     assert not controle(tiers(), offres, hints=INDICES).signals
 
 
+def test_indice_ignore_nos_offres_sans_adresse():
+    # Octopus Go : une vieille ligne sans adresse ne prétend pas suivre cette grille
+    offres = [offre(), offre(id="2", power_kva=9, offer_url=None, created_at=APRES, base_price="0.99990")]
+    signaux = controle(tiers(), offres, hints=INDICES).signals
+    assert [(s.reason, s.affected, s.total) for s in signaux] == [("no_address", 1, 2)]
+    nouveau = controle(tiers("0,312 13,47"), offres, hints=INDICES).signals[0]
+    assert (nouveau.kind, nouveau.affected, nouveau.total) == (cw.NEW_ADDRESS, 1, 2)
+
+
+def test_prix_nul_ignore():
+    assert not controle({PDF: grille()}, [offre(hc_price="0.00000")]).signals
+
+
 @pytest.mark.parametrize("depot", [AVANT, None])
 def test_indice_exige_un_depot_recent(depot):
     unique(controle(tiers("0,312 13,47"), hints=INDICES), cw.NEW_ADDRESS)
@@ -677,3 +690,72 @@ def test_commandes_sans_interpolation():
     assert commandes
     for commande in commandes:
         assert "${{" not in commande
+
+
+def test_ip_interne_refusee_avant_la_requete():
+    appels = []
+
+    class Serveur(BaseHTTPRequestHandler):
+        def do_GET(self):
+            appels.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Serveur) as serveur:
+        Thread(target=serveur.serve_forever, args=(0.01,), daemon=True).start()
+        url = f"http://localhost:{serveur.server_port}/grille"
+        try:
+            assert cw.public_fetch(url).status is None and not appels
+            assert cw.http_fetch(url).status == 200 and appels == ["/grille"]
+        finally:
+            serveur.shutdown()
+    assert cw.main.__defaults__[0] is cw.public_fetch
+
+
+def publier(tmp_path, *args, numero="", echec="", sortie="issue"):
+    """Lance publish.sh avec un faux `gh` ; rend le code et les commandes reçues"""
+    journal = tmp_path / "gh.log"
+    journal.unlink(missing_ok=True)
+    faux = tmp_path / "gh"
+    faux.write_text(
+        f'#!/bin/bash\necho "$1 $2" >> "{journal}"\n[ "$2" = "{echec}" ] && exit 1\n'
+        f'case "$2" in list) echo "{numero}";; view) echo corps;; esac\nexit 0\n'
+    )
+    faux.chmod(0o755)
+    env = {"PATH": f"{tmp_path}:/usr/bin:/bin", "CATALOGUE_WATCH_OUTPUT": sortie}
+    fini = subprocess.run([DOSSIER / "publish.sh", *args], env=env, capture_output=True, text=True)
+    return fini.returncode, journal.read_text().splitlines() if journal.exists() else []
+
+
+@pytest.mark.parametrize(
+    "numero,change,attendu",
+    [
+        ("", "true", ["issue list", "label create", "issue create"]),
+        ("", "false", ["issue list"]),
+        ("7", "true", ["issue list", "issue comment", "issue edit"]),
+        ("7", "false", ["issue list", "issue edit"]),
+    ],
+)
+def test_une_seule_issue_et_commentaire_si_changement(tmp_path, numero, change, attendu):
+    assert publier(tmp_path, "send", "rapport.md", change, numero=numero) == (0, attendu)
+
+
+def test_commentaire_en_echec_garde_l_ancien_rapport(tmp_path):
+    code, appels = publier(tmp_path, "send", "rapport.md", "true", numero="7", echec="comment")
+    assert code != 0 and appels == ["issue list", "issue comment"]
+
+
+def test_rapport_precedent(tmp_path):
+    fichier = tmp_path / "precedent.md"
+    assert publier(tmp_path, "previous", str(fichier)) == (0, ["issue list"]) and not fichier.exists()
+    assert publier(tmp_path, "previous", str(fichier), numero="7")[0] == 0 and fichier.read_text() == "corps\n"
+
+
+@pytest.mark.parametrize("sortie", ["", "slack"])
+def test_sortie_non_choisie_ne_publie_rien(tmp_path, sortie):
+    for args in (["previous", str(tmp_path / "p.md")], ["send", "rapport.md", "true"]):
+        code, appels = publier(tmp_path, *args, sortie=sortie)
+        assert code == 1 and not appels

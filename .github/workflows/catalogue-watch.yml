@@ -1,0 +1,55 @@
+name: Catalogue (grilles)
+
+# Chaque semaine, compare le catalogue public aux grilles publiées par les fournisseurs. Signale, ne corrige rien.
+# Rouge = le contrôle n'a pas pu se faire. Des écarts trouvés laissent le run vert.
+# Outil et règles : scripts/catalogue_watch/README.md
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    name: Grilles à vérifier
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      issues: write
+    env:
+      CATALOGUE_WATCH_OUTPUT: ${{ vars.CATALOGUE_WATCH_OUTPUT }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Lire le rapport précédent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/catalogue_watch/publish.sh previous "$RUNNER_TEMP/precedent.md"
+
+      - name: Installer pdftotext
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends poppler-utils
+
+      # Sans jeton : cette étape lit des documents venus d'ailleurs
+      - name: Contrôler les grilles
+        id: watch
+        run: >-
+          python3 scripts/catalogue_watch/catalogue_watch.py
+          --previous "$RUNNER_TEMP/precedent.md" --output "$RUNNER_TEMP/rapport.md" >> "$GITHUB_OUTPUT"
+
+      - name: Publier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CHANGED: ${{ steps.watch.outputs.changed }}
+        run: scripts/catalogue_watch/publish.sh send "$RUNNER_TEMP/rapport.md" "$CHANGED"
