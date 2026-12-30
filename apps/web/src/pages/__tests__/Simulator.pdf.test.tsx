@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { fireEvent, screen } from '@testing-library/react'
-import { ejp, nuit, saisonniere, simuler, tempo, zen } from '@/test/simulatorPage'
+import { ejp, nuit, offresIndependantes, saisonniere, simuler, tempo, zen } from '@/test/simulatorPage'
 
 const documents = vi.hoisted(() => [] as string[][])
 
@@ -61,5 +61,12 @@ it('les PDF individuels conservent les neuf titres et ne contiennent que du WinA
     for (const titre of titres) expect(lignes).toContainEqual(expect.stringContaining(titre))
     return lignes
   })
+  verifierPolice(textes)
+})
+
+it.each(offresIndependantes)('le PDF individuel de $name ne contient que du WinAnsi', async offre => {
+  const page = await simuler(nuit, [offre])
+  const textes = exporter(page.deplier(offre).getByRole('button', { name: /Exporter en PDF/ }))
+  expect(textes.length).toBeGreaterThan(10)
   verifierPolice(textes)
 })

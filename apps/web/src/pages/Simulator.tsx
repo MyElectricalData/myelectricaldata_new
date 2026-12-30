@@ -2176,7 +2176,7 @@ export default function Simulator() {
 
         if (result.breakdown.hcWeekendKwh > 0) {
           // With weekend differentiation
-          pdf.text('  📅 SEMAINE:', margin + 3, y)
+          pdf.text('  SEMAINE:', margin + 3, y)
           y += 5
 
           const hcCost = result.breakdown.hcKwh * result.offer.hc_price
@@ -2187,7 +2187,7 @@ export default function Simulator() {
           pdf.text(`    -> Heures Pleines: ${result.breakdown.hpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price, 5)} €/kWh = ${hpCost.toFixed(2)} €`, margin + 3, y)
           y += 6
 
-          pdf.text(`  🌴 ${weekendLabel(result.offer, result.providerName).toUpperCase()} (tout en HC):`, margin + 3, y)
+          pdf.text(`  ${weekendLabel(result.offer, result.providerName).toUpperCase()} (tout en HC):`, margin + 3, y)
           y += 5
 
           const weekendPrice = result.offer.hc_price_weekend || result.offer.hc_price
@@ -2224,7 +2224,7 @@ export default function Simulator() {
           y += 6
         }
 
-        pdf.text('  ❄️ HIVER (novembre à mars):', margin + 3, y)
+        pdf.text('  HIVER (novembre à mars):', margin + 3, y)
         y += 5
 
         const hcWinterCost = result.breakdown.hcWinterKwh * result.offer.hc_price_winter
@@ -2235,7 +2235,7 @@ export default function Simulator() {
         pdf.text(`    -> HP: ${result.breakdown.hpWinterKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price_winter, 5)} €/kWh = ${hpWinterCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  ☀️ ÉTÉ (avril à octobre):', margin + 3, y)
+        pdf.text('  ÉTÉ (avril à octobre):', margin + 3, y)
         y += 5
 
         const hcSummerCost = result.breakdown.hcSummerKwh * result.offer.hc_price_summer
@@ -2273,13 +2273,13 @@ export default function Simulator() {
 
         currentPage = checkNewPage(30, currentPage)
 
-        pdf.text(`  🟢 JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
+        pdf.text(`  JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
         y += 5
         const ejpNormalCost = result.breakdown.ejpNormalKwh * result.offer.ejp_normal
         pdf.text(`    -> ${result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_normal, 5)} €/kWh = ${ejpNormalCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text(`  🔴 JOURS DE POINTE MOBILE (${result.breakdown.ejpPeakDaysCount} jours détectés):`, margin + 3, y)
+        pdf.text(`  JOURS DE POINTE MOBILE (${result.breakdown.ejpPeakDaysCount} jours détectés):`, margin + 3, y)
         y += 5
         const ejpPeakCost = result.breakdown.ejpPeakKwh * result.offer.ejp_peak
         pdf.text(`    -> ${result.breakdown.ejpPeakKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_peak, 5)} €/kWh = ${ejpPeakCost.toFixed(2)} €`, margin + 3, y)
@@ -2297,7 +2297,7 @@ export default function Simulator() {
 
         currentPage = checkNewPage(50, currentPage)
 
-        pdf.text('  🔵 JOURS BLEUS (~300 jours/an - les moins chers):', margin + 3, y)
+        pdf.text('  JOURS BLEUS (~300 jours/an - les moins chers):', margin + 3, y)
         y += 5
         const blueHcCost = result.breakdown.blueHcKwh * result.offer.tempo_blue_hc
         pdf.text(`    -> HC: ${result.breakdown.blueHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_blue_hc, 5)} €/kWh = ${blueHcCost.toFixed(2)} €`, margin + 3, y)
@@ -2306,7 +2306,7 @@ export default function Simulator() {
         pdf.text(`    -> HP: ${result.breakdown.blueHpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_blue_hp, 5)} €/kWh = ${blueHpCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  ⚪ JOURS BLANCS (~43 jours/an - tarif intermédiaire):', margin + 3, y)
+        pdf.text('  JOURS BLANCS (~43 jours/an - tarif intermédiaire):', margin + 3, y)
         y += 5
         const whiteHcCost = result.breakdown.whiteHcKwh * result.offer.tempo_white_hc
         pdf.text(`    -> HC: ${result.breakdown.whiteHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_white_hc, 5)} €/kWh = ${whiteHcCost.toFixed(2)} €`, margin + 3, y)
@@ -2315,7 +2315,7 @@ export default function Simulator() {
         pdf.text(`    -> HP: ${result.breakdown.whiteHpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_white_hp, 5)} €/kWh = ${whiteHpCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  🔴 JOURS ROUGES (22 jours/an - les plus chers):', margin + 3, y)
+        pdf.text('  JOURS ROUGES (22 jours/an - les plus chers):', margin + 3, y)
         y += 5
         const redHcCost = result.breakdown.redHcKwh * result.offer.tempo_red_hc
         pdf.text(`    -> HC: ${result.breakdown.redHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_red_hc, 5)} €/kWh = ${redHcCost.toFixed(2)} €`, margin + 3, y)
