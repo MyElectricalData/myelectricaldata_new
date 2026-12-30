@@ -191,6 +191,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 - ✅ **Calendrier** respectant le CSS du site et empêchant la navigation en dehors des plages présentes en cache
   - Alignement des jours corrigé pour calendrier français (lundi en première colonne)
   - Sélection de date intelligente : navigation vers la bonne semaine puis sélection automatique du jour
+  - Les jours sélectionnables et la date annoncée au clic sont ceux des relevés (heure de Paris), quel que soit le fuseau du navigateur (MED-319)
 - ✅ **Trois raccourcis** au même niveau que le calendrier pour naviguer rapidement :
   - Aujourd'hui
   - Semaine dernière
@@ -376,8 +377,10 @@ sur les deux, et dans les exports du client.
 Répartitions HC/HP, courbe détaillée et ses comparaisons (celles de la page Production aussi, MED-319) lisent le jour et l'heure de Paris (`zenFlexDateKey`, `zenFlexClock`), jamais ceux
 du navigateur : `getHours` et `getMonth` classaient mal des relevés depuis un autre fuseau. Les libellés de mois et le rang
 des mois sont calculés en UTC à partir de `YYYY-MM`. Le jour du passage à l'heure d'hiver, le second passage à 2 h suit le
-premier sur la courbe et dans son export. Les pics de puissance et les sélecteurs de dates suivent encore le
-fuseau du navigateur.
+premier sur la courbe et dans son export, et un créneau comparé (S-1, A-1) garde sa durée quand l'heure affichée saute
+ou recule (`resamplePowerKw`, MED-319). Les pics de puissance, les raccourcis « Semaine dernière » et « Il y a un an »
+et les autres sélecteurs de dates suivent encore le fuseau du navigateur ; les jours proposés par le calendrier de la
+courbe détaillée, non (MED-319).
 
 ### Gestion des intervalles Enedis ✅
 
