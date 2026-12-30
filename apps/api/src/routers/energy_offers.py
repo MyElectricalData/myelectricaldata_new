@@ -863,6 +863,12 @@ async def create_contributions_batch(
     if not isinstance(contributions_list, list) or len(contributions_list) == 0:
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message="Le champ 'contributions' doit être un tableau non vide"))
 
+    # Un nom ou une date à null se traite comme une clé absente (tri, réactivations, lecture)
+    contributions_list = [
+        {cle: valeur for cle, valeur in offre.items() if valeur is not None or cle not in ("offer_name", "valid_from")}
+        for offre in contributions_list
+    ]
+
     is_privileged = await is_privileged_contributor(current_user, db)
 
     # Application directe (sans validation) réservée aux admins/modérateurs
