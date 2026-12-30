@@ -412,6 +412,9 @@ Le coût utilise l'offre sélectionnée sur le PDL :
 - `SEASONAL` : prix d'hiver de novembre à mars, prix d'été d'avril à octobre ;
 - `HC_WEEKEND`, `WEEKEND`, `BASE_WEEKEND` : prix week-end le samedi et le dimanche (prix de semaine
   s'il n'est pas renseigné) ;
+- offres à tarif de week-end, `HC_NUIT_WEEKEND` compris : les exports ne comptent pas les jours fériés, et les heures
+  creuses de semaine restent celles du PDL, même chez Enercoop (23h-6h au contrat). Le simulateur et la page
+  Consommation (€) appliquent ces règles du fournisseur, leur coût peut donc différer ;
 - `TEMPO` : prix de la couleur et de la période, ceux de l'offre sélectionnée ou, sans offre complète,
   ceux de l'offre EDF Tempo du catalogue en vigueur le jour du coût (midi, heure de Paris) ;
 - EDF Zen Flex (`ZEN_FLEX`, ou offre nommée « Option Flex ») : prix Sobriété les jours Sobriété, prix

@@ -47,6 +47,11 @@ Structure de donnees pour une offre:
 | `HC_WEEKEND` | HC/HP + tarif reduit week-end |
 | `ZEN_FLEX` | EDF Zen Flex (jours Eco/Sobriete) |
 
+Pour les trois types week-end, le coût affiché par le simulateur et la page Consommation (€) suit une règle propre au
+couple fournisseur et type (jours fériés, heures creuses de semaine), décrite dans
+[05-simulator](../../specs/pages/05-simulator.md). Un fournisseur absent de `PROVIDER_RULES`
+(`apps/web/src/utils/simulatorWeekend.ts`), nouveau ou renommé, retombe sur la règle par défaut, sans jour férié.
+
 ### Corriger le type d'une offre au catalogue (issue #256, MED-193)
 
 Le type d'une offre ne change pas que le catalogue : choisir une offre recopie son type dans

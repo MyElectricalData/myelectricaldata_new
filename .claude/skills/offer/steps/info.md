@@ -79,6 +79,9 @@ Periodes tarifaires :
 | HC_NUIT_WEEKEND   | HC: 23h-6h sem + tout weekend, HP: reste sem  |
 | WEEKEND           | Semaine/Weekend + HC/HP                       |
 
+Le coût affiché par le front (simulateur, page Consommation (€)) suit, pour les types week-end, une règle propre à chaque
+fournisseur (jours fériés, heures creuses de semaine) : `apps/web/src/utils/simulatorWeekend.ts`.
+
 ## Actions possibles apres info
 
 Proposer a l'utilisateur :

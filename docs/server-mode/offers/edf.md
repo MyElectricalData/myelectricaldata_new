@@ -35,9 +35,12 @@ EDF est le fournisseur historique d'electricite en France. Le scraper recupere l
 | HC/HP + WE | `HC_WEEKEND` | HC/HP avec tarif week-end |
 | Flex | `SEASONAL` (nom « Zen Week-End - Option Flex ») ou `ZEN_FLEX` | 345 jours Eco + 20 jours Sobriete ; convention unique (scraper, formulaires, prompt IA) : Eco dans `*_summer`, Sobriete dans `*_winter` ; reconnue par le type `ZEN_FLEX` ou le nom « Option Flex » ; calendrier des jours : route `/zen-flex` |
 
+Le tarif reduit vaut les samedis, dimanches et jours feries nationaux (CGV d'EDF), pour Zen Week-End comme pour Zen
+Week-End Plus.
+
 ### Zen Week-End Plus (Marche)
 
-`BASE_WEEKEND` et `HC_WEEKEND`, a partir de 6 kVA. Le tarif reduit vaut le week-end et un jour choisi. Le catalogue n'a
+`BASE_WEEKEND` et `HC_WEEKEND`, a partir de 6 kVA. Le tarif reduit vaut aussi un jour choisi. Le catalogue n'a
 qu'un prix reduit : la grille est refusee si le jour choisi n'est plus au prix du week-end.
 
 ### Vert electrique, Zen Online, Zen Fixe (Marche)
