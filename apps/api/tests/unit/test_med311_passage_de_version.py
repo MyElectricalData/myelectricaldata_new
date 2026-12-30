@@ -388,3 +388,18 @@ async def test_vm_reprise_apres_erreur_http(catalogue, passage):
     assert second == []
     assert tentative == reprise
     verifier_points(reprise, HC_ENERCOOP, (FERIE, SAMEDI))
+
+
+async def test_reprise_ha_plages_modifiees(catalogue, importer, monkeypatch):
+    """HC/HP ordinaire dont l'utilisateur change les plages : 22 h, déjà en HC, n'est pas ajoutée en HP."""
+    figer(monkeypatch, MER_18 + timedelta(days=3))
+    choisir(catalogue, "HC_HP", MIDI)
+    jours = [MER_18 + timedelta(days=i) for i in range(-6, 3)]
+    for jour in jours:
+        ajouter_courbe(catalogue, jour, range(24))
+    await catalogue.db.commit()
+    historique = ancienne_version(jours[:7], "HC_HP", NUIT, (0.20, 0.30))
+    attendu = deepcopy(historique)
+    for jour in jours[7:]:
+        jour_ha(attendu, jour, HC_MIDI, 0.20, 0.30)
+    await verifier_reprise(importer, historique, attendu)

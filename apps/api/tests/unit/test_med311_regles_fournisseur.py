@@ -14,11 +14,12 @@ from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from src.config import settings
 from src.models import PDL, Base, EnergyOffer, EnergyProvider, User
-from src.models.client_mode import ConsumptionData, DataGranularity
+from src.models.client_mode import ConsumptionData, DataGranularity, ProductionData
 from src.models.tempo_day import TempoColor, TempoDay
 from src.services import statistics
 from src.services.exporters import home_assistant, tariff, victoriametrics
@@ -308,3 +309,38 @@ async def test_grilles_fixes_edf(db, offre, attendu):
     profil, plages, _ = await HomeAssistantExporter({})._get_pdl_contract_info(db, PRM)
     for jour in (date(2026, 7, 14), date(2026, 7, 18)):
         assert plages_du_jour(jour, profil, plages) == attendu
+
+
+async def test_carte_production_sans_cout_saisonnier(db, monkeypatch, publication):
+    """Les prix d'achat d'une offre saisonnière n'ajoutent pas de coût à la carte de production."""
+    figer(monkeypatch, date(2026, 11, 12))
+    await installer(db, "Octopus Eco Fixe")
+    pdl = (await db.execute(select(PDL))).scalar_one()
+    pdl.has_production = True
+    for heure in range(24):
+        db.add(
+            ProductionData(
+                usage_point_id=PRM,
+                date=date(2026, 11, 11),
+                granularity=DataGranularity.DETAILED,
+                interval_start=f"{heure:02}:00",
+                raw_data={"p": "PT60M"},
+                value=1000,
+            )
+        )
+    await db.flush()
+    await HomeAssistantExporter({})._export_linky_card_stats(MagicMock(), StatisticsService(db), db, PRM, "production")
+    attributs = publication.await_args.kwargs["attributes"]
+    assert set(attributs["dailyweek_cost"].split(",")) == {"-1"}
+
+
+async def test_carte_zen_flex_toujours_sans_cout(db, monkeypatch, publication):
+    """Zen Flex a des prix d'hiver et d'été, mais son prix suit le type de jour : la carte n'en affiche pas."""
+    figer(monkeypatch, date(2026, 11, 12))
+    await installer(db, "Zen Flex")
+    offre = await db.get(EnergyOffer, "offre")
+    offre.hc_price_winter = offre.hc_price_summer = 0.15
+    offre.hp_price_winter, offre.hp_price_summer = 0.72, 0.21
+    await releves(db, [date(2026, 11, 11)])
+    await HomeAssistantExporter({})._export_linky_card_stats(MagicMock(), StatisticsService(db), db, PRM)
+    assert set(publication.await_args.kwargs["attributes"]["dailyweek_cost"].split(",")) == {"-1"}
