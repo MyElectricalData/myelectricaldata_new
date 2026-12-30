@@ -281,7 +281,7 @@ export default function AdminAnnouncements() {
             <strong>
               {!versionValid || audienceError ? 'nombre de comptes inconnu' : accounts === undefined ? '…' : `${accounts} compte${accounts > 1 ? 's' : ''}`}
             </strong>
-            {beforeVersion && ' vus depuis 30 jours'}
+            {beforeVersion && ' (client vu ces 30 derniers jours)'}
           </p>
         </div>
 
