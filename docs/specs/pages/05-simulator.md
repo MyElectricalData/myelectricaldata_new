@@ -178,11 +178,11 @@ Le simulateur calcule sur les seuls jours présents en cache. `handleSimulation`
 
 ### Heures creuses du compteur (MED-310)
 
-Les offres `HC_HP`, `SEASONAL` (hors Enercoop 2 saisons et Zen Flex) et, en semaine, `HC_WEEKEND` et OHM suivent les heures creuses du PDL avec la **règle de la page Consommation (€)** (`offpeakRangesResolver`, `offpeakFraction`) : saisons, jours cochés entièrement creux, toutes les plages d'une même chaîne, et relevé à cheval sur une plage réparti au prorata des minutes. Au pas de 60 min, une plage à la demi-heure est donc une estimation.
+Les offres `HC_HP`, `SEASONAL` (hors FlexiWatt 2 saisons et Zen Flex) et, en semaine, `HC_WEEKEND` et OHM suivent les heures creuses du PDL avec la **règle de la page Consommation (€)** (`offpeakRangesResolver`, `offpeakFraction`) : saisons, jours cochés entièrement creux, toutes les plages d'une même chaîne, et relevé à cheval sur une plage réparti au prorata des minutes. Au pas de 60 min, une plage à la demi-heure est donc une estimation.
 
 - `meterOffpeakShare` (`apps/web/src/utils/simulatorOffpeak.ts`) calcule la part creuse de chaque relevé **une seule fois**, puis la sert à toutes les offres : ne pas appeler `offpeakFraction` dans la boucle des offres.
 - Sans plage lisible : 22h-6h. Sans plage mais avec des jours cochés : heures pleines hors de ces jours.
-- Tempo, Zen Flex, les offres Enercoop, Base et EJP ne lisent jamais ces réglages. Un samedi ou un dimanche coché ne s'ajoute pas au prix de week-end.
+- Tempo, Zen Flex, les offres FlexiWatt d'Enercoop, Base et EJP ne lisent jamais ces réglages. Un samedi ou un dimanche coché ne s'ajoute pas au prix de week-end.
 - Avant MED-310, les jours cochés étaient ignorés, les minutes aussi (22h30 lu 22h), et seule la première plage d'une chaîne comptait. Une seule plage à l'heure pile, sans jour coché, donne le même résultat qu'avant.
 - Parité vérifiée sur la page réelle par `pages/__tests__/Simulator.offpeakParity.test.tsx`.
 
