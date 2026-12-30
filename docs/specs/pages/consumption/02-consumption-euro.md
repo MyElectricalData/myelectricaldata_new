@@ -232,9 +232,11 @@ MED-273, la fenêtre était fixe (aujourd'hui moins 2 ans), donc un cache arrêt
 2025) laissait des jours sans couleur, facturés en Bleu sans avertissement.
 
 Relevés en double (MED-308, `dedupeLots`, `utils/enedisMeasure.ts`) : quand plusieurs lots du cache se recouvrent, le
-lot qui porte le plus d'occurrences d'un horodatage gagne, le premier à égalité ; une date impossible est écartée. L'heure répétée du passage à l'heure
-d'hiver (02:xx, dernier dimanche d'octobre) compte deux fois, comme au simulateur, quel que soit le fuseau du navigateur.
-La répartition HC/HP de la page Consommation kWh suit la même règle.
+lot qui porte le plus d'occurrences d'un horodatage gagne, le premier à égalité ; une date impossible est écartée. Quand
+les relevés reçus portent les deux occurrences de l'heure répétée du passage à l'heure d'hiver (02:xx, dernier dimanche
+d'octobre), elle compte deux fois, comme au simulateur, quel que soit le fuseau du navigateur. La base du client local
+n'en garde qu'une (limite connue, `docs/local-client/architecture.md`). La répartition HC/HP de la page Consommation
+kWh suit la même règle.
 
 Jours Tempo sans couleur (MED-273, comme le simulateur, MED-264) : un relevé dont le jour Tempo n'a pas de couleur
 (trou du serveur, requête `tempo/days` en échec ou `success: false`) n'est **plus facturé en Bleu**. Il est
