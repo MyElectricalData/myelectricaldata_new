@@ -41,7 +41,12 @@
       "provider": "Gaz de bordeaux",
       "offer": "NovaFixe Élec",
       "url": "https://www.gazdebordeaux.fr/nos-offres-d-energie/electricite/offre-electricite-prix-fixe"
-    }
+    },
+    { "provider": "Octopus", "offer": "Eco Fixe Base", "url": "https://octopusenergy.fr/offre-electricite-tarifs" },
+    { "provider": "Octopus", "offer": "Eco Fixe HPHC", "url": "https://octopusenergy.fr/offre-electricite-tarifs" },
+    { "provider": "Octopus", "offer": "Octopus Go", "url": "https://octopusenergy.fr/offre-electricite-voiture" },
+    { "provider": "Octopus", "offer": "Intelligent Octopus", "url": "https://octopusenergy.fr/intelligent-octopus" },
+    { "provider": "Octopus", "offer": "Octopus Drive Pack", "url": "https://octopusenergy.fr/octopus-drive-pack" }
   ],
   "grid_pages": [
     {

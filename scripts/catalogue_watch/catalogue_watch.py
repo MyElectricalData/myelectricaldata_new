@@ -19,7 +19,7 @@ import urllib.request
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 from pathlib import Path
@@ -58,6 +58,7 @@ API = "https://www.v2.myelectricaldata.fr/api/energy"
 USER_AGENT = "Mozilla/5.0 (compatible; catalogue-watch/1.0)"
 MAX_BYTES = 20 * 1024 * 1024
 MAX_REDIRECTS = 5
+CATALOGUE_STEP = Decimal("0.00001")  # Précision du catalogue, parfois moindre que celle du document
 MIN_WORDS = 40  # Une page de grille en porte des centaines : en dessous, son tableau est une image
 
 KWH_FIELDS = (
@@ -114,7 +115,7 @@ class Document:
 
     problem: str = ""
     numbers: frozenset[Decimal] = frozenset()
-    has_image_page: bool = False
+    has_image: bool = False  # Un tableau au moins est une image : un prix absent ne prouve rien
     modified: datetime | None = None
 
     def lacks(self, offer: dict, fields: tuple[str, ...]) -> bool:
@@ -247,6 +248,16 @@ class Reader:
         return self._documents[url]
 
 
+def _rounded(number: Decimal) -> Decimal:
+    return number.quantize(CATALOGUE_STEP, ROUND_HALF_UP)
+
+
+def _looks_like_price(number: Decimal) -> bool:
+    """Un prix du kWh, en euros ou en centimes : 0,2016 ou 20,16, mais ni 9,84 € de frais ni un article 11.2"""
+    euros = number < 1 and number % Decimal("0.01")
+    return bool(euros or (10 <= number < 100 and number % Decimal("0.1")))
+
+
 def parse_document(response: Response) -> Document:
     """Nombres d'un PDF, lu par l'entrée standard : rien n'est écrit sur disque"""
     if not response.body.startswith(b"%PDF"):
@@ -265,10 +276,12 @@ def parse_document(response: Response) -> Document:
     words = [len(page.split()) for page in text.split("\f")[:-1]]
     if not any(count >= MIN_WORDS for count in words):
         return Document("image")
-    numbers = re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)?(?!\d)", text)
+    found = re.findall(r"(?<![\d.,])\d+(?:[.,]\d+)?(?!\d)", text)
+    numbers = {_rounded(Decimal(number.replace(",", "."))) for number in found}
     return Document(
-        numbers=frozenset(Decimal(number.replace(",", ".")) for number in numbers),
-        has_image_page=any(count < MIN_WORDS for count in words[1:]),  # La première page peut être une couverture
+        numbers=frozenset(numbers),
+        # La première page peut être une couverture
+        has_image=any(count < MIN_WORDS for count in words[1:]) or not any(map(_looks_like_price, numbers)),
         modified=response.modified,
     )
 
@@ -374,11 +387,11 @@ class _Watch:
             if document.problem:
                 self.pending.append((document.problem, url, offers))
                 continue
-            read += 1
             missing = [offer for offer in offers if document.lacks(offer, KWH_FIELDS)]
-            if missing and document.has_image_page:
+            if missing and document.has_image:
                 self.pending.append(("image", url, missing))
                 continue
+            read += 1
             by_grid = defaultdict(list)
             for offer in missing:
                 by_grid[self.key[id(offer)]].append(offer)
@@ -459,7 +472,7 @@ class _Watch:
             self.manual(provider, offer, len(offers), lead, document.problem)
         elif not missing or not document.deposited_after(followed):
             self.set_aside += 1
-        elif document.has_image_page:
+        elif document.has_image:
             self.manual(provider, offer, len(offers), lead, "image")
         else:
             deposited = document.modified.date()

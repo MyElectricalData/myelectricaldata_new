@@ -12,7 +12,7 @@ Chaque semaine, compare le catalogue public aux grilles publiées par les fourni
 | Nouvelle adresse | un document plus récent, cité par [EDF_Simulateur_Prix](https://github.com/JC144/EDF_Simulateur_Prix), porte d'autres prix |
 | Nouvelle grille | une page du fournisseur lie une grille récente, absente du catalogue |
 | Prix introuvables | le document cité, plus ancien que notre saisie, ne porte pas nos prix |
-| À vérifier | site qui refuse les robots, lien mort, tableau en image, offre sans adresse |
+| À vérifier | site qui refuse les robots, lien mort, tableau en image, offre sans adresse, prix ailleurs que dans un PDF |
 
 Une ligne par grille. Sans état : une ligne disparaît quand le catalogue est corrigé.
 
@@ -21,6 +21,8 @@ Une ligne par grille. Sans état : une ligne disparaît quand le catalogue est c
 - Un document plus récent que notre saisie n'est pas forcément le dernier publié.
 - EDF_Simulateur_Prix sert d'indice, rien n'en est recopié. S'il prend du retard, le contrôle aussi : le rapport donne
   la date de sa dernière mise à jour.
+- Octopus publie chaque grille à une adresse neuve et refuse les robots sur ses pages de vente : le rapport en donne
+  le lien, à ouvrir à la main. La ligne « Nouvelle adresse » peut donc montrer une grille intermédiaire.
 - Une offre seulement absente de la page de vente n'est pas signalée.
 - Un prix disparu passe inaperçu si le même nombre figure ailleurs dans le document.
 
@@ -33,6 +35,7 @@ Une ligne par grille. Sans état : une ligne disparaît quand le catalogue est c
 ## Fichiers
 
 - `pages.json` : pages d'offres, pages de grilles, indices et sites jamais contactés. Seul fichier à tenir à jour.
+  Une page d'offre sur un site jamais contacté devient un lien à ouvrir à la main.
 - `publish.sh` : seul endroit qui connaît la destination du signalement. Sans la variable de dépôt
   `CATALOGUE_WATCH_OUTPUT` à `issue`, il échoue avant toute lecture.
 - `.github/workflows/catalogue-watch.yml` : passage du lundi, ou à la demande.

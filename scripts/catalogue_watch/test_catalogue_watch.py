@@ -122,7 +122,24 @@ def test_chaque_prix_du_kwh_compte(champ):
 )
 def test_euros_ou_centimes_sans_abonnement(prix, voisin):
     assert not controle({PDF: grille(prix)}).signals
-    unique(controle({PDF: grille(voisin)}), cw.NEW_EDITION)
+    unique(controle({PDF: grille(voisin + " 0,312")}), cw.NEW_EDITION)
+
+
+@pytest.mark.parametrize(
+    "prix,egal", [("0,201604", True), ("0,201595", True), ("0,201606", False), ("0,201594", False)]
+)
+def test_document_plus_precis_que_le_catalogue(prix, egal):
+    # ALPIQ publie six décimales, le catalogue en garde cinq
+    assert bool(controle({PDF: grille(prix)}).signals) != egal
+
+
+@pytest.mark.parametrize("nombres", ["9,84", "2", "article 11.2", "120,50 1.234,5", "remise 0,50"])
+def test_texte_sans_aucun_prix_a_lire_a_la_main(nombres):
+    # Priméo : un tableau en image au milieu d'une page pleine de texte
+    rapport = controle({PDF: grille(nombres), AUTRE: grille()}, [offre(), offre(id="2", name="Azur", offer_url=AUTRE)])
+    assert unique(rapport, cw.MANUAL).reason == "image"
+    assert (rapport.documents, rapport.documents_read) == (2, 1)
+    unique(controle({PDF: grille(nombres + " 0,312")}), cw.NEW_EDITION)
 
 
 @pytest.mark.parametrize("champ", ["price_updated_at", "created_at", "valid_from"])
@@ -759,3 +776,17 @@ def test_sortie_non_choisie_ne_publie_rien(tmp_path, sortie):
     for args in (["previous", str(tmp_path / "p.md")], ["send", "rapport.md", "true"]):
         code, appels = publier(tmp_path, *args, sortie=sortie)
         assert code == 1 and not appels
+
+
+def test_table_des_pages():
+    config = json.loads((DOSSIER / "pages.json").read_text(encoding="utf-8"))
+    exclus = tuple(entree["prefix"] for entree in config["never_contact"])
+    # Les documents de ces mêmes fournisseurs se lisent : ils ne doivent pas être exclus avec leurs pages
+    assert not "https://particuliers.engie.fr/content/dam/pdf/a.pdf".startswith(exclus)
+    assert not "https://cdn-wp.ecodigo.fr/uploads/a.pdf".startswith(exclus)
+    # Octopus : pages de vente à ouvrir à la main, jamais par l'outil
+    octopus = [page["url"] for page in config["offer_pages"] if page["provider"] == "Octopus"]
+    assert len(octopus) == 5 and all(url.startswith(exclus) for url in octopus)
+    for page in config["grid_pages"]:
+        assert re.search(page["links"], "https://ohm-energie.com/grilles/elec/2026/12/ELEC-X.pdf")
+        assert not re.search(page["links"], "https://ohm-energie.com/grilles/gaz/2026/12/GAZ-X.pdf")
