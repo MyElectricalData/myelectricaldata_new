@@ -22,14 +22,14 @@ describe('Énergie des relevés du simulateur', () => {
     { jour: '2025-03-30', nombre: 46, pointsADeuxHeures: 0 },
   ])('convertit les $nombre demi-heures du $jour en Wh', ({ jour, nombre, pointsADeuxHeures }) => {
     const lectures = journee(jour)
-    const points: { date: string; dateOnly: string; value: number; hour: number }[] =
+    const points: { date: string; dateOnly: string; value: number; hour: number; minute: number; durationMinutes: number }[] =
       consumptionPointsFromMeasures([buildMeasure(lectures, options)])
 
     expect(points).toHaveLength(nombre)
     expect(points.filter(point => point.hour === 2)).toHaveLength(pointsADeuxHeures)
     expect(somme(points)).toBe(somme(lectures) * 0.5)
     expect(points).toEqual(lectures.map(({ date, value }) => ({
-      date, dateOnly: jour, hour: Number(date.slice(11, 13)), value: value * 0.5,
+      date, dateOnly: jour, hour: Number(date.slice(11, 13)), minute: Number(date.slice(14, 16)), durationMinutes: 30, value: value * 0.5,
     })))
   })
 

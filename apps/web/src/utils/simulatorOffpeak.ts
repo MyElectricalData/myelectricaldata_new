@@ -2,33 +2,24 @@
  * Heures creuses du compteur au simulateur, et coût des offres heures pleines / heures creuses (MED-310).
  */
 import type { ConsumptionPoint } from './simulatorReadings'
-import {
-  isFullOffpeakDay, isOffpeakHourInConfig, offpeakConfigResolver, offpeakRangesResolver, parseFullOffpeakDays, type OffpeakConfig,
-} from './offpeakHours'
+import { offpeakFraction, offpeakRangesResolver } from './offpeakHours'
 import { isWeekend } from './simulatorSeasonal'
 
 /** Part d'un relevé en heures creuses du compteur, entre 0 et 1. */
 export type OffpeakShareOf = (point: ConsumptionPoint) => number
 
 /**
- * Part creuse des relevés d'après les heures creuses du compteur. Calculée une seule fois par relevé : le
- * simulateur chiffre des centaines d'offres sur la même courbe.
+ * Part creuse des relevés d'après les heures creuses du compteur (plages, saisons, jours cochés entièrement
+ * creux), avec la règle de la page Euro : un relevé à cheval sur une plage est réparti au prorata des minutes.
+ * Calculée une seule fois par relevé : le simulateur chiffre des centaines d'offres sur la même courbe.
  */
-export function meterOffpeakShare(offpeakConfig?: OffpeakConfig): OffpeakShareOf {
-  const configAt = offpeakConfigResolver(offpeakConfig)
-  // Jours cochés entièrement creux : même règle que la page Euro, heures pleines le reste du temps sans plage
-  const hasFullDays = parseFullOffpeakDays(offpeakConfig).length > 0
+export function meterOffpeakShare(offpeakConfig?: unknown): OffpeakShareOf {
   const rangesAt = offpeakRangesResolver(offpeakConfig)
-  const isOffpeak = ({ dateOnly, hour }: ConsumptionPoint) => {
-    if (hasFullDays && isFullOffpeakDay(dateOnly, offpeakConfig)) return true
-    if (hasFullDays && !rangesAt(dateOnly).some(r => r.startHour !== r.endHour || r.startMin !== r.endMin)) return false
-    return isOffpeakHourInConfig(hour || 0, configAt(dateOnly))
-  }
   const shares = new WeakMap<ConsumptionPoint, number>()
   return (point) => {
     let share = shares.get(point)
     if (share === undefined) {
-      share = isOffpeak(point) ? 1 : 0
+      share = offpeakFraction(point.hour, point.minute, point.durationMinutes, rangesAt(point.dateOnly))
       shares.set(point, share)
     }
     return share

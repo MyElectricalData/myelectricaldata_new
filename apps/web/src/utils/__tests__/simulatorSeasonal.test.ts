@@ -36,7 +36,7 @@ function enSemaine(jour: string) {
 
 function journee(dateOnly: string) {
   return Array.from({ length: 24 }, (_, hour) => ({
-    date: `${dateOnly} ${String(hour).padStart(2, '0')}:00:00`, dateOnly, hour, value: 1000,
+    date: `${dateOnly} ${String(hour).padStart(2, '0')}:00:00`, dateOnly, hour, minute: 0, durationMinutes: 60, value: 1000,
   }))
 }
 
