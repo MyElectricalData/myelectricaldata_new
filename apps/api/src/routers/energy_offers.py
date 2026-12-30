@@ -1,15 +1,18 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select, func, update
+from sqlalchemy import select, func, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
 from ..models.database import get_db
-from ..schemas import APIResponse, ErrorDetail
-from ..middleware import get_current_user, require_permission, require_action, require_not_demo
+from ..schemas import APIResponse, EnergyOffersResponse, ErrorDetail
+from ..middleware import get_current_user, get_role_name, require_permission, require_action, require_not_demo
 from ..services.email import email_service
 from ..services.slack import slack_service
 from ..services.offers import get_all_offer_types
@@ -26,6 +29,7 @@ from ..services.offer_names import clean_offer_name
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
 from ..services.price_scrapers.safe_download import AdresseRefuseeError, check_url
 from ..services.price_update_service import PriceUpdateService
+from ..utils.auth import is_searchable_text
 from ..config import settings
 import logging
 from urllib.parse import urlparse
@@ -34,6 +38,69 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/energy", tags=["Energy Offers"])
+
+# Attente maximale d'une contribution déjà prise par une autre décision (MED-312). Plus courte que
+# DB_POOL_TIMEOUT : des décisions en attente ne privent pas les autres requêtes de connexion.
+CONTRIBUTION_LOCK_WAIT_MS = 5000
+CONTRIBUTION_LOCKED_MESSAGE = "Contribution en cours de traitement par une autre demande, réessayez dans quelques instants"
+# query_canceled (statement_timeout) et lock_not_available (lock_timeout réglé sur le serveur)
+LOCK_WAIT_EXPIRED = {"57014", "55P03"}
+
+
+class ContributionLockedError(Exception):
+    """Une autre décision tient encore la contribution après CONTRIBUTION_LOCK_WAIT_MS ; rien n'a été écrit."""
+
+
+def contribution_locked_response() -> APIResponse:
+    return APIResponse(success=False, error=ErrorDetail(code="CONTRIBUTION_LOCKED", message=CONTRIBUTION_LOCKED_MESSAGE))
+
+
+@asynccontextmanager
+async def bounded_lock_wait(db: AsyncSession) -> AsyncGenerator[None, None]:
+    """Borne l'attente des verrous pris dans le bloc, puis rend son délai habituel à la transaction.
+
+    statement_timeout et non lock_timeout, qui repart à zéro à chaque ligne d'un lot. Sans effet en SQLite.
+    La session est annulée si le délai expire : ses objets ne sont plus lisibles ensuite.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        yield
+        return
+    await db.execute(text(f"SET LOCAL statement_timeout = {int(CONTRIBUTION_LOCK_WAIT_MS)}"))
+    try:
+        yield
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) not in LOCK_WAIT_EXPIRED:
+            raise
+        await db.rollback()
+        raise ContributionLockedError from e
+    await db.execute(text("SET LOCAL statement_timeout TO DEFAULT"))
+
+
+async def get_contribution_for_decision(db: AsyncSession, contribution_id: str) -> OfferContribution | None:
+    """Contribution verrouillée jusqu'au commit : deux décisions simultanées passent l'une après l'autre (MED-312).
+
+    populate_existing : le statut lu est celui de la base, pas celui d'un objet déjà chargé dans la session.
+    """
+    query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+    async with bounded_lock_wait(db):
+        result = await db.execute(query.with_for_update().execution_options(populate_existing=True))
+    return result.scalar_one_or_none()
+
+
+async def lock_contributions(db: AsyncSession, contribution_ids: list) -> set[str]:
+    """Verrouille un lot en une requête et rend les ids trouvés ; un id absent du résultat ne doit pas être traité.
+
+    Verrous pris dans l'ordre des ids : deux lots qui se recoupent ne s'interbloquent pas. Un id illisible
+    est écarté avant la requête, sinon son erreur annulerait tout le lot. Seuls les ids sont lus : relire
+    ensuite chaque contribution avec populate_existing.
+    """
+    ids = {i for i in contribution_ids if isinstance(i, str) and is_searchable_text(i)}
+    if not ids:
+        return set()
+    query = select(OfferContribution.id).where(OfferContribution.id.in_(ids)).order_by(OfferContribution.id)
+    async with bounded_lock_wait(db):
+        result = await db.execute(query.with_for_update())
+    return set(result.scalars())
 
 
 def safe_offer_url(value: object) -> str | None:
@@ -625,16 +692,18 @@ def _offer_to_dict(o: EnergyOffer) -> dict:
     }
 
 
-@router.get("/offers", response_model=APIResponse)
+@router.get("/offers", response_model=EnergyOffersResponse)
 async def list_offers(
     provider_id: str | None = Query(None, description="Filter by provider ID", openapi_examples={"provider_uuid": {"summary": "Provider UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
     include_history: bool = Query(False, description="Include historical offers", openapi_examples={"with_history": {"summary": "Include history", "value": True}, "current_only": {"summary": "Current offers only", "value": False}}),
     db: AsyncSession = Depends(get_db, scope="function")
-) -> APIResponse:
+) -> EnergyOffersResponse:
     """List energy offers, optionally filtered by provider
 
     By default, returns only active offers valid for the current period (valid_to IS NULL or valid_to >= NOW)
     Set include_history=true to get all offers including inactive/expired ones
+
+    `conventions` states what every price relies on: currency, taxes, periods, time zone and Tempo hours
     """
     query = select(EnergyOffer)
 
@@ -655,7 +724,7 @@ async def list_offers(
     result = await db.execute(query)
     offers = result.scalars().all()
 
-    return APIResponse(success=True, data=[_offer_to_dict(o) for o in offers])
+    return EnergyOffersResponse(success=True, data=[_offer_to_dict(o) for o in offers])
 
 
 # Offres aux prix saisis à la main (mode client)
@@ -748,6 +817,11 @@ async def delete_custom_offer(
     return APIResponse(success=True, data={"message": "Offre supprimée"})
 
 
+async def is_privileged_contributor(user: User, db: AsyncSession) -> bool:
+    """Administrateur ou modérateur : fiche des prix facultative, application directe permise."""
+    return user.is_admin or await get_role_name(user, db) in ("admin", "moderator")
+
+
 # Contribution endpoints
 @router.post("/contribute", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def create_contribution(
@@ -758,7 +832,7 @@ async def create_contribution(
     logger.info(f"[CONTRIBUTION] Data: {contribution_data}")
 
     # Check if user is admin or moderator (privileged user)
-    is_privileged = current_user.is_admin or (current_user.role and current_user.role.name in ["admin", "moderator"])
+    is_privileged = await is_privileged_contributor(current_user, db)
 
     # Validate required fields - price_sheet_url is optional for privileged users
     if not contribution_data.get("price_sheet_url") and not is_privileged:
@@ -814,7 +888,7 @@ async def create_contribution(
         pricing_data=contribution_data.get("pricing_data") if not power_variants else None,
         hc_schedules=contribution_data.get("hc_schedules"),
         power_kva=power_kva_legacy if not power_variants else None,
-        price_sheet_url=contribution_data["price_sheet_url"],
+        price_sheet_url=contribution_data.get("price_sheet_url") or "",  # colonne NOT NULL
         screenshot_url=contribution_data.get("screenshot_url"),
         valid_from=parse_iso_datetime(contribution_data.get("valid_from")),  # Date de mise en service de l'offre
     )
@@ -856,12 +930,18 @@ async def create_contributions_batch(
     if not isinstance(contributions_list, list) or len(contributions_list) == 0:
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message="Le champ 'contributions' doit être un tableau non vide"))
 
-    is_privileged = current_user.is_admin or (current_user.role and current_user.role.name in ["admin", "moderator"])
+    is_privileged = await is_privileged_contributor(current_user, db)
 
     # Application directe (sans validation) réservée aux admins/modérateurs
     auto_approve = batch_data.get("auto_approve", False)
     if auto_approve and not is_privileged:
         return APIResponse(success=False, error=ErrorDetail(code="FORBIDDEN", message="L'application directe est réservée aux administrateurs et modérateurs"))
+
+    # Un nom ou une date à null se traite comme une clé absente (tri, réactivations, lecture)
+    contributions_list = [
+        {cle: valeur for cle, valeur in offre.items() if valeur is not None or cle not in ("offer_name", "valid_from")}
+        for offre in contributions_list
+    ]
 
     # Valider le lien vers la fiche tarifaire (obligatoire pour les non-privilégiés)
     # Exception : les réactivations n'ont pas besoin de fiche tarifaire
@@ -934,7 +1014,7 @@ async def create_contributions_batch(
                 pricing_data=contribution_data.get("pricing_data") if not power_variants else None,
                 hc_schedules=contribution_data.get("hc_schedules"),
                 power_kva=power_kva_legacy if not power_variants else None,
-                price_sheet_url=contribution_data.get("price_sheet_url", price_sheet_url),
+                price_sheet_url=contribution_data.get("price_sheet_url") or price_sheet_url or "",  # colonne NOT NULL
                 screenshot_url=contribution_data.get("screenshot_url"),
                 valid_from=parse_iso_datetime(contribution_data.get("valid_from")),
             )
@@ -984,10 +1064,10 @@ async def update_contribution(
 ) -> APIResponse:
     """Update an existing contribution (only pending or rejected ones owned by the user)"""
     # Find the contribution
-    result = await db.execute(
-        select(OfferContribution).where(OfferContribution.id == contribution_id)
-    )
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError as e:
+        raise HTTPException(status_code=409, detail=CONTRIBUTION_LOCKED_MESSAGE) from e
 
     if not contribution:
         raise HTTPException(status_code=404, detail="Contribution non trouvée")
@@ -1001,7 +1081,7 @@ async def update_contribution(
         raise HTTPException(status_code=400, detail="Seules les contributions en attente ou rejetées peuvent être modifiées")
 
     # Check if user is admin or moderator (privileged user)
-    is_privileged = current_user.is_admin or (current_user.role and current_user.role.name in ["admin", "moderator"])
+    is_privileged = await is_privileged_contributor(current_user, db)
 
     # Validate required fields - price_sheet_url is optional for privileged users
     if not contribution_data.get("price_sheet_url") and not is_privileged:
@@ -1047,7 +1127,7 @@ async def update_contribution(
     contribution.pricing_data = contribution_data.get("pricing_data") if not power_variants else None
     contribution.hc_schedules = contribution_data.get("hc_schedules")
     contribution.power_kva = power_kva_legacy if not power_variants else None
-    contribution.price_sheet_url = contribution_data["price_sheet_url"]
+    contribution.price_sheet_url = contribution_data.get("price_sheet_url") or ""  # colonne NOT NULL
     contribution.screenshot_url = contribution_data.get("screenshot_url")
     contribution.valid_from = parse_iso_datetime(contribution_data.get("valid_from"))  # Date de mise en service
 
@@ -1078,10 +1158,10 @@ async def delete_contribution(
 ) -> APIResponse:
     """Delete a contribution (only pending or rejected ones owned by the user)"""
     # Find the contribution
-    result = await db.execute(
-        select(OfferContribution).where(OfferContribution.id == contribution_id)
-    )
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError as e:
+        raise HTTPException(status_code=409, detail=CONTRIBUTION_LOCKED_MESSAGE) from e
 
     if not contribution:
         raise HTTPException(status_code=404, detail="Contribution non trouvée")
@@ -1494,8 +1574,10 @@ async def approve_contribution(
 ) -> APIResponse:
     """Approve a contribution and create/update provider/offer (requires contributions permission)"""
 
-    result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError:
+        return contribution_locked_response()
 
     if not contribution:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Contribution not found"))
@@ -1531,8 +1613,10 @@ async def reject_contribution(
     """Reject a contribution (requires contributions permission)"""
     reason = body.get("reason")
 
-    result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError:
+        return contribution_locked_response()
 
     if not contribution:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Contribution not found"))
@@ -1577,6 +1661,11 @@ async def bulk_approve_contributions(
     if not isinstance(contribution_ids, list):
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_TYPE", message="contribution_ids must be an array"))
 
+    try:
+        locked_ids = await lock_contributions(db, contribution_ids)
+    except ContributionLockedError:
+        return contribution_locked_response()
+
     processed = 0
     skipped = 0
     errors = []
@@ -1586,8 +1675,11 @@ async def bulk_approve_contributions(
 
     for contribution_id in contribution_ids:
         try:
-            result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-            contribution = result.scalar_one_or_none()
+            contribution = None
+            if isinstance(contribution_id, str) and contribution_id in locked_ids:
+                query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+                result = await db.execute(query.execution_options(populate_existing=True))
+                contribution = result.scalar_one_or_none()
 
             if not contribution:
                 skipped += 1
@@ -1679,6 +1771,11 @@ async def bulk_reject_contributions(
     if not reason:
         return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="reason is required"))
 
+    try:
+        locked_ids = await lock_contributions(db, contribution_ids)
+    except ContributionLockedError:
+        return contribution_locked_response()
+
     processed = 0
     skipped = 0
     email_errors = []
@@ -1687,8 +1784,11 @@ async def bulk_reject_contributions(
 
     for contribution_id in contribution_ids:
         try:
-            result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-            contribution = result.scalar_one_or_none()
+            contribution = None
+            if isinstance(contribution_id, str) and contribution_id in locked_ids:
+                query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+                result = await db.execute(query.execution_options(populate_existing=True))
+                contribution = result.scalar_one_or_none()
 
             if not contribution:
                 skipped += 1

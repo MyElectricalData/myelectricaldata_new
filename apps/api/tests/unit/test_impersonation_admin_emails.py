@@ -23,15 +23,17 @@ def request(owner_id: str | None) -> MagicMock:
 def user(email: str, *, is_admin: bool = False, role: str | None = None, sharing: bool = False) -> SimpleNamespace:
     return SimpleNamespace(
         id=f"id-{email}", email=email, is_admin=is_admin,
-        role=SimpleNamespace(name=role) if role else None, admin_data_sharing=sharing,
+        role_id=role, admin_data_sharing=sharing,
     )
 
 
-def db_returning(target: SimpleNamespace | None) -> AsyncMock:
+def db_returning(target: SimpleNamespace | None, role: str | None = None) -> AsyncMock:
+    """execute rend le propriétaire, scalar le nom du rôle de l'appelant."""
     result = MagicMock()
     result.scalar_one_or_none.return_value = target
     db = AsyncMock()
     db.execute.return_value = result
+    db.scalar.return_value = role
     return db
 
 
@@ -50,11 +52,11 @@ async def test_admin_par_admin_emails_impersonne() -> None:
 
 @pytest.mark.parametrize("admin", [user("x@example.org", is_admin=True), user("y@example.org", role="admin")])
 async def test_admin_par_flag_ou_role_impersonne(admin: SimpleNamespace) -> None:
-    assert await get_impersonation_context(request(OWNER.id), admin, db_returning(OWNER)) is OWNER
+    assert await get_impersonation_context(request(OWNER.id), admin, db_returning(OWNER, admin.role_id)) is OWNER
 
 
 async def test_non_admin_n_impersonne_pas() -> None:
-    db = db_returning(OWNER)
+    db = db_returning(OWNER, "user")
     assert await get_impersonation_context(request(OWNER.id), user("lambda@example.org", role="user"), db) is None
     db.execute.assert_not_called()
 
