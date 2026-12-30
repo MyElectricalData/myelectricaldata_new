@@ -32,6 +32,11 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "doc",
+      id: "local-client/mise-a-jour",
+      label: "Mettre à jour son client",
+    },
+    {
+      type: "doc",
       id: "local-client/migration-v1",
       label: "Migrer depuis la V1",
     },
@@ -207,6 +212,7 @@ const sidebars: SidebarsConfig = {
         "specs/pages/admin/contributions",
         "specs/pages/admin/offers",
         "specs/pages/admin/roles",
+        "specs/pages/admin/announcements",
         "specs/pages/admin/logs",
       ],
     },
