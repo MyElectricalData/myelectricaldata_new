@@ -185,8 +185,8 @@ apps/web/src/pages/ConsumptionEuro/
 - `selected_offer_id` n'est jamais modifié. Un PDL resté sur une ancienne grille n'affiche plus « Offre close » si une
   grille est en vigueur, et le comparateur ne propose pas les autres grilles de la même offre
 - L'offre de comparaison suit la même règle si elle est réglementée ; offres de marché et saisies : grille unique
-- Le simulateur, lui, chiffre toutes les offres à la grille d'aujourd'hui : choix voulu, les deux pages ne répondent
-  pas à la même question (voir [la spécification du simulateur](../05-simulator.md#prix-utilisés--ceux-daujourdhui-choix-med-310))
+- Le simulateur, lui, chiffre les offres à la grille d'aujourd'hui (sauf l'offre actuelle close, qui garde la sienne) :
+  choix voulu, les deux pages ne répondent pas à la même question (voir [la spécification du simulateur](../05-simulator.md#prix-utilisés--ceux-daujourdhui-choix-med-310))
 - Le simulateur ne change pas : il classe les offres à leurs prix actuels
 
 4. **Configuration PDL**

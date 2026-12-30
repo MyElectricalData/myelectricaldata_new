@@ -84,7 +84,8 @@ it('écrit sans émoji un nom de compteur et une offre qui en portent', async ()
 })
 
 it('dit sur la page et dans les deux PDF que les offres sont aux prix d’aujourd’hui', async () => {
-  const phrase = "Toutes les offres sont calculées aux prix d'aujourd'hui, sur votre consommation passée. " +
+  const phrase = "Les offres sont calculées aux prix d'aujourd'hui, sur votre consommation passée. " +
+    "Si votre offre actuelle n'est plus proposée, elle est calculée avec ses anciens prix. " +
     'Au tarif réglementé, le montant peut différer de la page Consommation (€), qui applique le prix en vigueur chaque jour.'
   const page = await simuler(nuit, [zen])
   expect(screen.getByText(phrase)).toBeInTheDocument()

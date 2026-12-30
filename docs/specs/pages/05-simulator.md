@@ -127,7 +127,8 @@ Les raccourcis restent disponibles pour changer de periode apres initialisation.
 ## Prix utilisés : ceux d'aujourd'hui (choix, MED-310)
 
 Le simulateur sert à choisir une offre maintenant : chacune est chiffrée avec sa grille actuelle, appliquée à toute la
-consommation passée, tarif réglementé compris. La page Euro répond à une autre question, « qu'ai-je payé ? », et
+consommation passée, tarif réglementé compris. Seule exception : l'offre actuelle de l'utilisateur, ajoutée au
+classement même close, garde les prix de sa grille (marquée « Périmée »). La page Euro répond à une autre question, « qu'ai-je payé ? », et
 applique au tarif réglementé la grille en vigueur chaque jour (MED-284). Au tarif réglementé les deux montants
 diffèrent donc, et c'est voulu : appliquer des grilles passées à une partie des offres seulement fausserait la
 comparaison avec celles qui n'ont pas d'historique.
