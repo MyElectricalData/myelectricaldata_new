@@ -13,7 +13,7 @@ case "${CATALOGUE_WATCH_OUTPUT:-}" in
   "")
     # Destination non choisie : le contrôle tourne, son rapport reste dans le résumé du passage
     [ "$1" = send ] && cat "$2" >> "$GITHUB_STEP_SUMMARY"
-    echo "::notice::Rien de publié : variable de dépôt CATALOGUE_WATCH_OUTPUT absente"
+    echo "::notice::Aucune issue (variable de dépôt CATALOGUE_WATCH_OUTPUT absente), le rapport est dans le résumé du passage"
     exit 0
     ;;
   *)
