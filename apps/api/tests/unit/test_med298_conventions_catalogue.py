@@ -26,6 +26,7 @@ CLES_OFFRE = {
     "hc_price", "hc_price_summer", "hc_price_weekend", "hc_price_winter", "hc_schedules",
     "hp_price", "hp_price_summer", "hp_price_weekend", "hp_price_winter", "id", "is_active",
     "name", "offer_type", "offer_url", "peak_day_price", "power_kva", "price_updated_at",
+    "source_url", "source_read_on", "source_sha256",
     "provider_id", "subscription_price", "tempo_blue_hc", "tempo_blue_hp", "tempo_red_hc",
     "tempo_red_hp", "tempo_white_hc", "tempo_white_hp", "valid_from", "valid_to",
 }
