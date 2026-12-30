@@ -42,6 +42,7 @@ apps/web/src/pages/ConsumptionKwh/
 │   ├── LoadingProgress.tsx            # Indicateurs de progression
 │   ├── ModernButton.tsx               # Bouton moderne
 │   ├── MonthlyHcHp.tsx                # HC/HP mensuel
+│   ├── OfferOffpeakNotice.tsx         # Règle d'heures creuses imposée par l'offre
 │   ├── PDLSelector.tsx                # Selecteur PDL
 │   ├── PowerPeaks.tsx                 # Pics de puissance
 │   ├── YearlyConsumption.tsx          # Comparaison mensuelle
@@ -49,7 +50,9 @@ apps/web/src/pages/ConsumptionKwh/
 ├── hooks/
 │   ├── useConsumptionCalcs.ts         # Calculs consommation
 │   ├── useConsumptionData.ts          # Gestion donnees
-│   └── useConsumptionFetch.ts         # Fetch API
+│   ├── useConsumptionFetch.ts         # Fetch API
+│   ├── useKwhOffpeak.ts               # Heures creuses de la page (offre, compteur)
+│   └── useSelectedOffer.ts            # Offre choisie du PDL et son fournisseur
 └── types/
     └── consumption.types.ts           # Types TypeScript
 ```
@@ -68,6 +71,7 @@ apps/web/src/pages/ConsumptionKwh/
 ## Notes techniques
 
 - Cache granulaire jour par jour
+- HC/HP : règle d'offre partagée avec la page Euro (`apps/web/src/utils/offerOffpeak.ts`), jour et heure de Paris (MED-313)
 - Calculs par annee glissante (365 jours)
 - Support intervalles PT30M/PT15M
 - Mode sombre adaptatif

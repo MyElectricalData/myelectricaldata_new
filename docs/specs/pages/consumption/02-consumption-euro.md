@@ -286,6 +286,11 @@ s'appliquait tous les jours, avec les heures creuses du compteur.
 - Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (abonnement). Une offre `HC_HP` à
   prix de week-end serait chiffrée avec ce prix au simulateur et sans lui ici : aucune au catalogue le 30/12/2026
 
+Les heures creuses imposées par l'offre (FlexiWatt 2 saisons et offres de week-end) viennent de `offerOffpeakRule`
+(`utils/offerOffpeak.ts`), partagée avec la page Consommation kWh : une nouvelle règle d'heures creuses se pose là, pas
+dans le hook de cette page, sinon les deux pages ne donnent plus les mêmes kWh HC et HP
+([détail](01-consumption-kwh.md#heures-creuses-imposées-par-loffre-med-313)).
+
 ### Taxes incluses
 
 Les prix des offres sont en TTC et incluent :
