@@ -73,6 +73,18 @@ it('depuis New York, affiche les 48 horaires distincts du 8 mars', () => {
   expect(detailByDayData[0].data.map(point => point.time)).toEqual(releves.map(r => r.date.slice(11, 16)))
 })
 
+it.each([
+  ['sans fuseau', (r: MeasureReading) => r.date],
+  // 25/10/2026 : le jour de Paris commence à 22h UTC la veille, les 50 demi-heures se suivent en UTC
+  ['en UTC', (_: MeasureReading, i: number) => new Date(Date.UTC(2026, 9, 24, 22, i * 30)).toISOString()],
+] as const)('garde l’ordre des deux passages à 2 h le 25 octobre, relevés %s', (_, dateOf) => {
+  const heures = journee('2026-10-25')
+  const { detailByDayData } = calculs(heures.map((r, i) => ({ date: dateOf(r, i), value: 1000 + i })))
+  const points = detailByDayData[0].data
+  expect.soft(points.map(p => p.rawValue)).toEqual(heures.map((_, i) => 1000 + i))
+  expect.soft(points.map(p => p.time)).toEqual(heures.map(r => r.date.slice(11, 16)))
+})
+
 it.each(['America/New_York', 'Europe/Paris', 'Asia/Tokyo'])('depuis %s, rattache les créneaux à avril et aux HC de Paris', zone => {
   process.env.TZ = zone
   // De 00h30 à 05h30 le 1er avril à Paris, onze débuts de créneau.

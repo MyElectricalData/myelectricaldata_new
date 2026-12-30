@@ -17,6 +17,7 @@ vi.mock('@/hooks/useAllPdls', () => ({ useAllPdls: () => ({ allPdls: [pdl] }) })
 vi.mock('@/hooks/useIsDemo', () => ({ useIsDemo: () => false }))
 vi.mock('@/hooks/useUnifiedDataFetch', () => ({ useUnifiedDataFetch: () => ({ fetchAllData: vi.fn() }) }))
 vi.mock('@/api/enedis', () => ({ enedisApi: { getConsumptionDaily: vi.fn(), getMaxPower: vi.fn(), getConsumptionDetailBatch: vi.fn() } }))
+vi.mock('@/api/client', () => ({ apiClient: { get: vi.fn(() => new Promise(() => {})) } }))
 vi.mock('@/api/admin', () => ({ adminApi: { clearAllConsumptionCache: vi.fn() } }))
 vi.mock('../components/YearlyConsumption', () => ({ YearlyConsumption: () => null }))
 vi.mock('../components/AnnualCurve', () => ({ AnnualCurve: () => null }))
@@ -43,7 +44,7 @@ const classic = { name: 'Heures creuses', offer_type: 'HC_HP' }
 const thursday = '2026-03-05'
 const saturday = '2026-03-07'
 
-async function open(client: QueryClient, offer: typeof weekend) {
+function loadCatalog(client: QueryClient, offer: typeof weekend) {
   client.setQueryData(providersQueryOptions().queryKey, [
     { id: 'p1', name: 'EDF' },
     { id: 'p2', name: 'Enercoop' },
@@ -52,6 +53,10 @@ async function open(client: QueryClient, offer: typeof weekend) {
     { id: 'other', provider_id: 'p1', subscription_price: 10, ...classic },
     { id: pdl.selected_offer_id, provider_id: 'p2', subscription_price: 10, ...offer },
   ])
+}
+
+async function open(client: QueryClient, offer?: typeof weekend) {
+  if (offer) loadCatalog(client, offer)
 
   const days = [thursday, saturday]
   const daily = days.map(day => ({ date: day + 'T12:00:00', value: 12000 }))
@@ -108,6 +113,16 @@ describe('ConsumptionKwh, offre et relevés en cache', () => {
     expect.soft(monthly.monthlyHcHpByYear.length).toBeGreaterThan(0)
     expect.soft(annual.selectedOffer).toMatchObject(expected)
     expect(monthly.selectedOffer).toMatchObject(expected)
+  })
+
+  it('ne monte le bloc mensuel qu’avec des données, pour présélectionner la bonne année si l’offre arrive tard', async () => {
+    await open(client)
+    expect(children.monthly).not.toHaveBeenCalled()
+    await act(async () => {
+      loadCatalog(client, weekend)
+      await vi.advanceTimersByTimeAsync(250)
+    })
+    expect(children.monthly.mock.calls[0][0].monthlyHcHpByYear.length).toBeGreaterThan(0)
   })
 
   it('transmet à la courbe le samedi entier et la nuit du jeudi', async () => {

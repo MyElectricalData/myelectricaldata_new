@@ -8,7 +8,7 @@ import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
 import { getIntervalLength, getReadings, getUnit, hasReadings, resamplePowerKw } from '@/utils/enedisMeasure'
 import { detailCalendarStart } from '@/utils/historyRange'
 import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons, type OffpeakRange } from '@/utils/offpeakHours'
-import { zenFlexDateKey } from '@/utils/zenFlex'
+import { zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 
 /**
  * Composant de bouton moderne réutilisable
@@ -96,6 +96,11 @@ export interface DetailedCurveProps {
   offerOffpeakRangesAt?: (day: string) => OffpeakRange[] | null
   /** Offre Tempo : heures creuses fixes, les plages saisonnières (clé « seasons ») ne s'appliquent pas */
   ignoreSeasons?: boolean
+  /**
+   * Jours et heures de detailByDayData à l'heure de Paris (page kWh, MED-313) : les courbes de comparaison sont
+   * alors lues de même. Absent (Production) : jour écrit dans le relevé, heure du navigateur.
+   */
+  isParisTime?: boolean
 }
 
 type CurvePoint = { time: string; energyKwh: number; durationMinutes?: number; apiDatetime?: string }
@@ -111,6 +116,16 @@ function pointMinutes(points: CurvePoint[], index: number): number {
     if (gap > 0 && gap <= 60) return gap
   }
   return 30
+}
+
+/** Jour d'un relevé brut du cache, à la même horloge que les jours affichés */
+const readingDay = (date: string, isParisTime: boolean) =>
+  isParisTime ? zenFlexDateKey(date) : date.split(' ')[0].split('T')[0]
+
+/** Minute de la journée d'un relevé, à l'heure de Paris */
+const parisMinuteOfDay = (date: string) => {
+  const { hour, minute } = zenFlexClock(date)
+  return hour * 60 + minute
 }
 
 /**
@@ -129,7 +144,8 @@ export function DetailedCurve({
   detailWeekOffset,
   offpeakHours,
   offerOffpeakRangesAt,
-  ignoreSeasons = false
+  ignoreSeasons = false,
+  isParisTime = false
 }: DetailedCurveProps) {
   const queryClient = useQueryClient()
 
@@ -316,8 +332,7 @@ export function DetailedCurve({
       if (!weekAvailable) {
         const hasWeekData = readings.some((reading: any) => {
           if (!reading.date) return false
-          const readingDate = reading.date.split(' ')[0].split('T')[0]
-          return readingDate === weekAgoDateStr
+          return readingDay(reading.date, isParisTime) === weekAgoDateStr
         })
         if (hasWeekData) weekAvailable = true
       }
@@ -336,8 +351,7 @@ export function DetailedCurve({
       if (!yearAvailable) {
         const hasYearData = readings.some((reading: any) => {
           if (!reading.date) return false
-          const readingDate = reading.date.split(' ')[0].split('T')[0]
-          return readingDate === yearAgoDateStr
+          return readingDay(reading.date, isParisTime) === yearAgoDateStr
         })
         if (hasYearData) yearAvailable = true
       }
@@ -355,7 +369,7 @@ export function DetailedCurve({
     if (!yearAvailable && showDetailYearComparison) {
       setShowDetailYearComparison(false)
     }
-  }, [selectedDetailDay, detailByDayData, selectedPDL, cacheKeyPrefix, queryClient, showDetailWeekComparison, showDetailYearComparison])
+  }, [selectedDetailDay, detailByDayData, selectedPDL, cacheKeyPrefix, queryClient, showDetailWeekComparison, showDetailYearComparison, isParisTime])
 
   const handleExport = () => {
     if (!detailByDayData[selectedDetailDay]) return
@@ -426,7 +440,7 @@ export function DetailedCurve({
 
         const allReadings = getReadings(responseData.data)
         const filteredReadings = allReadings.filter((reading: any) =>
-          reading.date && reading.date.startsWith(weekAgoDateStr)
+          reading.date && readingDay(reading.date, isParisTime) === weekAgoDateStr
         )
 
         if (filteredReadings.length > 0) {
@@ -444,6 +458,7 @@ export function DetailedCurve({
           mergedData.map((point) => point.time),
           getUnit(weekAgoMeterData) || 'W',
           getIntervalLength(weekAgoMeterData) || 'PT30M',
+          isParisTime ? parisMinuteOfDay : undefined,
         )
 
         mergedData = mergedData.map((current, idx) => ({
@@ -481,7 +496,7 @@ export function DetailedCurve({
 
         const allReadings = getReadings(responseData.data)
         const filteredReadings = allReadings.filter((reading: any) =>
-          reading.date && reading.date.startsWith(yearAgoDateStr)
+          reading.date && readingDay(reading.date, isParisTime) === yearAgoDateStr
         )
 
         if (filteredReadings.length > 0) {
@@ -499,6 +514,7 @@ export function DetailedCurve({
           mergedData.map((point) => point.time),
           getUnit(yearAgoMeterData) || 'W',
           getIntervalLength(yearAgoMeterData) || 'PT30M',
+          isParisTime ? parisMinuteOfDay : undefined,
         )
 
         mergedData = mergedData.map((current, idx) => ({
@@ -523,13 +539,13 @@ export function DetailedCurve({
     for (const query of allDetailQueries) {
       const responseData = query.state.data as any
       for (const reading of getReadings(responseData?.data)) {
-        if (reading.date) dates.add(reading.date.split(' ')[0].split('T')[0])
+        if (reading.date) dates.add(readingDay(reading.date, isParisTime))
       }
     }
     return dates
   // detailByDayData: recompute when the parent loads data (memoized on the query cache content)
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPDL, cacheKeyPrefix, queryClient, detailByDayData])
+  }, [selectedPDL, cacheKeyPrefix, queryClient, detailByDayData, isParisTime])
 
   const renderCalendar = () => {
     const todayUTC = new Date()

@@ -193,7 +193,7 @@ const minuteOfDay = (time: string): number | undefined => {
   return match ? parseInt(match[1], 10) * 60 + parseInt(match[2], 10) : undefined
 }
 
-// Minute de la journée d'un relevé, lue comme les hooks construisent l'heure du jour affiché (Date locale) :
+// Minute de la journée d'un relevé, lue comme la page Production construit l'heure du jour affiché (Date locale) :
 // une date suffixée d'un fuseau (+01:00, compte démo) tombe ainsi dans le même créneau des deux côtés
 const readingMinuteOfDay = (date: string): number | undefined => {
   if (!/\d{2}:\d{2}/.test(date ?? '')) return undefined
@@ -209,15 +209,17 @@ const readingMinuteOfDay = (date: string): number | undefined => {
  * comparaison qui le recouvrent, pondérée par la durée de recouvrement : juste quand les deux jours n'ont
  * pas le même pas (un pic de 10 min reste dans le créneau de 30 min qui le contient), null si rien ne le
  * couvre (MED-24).
+ * `minuteOf` : minute de la journée d'un relevé, à la même horloge que `times` (celle du navigateur par défaut).
  */
 export function resamplePowerKw(
   readings: MeasureReading[],
   times: string[],
   unit?: string,
   defaultInterval?: string,
+  minuteOf: (date: string) => number | undefined = readingMinuteOfDay,
 ): (number | null)[] {
   const intervals = readings.flatMap((reading) => {
-    const start = readingMinuteOfDay(reading.date)
+    const start = minuteOf(reading.date)
     if (start === undefined) return []
     const hours = readingHours(reading, defaultInterval)
     return [{ start, end: start + hours * 60, kw: readingEnergyWh(reading, unit, defaultInterval) / hours / 1000 }]

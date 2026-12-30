@@ -352,10 +352,14 @@ sur les deux, et dans les exports du client.
 | EDF Zen Week-End HC/HP (`HC_WEEKEND`) | creux | creux | heures creuses du compteur |
 | OHM Week-end | creux | comme la semaine | heures creuses du compteur |
 
-- La règle dépend du **nom du fournisseur** (`useSelectedOffer` ajoute `providerName`). Tant que les fournisseurs ne sont
-  pas chargés, la règle par défaut s'applique (sans jour férié), puis la répartition est refaite à leur arrivée.
+- La règle des offres de week-end dépend du **nom du fournisseur** (`useSelectedOffer` ajoute `providerName`). Tant que les
+  fournisseurs ne sont pas chargés, la règle générale du type d'offre s'applique (sans jour férié), puis la répartition est
+  refaite à leur arrivée. S'ils restent introuvables (`providerName` à `null`), la mention dit que la règle est la générale.
+- FlexiWatt 2 saisons est reconnue par son seul nom, jours fériés compris, sans attendre les fournisseurs. Une autre offre
+  `SEASONAL` d'Enercoop suit le compteur jusqu'à leur arrivée.
 - **Semaine au compteur** : la saisie du compteur est lue telle quelle (`meterOffpeakHours`), saisons et jours cochés
-  compris. Sans aucune plage ni jour coché, 22h-6h est supposé, et la mention le dit.
+  compris. Sans aucune plage ni jour coché, 22h-6h est supposé, et la mention le dit. De même pour une seule partie de
+  l'année : saison laissée vide, ou jours d'avant la date de début, quand aucune plage habituelle ne prend le relais.
 - **Sans règle** : Zen Flex et Tempo gardent leur grille. Une offre au prix unique du jour (`BASE_WEEKEND`) n'a ni heures
   creuses ni heures pleines : sa répartition suit le compteur.
 - **Écart connu, option Pointe Mobile** : la page Euro écarte les jours d'hiver dont la couleur Tempo est inconnue, qu'elle
@@ -366,9 +370,10 @@ sur les deux, et dans les exports du client.
 
 ### Jour et heure de Paris (MED-313)
 
-Répartitions HC/HP et courbe détaillée lisent le jour et l'heure de Paris (`zenFlexDateKey`, `zenFlexClock`), jamais ceux
+Répartitions HC/HP, courbe détaillée et ses comparaisons (prop `isParisTime` de `DetailedCurve`, absente en Production) lisent le jour et l'heure de Paris (`zenFlexDateKey`, `zenFlexClock`), jamais ceux
 du navigateur : `getHours` et `getMonth` classaient mal des relevés depuis un autre fuseau. Les libellés de mois et le rang
-des mois sont calculés en UTC à partir de `YYYY-MM`. Les pics de puissance et les sélecteurs de dates suivent encore le
+des mois sont calculés en UTC à partir de `YYYY-MM`. Le jour du passage à l'heure d'hiver, le second passage à 2 h suit le
+premier sur la courbe et dans son export. Les pics de puissance et les sélecteurs de dates suivent encore le
 fuseau du navigateur.
 
 ### Gestion des intervalles Enedis ✅

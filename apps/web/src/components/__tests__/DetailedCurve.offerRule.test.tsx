@@ -1,18 +1,21 @@
 import type { ReactNode } from 'react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { buildMeasure } from '@/utils/enedisMeasure'
 import type { OffpeakRange } from '@/utils/offpeakHours'
 import { DetailedCurve, type DetailedCurveProps } from '../DetailedCurve'
 
-const chart = vi.hoisted(() => ({ areas: [] as Array<{ x1: string; x2: string }> }))
+declare const process: { env: { TZ?: string } }
+const chart = vi.hoisted(() => ({ areas: [] as Array<{ x1: string; x2: string }>, data: [] as Array<Record<string, unknown>> }))
 
 vi.mock('recharts', () => {
   const Nothing = () => null
   return {
     ResponsiveContainer: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-    LineChart: ({ children }: { children: ReactNode }) => {
+    LineChart: ({ children, data }: { children: ReactNode; data: Array<Record<string, unknown>> }) => {
       chart.areas = []
+      chart.data = data
       return <div>{children}</div>
     },
     ReferenceArea: ({ x1, x2 }: { x1: string; x2: string }) => {
@@ -127,5 +130,52 @@ describe('DetailedCurve, heures creuses de l’offre', () => {
     expect(chart.areas).toHaveLength(0)
     expect(screen.queryByText(legend)).not.toBeInTheDocument()
     expect(screen.queryByText(/H[CP]\s*\d/)).not.toBeInTheDocument()
+  })
+})
+
+// La page kWh passe des heures de Paris : la semaine et l'année d'avant doivent être lues à la même horloge.
+describe('DetailedCurve, comparaison à l’heure de Paris', () => {
+  const originalTZ = process.env.TZ
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-01-16T12:00:00Z'))
+  })
+  afterEach(() => {
+    cleanup()
+    vi.useRealTimers()
+    if (originalTZ === undefined) delete process.env.TZ
+    else process.env.TZ = originalTZ
+  })
+
+  it.each([
+    ['Europe/Paris', 'UTC'], ['America/New_York', 'UTC'], ['America/New_York', 'décalage'], ['Asia/Tokyo', 'sans fuseau'],
+  ])('depuis %s, relevés en %s : les pics de 0h et de 14h se superposent', (zone, format) => {
+    process.env.TZ = zone
+    const time = (i: number) => `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`
+    const kw = (i: number) => (i === 0 ? 5 : i === 28 ? 3 : 1)
+    const horodatage = (day: string, i: number) => {
+      const local = `${day}T${time(i)}:00`
+      if (format === 'sans fuseau') return local
+      return format === 'UTC' ? new Date(`${local}+01:00`).toISOString() : `${local}+01:00`
+    }
+    const slots = Array.from({ length: 48 }, (_, i) => i)
+    const client = new QueryClient()
+    client.setQueryData(['consumptionDetail', 'pdl', 'lot'], {
+      data: buildMeasure(['2026-01-08', '2025-01-15'].flatMap(day => slots.map(i => ({ date: horodatage(day, i), value: kw(i) * 1000 }))),
+        { grandeurMetier: 'CONS', unite: 'W', pas: 'PT30M' }),
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <DetailedCurve
+          cacheKeyPrefix="consumptionDetail" curveName="Consommation" selectedPDL="pdl" isDarkMode={false} isLoadingDetail={false}
+          detailDateRange={null} onWeekOffsetChange={vi.fn()} detailWeekOffset={0} isParisTime
+          detailByDayData={[{ date: '2026-01-15', totalEnergyKwh: 24, data: slots.map(i => ({ time: time(i), power: kw(i), energyKwh: kw(i) / 2 })) }]}
+        />
+      </QueryClientProvider>,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Semaine -1' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Année -1' }))
+    expect.soft(chart.data.map(p => p.powerWeekAgo)).toEqual(slots.map(kw))
+    expect.soft(chart.data.map(p => p.powerYearAgo)).toEqual(slots.map(kw))
   })
 })

@@ -142,19 +142,19 @@ describe.each(['rolling', 'calendar'] as const)('Parité kWh et Euro en mode %s'
       for (const m of an.months) verifierTotal(m, attendus.get(an.year)?.mois.get(m.monthKey), m.monthKey)
     }
 
-    const periodes = hcHpByYear.flatMap(an => {
-      const euro = yearlyCosts.find(p => p.year === an.periodLabel)
-      return euro ? [{ an, euro }] : []
-    })
-    const mois = monthlyHcHpByYear.flatMap(an => {
-      const periode = yearlyCosts.find(p => p.year === an.year)
-      return an.months.flatMap(m => {
-        const euro = periode?.months.find(e => e.month === m.monthKey)
-        return euro ? [{ m, euro }] : []
-      })
-    })
-    expect(periodes.length).toBeGreaterThanOrEqual(1)
-    expect.soft(mois.length, 'Mois communs aux pages kWh et Euro').toBeGreaterThanOrEqual(12)
+    // Aucune période ni aucun mois ne doit manquer d'un côté : la comparaison ne le verrait pas
+    const moisDe = (annee: string) => [...attendus.get(annee)!.mois.keys()].sort()
+    expect.soft(yearlyCosts.map(p => p.year)).toEqual(['2026', '2025'])
+    expect.soft(hcHpByYear.map(an => an.periodLabel)).toEqual(['2026', '2025'])
+    for (const p of yearlyCosts) expect.soft(p.months.map(m => m.month).sort(), `mois Euro de ${p.year}`).toEqual(moisDe(p.year))
+    // Page kWh : seule la fenêtre 2026 a ses douze mois, celle de 2025 est écartée du mensuel
+    expect.soft(monthlyHcHpByYear.map(an => an.year)).toEqual(['2026'])
+    expect(monthlyHcHpByYear[0].months.map(m => m.monthKey)).toEqual(moisDe('2026'))
+
+    const periodes = hcHpByYear.map(an => ({ an, euro: yearlyCosts.find(p => p.year === an.periodLabel)! }))
+    const mois = monthlyHcHpByYear.flatMap(an => an.months.map(m => ({
+      m, euro: yearlyCosts.find(p => p.year === an.year)!.months.find(e => e.month === m.monthKey)!,
+    })))
     for (const { an, euro } of periodes) verifierParite(an, euro, an.periodLabel)
     for (const { m, euro } of mois) verifierParite(m, euro, m.monthKey)
   })

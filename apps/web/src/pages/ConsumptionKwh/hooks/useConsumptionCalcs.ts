@@ -21,6 +21,23 @@ interface UseConsumptionCalcsProps {
   detailDateRange: { start: string; end: string } | null
 }
 
+/**
+ * Relevés d'une journée dans l'ordre du temps. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 (Paris) reviennent
+ * deux fois : le second passage suit le premier, un tri sur l'heure seule les entremêlerait (MED-313).
+ */
+function sortDayPoints<T extends { time: string }>(points: T[]): T[] {
+  const seen = new Map<string, number>()
+  return points
+    .map(point => {
+      const pass = seen.get(point.time) ?? 0
+      seen.set(point.time, pass + 1)
+      const hour = point.time.slice(0, 2)
+      return { point, rank: hour === '02' ? pass : hour < '02' ? -1 : Infinity }
+    })
+    .sort((a, b) => (a.rank === b.rank ? a.point.time.localeCompare(b.point.time) : a.rank < b.rank ? -1 : 1))
+    .map(({ point }) => point)
+}
+
 /** Libellé d'un mois YYYY-MM, sans passer par le fuseau du navigateur (à l'ouest de Greenwich : le mois d'avant) */
 const monthLabelOf = (month: string, options: Intl.DateTimeFormatOptions) =>
   new Date(`${month}-01`).toLocaleDateString('fr-FR', { ...options, timeZone: 'UTC' })
@@ -489,7 +506,7 @@ export function useConsumptionCalcs({
     const days = Object.entries(dayMap)
       .map(([date, data]) => ({
         date,
-        data: data.sort((a, b) => a.time.localeCompare(b.time)),
+        data: sortDayPoints(data),
         totalEnergyKwh: data.reduce((sum, d) => sum + d.energyKwh, 0)
       }))
       .filter(day => day.data.length >= 10) // Filter days with very few data points (keep days with at least 10 points = 5h of data)

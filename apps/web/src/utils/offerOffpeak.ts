@@ -8,7 +8,7 @@ import { enercoopOffpeakRanges, isEnercoopTwoSeasonsOffer } from './simulatorSea
 import { weekendOffpeakRanges, weekendRuleOf } from './simulatorWeekend'
 import { isZenFlexOffer, zenFlexDateKey } from './zenFlex'
 
-/** Offre choisie et nom de son fournisseur, undefined tant que les fournisseurs ne sont pas chargés */
+/** Offre choisie et nom de son fournisseur : undefined tant que les fournisseurs ne sont pas chargés, null s'il est introuvable */
 export interface OfferWithProvider extends OffpeakOffer {
   providerName?: string | null
 }

@@ -199,7 +199,7 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
       {isBasePricing && <BaseEstimateNotice />}
       {(isTempoFallback || isTempoOffer) && <TempoDefaultOffpeakNotice offerChosen={isTempoOffer} />}
       {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
-      {offerRule && <OfferOffpeakNotice rule={offerRule} meterHours={offpeakHours} />}
+      {offerRule && <OfferOffpeakNotice rule={offerRule} meterHours={offpeakHours} isProviderMissing={selectedOffer?.providerName === null} />}
 
       {/* Tabs and buttons - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">

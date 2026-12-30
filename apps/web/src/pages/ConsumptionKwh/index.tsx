@@ -741,15 +741,18 @@ export default function ConsumptionKwh() {
                 offpeakHours={curveOffpeakHours}
                 offerOffpeakRangesAt={offerOffpeakRangesAt}
                 ignoreSeasons={ignoreSeasons}
+                isParisTime
               />
 
-              {/* Monthly HC/HP */}
-              <MonthlyHcHp
-                monthlyHcHpByYear={monthlyHcHpByYear}
-                selectedPDLDetails={selectedPDLDetails}
-                selectedOffer={selectedOffer}
-                isDarkMode={isDarkMode}
-              />
+              {/* Monthly HC/HP : monté avec ses données (offre arrivée tard), l'année par défaut est choisie au montage */}
+              {monthlyHcHpByYear.length > 0 && (
+                <MonthlyHcHp
+                  monthlyHcHpByYear={monthlyHcHpByYear}
+                  selectedPDLDetails={selectedPDLDetails}
+                  selectedOffer={selectedOffer}
+                  isDarkMode={isDarkMode}
+                />
+              )}
 
               {/* Info note */}
               {detailByDayData.length > 0 && (

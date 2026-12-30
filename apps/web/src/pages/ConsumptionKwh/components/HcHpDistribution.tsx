@@ -71,7 +71,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
       {isBasePricing && <BaseEstimateNotice />}
       {(isTempoFallback || isTempoOffer) && <TempoDefaultOffpeakNotice offerChosen={isTempoOffer} />}
       {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
-      {offerRule && <OfferOffpeakNotice rule={offerRule} meterHours={offpeakHours} />}
+      {offerRule && <OfferOffpeakNotice rule={offerRule} meterHours={offpeakHours} isProviderMissing={selectedOffer?.providerName === null} />}
 
       {/* Tabs and export button - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">

@@ -23,7 +23,7 @@ function renderWith(selectedOffer: Offer, offpeak_hours: unknown, pricing_option
   return render(<HcHpDistribution {...props} />)
 }
 
-type Offer = { name: string; offer_type: string; providerName: string }
+type Offer = { name: string; offer_type: string; providerName?: string | null }
 const known = { ranges: ['23:00-07:00'] }
 const unknownMessage = 'Heures creuses de votre compteur inconnues : 22h-6h supposées en semaine. Vous pouvez les saisir sur la carte de votre compteur, dans le Tableau de bord.'
 const weekend = /week\s*[-‑]?\s*ends?\b/i
@@ -93,6 +93,51 @@ describe.each(rules)('$offer.providerName, $offer.offer_type', rule => {
   ])('$label, sans avertissement de plage inconnue', ({ hours, option }) => {
     const { container } = renderWith(rule.offer, hours, option)
     expectRule(container, rule, false)
+  })
+})
+
+describe('Compteur renseigné pour une partie de l’année', () => {
+  const edf = { name: 'Zen Week-End', offer_type: 'HC_WEEKEND', providerName: 'EDF' }
+  const nuit = { name: 'FlexiWatt Nuit & Week-end', offer_type: 'HC_NUIT_WEEKEND', providerName: 'Enercoop' }
+  const seasons = { winter: ['01:00-05:00'], summer: ['12:00-16:00'] }
+  const supposed = /inconnues (.*) : 22h-6h supposées en semaine/
+
+  it.each([
+    { label: 'été vide', hours: { ranges: [], seasons: { ...seasons, summer: [] } }, period: "d'avril à octobre" },
+    { label: 'hiver vide', hours: { ranges: [], seasons: { ...seasons, winter: [] } }, period: 'de novembre à mars' },
+    { label: 'date de début', hours: { ranges: [], seasons: { ...seasons, since: '2025-11-01' } }, period: 'avant le 01/11/2025' },
+    {
+      label: 'été vide et date de début', hours: { ranges: [], seasons: { winter: ['01:00-05:00'], since: '2025-11-01' } },
+      period: "d'avril à octobre et avant le 01/11/2025",
+    },
+  ])('$label : dit la période où 22h-6h est supposé', ({ hours, period }) => {
+    const { container } = renderWith(edf, hours)
+    expect(container.textContent?.match(supposed)?.[1]).toBe(period)
+  })
+
+  it.each([
+    { label: 'plage habituelle en repli', offer: edf, hours: { ranges: ['22:00-06:00'], seasons: { ...seasons, summer: [], since: '2025-11-01' } } },
+    { label: 'jour coché', offer: edf, hours: { ranges: [], full_offpeak_weekdays: [2], seasons: { ...seasons, summer: [] } } },
+    { label: 'semaine fixée par l’offre', offer: nuit, hours: { ranges: [], seasons: { ...seasons, summer: [] } } },
+  ])('$label : rien à supposer', ({ offer, hours }) => {
+    expect(renderWith(offer, hours).container).not.toHaveTextContent(/supposées/)
+  })
+})
+
+describe('Fournisseur de l’offre', () => {
+  const unidentified = /Fournisseur de votre offre non identifié/
+  const weekendOffer = { name: 'Week-end', offer_type: 'HC_NUIT_WEEKEND' }
+
+  it('introuvable : la mention dit que la règle générale est appliquée', () => {
+    expect(renderWith({ ...weekendOffer, providerName: null }, known).container).toHaveTextContent(unidentified)
+  })
+
+  it.each([
+    { label: 'en cours de chargement', offer: { ...weekendOffer, providerName: undefined } },
+    { label: 'connu', offer: { ...weekendOffer, providerName: 'OHM' } },
+    { label: 'introuvable, FlexiWatt 2 saisons reconnue par son nom', offer: { name: 'FlexiWatt 2 saisons', offer_type: 'SEASONAL', providerName: null } },
+  ])('$label : pas d’avertissement', ({ offer }) => {
+    expect(renderWith(offer, known).container).not.toHaveTextContent(unidentified)
   })
 })
 
