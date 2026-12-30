@@ -20,7 +20,7 @@ import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCov
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
 import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
 import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
-import { computeWeekendCost, weekendRuleOf } from '@/utils/simulatorWeekend'
+import { computeWeekendCost, weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
@@ -1827,7 +1827,7 @@ export default function Simulator() {
         if (result.offer?.base_price_weekend) {
           pdf.text(`Prix Base (semaine): ${formatPrice(result.offer.base_price, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
-          pdf.text(`Prix Base (week-end): ${formatPrice(result.offer.base_price_weekend, 5)} € / kWh`, margin + 3, detailY)
+          pdf.text(`Prix Base (${weekendLabel(result.offer, result.providerName).toLowerCase()}): ${formatPrice(result.offer.base_price_weekend, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         } else {
           pdf.text(`Prix Base: ${formatPrice(result.offer?.base_price, 5)} € / kWh`, margin + 3, detailY)
@@ -1839,11 +1839,11 @@ export default function Simulator() {
         pdf.text(`Prix Heures Pleines: ${formatPrice(result.offer?.hp_price, 5)} € / kWh`, margin + 3, detailY)
         detailY += 5
         if (result.offer?.hc_price_weekend) {
-          pdf.text(`Prix HC Week-end: ${formatPrice(result.offer.hc_price_weekend, 5)} € / kWh`, margin + 3, detailY)
+          pdf.text(`Prix HC ${weekendLabel(result.offer, result.providerName)}: ${formatPrice(result.offer.hc_price_weekend, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         }
         if (result.offer?.hp_price_weekend) {
-          pdf.text(`Prix HP Week-end: ${formatPrice(result.offer.hp_price_weekend, 5)} € / kWh`, margin + 3, detailY)
+          pdf.text(`Prix HP ${weekendLabel(result.offer, result.providerName)}: ${formatPrice(result.offer.hp_price_weekend, 5)} € / kWh`, margin + 3, detailY)
           detailY += 5
         }
       } else if (result.offerType === 'SEASONAL') {
@@ -1946,7 +1946,7 @@ export default function Simulator() {
           if (result.breakdown.baseWeekendKwh > 0) {
             pdf.text(`Semaine: ${result.breakdown.baseWeekdayKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price, 5)} € = ${calcPrice(result.breakdown.baseWeekdayKwh, result.offer.base_price)} €`, margin + 3, detailY)
             detailY += 5
-            pdf.text(`Week-end: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} € = ${calcPrice(result.breakdown.baseWeekendKwh, result.offer.base_price_weekend)} €`, margin + 3, detailY)
+            pdf.text(`${weekendLabel(result.offer, result.providerName)}: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} € = ${calcPrice(result.breakdown.baseWeekendKwh, result.offer.base_price_weekend)} €`, margin + 3, detailY)
             detailY += 5
           } else {
             pdf.text(`Total: ${result.totalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price, 5)} € = ${result.energyCost.toFixed(2)} €`, margin + 3, detailY)
@@ -1963,7 +1963,7 @@ export default function Simulator() {
             pdf.text(`  HP: ${result.breakdown.hpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price, 5)} € = ${calcPrice(result.breakdown.hpKwh, result.offer.hp_price)} €`, margin + 3, detailY)
             detailY += 5
             pdf.setFont('helvetica', 'bold')
-            pdf.text('Week-end:', margin + 3, detailY)
+            pdf.text(`${weekendLabel(result.offer, result.providerName)}:`, margin + 3, detailY)
             pdf.setFont('helvetica', 'normal')
             detailY += 5
             const weekendPrice = result.offer.hc_price_weekend || result.offer.hc_price
@@ -2196,7 +2196,7 @@ export default function Simulator() {
       if (result.offerType === 'BASE' || result.offerType === 'BASE_WEEKEND') {
         if (result.offer?.base_price_weekend && result.breakdown.baseWeekendKwh > 0) {
           pdf.setFont('helvetica', 'bold')
-          pdf.text('Tarif Base avec différenciation Semaine/Week-end:', margin + 3, y)
+          pdf.text(`Tarif Base avec différenciation Semaine/${weekendLabel(result.offer, result.providerName)}:`, margin + 3, y)
           pdf.setFont('helvetica', 'normal')
           y += 6
 
@@ -2205,7 +2205,7 @@ export default function Simulator() {
           y += 5
 
           const weekendCost = result.breakdown.baseWeekendKwh * result.offer.base_price_weekend
-          pdf.text(`  -> Week-end: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh = ${weekendCost.toFixed(2)} €`, margin + 3, y)
+          pdf.text(`  -> ${weekendLabel(result.offer, result.providerName)}: ${result.breakdown.baseWeekendKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh = ${weekendCost.toFixed(2)} €`, margin + 3, y)
           y += 5
 
           pdf.setFont('helvetica', 'bold')
@@ -2240,7 +2240,7 @@ export default function Simulator() {
           pdf.text(`    -> Heures Pleines: ${result.breakdown.hpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price, 5)} €/kWh = ${hpCost.toFixed(2)} €`, margin + 3, y)
           y += 6
 
-          pdf.text('  🌴 WEEK-END (tout en HC):', margin + 3, y)
+          pdf.text(`  🌴 ${weekendLabel(result.offer, result.providerName).toUpperCase()} (tout en HC):`, margin + 3, y)
           y += 5
 
           const weekendPrice = result.offer.hc_price_weekend || result.offer.hc_price
@@ -2476,7 +2476,7 @@ export default function Simulator() {
         pdf.text(`Prix Base: ${formatPrice(result.offer.base_price, 5)} €/kWh`, margin + 3, y)
         y += 5
         if (result.offer.base_price_weekend) {
-          pdf.text(`Prix Base Week-end: ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh`, margin + 3, y)
+          pdf.text(`Prix Base ${weekendLabel(result.offer, result.providerName)}: ${formatPrice(result.offer.base_price_weekend, 5)} €/kWh`, margin + 3, y)
           y += 5
         }
       }
@@ -3116,7 +3116,7 @@ export default function Simulator() {
                                           <div className="flex items-center justify-between p-2 rounded-lg bg-amber-50 dark:bg-amber-900/20">
                                             <span className="text-sm text-amber-700 dark:text-amber-300 flex items-center gap-2">
                                               <span className="w-2 h-2 rounded-full bg-amber-500"></span>
-                                              Week-end
+                                              {weekendLabel(result.offer, result.providerName)}
                                             </span>
                                             <span className="text-sm font-semibold text-amber-800 dark:text-amber-200">{result.breakdown.baseWeekendKwh?.toFixed(0)} kWh → {calcPrice(result.breakdown.baseWeekendKwh, result.offer.base_price_weekend)} €</span>
                                           </div>
@@ -3163,7 +3163,7 @@ export default function Simulator() {
                                           </div>
                                           {/* Week-end */}
                                           <div className="space-y-2">
-                                            <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">🌴 Week-end (tout HC)</div>
+                                            <div className="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide">🌴 {weekendLabel(result.offer, result.providerName)} (tout HC)</div>
                                             <div className="p-2 rounded-lg bg-gradient-to-r from-amber-50 to-yellow-50 dark:from-amber-900/20 dark:to-yellow-900/20 border border-amber-200 dark:border-amber-800">
                                               <div className="flex justify-between items-center">
                                                 <div>
@@ -3738,7 +3738,7 @@ export default function Simulator() {
                                                       <span className="font-bold">{calcPrice(result.breakdown.baseWeekdayKwh, result.offer.base_price)} €</span>
                                                     </div>
                                                     <div className="p-2 bg-white dark:bg-gray-800 rounded border border-amber-300 dark:border-amber-700 font-mono text-xs">
-                                                      <div className="text-gray-600 dark:text-gray-400 mb-1">Week-end :</div>
+                                                      <div className="text-gray-600 dark:text-gray-400 mb-1">{weekendLabel(result.offer, result.providerName)} :</div>
                                                       <span className="text-amber-600 dark:text-amber-400">{result.breakdown.baseWeekendKwh?.toFixed(0)} kWh</span>
                                                       <span className="text-gray-500"> × </span>
                                                       <span className="text-amber-600 dark:text-amber-400">{formatPrice(result.offer.base_price_weekend, 5)} €</span>
@@ -3778,7 +3778,7 @@ export default function Simulator() {
                                                 </div>
                                                 {result.breakdown.hcWeekendKwh > 0 && (
                                                   <div className="p-2 bg-white dark:bg-gray-800 rounded border border-amber-300 dark:border-amber-700 font-mono text-xs">
-                                                    <div className="text-gray-600 dark:text-gray-400 mb-1">Week-end (tout en HC) :</div>
+                                                    <div className="text-gray-600 dark:text-gray-400 mb-1">{weekendLabel(result.offer, result.providerName)} (tout en HC) :</div>
                                                     <span className="text-amber-600 dark:text-amber-400">{result.breakdown.hcWeekendKwh?.toFixed(0)} kWh</span>
                                                     <span className="text-gray-500"> × </span>
                                                     <span className="text-amber-600 dark:text-amber-400">{formatPrice(result.offer?.hc_price_weekend || result.offer?.hc_price, 5)} €</span>

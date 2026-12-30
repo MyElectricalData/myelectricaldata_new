@@ -3,6 +3,7 @@ import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { SelectedOfferWithProvider } from '../types/euro.types'
 import { ENERCOOP_PEAK_DAYS_PER_SEASON, isEnercoopTwoSeasonsOffer } from '@/utils/simulatorSeasonal'
+import { weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
 
 interface EnergyOffer {
@@ -77,6 +78,10 @@ export function OfferPricingCard({
   const isSeasonal = offerType === 'SEASONAL' && !zenFlexPrices && Number(selectedOffer.hp_price_winter) > 0
   const isEnercoop = isSeasonal && isEnercoopTwoSeasonsOffer(selectedOffer, selectedOffer.providerName)
   const hasPeakDays = isSeasonal && Number(selectedOffer.peak_day_price) > 0
+  // Offre à tarif de week-end (MED-306) : même règle que le calcul des coûts
+  const weekendRule = weekendRuleOf(selectedOffer, selectedOffer.providerName)
+  const isOhmWeekend = weekendRule?.kind === 'hc' && weekendRule.weekday === 'meter' && selectedOffer.providerName?.trim().toLowerCase() === 'ohm'
+  const isZenWeekendPlus = !!weekendRule && /week-?end plus/i.test(selectedOffer.name)
 
   // Format subscription for compact view
   const subscriptionValue = typeof selectedOffer.subscription_price === 'string'
@@ -362,8 +367,51 @@ export function OfferPricingCard({
         </div>
       )}
 
+      {/* Offre à tarif de week-end (MED-306) : prix de semaine, prix réduit, et ce qui fixe les heures creuses */}
+      {weekendRule && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            {weekendRule.kind === 'base' ? (
+              <PriceItem label="Semaine" value={formatPricePerKwh(selectedOffer.base_price)} />
+            ) : (
+              <>
+                <PriceItem label="HC semaine" value={formatPricePerKwh(selectedOffer.hc_price)} highlight="purple" />
+                <PriceItem label="HP semaine" value={formatPricePerKwh(selectedOffer.hp_price)} highlight="pink" />
+              </>
+            )}
+            <PriceItem
+              label={weekendLabel(selectedOffer, selectedOffer.providerName)}
+              value={formatPricePerKwh(weekendRule.kind === 'base'
+                ? selectedOffer.base_price_weekend || selectedOffer.base_price
+                : selectedOffer.hc_price_weekend || selectedOffer.hc_price)}
+              highlight="purple"
+            />
+            <PriceItem label="Abonnement" value={`${formatCurrency(subscriptionValue)}/mois`} />
+            {selectedOffer.power_kva && (
+              <PriceItem label="Puissance" value={`${selectedOffer.power_kva} kVA`} />
+            )}
+          </div>
+          <p className="text-xs text-gray-600 dark:text-gray-400">
+            Prix de week-end les {weekendRule.holidays ? 'samedis, dimanches et jours fériés nationaux' : 'samedis et dimanches'}, toute la journée.
+            {weekendRule.kind === 'hc' && (weekendRule.weekday === 'night'
+              ? " En semaine, les heures creuses sont fixées par l'offre : 23h-6h."
+              : ' En semaine, les heures creuses sont celles de votre compteur.')}
+          </p>
+          {isOhmWeekend && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              Ce sont les heures creuses par défaut : OHM peut en fixer d'autres, indiquées dans votre contrat. Le coût réel peut alors différer.
+            </p>
+          )}
+          {isZenWeekendPlus && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              Le jour choisi en semaine (lundi, mercredi ou vendredi) n'est pas pris en compte : il est compté au prix de semaine, le coût affiché est donc trop élevé.
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Fallback for other types */}
-      {!zenFlexPrices && !isSeasonal && !['BASE', 'HC_HP', 'TEMPO', 'EJP'].includes(offerType) && (
+      {!zenFlexPrices && !isSeasonal && !weekendRule && !['BASE', 'HC_HP', 'TEMPO', 'EJP'].includes(offerType) && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {selectedOffer.hc_price && <PriceItem label="Heures Creuses" value={formatPricePerKwh(selectedOffer.hc_price)} />}
           {selectedOffer.hp_price && <PriceItem label="Heures Pleines" value={formatPricePerKwh(selectedOffer.hp_price)} />}
