@@ -115,6 +115,15 @@ describe('analysisPeriodBlocks : bornes', () => {
       expect(iso(dayAfterOlderEnd)).toBe(iso(complete[i].start))
     }
   })
+
+  it.each(['2026-12-31', '2028-02-29'])('rolling au %s : périodes contiguës, années de fin toutes distinctes', last => {
+    const blocks = analysisPeriodBlocks('rolling', undefined, utc(last), utc('2019-01-01'))
+
+    blocks.slice(1).forEach((older, i) => {
+      expect(iso(new Date(older.end.getTime() + 24 * 3600 * 1000))).toBe(iso(blocks[i].start))
+    })
+    expect(new Set(blocks.map(block => block.label)).size).toBe(blocks.length)
+  })
 })
 
 describe('analysisReferenceDate : dernière date disponible, repli sur hier', () => {

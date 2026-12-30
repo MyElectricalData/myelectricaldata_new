@@ -6,7 +6,7 @@ import { zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
-import { analysisPeriodBlocks, isDayInRange, rollingYearPeriods } from '@/utils/historyRange'
+import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import type { ConsumptionAPIResponse, MaxPowerAPIResponse, DetailAPIResponse } from '../types/consumption.types'
 
 interface UseConsumptionCalcsProps {
@@ -86,9 +86,10 @@ export function useConsumptionCalcs({
       }
     })
 
-    // Rolling one-year periods (sliding windows), as many as the history holds (MED-64)
-    const periods = rollingYearPeriods(mostRecentDate, oldestDate).map(({ start, end }) => ({
-      label: String(end.getUTCFullYear()),
+    // Rolling one-year periods (sliding windows), as many as the history holds (MED-64), with the same day bounds
+    // as HC/HP and Production: the card total and its export count the same days (MED-319)
+    const periods = analysisPeriodBlocks('rolling', undefined, mostRecentDate, oldestDate).map(({ label, start, end }) => ({
+      label,
       startDate: start,
       endDate: end
     }))
@@ -104,14 +105,13 @@ export function useConsumptionCalcs({
       if (!dateStr || isNaN(rawValue)) return
 
       const value = toWh(reading)
-      const readingDate = new Date(dateStr)
       const year = dateStr.substring(0, 4)
       const month = dateStr.substring(0, 7)
       const monthOnly = dateStr.substring(5, 7)
 
       // Find which period this reading belongs to
       periods.forEach(period => {
-        if (readingDate >= period.startDate && readingDate <= period.endDate) {
+        if (isDayInRange(dateStr, period.startDate, period.endDate)) {
           if (!periodData[period.label]) {
             periodData[period.label] = {
               value: 0,
