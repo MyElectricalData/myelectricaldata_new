@@ -2,7 +2,9 @@
  * Heures creuses du compteur au simulateur, et coût des offres heures pleines / heures creuses (MED-310).
  */
 import type { ConsumptionPoint } from './simulatorReadings'
-import { isOffpeakHourInConfig, offpeakConfigResolver, type OffpeakConfig } from './offpeakHours'
+import {
+  isFullOffpeakDay, isOffpeakHourInConfig, offpeakConfigResolver, offpeakRangesResolver, parseFullOffpeakDays, type OffpeakConfig,
+} from './offpeakHours'
 import { isWeekend } from './simulatorSeasonal'
 
 /** Part d'un relevé en heures creuses du compteur, entre 0 et 1. */
@@ -14,11 +16,19 @@ export type OffpeakShareOf = (point: ConsumptionPoint) => number
  */
 export function meterOffpeakShare(offpeakConfig?: OffpeakConfig): OffpeakShareOf {
   const configAt = offpeakConfigResolver(offpeakConfig)
+  // Jours cochés entièrement creux : même règle que la page Euro, heures pleines le reste du temps sans plage
+  const hasFullDays = parseFullOffpeakDays(offpeakConfig).length > 0
+  const rangesAt = offpeakRangesResolver(offpeakConfig)
+  const isOffpeak = ({ dateOnly, hour }: ConsumptionPoint) => {
+    if (hasFullDays && isFullOffpeakDay(dateOnly, offpeakConfig)) return true
+    if (hasFullDays && !rangesAt(dateOnly).some(r => r.startHour !== r.endHour || r.startMin !== r.endMin)) return false
+    return isOffpeakHourInConfig(hour || 0, configAt(dateOnly))
+  }
   const shares = new WeakMap<ConsumptionPoint, number>()
   return (point) => {
     let share = shares.get(point)
     if (share === undefined) {
-      share = isOffpeakHourInConfig(point.hour || 0, configAt(point.dateOnly)) ? 1 : 0
+      share = isOffpeak(point) ? 1 : 0
       shares.set(point, share)
     }
     return share
