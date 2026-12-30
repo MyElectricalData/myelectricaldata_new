@@ -250,8 +250,7 @@ les deux pages : sur les mêmes relevés, elles donnent le même coût de l'éne
   depuis le 1er novembre (`seasonColorsFetchStart`), jours sans relevé compris. Les kWh de pointe restent comptés en HP
 - **Jour sans couleur** : de novembre à mars, exclu et signalé par `TempoUncoloredNotice`, comme en Tempo ; l'été, il
   est chiffré normalement
-- Écarts connus avec le simulateur : plage creuse à la demi-heure (prorata ici, heure entière au simulateur), jours du
-  compteur cochés entièrement creux (ignorés au simulateur), heure répétée d'octobre (comptée une fois ici, deux au
+- Écarts connus avec le simulateur : heure répétée d'octobre (comptée une fois ici, deux au
   simulateur), abonnement (prorata des jours couverts ici), prix d'été absent (compté zéro au simulateur, aucune offre
   du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de démonstration (ramenés à
   l'heure de Paris ici, lus tels quels au simulateur)
@@ -268,8 +267,8 @@ s'appliquait tous les jours, avec les heures creuses du compteur.
 - **Jours au prix réduit** : samedi et dimanche entiers, plus les fériés nationaux chez EDF, Engie et Enercoop, au jour
   civil de Paris. Ils comptent entièrement en HC, sauf en `BASE_WEEKEND` où la répartition HC/HP reste celle du compteur
 - **Prix relevé par relevé**, comme en Tempo : les totaux du mois gardent le prix de chaque jour
-- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (demi-heure, jours cochés, heure répétée
-  d'octobre, abonnement)
+- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (heure répétée d'octobre,
+  abonnement)
 
 ### Taxes incluses
 
