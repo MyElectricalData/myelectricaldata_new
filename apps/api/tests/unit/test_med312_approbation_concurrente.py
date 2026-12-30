@@ -78,12 +78,13 @@ async def verifier_operation(banc, operation, ids=("a",)):
     ("DELETE", "approve", False), ("PUT", "approve", False),
     ("approve", "bulk-approve", False), ("bulk-approve", "approve", False),
     ("bulk-reject", "approve", False),
+    ("approve", "bulk-approve", True), ("approve", "bulk-reject", True),
 ])
 async def test_decisions_successives(pg, monkeypatch, premiere, seconde, precharger):
     await pg.proposer()
     await pg.ancienne_grille()
     ids = ["a"]
-    if seconde == "bulk-approve":
+    if seconde.startswith("bulk-"):
         ids.append(await pg.proposer("b"))
     pause = pg.suspendre(monkeypatch, premiere)
     async with taches() as lancer:
@@ -107,8 +108,9 @@ async def test_decisions_successives(pg, monkeypatch, premiere, seconde, prechar
         if approuvee:
             cloture = FIN_JANVIER
             catalogue.extend(grilles())
+    if seconde.startswith("bulk-"):
+        decisions.append(("b", "b", "approved" if seconde == "bulk-approve" else "rejected", pg.moderateur.id))
     if seconde == "bulk-approve":
-        decisions.append(("b", "b", "approved", pg.moderateur.id))
         catalogue.extend(grilles("b"))
     await pg.verifier(decisions, [("a", 6, JANVIER, cloture), *catalogue])
 
@@ -224,6 +226,22 @@ async def test_expiration_puis_nouvel_essai(pg, monkeypatch, operation):
         bilan(reponse, len(ids), 0)
     else:
         succes(reponse)
+
+
+@pytest.mark.parametrize("operation", ["approve", "DELETE", "bulk-approve"])
+async def test_lock_timeout_du_serveur_plus_court(pg, operation):
+    """Un lock_timeout réglé sur la base répond aussi « occupée », pas une erreur 500."""
+    await pg.proposer()
+    async with pg.temoin.begin() as conn:
+        await conn.execute(text("ALTER ROLE postgres SET lock_timeout = '200ms'"))
+    try:
+        await pg.moteur.dispose()
+        async with pg.verrou("a"):
+            occupee(await pg.appeler(operation, "a"), operation)
+    finally:
+        async with pg.temoin.begin() as conn:
+            await conn.execute(text("ALTER ROLE postgres RESET lock_timeout"))
+    await pg.verifier([("a", "a", "pending", None)], [])
 
 
 @pytest.mark.parametrize("operation", ["bulk-approve", "bulk-reject"])

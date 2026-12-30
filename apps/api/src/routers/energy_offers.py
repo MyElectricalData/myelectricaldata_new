@@ -43,7 +43,8 @@ router = APIRouter(prefix="/energy", tags=["Energy Offers"])
 # DB_POOL_TIMEOUT : des décisions en attente ne privent pas les autres requêtes de connexion.
 CONTRIBUTION_LOCK_WAIT_MS = 5000
 CONTRIBUTION_LOCKED_MESSAGE = "Contribution en cours de traitement par une autre demande, réessayez dans quelques instants"
-QUERY_CANCELED = "57014"
+# query_canceled (statement_timeout) et lock_not_available (lock_timeout réglé sur le serveur)
+LOCK_WAIT_EXPIRED = {"57014", "55P03"}
 
 
 class ContributionLockedError(Exception):
@@ -68,7 +69,7 @@ async def bounded_lock_wait(db: AsyncSession) -> AsyncGenerator[None, None]:
     try:
         yield
     except DBAPIError as e:
-        if getattr(e.orig, "sqlstate", None) != QUERY_CANCELED:
+        if getattr(e.orig, "sqlstate", None) not in LOCK_WAIT_EXPIRED:
             raise
         await db.rollback()
         raise ContributionLockedError from e
@@ -90,7 +91,8 @@ async def lock_contributions(db: AsyncSession, contribution_ids: list) -> set[st
     """Verrouille un lot en une requête et rend les ids trouvés ; un id absent du résultat ne doit pas être traité.
 
     Verrous pris dans l'ordre des ids : deux lots qui se recoupent ne s'interbloquent pas. Un id illisible
-    est écarté avant la requête, sinon son erreur annulerait tout le lot.
+    est écarté avant la requête, sinon son erreur annulerait tout le lot. Seuls les ids sont lus : relire
+    ensuite chaque contribution avec populate_existing.
     """
     ids = {i for i in contribution_ids if isinstance(i, str) and is_searchable_text(i)}
     if not ids:
@@ -1675,7 +1677,8 @@ async def bulk_approve_contributions(
         try:
             contribution = None
             if isinstance(contribution_id, str) and contribution_id in locked_ids:
-                result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
+                query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+                result = await db.execute(query.execution_options(populate_existing=True))
                 contribution = result.scalar_one_or_none()
 
             if not contribution:
@@ -1783,7 +1786,8 @@ async def bulk_reject_contributions(
         try:
             contribution = None
             if isinstance(contribution_id, str) and contribution_id in locked_ids:
-                result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
+                query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+                result = await db.execute(query.execution_options(populate_existing=True))
                 contribution = result.scalar_one_or_none()
 
             if not contribution:
