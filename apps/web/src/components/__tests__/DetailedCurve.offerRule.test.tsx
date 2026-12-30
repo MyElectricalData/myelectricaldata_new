@@ -35,11 +35,11 @@ const thursday = '2026-03-05'
 const night = [{ x1: '00:00', x2: '06:00' }, { x1: '22:00', x2: '23:30' }]
 const legend = /zones? ombrées?.*heures? creuses?/i
 
-function renderCurve(date: string, offerOffpeakRangesAt?: OfferRanges, offpeakHours?: string[]) {
+function renderCurve(date: string, offerOffpeakRangesAt?: OfferRanges, offpeakHours?: string[] | Record<string, unknown>, utc = false) {
   // 1 kW constant, soit 0,5 kWh par demi-heure.
   const data = Array.from({ length: 48 }, (_, i) => {
     const time = `${String(Math.floor(i / 2)).padStart(2, '0')}:${i % 2 ? '30' : '00'}`
-    return { time, power: 1, energyKwh: 0.5, apiDatetime: `${date}T${time}:00` }
+    return { time, power: 1, energyKwh: 0.5, apiDatetime: utc ? new Date(`${date}T${time}:00+01:00`).toISOString() : `${date}T${time}:00` }
   })
   const props: DetailedCurveProps & { offerOffpeakRangesAt?: OfferRanges } = {
     cacheKeyPrefix: 'consumptionDetail',
@@ -111,6 +111,15 @@ describe('DetailedCurve, heures creuses de l’offre', () => {
     expect.soft(tab).toHaveTextContent(new RegExp(`HC\\s*${hc}[.,]00\\s*kWh`))
     expect.soft(tab).toHaveTextContent(new RegExp(`HP\\s*${hp}[.,]00\\s*kWh`))
     expect(screen.queryByText(legend)).toBeInTheDocument()
+  })
+
+  it('range un relevé horodaté en UTC au jour de Paris, pour la règle et pour le compteur', () => {
+    // Le jeudi à 00h00 à Paris est encore mercredi en UTC : mercredi coché creux ne doit pas y déborder.
+    const offerRanges = vi.fn(() => null)
+    renderCurve(thursday, offerRanges, { ranges: [], full_offpeak_weekdays: [2] }, true)
+    expect(new Set(offerRanges.mock.calls.flat())).toEqual(new Set([thursday]))
+    expect(chart.areas).toHaveLength(0)
+    expect(screen.getByRole('button', { name: /24[.,]00\s*kWh/ })).toHaveTextContent(/HC\s*0[.,]00\s*kWh/)
   })
 
   it('sans règle ni plage, masque les zones, la légende et la répartition', () => {

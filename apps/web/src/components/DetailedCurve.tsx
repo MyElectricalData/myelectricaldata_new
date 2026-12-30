@@ -7,7 +7,8 @@ import { logger } from '@/utils/logger'
 import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
 import { getIntervalLength, getReadings, getUnit, hasReadings, resamplePowerKw } from '@/utils/enedisMeasure'
 import { detailCalendarStart } from '@/utils/historyRange'
-import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons } from '@/utils/offpeakHours'
+import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons, type OffpeakRange } from '@/utils/offpeakHours'
+import { zenFlexDateKey } from '@/utils/zenFlex'
 
 /**
  * Composant de bouton moderne réutilisable
@@ -88,6 +89,11 @@ export interface DetailedCurveProps {
   detailWeekOffset: number
   /** Plages HC du contrat (ex. ['22:00-06:00']) : absentes (BASE, production) = ni zone ombrée ni répartition HC/HP */
   offpeakHours?: string[] | Record<string, string> | Record<string, any>
+  /**
+   * Plages imposées par l'offre selon le jour (MED-313), null les jours où celles du compteur (offpeakHours)
+   * s'appliquent. Référence stable attendue. Absente : offpeakHours seul.
+   */
+  offerOffpeakRangesAt?: (day: string) => OffpeakRange[] | null
   /** Offre Tempo : heures creuses fixes, les plages saisonnières (clé « seasons ») ne s'appliquent pas */
   ignoreSeasons?: boolean
 }
@@ -122,6 +128,7 @@ export function DetailedCurve({
   onWeekOffsetChange,
   detailWeekOffset,
   offpeakHours,
+  offerOffpeakRangesAt,
   ignoreSeasons = false
 }: DetailedCurveProps) {
   const queryClient = useQueryClient()
@@ -134,18 +141,21 @@ export function DetailedCurve({
   )
   const hasOffpeak = useMemo(
     () =>
+      !!offerOffpeakRangesAt ||
       parseOffpeakHours(offpeakHours).length > 0 ||
       (!ignoreSeasons && (parseOffpeakSeasons(offpeakHours) !== null || parseFullOffpeakDays(offpeakHours).length > 0)),
-    [offpeakHours, ignoreSeasons]
+    [offpeakHours, offerOffpeakRangesAt, ignoreSeasons]
   )
 
   /**
    * Part HC de chaque point (au prorata des minutes, comme le graphe mensuel et l'export HA), avec les
-   * plages du jour du point : jour de l'API (jour de Paris) s'il est connu, sinon celui de la journée.
+   * plages du jour du point : jour de Paris du relevé s'il est connu, sinon celui de la journée.
    */
   const hcShares = (points: CurvePoint[], day: string) => points.map((point, index) => {
-    const ranges = offpeakRangesAt(point.apiDatetime ?? day)
-    if (ranges.length === 0) return 0
+    const parisDay = point.apiDatetime ? zenFlexDateKey(point.apiDatetime) : day
+    const ranges = offerOffpeakRangesAt?.(parisDay) ?? offpeakRangesAt(parisDay)
+    // Offre à règle et compteur sans plage : liste vide laissée à offpeakFraction, soit 22h-6h comme dans les blocs HC/HP
+    if (ranges.length === 0 && !offerOffpeakRangesAt) return 0
     const [hour, minute] = point.time.split(':').map(Number)
     return offpeakFraction(hour, minute, pointMinutes(points, index), ranges)
   })
@@ -825,7 +835,9 @@ export function DetailedCurve({
                 const dayLabel = date.toLocaleDateString('fr-FR', {
                   weekday: 'short',
                   day: '2-digit',
-                  month: 'short'
+                  month: 'short',
+                  // AAAA-MM-JJ = minuit UTC : à l'ouest de Greenwich, l'onglet afficherait la veille
+                  timeZone: 'UTC'
                 })
 
                 return (
@@ -1052,7 +1064,7 @@ export function DetailedCurve({
               </ResponsiveContainer>
               {hasOffpeak && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">
-                  Zones ombrées : heures creuses de votre contrat
+                  Zones ombrées : heures creuses de votre {offerOffpeakRangesAt ? 'offre' : 'contrat'}
                 </p>
               )}
             </>
