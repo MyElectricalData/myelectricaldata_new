@@ -1,6 +1,6 @@
 import { useMemo } from 'react'
 import type { ProductionAPIResponse, DetailAPIResponse } from '../types/production.types'
-import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours, sortDayPoints } from '@/utils/enedisMeasure'
 import { analysisPeriodBlocks, isDayInRange, monthLabelOf } from '@/utils/historyRange'
 import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
@@ -227,7 +227,7 @@ export function useProductionCalcs({
     const days = Object.entries(dayMap)
       .map(([date, data]) => ({
         date,
-        data: data.sort((a, b) => a.time.localeCompare(b.time)),
+        data: sortDayPoints(data),
         totalEnergyKwh: data.reduce((sum, d) => sum + d.energyKwh, 0)
       }))
       .filter(day => day.data.length >= 40)

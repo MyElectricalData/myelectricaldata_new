@@ -109,11 +109,12 @@ describe.each(pages)('$page, export JSON', ({ Curve, prefix, grandeurMetier }) =
       expect(data).toMatchObject(expected)
     })
 
-    it.each(['naïf', 'avec décalage'] as const)('le 25 octobre, format %s, distingue les deux passages de 02 h', format => {
+    it.each(['naïf', 'avec décalage'] as const)('le 25 octobre, format %s, distingue les deux passages de 02 h, dans l’ordre du temps', format => {
       const { date, data } = copy(autumn, format)
       const expected = points(autumn, format)
       expect(date).toBe(autumn.day)
-      const instants = data.map(point => point.datetime).sort()
+      // Dans l'ordre de l'export : le second passage suit le premier, sans retour en arrière
+      const instants = data.map(point => point.datetime)
       expect.soft(new Set(instants).size, 'Instants distincts').toBe(50)
       expect.soft(instants).toEqual(expected.map(point => point.datetime))
       // La valeur brute identifie le relevé reçu, même si les points ont été retriés par heure.

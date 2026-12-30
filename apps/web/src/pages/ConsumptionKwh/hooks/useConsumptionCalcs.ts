@@ -4,7 +4,7 @@ import { ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction } from '@/uti
 import { meterOffpeakHours, offerOffpeakRule, type OfferWithProvider } from '@/utils/offerOffpeak'
 import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
-import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours, sortDayPoints } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
 import { analysisPeriodBlocks, isDayInRange, monthLabelOf } from '@/utils/historyRange'
 import type { ConsumptionAPIResponse, MaxPowerAPIResponse, DetailAPIResponse } from '../types/consumption.types'
@@ -19,23 +19,6 @@ interface UseConsumptionCalcsProps {
   selectedOffer?: OfferWithProvider | null
   hcHpCalculationTrigger: number
   detailDateRange: { start: string; end: string } | null
-}
-
-/**
- * Relevés d'une journée dans l'ordre du temps. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 (Paris) reviennent
- * deux fois : le second passage suit le premier, un tri sur l'heure seule les entremêlerait (MED-313).
- */
-function sortDayPoints<T extends { time: string }>(points: T[]): T[] {
-  const seen = new Map<string, number>()
-  return points
-    .map(point => {
-      const pass = seen.get(point.time) ?? 0
-      seen.set(point.time, pass + 1)
-      const hour = point.time.slice(0, 2)
-      return { point, rank: hour === '02' ? pass : hour < '02' ? -1 : Infinity }
-    })
-    .sort((a, b) => (a.rank === b.rank ? a.point.time.localeCompare(b.point.time) : a.rank < b.rank ? -1 : 1))
-    .map(({ point }) => point)
 }
 
 export function useConsumptionCalcs({

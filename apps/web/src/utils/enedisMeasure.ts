@@ -202,10 +202,27 @@ const readingMinuteOfDay = (date: string): number | undefined => {
 }
 
 /**
+ * Relevés d'une journée dans l'ordre du temps. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 (Paris) reviennent
+ * deux fois : le second passage suit le premier, un tri sur l'heure seule les entremêlerait (MED-313).
+ */
+export function sortDayPoints<T extends { time: string }>(points: T[]): T[] {
+  const seen = new Map<string, number>()
+  return points
+    .map(point => {
+      const pass = seen.get(point.time) ?? 0
+      seen.set(point.time, pass + 1)
+      const hour = point.time.slice(0, 2)
+      return { point, rank: hour === '02' ? pass : hour < '02' ? -1 : Infinity }
+    })
+    .sort((a, b) => (a.rank === b.rank ? a.point.time.localeCompare(b.point.time) : a.rank < b.rank ? -1 : 1))
+    .map(({ point }) => point)
+}
+
+/**
  * Puissance moyenne (kW) d'une courbe de comparaison, ramenée sur les créneaux du jour affiché.
  *
- * `times` : heures de début « HH:MM », à l'heure de Paris, triées du jour affiché ; chaque créneau court jusqu'au suivant, le
- * dernier sur le même pas que l'avant-dernier. La valeur d'un créneau est la moyenne des puissances de la
+ * `times` : heures de début « HH:MM », à l'heure de Paris, du jour affiché, dans l'ordre du temps ; chaque créneau court
+ * jusqu'au suivant, le dernier sur le même pas que l'avant-dernier. La valeur d'un créneau est la moyenne des puissances de la
  * comparaison qui le recouvrent, pondérée par la durée de recouvrement : juste quand les deux jours n'ont
  * pas le même pas (un pic de 10 min reste dans le créneau de 30 min qui le contient), null si rien ne le
  * couvre (MED-24).
@@ -223,11 +240,15 @@ export function resamplePowerKw(
     return [{ start, end: start + hours * 60, kw: readingEnergyWh(reading, unit, defaultInterval) / hours / 1000 }]
   })
   const starts = times.map(minuteOfDay)
+  // Durée jusqu'au créneau suivant, au plus une heure ; sinon (changement d'heure : 01:30 puis 03:00, ou 02:30 puis
+  // 02:00 ; trou ; dernier créneau) la durée du créneau précédent (MED-319)
+  let duration: number | undefined
 
   return starts.map((start, i) => {
     if (start === undefined) return null
-    const previous = starts[i - 1]
-    const end = starts[i + 1] ?? (previous !== undefined ? start + (start - previous) : 24 * 60)
+    const gap = (starts[i + 1] ?? NaN) - start
+    if (gap > 0 && gap <= 60) duration = gap
+    const end = duration === undefined ? starts[i + 1] ?? 24 * 60 : start + duration
     let weighted = 0
     let covered = 0
     for (const interval of intervals) {
