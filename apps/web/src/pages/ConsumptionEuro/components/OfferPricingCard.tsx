@@ -2,6 +2,7 @@ import { Tag, ArrowLeftRight, X, ChevronDown, ChevronUp } from 'lucide-react'
 import { useState, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import type { SelectedOfferWithProvider } from '../types/euro.types'
+import { ENERCOOP_PEAK_DAYS_PER_SEASON, isEnercoopTwoSeasonsOffer } from '@/utils/simulatorSeasonal'
 import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
 
 interface EnergyOffer {
@@ -72,6 +73,10 @@ export function OfferPricingCard({
   const zenFlexPrices = isZenFlexOffer(selectedOffer)
     ? { eco: getZenFlexDayPrices(selectedOffer, 'ECO'), sobriete: getZenFlexDayPrices(selectedOffer, 'SOBRIETE') }
     : null
+  // Offre saisonnière hors Zen Flex (MED-304) ; sans prix d'hiver, elle reste au bloc générique
+  const isSeasonal = offerType === 'SEASONAL' && !zenFlexPrices && Number(selectedOffer.hp_price_winter) > 0
+  const isEnercoop = isSeasonal && isEnercoopTwoSeasonsOffer(selectedOffer, selectedOffer.providerName)
+  const hasPeakDays = isSeasonal && Number(selectedOffer.peak_day_price) > 0
 
   // Format subscription for compact view
   const subscriptionValue = typeof selectedOffer.subscription_price === 'string'
@@ -321,8 +326,44 @@ export function OfferPricingCard({
         </div>
       )}
 
+      {/* Offre saisonnière (MED-304) : prix de la saison, jours de pointe éventuels, et ce qui fixe les heures creuses */}
+      {isSeasonal && (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <PriceItem label="HC hiver" value={formatPricePerKwh(selectedOffer.hc_price_winter)} highlight="purple" />
+            <PriceItem label="HP hiver" value={formatPricePerKwh(selectedOffer.hp_price_winter)} highlight="pink" />
+            <PriceItem label="HC été" value={formatPricePerKwh(selectedOffer.hc_price_summer)} highlight="purple" />
+            <PriceItem label="HP été" value={formatPricePerKwh(selectedOffer.hp_price_summer)} highlight="pink" />
+            {hasPeakDays && (
+              <PriceItem
+                label={isEnercoop ? 'Jours de pointe, HP' : 'Jours de pointe'}
+                value={formatPricePerKwh(selectedOffer.peak_day_price)}
+                highlight="red"
+              />
+            )}
+            <PriceItem label="Abonnement" value={`${formatCurrency(subscriptionValue)}/mois`} />
+            {selectedOffer.power_kva && (
+              <PriceItem label="Puissance" value={`${selectedOffer.power_kva} kVA`} />
+            )}
+          </div>
+          <p className="text-xs text-gray-600 dark:text-gray-400">
+            Prix d'hiver du 1er novembre au 31 mars, prix d'été du 1er avril au 31 octobre.{' '}
+            {isEnercoop
+              ? "Les heures creuses sont celles d'Enercoop, pas celles de votre compteur : 0h-7h et 13h-16h l'hiver, 11h-17h l'été, plus les week-ends et jours fériés entiers."
+              : 'Les heures creuses sont celles de votre compteur.'}
+          </p>
+          {hasPeakDays && (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              {isEnercoop
+                ? `Enercoop ne publie pas ses jours de pointe : ils sont estimés par les ${ENERCOOP_PEAK_DAYS_PER_SEASON} premiers jours rouges Tempo de chaque saison (novembre à mars). Vos jours réels peuvent différer.`
+                : 'Jours de pointe estimés par les jours rouges Tempo.'}
+            </p>
+          )}
+        </div>
+      )}
+
       {/* Fallback for other types */}
-      {!zenFlexPrices && !['BASE', 'HC_HP', 'TEMPO', 'EJP'].includes(offerType) && (
+      {!zenFlexPrices && !isSeasonal && !['BASE', 'HC_HP', 'TEMPO', 'EJP'].includes(offerType) && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {selectedOffer.hc_price && <PriceItem label="Heures Creuses" value={formatPricePerKwh(selectedOffer.hc_price)} />}
           {selectedOffer.hp_price && <PriceItem label="Heures Pleines" value={formatPricePerKwh(selectedOffer.hp_price)} />}
