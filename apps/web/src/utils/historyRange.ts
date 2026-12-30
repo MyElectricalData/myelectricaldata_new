@@ -151,6 +151,24 @@ export function formatPeriodDay(date: Date): string {
   return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
 }
 
+/** Jours comparés au jour affiché d'une courbe : 7 jours avant, et la même date un an avant */
+export interface ComparedDays {
+  week: string
+  year: string
+  /** Un 29 février n'a pas de même date un an avant : on le dit, sans se rabattre sur un jour voisin */
+  yearExists: boolean
+}
+
+/** Jours comparés (YYYY-MM-DD) à partir du jour AFFICHÉ, jamais du rang de l'onglet : un jour peut manquer (MED-319) */
+export function comparedDays(day: string): ComparedDays {
+  const [year, month, dayOfMonth] = day.split('-')
+  return {
+    week: isoDay(addUtcDays(utcDay(Number(year), Number(month) - 1, Number(dayOfMonth)), -7)),
+    year: `${Number(year) - 1}-${month}-${dayOfMonth}`,
+    yearExists: !day.endsWith('-02-29'),
+  }
+}
+
 /**
  * Fin de la période d'analyse : la dernière date disponible (comme la page Consommation), sinon hier
  * (calendrier local). Une date illisible ou à venir retombe sur hier. Minuit UTC.

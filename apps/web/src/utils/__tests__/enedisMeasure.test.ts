@@ -224,11 +224,9 @@ describe('enedisMeasure : courbe de comparaison sur les créneaux du jour affich
     expect(power[2]).toBeNull()
   })
 
-  it('date suffixée d\'un fuseau (démo) : même créneau que l\'heure locale calculée par les hooks', () => {
+  it('date suffixée d\'un fuseau (démo) : créneau à l\'heure de Paris, comme les hooks', () => {
     const date = '2026-07-22T10:00:00+01:00'
-    const local = new Date(date)
-    const slot = `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`
-    const power = resamplePowerKw([{ date, value: 1000, interval_length: 'PT30M' }], [slot], 'W')
+    const power = resamplePowerKw([{ date, value: 1000, interval_length: 'PT30M' }], ['11:00'], 'W')
     expect(power[0]).toBeCloseTo(1)
   })
 

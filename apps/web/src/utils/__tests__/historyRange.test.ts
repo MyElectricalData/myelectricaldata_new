@@ -4,6 +4,7 @@ import {
   oldestLocalDate,
   formatHistoryDepth,
   splitYearlyChunks,
+  comparedDays,
   detailCalendarStart,
 } from '../historyRange'
 
@@ -117,5 +118,16 @@ describe('detailCalendarStart', () => {
 
   it('ignore une date illisible', () => {
     expect(detailCalendarStart(twoYearsAgo, new Set(['n/a', '']))).toEqual(twoYearsAgo)
+  })
+})
+
+describe('comparedDays', () => {
+  it('7 jours et un an avant le jour affiché, changement d année et année bissextile compris', () => {
+    expect(comparedDays('2026-01-03')).toEqual({ week: '2025-12-27', year: '2025-01-03', yearExists: true })
+    expect(comparedDays('2028-03-05')).toEqual({ week: '2028-02-27', year: '2027-03-05', yearExists: true })
+  })
+
+  it('29 février : la même date n existe pas un an avant', () => {
+    expect(comparedDays('2028-02-29')).toEqual({ week: '2028-02-22', year: '2027-02-29', yearExists: false })
   })
 })

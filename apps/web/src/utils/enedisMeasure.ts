@@ -14,6 +14,7 @@ import type {
   EnedisSituationContrat,
   MeasureReading,
 } from '@/types/api'
+import { zenFlexClock } from './zenFlex'
 
 type AnyRecord = Record<string, any>
 
@@ -193,33 +194,30 @@ const minuteOfDay = (time: string): number | undefined => {
   return match ? parseInt(match[1], 10) * 60 + parseInt(match[2], 10) : undefined
 }
 
-// Minute de la journée d'un relevé, lue comme la page Production construit l'heure du jour affiché (Date locale) :
-// une date suffixée d'un fuseau (+01:00, compte démo) tombe ainsi dans le même créneau des deux côtés
+// Minute de la journée d'un relevé à l'heure de Paris, comme les heures du jour affiché (MED-319)
 const readingMinuteOfDay = (date: string): number | undefined => {
-  if (!/\d{2}:\d{2}/.test(date ?? '')) return undefined
-  const parsed = new Date(date.replace(' ', 'T'))
-  return isNaN(parsed.getTime()) ? undefined : parsed.getHours() * 60 + parsed.getMinutes()
+  if (!/\d{2}:\d{2}/.test(date ?? '') || isNaN(Date.parse(date.replace(' ', 'T')))) return undefined
+  const { hour, minute } = zenFlexClock(date)
+  return hour * 60 + minute
 }
 
 /**
  * Puissance moyenne (kW) d'une courbe de comparaison, ramenée sur les créneaux du jour affiché.
  *
- * `times` : heures de début « HH:MM » triées du jour affiché ; chaque créneau court jusqu'au suivant, le
+ * `times` : heures de début « HH:MM », à l'heure de Paris, triées du jour affiché ; chaque créneau court jusqu'au suivant, le
  * dernier sur le même pas que l'avant-dernier. La valeur d'un créneau est la moyenne des puissances de la
  * comparaison qui le recouvrent, pondérée par la durée de recouvrement : juste quand les deux jours n'ont
  * pas le même pas (un pic de 10 min reste dans le créneau de 30 min qui le contient), null si rien ne le
  * couvre (MED-24).
- * `minuteOf` : minute de la journée d'un relevé, à la même horloge que `times` (celle du navigateur par défaut).
  */
 export function resamplePowerKw(
   readings: MeasureReading[],
   times: string[],
   unit?: string,
   defaultInterval?: string,
-  minuteOf: (date: string) => number | undefined = readingMinuteOfDay,
 ): (number | null)[] {
   const intervals = readings.flatMap((reading) => {
-    const start = minuteOf(reading.date)
+    const start = readingMinuteOfDay(reading.date)
     if (start === undefined) return []
     const hours = readingHours(reading, defaultInterval)
     return [{ start, end: start + hours * 60, kw: readingEnergyWh(reading, unit, defaultInterval) / hours / 1000 }]

@@ -39,7 +39,7 @@ function Consumption({ detailData, offset = 0 }: Props) {
     selectedPDLDetails: null, hcHpCalculationTrigger: 0, detailDateRange: null,
   })
   return <DetailedCurve {...common} cacheKeyPrefix="consumptionDetail" curveName="Consommation"
-    detailByDayData={detailByDayData} detailWeekOffset={offset} isParisTime />
+    detailByDayData={detailByDayData} detailWeekOffset={offset} />
 }
 
 function Production({ detailData, offset = 0 }: Props) {

@@ -741,7 +741,6 @@ export default function ConsumptionKwh() {
                 offpeakHours={curveOffpeakHours}
                 offerOffpeakRangesAt={offerOffpeakRangesAt}
                 ignoreSeasons={ignoreSeasons}
-                isParisTime
               />
 
               {/* Monthly HC/HP : monté avec ses données (offre arrivée tard), l'année par défaut est choisie au montage */}

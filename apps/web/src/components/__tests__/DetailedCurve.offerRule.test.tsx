@@ -168,7 +168,7 @@ describe('DetailedCurve, comparaison à l’heure de Paris', () => {
       <QueryClientProvider client={client}>
         <DetailedCurve
           cacheKeyPrefix="consumptionDetail" curveName="Consommation" selectedPDL="pdl" isDarkMode={false} isLoadingDetail={false}
-          detailDateRange={null} onWeekOffsetChange={vi.fn()} detailWeekOffset={0} isParisTime
+          detailDateRange={null} onWeekOffsetChange={vi.fn()} detailWeekOffset={0}
           detailByDayData={[{ date: '2026-01-15', totalEnergyKwh: 24, data: slots.map(i => ({ time: time(i), power: kw(i), energyKwh: kw(i) / 2 })) }]}
         />
       </QueryClientProvider>,
