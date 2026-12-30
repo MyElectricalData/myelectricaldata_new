@@ -185,6 +185,8 @@ apps/web/src/pages/ConsumptionEuro/
 - `selected_offer_id` n'est jamais modifié. Un PDL resté sur une ancienne grille n'affiche plus « Offre close » si une
   grille est en vigueur, et le comparateur ne propose pas les autres grilles de la même offre
 - L'offre de comparaison suit la même règle si elle est réglementée ; offres de marché et saisies : grille unique
+- Le simulateur, lui, chiffre les offres à la grille d'aujourd'hui (sauf l'offre actuelle close, qui garde la sienne) :
+  choix voulu, les deux pages ne répondent pas à la même question (voir [la spécification du simulateur](../05-simulator.md#prix-utilisés--ceux-daujourdhui-choix-med-310))
 - Le simulateur ne change pas : il classe les offres à leurs prix actuels
 
 4. **Configuration PDL**
@@ -265,10 +267,9 @@ les deux pages : sur les mêmes relevés, elles donnent le même coût de l'éne
   depuis le 1er novembre (`seasonColorsFetchStart`), jours sans relevé compris. Les kWh de pointe restent comptés en HP
 - **Jour sans couleur** : de novembre à mars, exclu et signalé par `TempoUncoloredNotice`, comme en Tempo ; l'été, il
   est chiffré normalement
-- Écarts connus avec le simulateur : plage creuse à la demi-heure (prorata ici, heure entière au simulateur), jours du
-  compteur cochés entièrement creux (ignorés au simulateur), abonnement (prorata des jours couverts
-  ici), prix d'été absent (compté zéro au simulateur, aucune offre du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de démonstration (ramenés à
-  l'heure de Paris ici, lus tels quels au simulateur)
+- Écarts connus avec le simulateur : abonnement (prorata des jours couverts ici), prix d'été absent (compté zéro au
+  simulateur, aucune offre du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de
+  démonstration (ramenés à l'heure de Paris ici, lus tels quels au simulateur)
 - Limite commune aux deux pages : un jour rouge absent du calendrier Tempo avant le premier relevé n'entre pas dans le
   quota d'Enercoop, et un 16e jour rouge peut alors être chiffré au prix de pointe sans signalement
 
@@ -282,7 +283,8 @@ s'appliquait tous les jours, avec les heures creuses du compteur.
 - **Jours au prix réduit** : samedi et dimanche entiers, plus les fériés nationaux chez EDF, Engie et Enercoop, au jour
   civil de Paris. Ils comptent entièrement en HC, sauf en `BASE_WEEKEND` où la répartition HC/HP reste celle du compteur
 - **Prix relevé par relevé**, comme en Tempo : les totaux du mois gardent le prix de chaque jour
-- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (demi-heure, jours cochés, abonnement)
+- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (abonnement). Une offre `HC_HP` à
+  prix de week-end serait chiffrée avec ce prix au simulateur et sans lui ici : aucune au catalogue le 30/12/2026
 
 ### Taxes incluses
 
