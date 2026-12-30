@@ -86,6 +86,7 @@ describe('Refus de l’API sur une contribution', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '' }), { target: { value: 'Quelle puissance ?' } })
     fireEvent.click(bouton('Envoyer la demande'))
     expect(await screen.findByRole('status')).toHaveTextContent('Contribution not found')
+    await waitFor(() => expect(energyApi.getPendingContributions).toHaveBeenCalled())
   })
 })
 

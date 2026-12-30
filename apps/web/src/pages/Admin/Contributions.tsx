@@ -296,6 +296,7 @@ export default function Contributions() {
       setShowInfoRequestModal(false)
     },
     onError: (error: Error) => {
+      refreshPending()
       setNotification({ type: 'error', message: `Erreur: ${error.message || 'Une erreur est survenue'}` })
       setTimeout(() => setNotification(null), 5000)
       setShowInfoRequestModal(false)
@@ -314,6 +315,7 @@ export default function Contributions() {
       setQuickReplyMessage(prev => ({ ...prev, [variables.id]: '' }))
     },
     onError: (error: Error) => {
+      refreshPending()
       setNotification({ type: 'error', message: `Erreur: ${error.message || 'Une erreur est survenue'}` })
       setTimeout(() => setNotification(null), 5000)
     },
