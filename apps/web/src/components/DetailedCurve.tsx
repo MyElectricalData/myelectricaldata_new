@@ -724,12 +724,12 @@ export function DetailedCurve({
         <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 border border-gray-200 dark:border-gray-600 min-h-[500px]">
           {detailByDayData.length > 0 && detailByDayData[selectedDetailDay] ? (
             <>
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm text-gray-600 dark:text-gray-400">
                   {detailByDayData[selectedDetailDay].data.length} points de mesure pour cette journée
                 </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-500 dark:text-gray-400">Comparer :</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-full sm:w-auto text-xs text-gray-500 dark:text-gray-400">Comparer :</span>
                   <button
                     onClick={() => yearComparisonAvailable && setShowDetailYearComparison(!showDetailYearComparison)}
                     disabled={!yearComparisonAvailable}
@@ -743,7 +743,7 @@ export function DetailedCurve({
                     }`}
                   >
                     <CalendarRange size={12} className="flex-shrink-0" />
-                    <span>Année -1</span>
+                    <span className="whitespace-nowrap">Année -1</span>
                   </button>
                   <button
                     onClick={() => weekComparisonAvailable && setShowDetailWeekComparison(!showDetailWeekComparison)}
@@ -758,7 +758,7 @@ export function DetailedCurve({
                     }`}
                   >
                     <CalendarDays size={12} className="flex-shrink-0" />
-                    <span>Semaine -1</span>
+                    <span className="whitespace-nowrap">Semaine -1</span>
                   </button>
                 </div>
               </div>
