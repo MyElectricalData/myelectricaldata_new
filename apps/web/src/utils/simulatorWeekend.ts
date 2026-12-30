@@ -3,6 +3,7 @@
  * le simulateur (computeWeekendCost) et la page Euro (useConsumptionEuroCalcs), MED-306.
  */
 import type { ConsumptionPoint } from './simulatorReadings'
+import { isFrenchHoliday } from './frenchHolidays'
 import { isOffpeakHourInConfig, isOffpeakTime, type OffpeakConfig, type OffpeakRange } from './offpeakHours'
 
 /** Prix en nombre ou en chaîne : l'API rend des chaînes. */
@@ -24,6 +25,8 @@ export interface WeekendRule {
   kind: 'base' | 'hc'
   /** Heures creuses de semaine : celles du compteur, ou 23h-6h fixées par le fournisseur */
   weekday: 'meter' | 'night'
+  /** Jours fériés nationaux au prix réduit, comme le week-end */
+  holidays: boolean
 }
 
 export interface WeekendContext {
@@ -43,23 +46,45 @@ export interface WeekendCost {
   energyCost: number
 }
 
-/** WEEKEND : ancien type, sans offre au catalogue, traité comme HC_NUIT_WEEKEND. */
-const RULES = new Map<string, WeekendRule>([
-  ['BASE_WEEKEND', { kind: 'base', weekday: 'meter' }],
-  ['HC_WEEKEND', { kind: 'hc', weekday: 'meter' }],
-  ['HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'night' }],
-  ['WEEKEND', { kind: 'hc', weekday: 'night' }],
+/**
+ * Règle d'un fournisseur inconnu : week-end seul au prix réduit.
+ * WEEKEND : ancien type, sans offre au catalogue, traité comme HC_NUIT_WEEKEND.
+ */
+const DEFAULT_RULES = new Map<string, WeekendRule>([
+  ['BASE_WEEKEND', { kind: 'base', weekday: 'meter', holidays: false }],
+  ['HC_WEEKEND', { kind: 'hc', weekday: 'meter', holidays: false }],
+  ['HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'night', holidays: false }],
+  ['WEEKEND', { kind: 'hc', weekday: 'night', holidays: false }],
+])
+
+/** Règles vérifiées dans les textes des fournisseurs, par « fournisseur|type » : un même type en couvre plusieurs. */
+const PROVIDER_RULES = new Map<string, WeekendRule>([
+  // Zen Week-End et Zen Week-End Plus : CGV d'EDF en ligne le 30/12/2026 (jours fériés nationaux)
+  ['edf|BASE_WEEKEND', { kind: 'base', weekday: 'meter', holidays: true }],
+  ['edf|HC_WEEKEND', { kind: 'hc', weekday: 'meter', holidays: true }],
+  // Happy Week-end : page commerciale d'Engie d'octobre 2026, conditions générales non lues
+  ['engie|BASE_WEEKEND', { kind: 'base', weekday: 'meter', holidays: true }],
+  // FlexiWatt Nuit & Week-end : annexe tarifaire d'Enercoop d'août 2026, note 3 (23h-6h, week-ends, jours fériés)
+  ['enercoop|HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'night', holidays: true }],
+  // Week-end : grille d'OHM du 04/09/2026, notes 2 et 3. Heures creuses du compteur par défaut (OHM peut en fixer
+  // d'autres), week-end du samedi 0h au dimanche 23h59, jours fériés non cités
+  ['ohm|HC_NUIT_WEEKEND', { kind: 'hc', weekday: 'meter', holidays: false }],
 ])
 
 /** Règle d'une offre à tarif de week-end, null pour les autres types d'offre. */
-export function weekendRuleOf(offer: Pick<WeekendOffer, 'offer_type'>): WeekendRule | null {
-  return RULES.get(offer.offer_type ?? '') ?? null
+export function weekendRuleOf(
+  offer: Pick<WeekendOffer, 'offer_type'>,
+  providerName: string | null | undefined,
+): WeekendRule | null {
+  const type = offer.offer_type ?? ''
+  const provider = (providerName ?? '').trim().toLowerCase()
+  return PROVIDER_RULES.get(`${provider}|${type}`) ?? DEFAULT_RULES.get(type) ?? null
 }
 
-/** Jour (YYYY-MM-DD, jour de Paris) entièrement au prix réduit : samedi et dimanche. */
-export function isReducedDay(day: string): boolean {
+/** Jour (YYYY-MM-DD, jour de Paris) entièrement au prix réduit : samedi, dimanche et, selon l'offre, férié national. */
+export function isReducedDay(rule: WeekendRule, day: string): boolean {
   const weekday = new Date(`${day}T00:00:00Z`).getUTCDay()
-  return weekday === 0 || weekday === 6
+  return weekday === 0 || weekday === 6 || (rule.holidays && isFrenchHoliday(day))
 }
 
 const FULL_DAY: OffpeakRange[] = [{ startHour: 0, startMin: 0, endHour: 24, endMin: 0 }]
@@ -67,7 +92,7 @@ const NIGHT: OffpeakRange[] = [{ startHour: 23, startMin: 0, endHour: 6, endMin:
 
 /** Heures creuses imposées par l'offre un jour donné, null quand ce sont celles du compteur. */
 export function weekendOffpeakRanges(rule: WeekendRule, day: string): OffpeakRange[] | null {
-  if (rule.kind === 'hc' && isReducedDay(day)) return FULL_DAY
+  if (rule.kind === 'hc' && isReducedDay(rule, day)) return FULL_DAY
   return rule.weekday === 'night' ? NIGHT : null
 }
 
@@ -75,7 +100,7 @@ const toNumber = (price: Price): number => Number(price) || 0
 
 /** Prix HC et HP (€/kWh) un jour donné. Sans prix de week-end : prix de base, ou prix des heures creuses. */
 export function weekendDayPrices(offer: WeekendOffer, rule: WeekendRule, day: string): { hcPrice: number; hpPrice: number } {
-  const isReduced = isReducedDay(day)
+  const isReduced = isReducedDay(rule, day)
   if (rule.kind === 'base') {
     const price = (isReduced && toNumber(offer.base_price_weekend)) || toNumber(offer.base_price)
     return { hcPrice: price, hpPrice: price }
@@ -85,6 +110,11 @@ export function weekendDayPrices(offer: WeekendOffer, rule: WeekendRule, day: st
   return { hcPrice: price, hpPrice: price }
 }
 
+/** « Week-end », ou « Week-end et jours fériés » quand ils comptent pour cette offre. */
+export function weekendLabel(offer: Pick<WeekendOffer, 'offer_type'>, providerName: string | null | undefined): string {
+  return weekendRuleOf(offer, providerName)?.holidays ? 'Week-end et jours fériés' : 'Week-end'
+}
+
 /** Coût de l'énergie d'une offre à tarif de week-end ; zéro partout pour un autre type d'offre. */
 export function computeWeekendCost(
   points: readonly ConsumptionPoint[],
@@ -92,7 +122,7 @@ export function computeWeekendCost(
   context: WeekendContext,
 ): WeekendCost {
   const cost: WeekendCost = { baseWeekdayKwh: 0, baseWeekendKwh: 0, hcKwh: 0, hpKwh: 0, hcWeekendKwh: 0, energyCost: 0 }
-  const rule = weekendRuleOf(offer)
+  const rule = weekendRuleOf(offer, context.providerName)
   if (!rule) return cost
 
   // Une fois par jour : le simulateur chiffre chaque offre sur toute la courbe
@@ -103,7 +133,7 @@ export function computeWeekendCost(
     const kwh = value / 1000
     let day = days.get(dateOnly)
     if (!day) {
-      day = { isReduced: isReducedDay(dateOnly), ranges: weekendOffpeakRanges(rule, dateOnly) }
+      day = { isReduced: isReducedDay(rule, dateOnly), ranges: weekendOffpeakRanges(rule, dateOnly) }
       days.set(dateOnly, day)
     }
     if (rule.kind === 'base') {

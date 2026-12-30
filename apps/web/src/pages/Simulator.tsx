@@ -821,7 +821,7 @@ export default function Simulator() {
       let ejpNormalKwh = 0, ejpPeakKwh = 0
       let ejpPeakDaysCount = 0
 
-      const weekendRule = weekendRuleOf(offer)
+      const weekendRule = weekendRuleOf(offer, provider?.name)
       if (weekendRule && (weekendRule.kind === 'base' ? offer.base_price : offer.hc_price && offer.hp_price)) {
         // Offres à tarif de week-end : règle partagée avec la page Euro (MED-306)
         const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt })
