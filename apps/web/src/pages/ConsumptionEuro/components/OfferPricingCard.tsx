@@ -126,10 +126,10 @@ export function OfferPricingCard({
     }`}>
       {/* Compact Header - Always visible */}
       <div
-        className="flex items-center justify-between p-4 cursor-pointer transition-opacity hover:opacity-80 rounded-t-xl"
+        className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-4 cursor-pointer transition-opacity hover:opacity-80 rounded-t-xl"
         onClick={() => setIsExpanded(!isExpanded)}
       >
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <div className={`p-2 rounded-lg ${isComparison ? 'bg-amber-100 dark:bg-amber-900/40' : 'bg-blue-100 dark:bg-blue-900/40'}`}>
             <Tag className={isComparison ? 'text-amber-600 dark:text-amber-400' : 'text-blue-600 dark:text-blue-400'} size={20} />
           </div>
@@ -163,7 +163,7 @@ export function OfferPricingCard({
             )}
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 ml-auto">
           {/* Compact info when collapsed */}
           {!isExpanded && (
             <div className="hidden sm:flex items-center gap-3 text-sm text-gray-600 dark:text-gray-400">
