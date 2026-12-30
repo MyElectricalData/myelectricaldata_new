@@ -87,7 +87,7 @@ puissance n'a pas été lue, elle est « non suivie » : montrée à part, jamai
 
 ### Publics
 - `GET /energy/providers` - Liste des fournisseurs avec logos et URLs
-- `GET /energy/offers` - Liste des offres actives avec `is_active`
+- `GET /energy/offers` - Liste des offres actives avec `is_active`, et [conventions des prix](../offers/README.md#conventions-de-lapi-des-offres) (TTC, EUR, fuseau, horaires Tempo)
 - `PUT /energy/providers/{id}` - Modification des `scraper_urls`
 
 ### Admin

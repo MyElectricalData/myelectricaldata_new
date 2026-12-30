@@ -299,7 +299,7 @@ def test_lecture_date_contribution_selon_heure_paris(valeur, attendu):
 @pytest.mark.parametrize("chemin", ["creation", "lot", "modification"])
 async def test_points_entree_contribution_enregistrent_minuit_paris(db, enercoop, chemin):
     """Les trois formulaires enregistrent le même instant pour une date seule."""
-    utilisateur = SimpleNamespace(id=enercoop.contributeur.id, email=enercoop.contributeur.email, is_admin=False, role=None)
+    utilisateur = SimpleNamespace(id=enercoop.contributeur.id, email=enercoop.contributeur.email, is_admin=False, role_id=None)
     donnees = {"contribution_type": "NEW_OFFER", "existing_provider_id": enercoop.fournisseur.id,
         "offer_name": "BasicWatt", "offer_type": "BASE", "power_kva": 6,
         "pricing_data": {"subscription_price": 26, "base_price": 0.28}, "price_sheet_url": URL, "valid_from": "2026-08-01"}

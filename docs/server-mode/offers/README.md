@@ -70,6 +70,43 @@ choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293).
 - Les prix week-end d'une offre `HC_NUIT_WEEKEND` n'influencent pas l'export (le week-end passe par le
   prix HC) ; on les aligne sur `hc_price` pour la coherence du catalogue et du simulateur.
 
+## Conventions de l'API des offres
+
+`GET /api/energy/offers` écrit, à côté de `data`, ce que tous les prix du catalogue sous-entendent (MED-298, issue #295).
+Les noms et les valeurs suivent le format [OETM](https://github.com/ovarilo/open-energy-tariff-model).
+
+```json
+"conventions": {
+  "currency": "EUR",
+  "price_basis": "TAX_INCLUDED",
+  "subscription_price_period": "MONTH",
+  "energy_price_unit": "kWh",
+  "time_zone": "Europe/Paris",
+  "tempo": { "day_starts_at": "06:00", "off_peak_hours": "22:00-06:00" }
+}
+```
+
+| Champ | Sens |
+|-------|------|
+| `currency` | Tous les prix sont en euros |
+| `price_basis` | Prix toutes taxes comprises. C'est la règle du catalogue : les scrapers lisent la colonne TTC et les formulaires demandent des prix TTC, mais le serveur ne le contrôle pas offre par offre |
+| `subscription_price_period` | `subscription_price` est un prix par mois |
+| `energy_price_unit` | Les autres prix sont par kWh |
+| `time_zone` | Fuseau des horaires et des jours tarifaires. `valid_from` et `valid_to` restent des instants ISO |
+| `tempo.day_starts_at` | Un jour Tempo va de 6 h à 6 h le lendemain et garde sa couleur la nuit |
+| `tempo.off_peak_hours` | Heures creuses de toutes les offres `TEMPO`, les mêmes pour les trois couleurs. Elles l'emportent sur un `hc_schedules` rempli par erreur : ni le site ni les exports ne le lisent pour une offre Tempo |
+
+Les heures creuses des autres offres n'y sont pas. Ce sont celles du compteur, sauf quand l'offre fixe les siennes :
+
+- `HC_NUIT_WEEKEND` : tout le week-end, et de 23 h à 6 h en semaine dans le simulateur ;
+- « Zen Week-End - Option Flex » : 13 h à 18 h et 20 h à 8 h ;
+- « FlexiWatt 2 saisons » (Enercoop) : des plages différentes en hiver et en été.
+
+`hc_schedules` est prévu pour porter ces horaires, mais aucune offre du catalogue ne le remplit encore. Vide, il ne veut
+donc pas dire que l'offre suit le compteur.
+
+Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
+
 ## Fournisseurs lus
 
 | Fournisseur | Fichier | Source | Offres lues |

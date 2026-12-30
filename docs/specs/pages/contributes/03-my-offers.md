@@ -82,6 +82,7 @@ Affiche pour chaque contribution :
 - Mutation `deleteContribution` avec invalidation du cache
 - Toast de succes apres suppression
 - Les contributions approuvees ne peuvent pas etre supprimees
+- Refus de l'API : notification rouge avec le message de l'API, liste relue (FAIT, MED-312)
 
 ### Auto-refresh (FAIT)
 

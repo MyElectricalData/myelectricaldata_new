@@ -1,11 +1,18 @@
 import { useState, useMemo } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { CheckCircle, Clock, XCircle, List, ChevronDown, ChevronRight, MessageCircle, ExternalLink, Copy, Trash2 } from 'lucide-react'
 import { energyApi, type Contribution } from '@/api/energy'
 import ChatWhatsApp, { type ChatMessage } from '@/components/ChatWhatsApp'
 import { toast } from '@/stores/notificationStore'
 import { formatPrice, getOfferTypeLabel, isProviderOnlyContribution } from '../../utils'
+
+/** Raison donnée par l'API (`detail`, en français), sinon la phrase de repli plutôt que le message d'axios */
+function refusalMessage(error: unknown, fallback: string): string {
+  const detail = isAxiosError(error) ? error.response?.data?.detail : undefined
+  return typeof detail === 'string' && detail ? detail : fallback
+}
 
 export default function MyContributions() {
   const queryClient = useQueryClient()
@@ -106,9 +113,10 @@ export default function MyContributions() {
       toast.success('Contribution supprimée avec succès.')
     },
     onError: (error: unknown) => {
+      // Un refus vient souvent d'une liste périmée (contribution décidée entre-temps) : la relire
+      queryClient.invalidateQueries({ queryKey: ['my-contributions'] })
       setDeletingContributionId(null)
-      const errorMessage = (error as Error)?.message || 'Impossible de supprimer la contribution'
-      toast.error(`Erreur: ${errorMessage}`)
+      toast.error(`Erreur: ${refusalMessage(error, 'Impossible de supprimer la contribution')}`)
     },
   })
 
