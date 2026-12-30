@@ -60,6 +60,15 @@ from ..regulated_tariff import (
 )
 from .analysis_period import analysis_previous_window, analysis_year_window, load_analysis_period
 from .base import BaseExporter
+from .offer_rules import (
+    OfferRanges,
+    OfferRule,
+    PeakCalendar,
+    has_mobile_peak,
+    needs_provider,
+    offer_rule_of,
+    peak_season_start,
+)
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
     has_periods,
@@ -70,17 +79,13 @@ from .tariff import (
     is_zen_flex_offer,
     offpeak_fraction,
     offpeak_slot_fraction,
+    season_of,
     slot_wh,
     tariff_profile,
 )
 from .tempo_balance import TempoBalance, tempo_season, tempo_season_balance
 
 logger = logging.getLogger(__name__)
-
-# Coût du panneau Énergie : mois d'hiver de l'offre SEASONAL (cf. offers/seasonal.py) et
-# offres dont le samedi et le dimanche ont leur propre prix (*_price_weekend)
-SEASONAL_WINTER_MONTHS = frozenset({11, 12, 1, 2, 3})
-WEEKEND_PRICE_OPTIONS = frozenset({"HC_WEEKEND", "WEEKEND", "BASE_WEEKEND"})
 
 
 def _in_force_at(at: datetime) -> list[Any]:
@@ -171,14 +176,26 @@ def _zen_flex_price_seasons(offer: Any) -> tuple[str, str] | None:
     return ("summer", "winter") if hp_winter > hp_summer else ("winter", "summer")
 
 
-def _day_price(offer: Any, tariff_tag: str, day: date, zen_flex_day: ZenFlexDayType | None = None) -> float | None:
+def _day_price(
+    offer: Any,
+    tariff_tag: str,
+    day: date,
+    zen_flex_day: ZenFlexDayType | None = None,
+    *,
+    rule: OfferRule | None = None,
+    peak: bool = False,
+) -> float | None:
     """Prix du kWh d'une série base / hc / hp pour un jour donné (hors Tempo)
+
+    Mêmes prix que la page Euro (weekendDayPrices et seasonalDayPrices), cf. offer_rules. `rule` : règle de l'offre
+    chez son fournisseur, celle d'un fournisseur inconnu par défaut. `peak` : jour de pointe de Pointe Mobile.
 
     - EDF Zen Flex (ZEN_FLEX, ou SEASONAL nommée « Option Flex ») : prix Sobriété les jours Sobriété,
       prix Éco les jours Éco et Bonus ; aucun prix pour un jour absent du calendrier
-    - SEASONAL : prix d'hiver (novembre-mars) ou d'été (avril-octobre)
-    - HC_WEEKEND, WEEKEND, BASE_WEEKEND : prix week-end le samedi et le dimanche, sinon (ou
-      s'il n'est pas renseigné) prix de semaine
+    - SEASONAL : prix d'hiver (novembre-mars) ou d'été (avril-octobre), prix de pointe aux heures pleines d'un
+      jour de pointe
+    - offre de week-end : samedi, dimanche et, selon le fournisseur, jour férié au prix de week-end, ou à défaut au
+      prix de base ou des heures creuses. Ce jour est entièrement creux : hp_price_weekend n'est jamais lu
     - autres offres : prix unique de la série
     """
     option = (offer.offer_type or "").strip().upper()
@@ -191,12 +208,16 @@ def _day_price(offer: Any, tariff_tag: str, day: date, zen_flex_day: ZenFlexDayT
         season = sobriete if zen_flex_day == ZenFlexDayType.SOBRIETE else eco
         price = getattr(offer, f"{tariff_tag}_price_{season}", None)
     elif option == "SEASONAL":
-        season = "winter" if day.month in SEASONAL_WINTER_MONTHS else "summer"
-        price = getattr(offer, f"{tariff_tag}_price_{season}", None)
+        price = getattr(offer, f"{tariff_tag}_price_{season_of(day)}", None)
+        if peak and tariff_tag == "hp":
+            price = offer.peak_day_price
     else:
-        price = getattr(offer, f"{tariff_tag}_price", None)
-        if option in WEEKEND_PRICE_OPTIONS and day.weekday() >= 5:
-            price = getattr(offer, f"{tariff_tag}_price_weekend", None) or price
+        rule = rule or offer_rule_of(option, offer.name, None)
+        if rule and rule.is_reduced(day):
+            tariff_tag = "hc" if tariff_tag == "hp" else tariff_tag
+            price = getattr(offer, f"{tariff_tag}_price_weekend", None) or getattr(offer, f"{tariff_tag}_price", None)
+        else:
+            price = getattr(offer, f"{tariff_tag}_price", None)
     return float(price) if price else None
 
 
@@ -466,6 +487,8 @@ class HomeAssistantExporter(BaseExporter):
     # Les deux suivants sont remplacés par un nouveau dict avant toute écriture, jamais modifiés au niveau de la classe.
     # Heures UTC de chaque statistique dans la fenêtre récente, lues par get_last_statistic_dates
     _recent_hours: dict[str, set[datetime]] = {}
+    # Valeur de chaque heure UTC lue dans HA par statistique, au-delà de la fenêtre récente compris (None : non rendue)
+    _written_values: dict[str, dict[datetime, float | None]] = {}
     # Changements de séries à annoncer dès que HA accepte une heure (cf. _confirm_series_change) :
     # préfixe des nouvelles séries -> (PDL, message)
     _pending_series_changes: dict[str, tuple[str, str]] = {}
@@ -1736,6 +1759,12 @@ class HomeAssistantExporter(BaseExporter):
 
         # Tarif réglementé (MED-284) : grilles successives, chaque jour de la carte est au prix de la sienne
         grids = await load_regulated_grids(db, offer_row) if offer_row else []
+        # Règle du fournisseur et jours de pointe, comme la page Euro (MED-311)
+        offer_rule = await self._offer_rule(db, offer_row)
+        # Offre saisonnière : prix du jour en consommation seule, la carte de production reste sans coût
+        seasonal_prices = offer_row is not None and offer_row.offer_type == "SEASONAL" and direction == "consumption"
+        oldest_date = today - timedelta(days=nb_days)
+        peak_calendar = await self._peak_calendar(db, offer_row, offer_rule, oldest_date) if seasonal_prices else None
 
         def kwh_prices_of(day: date) -> tuple[float, float, float]:
             """Prix du kWh (unique, HC, HP) d'un jour, 0 si inconnu"""
@@ -1750,12 +1779,18 @@ class HomeAssistantExporter(BaseExporter):
             base = float(offer.base_price or 0)
             # Offre à prix unique : le même prix pour les heures creuses et pleines (week-end compris)
             if not has_periods(offer.offer_type) and base > 0:
-                base = _day_price(offer, "base", day) or base
+                base = _day_price(offer, "base", day, rule=offer_rule) or base
                 return base, base, base
-            return base, float(offer.hc_price or 0), float(offer.hp_price or 0)
+            if _is_zen_flex(offer) or (offer.offer_type == "SEASONAL" and not seasonal_prices):
+                # Zen Flex : prix par type de jour, non portés par la carte
+                return base, float(offer.hc_price or 0), float(offer.hp_price or 0)
+            if peak_calendar and peak_calendar.is_pending(day):
+                return 0.0, 0.0, 0.0
+            peak = peak_calendar is not None and peak_calendar.is_peak(day)
+            hc, hp = (_day_price(offer, tag, day, rule=offer_rule, peak=peak) or 0.0 for tag in ("hc", "hp"))
+            return base, hc, hp
 
         device = self._get_device_linky(pdl)
-        oldest_date = today - timedelta(days=nb_days)
 
         # Récupérer les infos contrat (plages HC, puissance souscrite, week-end creux)
         tariff_info, offpeak_ranges, subscribed_power_kva = await self._get_pdl_contract_info(db, pdl)
@@ -2356,14 +2391,53 @@ class HomeAssistantExporter(BaseExporter):
 
         return count
 
+    async def _offer_rule(self, db: AsyncSession, offer: Any) -> OfferRule | None:
+        """Règle de l'offre chez son fournisseur (offer_rules) ; aucune requête pour un type d'offre qui n'en a pas"""
+        from ...models.energy_provider import EnergyProvider
+
+        if offer is None or not needs_provider(offer.offer_type, offer.name):
+            return None
+        provider_name = (
+            await db.execute(select(EnergyProvider.name).where(EnergyProvider.id == offer.provider_id))
+        ).scalar_one_or_none()
+        return offer_rule_of(offer.offer_type, offer.name, provider_name)
+
+    async def _has_mobile_peak(self, db: AsyncSession, pdl: str) -> bool:
+        """L'offre choisie pour ce PDL a-t-elle l'option Pointe Mobile ?"""
+        from ...models.energy_provider import EnergyOffer
+        from ...models.pdl import PDL
+
+        offer = (
+            await db.execute(
+                select(EnergyOffer)
+                .join(PDL, PDL.selected_offer_id == EnergyOffer.id)
+                .where(PDL.usage_point_id == pdl, EnergyOffer.peak_day_price > 0)
+            )
+        ).scalars().first()
+        return offer is not None and has_mobile_peak(await self._offer_rule(db, offer), offer.peak_day_price)
+
+    async def _peak_calendar(
+        self, db: AsyncSession, offer: Any, rule: OfferRule | None, first_day: date
+    ) -> PeakCalendar | None:
+        """Jours de pointe depuis la saison de `first_day`, None pour une offre sans Pointe Mobile"""
+        from ...models.tempo_day import TempoDay
+
+        if not has_mobile_peak(rule, getattr(offer, "peak_day_price", None)):
+            return None
+        # Par identifiant (AAAA-MM-JJ) : TempoDay.date n'a pas le même fuseau sur la passerelle et dans le client
+        rows = await db.execute(
+            select(TempoDay.id, TempoDay.color).where(TempoDay.id >= peak_season_start(first_day).isoformat())
+        )
+        return PeakCalendar({date.fromisoformat(day): color.value for day, color in rows.all()})
+
     async def _get_pdl_prices(self, db: AsyncSession, pdl: str, day: date | None = None) -> dict[str, float]:
         """Récupère les tarifs (en EUR/kWh) d'un PDL pour un jour (hier par défaut) selon le contrat et l'offre
 
         Hors Tempo, le prix suit les règles des statistiques long terme (_day_price) : saison de l'offre
         SEASONAL, prix week-end, jour Éco / Sobriété de Zen Flex. Une offre au tarif réglementé prend la
         grille en vigueur ce jour-là (MED-284), à défaut l'offre choisie. Une offre à prix unique donne ce prix à
-        toutes les séries du PDL (hc / hp, six couleurs) quand l'option garde sa ventilation (issue #294). {} si l'offre Zen Flex choisie n'a pas
-        de prix pour ce jour (calendrier absent) : un prix de repli serait faux.
+        toutes les séries du PDL (hc / hp, six couleurs) quand l'option garde sa ventilation (issue #294). {} si l'offre
+        choisie (Zen Flex, Pointe Mobile) n'a pas de prix pour ce jour, calendrier absent : un prix de repli serait faux.
         """
         from ...models.energy_provider import EnergyOffer
         from ...models.pdl import PDL
@@ -2401,14 +2475,20 @@ class HomeAssistantExporter(BaseExporter):
                 prices = _tempo_grid_prices(offer)
             else:
                 zen_flex_day = None
+                rule = await self._offer_rule(db, offer)
+                peak_calendar = await self._peak_calendar(db, offer, rule, day)
+                if peak_calendar and peak_calendar.is_pending(day):
+                    # Couleur Tempo pas encore connue : jour de pointe ou non, le prix peut tripler
+                    return {}
+                peak = peak_calendar is not None and peak_calendar.is_peak(day)
                 if _is_zen_flex(offer):
                     zen_flex_day = (await self._get_zen_flex_days(db, day, day)).get(day)
                 if family == "HC_HP":
                     for tag in ("hc", "hp"):
-                        price = _day_price(offer, tag, day, zen_flex_day)
+                        price = _day_price(offer, tag, day, zen_flex_day, rule=rule, peak=peak)
                         if price:
                             prices[tag] = price
-                elif price := _day_price(offer, "base", day):
+                elif price := _day_price(offer, "base", day, rule=rule):
                     prices = dict.fromkeys(self._profile_tariff_tags(profile), price)
                 if not prices and _is_zen_flex(offer):
                     # Jour Zen Flex inconnu : aucun repli, un autre prix serait faux
@@ -3872,7 +3952,7 @@ class HomeAssistantExporter(BaseExporter):
         last_cost: dict[str, datetime],
         last_sums_raw: dict[str, float],
         last_dates_raw: dict[str, str],
-        old_cost_hours: Collection[datetime] = (),
+        old_cost_hours: Collection[datetime] = frozenset(),
     ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]]]:
         """(séries de coût par tarif, série du coût total), chacune prolongeant SON point de reprise
 
@@ -3881,9 +3961,11 @@ class HomeAssistantExporter(BaseExporter):
         précédent en échec) rattrape ses heures même quand les tarifs sont à jour.
         """
         cost_full = await self._get_cost_statistics_by_tariff(db, pdl, consumption_hours)
+        moved = self._hours_in_other_period(pdl, "cost", last_cost, consumption_hours)
         cost_by_tariff = {
             tag: self._continue_series(
-                stats, last_cost.get(tag), init_cost.get(tag, 0.0), digits=4, written=old_cost_hours
+                stats, last_cost.get(tag), init_cost.get(tag, 0.0), digits=4,
+                written={*old_cost_hours, *moved.get(tag, ())},
             )
             for tag, stats in cost_full.items()
         }
@@ -4209,6 +4291,7 @@ class HomeAssistantExporter(BaseExporter):
                 last_dates: dict[str, datetime] = {}
                 last_sums: dict[str, float] = {}
                 self._recent_hours = {}
+                self._written_values = self._values_by_statistic(response.get("result") or {}, tz_paris)
                 for stat_id, rows in self._rows_by_statistic(response.get("result") or {}, tz_paris).items():
                     self._set_resume_point(stat_id, rows[-1], last_dates, last_sums)
                     self._recent_hours[stat_id] = {start.astimezone(UTC) for start, _ in rows}
@@ -4291,6 +4374,20 @@ class HomeAssistantExporter(BaseExporter):
                 rows_by_id[stat_id] = sorted(rows, key=lambda row: row[0])
         return rows_by_id
 
+    @classmethod
+    def _values_by_statistic(
+        cls, result_data: dict[str, Any], tz: ZoneInfo
+    ) -> dict[str, dict[datetime, float | None]]:
+        """Valeur propre à chaque heure UTC (`state`) d'une réponse statistics_during_period, None si absente"""
+        values: dict[str, dict[datetime, float | None]] = {}
+        for stat_id, entries in result_data.items():
+            hours = values.setdefault(stat_id, {})
+            for entry in entries or ():
+                if start := cls._parse_ha_timestamp(entry.get("start"), tz):
+                    state = entry.get("state")
+                    hours[start.astimezone(UTC)] = float(state) if isinstance(state, (int, float)) else None
+        return values
+
     @staticmethod
     def _set_resume_point(
         stat_id: str,
@@ -4351,6 +4448,7 @@ class HomeAssistantExporter(BaseExporter):
                 return f"Recherche horaire depuis {month_start.date()} impossible pour {ids} : {hourly.get('error')}"
 
             rows_by_id = self._rows_by_statistic(hourly.get("result") or {}, tz)
+            self._written_values |= self._values_by_statistic(hourly.get("result") or {}, tz)
             for stat_id in ids:
                 rows = rows_by_id.get(stat_id)
                 if not rows:
@@ -4426,7 +4524,8 @@ class HomeAssistantExporter(BaseExporter):
         `stats` est une série complète (somme cumulée depuis 0 sur la période lue) : la somme émise est
         initial_sum + (somme de l'heure - somme au point de reprise). La différence de deux cumuls
         arrondis ne cumule pas les arrondis des `state` (ex. un relevé quotidien découpé en 24).
-        `written` : heures UTC déjà dans les séries d'un ancien découpage (cf. _old_split_hours), ni réécrites ni sommées.
+        `written` : heures UTC déjà dans les séries d'un ancien découpage (cf. _old_split_hours) ou dans l'autre période
+        (cf. _hours_in_other_period), ni réécrites ni sommées.
         """
         base = previous = 0.0
         continued: list[dict[str, Any]] = []
@@ -4440,6 +4539,46 @@ class HomeAssistantExporter(BaseExporter):
                 continued.append({**stat, "sum": round(initial_sum + stat["sum"] - base, digits)})
             previous = stat["sum"]
         return continued
+
+    def _hours_in_other_period(
+        self, pdl: str, category: str, points: dict[str, datetime], hours: dict[str, list[dict[str, Any]]]
+    ) -> dict[str, set[datetime]]:
+        """Heures UTC à ne pas écrire dans hc (ou hp) : leur énergie est déjà entière dans l'autre série (MED-311)
+
+        Chaque série reprend à SA dernière heure. Quand la répartition change (nouvelle règle d'une offre, plages
+        modifiées), une heure rangée hier en HP peut passer en HC, après le point de reprise de HC : elle serait
+        comptée deux fois. Sa présence dans l'autre série ne suffit pas à l'écarter : une heure à cheval (plage
+        23h32-5h32) a une part dans chacune, et la part refusée par HA doit être rattrapée. L'énergie déjà écrite
+        tranche : plus proche de l'heure entière que de la part de l'autre série selon la répartition actuelle, elle est
+        complète. Le coût se décide sur cette énergie aussi, jamais en euros : les prix changent avec la règle.
+
+        `points` : points de reprise de la catégorie, vides pour un import complet (rien n'est à écarter).
+        `hours` : séries de consommation de la période relue, selon la répartition actuelle.
+        """
+        if not points or not {"hc", "hp"} <= hours.keys():
+            return {}
+        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        kwh = {
+            tag: {datetime.fromisoformat(stat["start"]).astimezone(UTC): stat["state"] for stat in hours[tag]}
+            for tag in ("hc", "hp")
+        }
+        complete: dict[str, set[datetime]] = {}
+        for tag, other in (("hc", "hp"), ("hp", "hc")):
+            exported = self._written_values.get(f"{prefix}:{category}_{pdl}_{other}", {})
+            energy = self._written_values.get(f"{prefix}:consumption_{pdl}_{other}", {})
+            complete[tag] = set()
+            for hour in exported.keys() & kwh[tag].keys():
+                share = kwh[other].get(hour, 0.0)
+                written = energy.get(hour)
+                if written is None:
+                    # Énergie inconnue : seule une heure que la répartition actuelle ne donne pas à l'autre série
+                    # vient sûrement de l'ancienne
+                    whole = share == 0
+                else:
+                    whole = abs(written - share - kwh[tag][hour]) < abs(written - share)
+                if whole:
+                    complete[tag].add(hour)
+        return complete
 
     def _zen_flex_by_day_type(self, profile: Any) -> bool:
         """Six séries type de jour × HC/HP pour ce PDL ? Offre Zen Flex et option energy_zen_flex_day_types
@@ -4641,7 +4780,8 @@ class HomeAssistantExporter(BaseExporter):
         Des relevés de consommation en base mais aucune heure dans HA, dans aucun découpage (calendrier Tempo ou
         Zen Flex encore inconnu à l'import complet) : tout est relu aussi, sinon la production, seule à avoir
         avancé, ferait perdre l'historique de consommation. Jamais pour un PDL production seule (`has_consumption`
-        faux), dont les points de consommation sont écartés par l'appelant.
+        faux), dont les points de consommation sont écartés par l'appelant. Pointe Mobile sans aucun coût dans HA
+        (calendrier Tempo vide aux imports précédents) : tout est relu, pour chiffrer l'historique déjà exporté.
         Aucune série de consommation du profil actuel dans HA, mais celles d'un autre découpage (premier import après
         un changement) : la relecture ne part jamais après leur dernière heure complète, sinon une production plus avancée
         ferait sauter les jours d'entre-deux. Option energy_zen_flex_day_types :
@@ -4653,7 +4793,16 @@ class HomeAssistantExporter(BaseExporter):
             return None
         if has_consumption and not last_consumption and await self._has_consumption_records(db, pdl):
             return None
-        profile, _, _ = await self._get_pdl_contract_info(db, pdl)
+        profile, ranges, _ = await self._get_pdl_contract_info(db, pdl)
+        if (
+            last_consumption
+            and not last_cost
+            and last_total_cost is None
+            and isinstance(ranges, OfferRanges)
+            and ranges.rule.two_seasons
+            and await self._has_mobile_peak(db, pdl)
+        ):
+            return None
         tags = self._profile_tariff_tags(profile)
         first_switch = bool(last_consumption) and not tags & last_consumption.keys()
         if first_switch and profile.zen_flex and tags == {"hc", "hp"} and ZEN_FLEX_SERIES.keys() & last_consumption.keys():
@@ -4993,9 +5142,11 @@ class HomeAssistantExporter(BaseExporter):
                     )
                     if pdl in preserved:
                         consumption_hours = self._without_preserved(pdl, consumption_hours)
+                    moved_hours = self._hours_in_other_period(pdl, "consumption", last_consumption, consumption_hours)
                     consumption_by_tariff = {
                         tag: self._continue_series(
-                            stats, last_consumption.get(tag), init_consumption.get(tag, 0.0), written=old_hours
+                            stats, last_consumption.get(tag), init_consumption.get(tag, 0.0),
+                            written=old_hours | moved_hours.get(tag, set()),
                         )
                         for tag, stats in consumption_hours.items()
                     }
@@ -5311,9 +5462,11 @@ class HomeAssistantExporter(BaseExporter):
                     )
                     if pdl in preserved:
                         consumption_hours = self._without_preserved(pdl, consumption_hours)
+                    moved_hours = self._hours_in_other_period(pdl, "consumption", last_consumption, consumption_hours)
                     consumption_by_tariff = {
                         tag: self._continue_series(
-                            stats, last_consumption.get(tag), init_consumption.get(tag, 0.0), written=old_hours
+                            stats, last_consumption.get(tag), init_consumption.get(tag, 0.0),
+                            written=old_hours | moved_hours.get(tag, set()),
                         )
                         for tag, stats in consumption_hours.items()
                     }
@@ -5867,6 +6020,32 @@ class HomeAssistantExporter(BaseExporter):
                 offers_by_day[day] = grid_for_day(grids, day) or offer
             return offers_by_day[day]
 
+        # Règle du fournisseur et jours de pointe (MED-311). Pointe Mobile : le coût s'arrête, toutes séries ensemble,
+        # au premier jour d'hiver sans couleur Tempo connue. Une série qui le dépasserait ne serait jamais chiffrée
+        rule = await self._offer_rule(db, offer)
+        stat_days = {date.fromisoformat(stat["start"][:10]) for stats in consumption_by_tariff.values() for stat in stats}
+        peak_calendar = await self._peak_calendar(db, offer, rule, min(stat_days, default=date.today()))
+        if peak_calendar:
+            pending = min((day for day in stat_days if peak_calendar.is_pending(day)), default=None)
+            if pending:
+                self._warn(
+                    f"{pdl} : couleur Tempo du {pending} inconnue, coût de Pointe Mobile arrêté avant ce jour "
+                    "(rattrapé au prochain import, une fois le calendrier Tempo synchronisé)"
+                )
+                consumption_by_tariff = {
+                    tag: [stat for stat in stats if date.fromisoformat(stat["start"][:10]) < pending]
+                    for tag, stats in consumption_by_tariff.items()
+                }
+            missing_colors = sorted(day.isoformat() for day in stat_days if peak_calendar.is_missing(day))
+            if missing_colors:
+                self._warn(
+                    f"{pdl} : {len(missing_colors)} jours absents du calendrier Tempo ({', '.join(missing_colors[:5])}"
+                    f"{'…' if len(missing_colors) > 5 else ''}), comptés sans pointe pour Pointe Mobile"
+                )
+
+        def is_peak(day: date) -> bool:
+            return peak_calendar is not None and peak_calendar.is_peak(day)
+
         if family == "TEMPO":
 
             def price_of(tariff_tag: str, day: date) -> float | None:
@@ -5876,7 +6055,7 @@ class HomeAssistantExporter(BaseExporter):
 
             def price_of(tariff_tag: str, day: date) -> float | None:
                 # Prix unique pour toutes les séries : base, ou hc / hp et couleurs d'une option gardée (issue #294)
-                return _day_price(offer_of(day), "base", day)
+                return _day_price(offer_of(day), "base", day, rule=rule)
         else:
             tags = ("hc", "hp")
             if _is_zen_flex(offer):
@@ -5885,7 +6064,6 @@ class HomeAssistantExporter(BaseExporter):
             # Zen Flex : type de chaque jour (Éco / Sobriété / Bonus) lu dans le calendrier synchronisé
             zen_flex_days: dict[date, ZenFlexDayType] = {}
             if _is_zen_flex(offer):
-                stat_days = [date.fromisoformat(stat["start"][:10]) for stats in consumption_by_tariff.values() for stat in stats]
                 if stat_days:
                     # Tout le calendrier jusqu'au dernier jour : son PREMIER jour sépare l'avant-lancement
                     # de l'offre (sans coût) d'un jour manquant en cours de rattrapage (le coût s'y arrête)
@@ -5895,7 +6073,9 @@ class HomeAssistantExporter(BaseExporter):
                 if tariff_tag not in tags:
                     return None
                 # eco_hp, sobriete_hp, bonus_hp → hp : le type du jour vient du calendrier
-                return _day_price(offer_of(day), tariff_tag.rsplit("_", 1)[-1], day, zen_flex_days.get(day))
+                return _day_price(
+                    offer_of(day), tariff_tag.rsplit("_", 1)[-1], day, zen_flex_days.get(day), rule=rule, peak=is_peak(day)
+                )
 
         # Calculate cost for each tariff bucket
         cost_by_tariff: dict[str, list[dict[str, Any]]] = {}

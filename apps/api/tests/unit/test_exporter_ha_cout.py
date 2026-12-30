@@ -30,13 +30,14 @@ def offer(offer_type: str, name: str | None = None, **prices: str) -> SimpleName
 
 
 def fake_db(offer_row: SimpleNamespace) -> MagicMock:
-    """execute() rend le PDL (avec offre choisie), l'offre, puis ses grilles réglementées (aucune ici, MED-284)"""
+    """execute() rend le PDL (avec offre choisie), l'offre, puis ses grilles réglementées (aucune ici, MED-284) ou,
+    selon son type, le nom de son fournisseur (inconnu ici, MED-311)"""
     results = []
     for row in (SimpleNamespace(selected_offer_id="offre-1"), offer_row):
         result = MagicMock()
         result.scalar_one_or_none.return_value = row
         results.append(result)
-    results.append(MagicMock(**{"scalars.return_value.all.return_value": []}))
+    results.append(MagicMock(**{"scalars.return_value.all.return_value": [], "scalar_one_or_none.return_value": None}))
     db = MagicMock()
     db.execute = AsyncMock(side_effect=results)
     return db
@@ -104,20 +105,21 @@ async def test_seasonal_cumulative_sum() -> None:
 
 @pytest.mark.parametrize("offer_type", ["HC_WEEKEND", "WEEKEND"])
 async def test_hc_weekend_uses_weekend_prices(offer_type: str) -> None:
+    """Le week-end entier est au prix HC de week-end, comme la page Euro : hp_price_weekend n'est jamais lu (MED-311)"""
     hc_weekend = offer(offer_type, hc_price="0.20", hp_price="0.25", hc_price_weekend="0.12", hp_price_weekend="0.14")
     result = await costs(hc_weekend, {
         # vendredi 9, samedi 10, dimanche 11, lundi 12 octobre 2026
         "hp": [stat(f"2026-10-{d:02d}T10:00:00+02:00") for d in (9, 10, 11, 12)],
         "hc": [stat(f"2026-10-{d:02d}T02:00:00+02:00") for d in (9, 10, 11, 12)],
     })
-    assert result == {"hp": [0.25, 0.14, 0.14, 0.25], "hc": [0.20, 0.12, 0.12, 0.20]}
+    assert result == {"hp": [0.25, 0.12, 0.12, 0.25], "hc": [0.20, 0.12, 0.12, 0.20]}
 
 
 async def test_weekend_price_falls_back_on_weekday_price() -> None:
-    """hc_price_weekend est facultatif : sans lui, le week-end garde le prix de semaine"""
+    """hc_price_weekend est facultatif : sans lui, le week-end entier est au prix HC de semaine"""
     hc_weekend = offer("HC_WEEKEND", hc_price="0.20", hp_price="0.25", hp_price_weekend="0.14")
     result = await costs(hc_weekend, {"hc": [stat("2026-10-10T02:00:00+02:00")], "hp": [stat("2026-10-10T10:00:00+02:00")]})
-    assert result == {"hc": [0.20], "hp": [0.14]}
+    assert result == {"hc": [0.20], "hp": [0.20]}
 
 
 async def test_base_weekend_uses_weekend_price() -> None:

@@ -81,8 +81,9 @@ def tarif_horaire(jour: date, heure: int, profil: str, offre: str | None, *, car
     creuse = heure < 7 or heure >= 23
     if (offre if carte else profil) == "TEMPO":
         creuse = heure < 6 or heure >= 22
-    if profil == "HC_NUIT_WEEKEND" and jour.weekday() >= 5:
-        creuse = True
+    if profil == "HC_NUIT_WEEKEND":
+        # Nuit de l'offre, 23 h-6 h, et non celle du compteur (MED-311)
+        creuse = heure < 6 or heure >= 23 or jour.weekday() >= 5
     periode = "hc" if creuse else "hp"
     tag = "base" if profil == "BASE" else periode
     if profil == "TEMPO":
