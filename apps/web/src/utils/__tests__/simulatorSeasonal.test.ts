@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { offpeakConfigResolver } from '../offpeakHours'
+import { meterOffpeakShare } from '../simulatorOffpeak'
 import { computeSeasonalCost, isEnercoopTwoSeasonsOffer, peakDayLabel, type SeasonalContext } from '../simulatorSeasonal'
 
 const deuxSaisons = {
@@ -12,11 +12,11 @@ const pointeMobile = {
   hc_price_winter: 0.21613, hp_price_winter: 0.29011,
   hc_price_summer: 0.13764, hp_price_summer: 0.19576, peak_day_price: 0.53744,
 }
-const compteur = offpeakConfigResolver({ ranges: ['22:00-06:00'] })
+const compteur = meterOffpeakShare({ ranges: ['22:00-06:00'] })
 
 function contexte(providerName: SeasonalContext['providerName'], rouges: string[] = []): SeasonalContext {
   const joursRouges = new Set(rouges)
-  return { providerName, offpeakConfigAt: compteur, colorOf: jour => joursRouges.has(jour) ? 'RED' : 'BLUE' }
+  return { providerName, offpeakShareOf: compteur, colorOf: jour => joursRouges.has(jour) ? 'RED' : 'BLUE' }
 }
 
 function jours(debut: string, fin: string) {
@@ -67,7 +67,7 @@ describe('Autres offres inchangées', () => {
       ranges: ['22:00-06:00'],
       seasons: { since: '2025-03-31', winter: ['13:00-15:00'], summer: ['10:00-14:00'] },
     }
-    const ctx = { ...contexte('EDF'), offpeakConfigAt: offpeakConfigResolver(config) }
+    const ctx = { ...contexte('EDF'), offpeakShareOf: meterOffpeakShare(config) }
     const points = jours('2025-03-30', '2025-04-01').flatMap(journee)
     expect(computeSeasonalCost(points, { ...deuxSaisons, name: 'MU4' }, ctx)).toMatchObject({
       hcWinterKwh: 10, hpWinterKwh: 38, hcSummerKwh: 4, hpSummerKwh: 20,

@@ -10,7 +10,7 @@ import { offersWithHistoryQueryOptions, providersQueryOptions } from '@/api/ener
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexApi } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, type ZenFlexDayType } from '@/utils/zenFlex'
-import { isOffpeakHourInConfig as isOffpeakHour, isOffpeakTime, offpeakConfigResolver } from '@/utils/offpeakHours'
+import { isOffpeakTime } from '@/utils/offpeakHours'
 import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
@@ -22,6 +22,7 @@ import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisM
 import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
 import { computeWeekendCost, weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
+import { computeHcHpCost, meterOffpeakShare } from '@/utils/simulatorOffpeak'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
@@ -772,9 +773,9 @@ export default function Simulator() {
       ? 12
       : Math.round(rawPeriodMonths * 100) / 100
 
-    // Heures creuses du PDL au jour du relevé (heures creuses saisonnières, #218). Les offres Tempo et
-    // Zen Flex gardent leur propre grille et n'appellent pas isOffpeakHour.
-    const offpeakConfigAt = offpeakConfigResolver(pdl?.offpeak_hours)
+    // Part de chaque relevé en heures creuses du compteur, commune à toutes les offres qui le suivent. Les
+    // offres dont le fournisseur fixe la grille (Tempo, Zen Flex, Enercoop) ne l'appellent pas.
+    const offpeakShareOf = meterOffpeakShare(pdl?.offpeak_hours)
 
     // Couleurs Tempo et jours EJP, calculés une fois pour toutes les offres (MED-264, #286) :
     // un jour sans couleur rend l'offre Tempo (tout jour) ou EJP (jour de saison) non chiffrable,
@@ -824,7 +825,7 @@ export default function Simulator() {
       const weekendRule = weekendRuleOf(offer, provider?.name)
       if (weekendRule && (weekendRule.kind === 'base' ? offer.base_price : offer.hc_price && offer.hp_price)) {
         // Offres à tarif de week-end : règle partagée avec la page Euro (MED-306)
-        const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt })
+        const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakShareOf })
         ;({ baseWeekdayKwh, baseWeekendKwh, hcKwh, hpKwh, hcWeekendKwh, energyCost } = weekend)
         logger.log(`[SIMULATOR] ${offer.offer_type} result for ${offer.name}:`, weekend)
       } else if (offer.offer_type === 'BASE' && offer.base_price) {
@@ -863,7 +864,7 @@ export default function Simulator() {
         })
 
         const seasonal = computeSeasonalCost(allConsumptionFinal, offer, {
-          providerName: provider?.name, offpeakConfigAt, colorOf, calendarDays: tempoColorMap.keys(),
+          providerName: provider?.name, offpeakShareOf, colorOf, calendarDays: tempoColorMap.keys(),
         })
         hcWinterKwh = seasonal.hcWinterKwh
         hpWinterKwh = seasonal.hpWinterKwh
@@ -886,67 +887,13 @@ export default function Simulator() {
         // HC/HP calculation using PDL offpeak hours configuration
         logger.log(`[SIMULATOR] ${offer.offer_type} calculation for ${offer.name}`)
 
-        let hcCount = 0
-        let hpCount = 0
-        const hourSamples = new Set<number>()
-        const hasWeekendPricing = !!(offer.hc_price_weekend || offer.hp_price_weekend)
-
-        allConsumptionFinal.forEach((item, index) => {
-          const hour = item.hour || 0
-          const kwh = item.value / 1000
-          const itemIsWeekend = isWeekend(item.date)
-
-          // Collect hour samples for first 10 items
-          if (index < 10) {
-            hourSamples.add(hour)
-          }
-
-          if (isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))) {
-            if (hasWeekendPricing && itemIsWeekend) {
-              hcWeekendKwh += kwh
-            } else {
-              hcKwh += kwh
-            }
-            hcCount++
-          } else {
-            if (hasWeekendPricing && itemIsWeekend) {
-              hpWeekendKwh += kwh
-            } else {
-              hpKwh += kwh
-            }
-            hpCount++
-          }
-        })
-
-        // Calculate energy cost with weekend pricing if available
-        const weekdayCost = (hcKwh * offer.hc_price) + (hpKwh * offer.hp_price)
-        let weekendCost = 0
-
-        if (hasWeekendPricing) {
-          weekendCost = (hcWeekendKwh * (offer.hc_price_weekend || offer.hc_price)) +
-                        (hpWeekendKwh * (offer.hp_price_weekend || offer.hp_price))
-        }
-
-        energyCost = weekdayCost + weekendCost
-
-        logger.log(`HC/HP result for ${offer.name}:`, {
-          weekday: {
-            hcKwh: hcKwh.toFixed(2),
-            hpKwh: hpKwh.toFixed(2),
-            cost: weekdayCost.toFixed(2)
-          },
-          ...(hasWeekendPricing && {
-            weekend: {
-              hcKwh: hcWeekendKwh.toFixed(2),
-              hpKwh: hpWeekendKwh.toFixed(2),
-              cost: weekendCost.toFixed(2)
-            }
-          }),
-          totalEnergyCost: energyCost.toFixed(2),
-          hcCount,
-          hpCount,
-          firstHoursSample: Array.from(hourSamples).sort((a, b) => a - b)
-        })
+        const hcHp = computeHcHpCost(
+          allConsumptionFinal,
+          { ...offer, hc_price: offer.hc_price, hp_price: offer.hp_price },
+          offpeakShareOf,
+        )
+        ;({ hcKwh, hpKwh, hcWeekendKwh, hpWeekendKwh, energyCost } = hcHp)
+        logger.log(`HC/HP result for ${offer.name}:`, hcHp)
       } else if (offer.offer_type === 'TEMPO') {
         // TEMPO : couleurs RTE du jour Tempo 6 h-6 h, heures creuses fixes 22 h-6 h (MED-267).
         // L'agrégat (tempoAggregate) ne dépend pas de l'offre : calculé une fois avant la boucle.
