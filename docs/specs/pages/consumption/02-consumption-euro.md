@@ -95,6 +95,12 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Graphique en barres des coûts mensuels
 - Support du mode sombre
 - Comparaison visuelle N vs N-1 (si données disponibles)
+- Mois présent deux fois (MED-308, `euroMonths.ts`) : une période coupée en cours de mois (année glissante, date
+  personnalisée) touche deux fois le même mois du calendrier. L'axe devient chronologique, avec 13 points, et ce mois
+  en a deux, nommés avec l'année de chaque période (« déc. 2025 / 2024 » puis « déc. 2026 / 2025 »). Les périodes sont
+  alignées à un an d'écart. L'infobulle donne le mois exact et les jours couverts de chaque point. Les barres, le détail
+  HC/HP, le tableau et la courbe du détail mensuel partagent ces lignes : leur somme est le total de la période.
+  Sans mois double (année Tempo, calendaire), l'axe garde ses 12 mois de janvier à décembre
 
 ### 5. Détail mensuel (`EuroMonthlyBreakdown`)
 
@@ -121,6 +127,7 @@ apps/web/src/pages/ConsumptionEuro/
 │   ├── EuroCostCards.tsx              # Cartes statistiques (total, moyenne, évolution)
 │   ├── EuroYearlyChart.tsx            # Graphique des coûts mensuels
 │   ├── EuroMonthlyBreakdown.tsx       # Tableau détaillé par mois
+│   ├── euroMonths.ts                  # Lignes par mois communes à la courbe, aux barres et au tableau (MED-308)
 │   ├── EuroTaxBreakdown.tsx           # Détail des taxes comprises dans le total
 │   ├── OfferPricingCard.tsx           # Détail de l'offre + comparaison
 │   ├── RegulatedGridNotice.tsx        # Jours chiffrés sans grille réglementée connue
@@ -223,6 +230,11 @@ Avant MED-269, le jour retenu était le jour UTC du relevé (`toISOString`) et l
 MED-273, la fenêtre était fixe (aujourd'hui moins 2 ans), donc un cache arrêté tôt (dernier relevé en janvier
 2025) laissait des jours sans couleur, facturés en Bleu sans avertissement.
 
+Relevés en double (MED-308, `dedupeLots`, `utils/enedisMeasure.ts`) : quand plusieurs lots du cache se recouvrent, le
+lot qui porte le plus d'occurrences d'un horodatage gagne, le premier à égalité. L'heure répétée du passage à l'heure
+d'hiver (02:xx, dernier dimanche d'octobre) compte deux fois, comme au simulateur, quel que soit le fuseau du navigateur.
+La répartition HC/HP de la page Consommation kWh suit la même règle.
+
 Jours Tempo sans couleur (MED-273, comme le simulateur, MED-264) : un relevé dont le jour Tempo n'a pas de couleur
 (trou du serveur, requête `tempo/days` en échec ou `success: false`) n'est **plus facturé en Bleu**. Il est
 non chiffrable : exclu des euros, des kWh et des jours couverts (l'abonnement au prorata et les moyennes portent
@@ -251,9 +263,8 @@ les deux pages : sur les mêmes relevés, elles donnent le même coût de l'éne
 - **Jour sans couleur** : de novembre à mars, exclu et signalé par `TempoUncoloredNotice`, comme en Tempo ; l'été, il
   est chiffré normalement
 - Écarts connus avec le simulateur : plage creuse à la demi-heure (prorata ici, heure entière au simulateur), jours du
-  compteur cochés entièrement creux (ignorés au simulateur), heure répétée d'octobre (comptée une fois ici, deux au
-  simulateur), abonnement (prorata des jours couverts ici), prix d'été absent (compté zéro au simulateur, aucune offre
-  du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de démonstration (ramenés à
+  compteur cochés entièrement creux (ignorés au simulateur), abonnement (prorata des jours couverts
+  ici), prix d'été absent (compté zéro au simulateur, aucune offre du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de démonstration (ramenés à
   l'heure de Paris ici, lus tels quels au simulateur)
 - Limite commune aux deux pages : un jour rouge absent du calendrier Tempo avant le premier relevé n'entre pas dans le
   quota d'Enercoop, et un 16e jour rouge peut alors être chiffré au prix de pointe sans signalement
@@ -268,8 +279,7 @@ s'appliquait tous les jours, avec les heures creuses du compteur.
 - **Jours au prix réduit** : samedi et dimanche entiers, plus les fériés nationaux chez EDF, Engie et Enercoop, au jour
   civil de Paris. Ils comptent entièrement en HC, sauf en `BASE_WEEKEND` où la répartition HC/HP reste celle du compteur
 - **Prix relevé par relevé**, comme en Tempo : les totaux du mois gardent le prix de chaque jour
-- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (demi-heure, jours cochés, heure répétée
-  d'octobre, abonnement)
+- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (demi-heure, jours cochés, abonnement)
 
 ### Taxes incluses
 
