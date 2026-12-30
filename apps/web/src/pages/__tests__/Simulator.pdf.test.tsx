@@ -82,3 +82,16 @@ it('écrit sans émoji un nom de compteur et une offre qui en portent', async ()
   expect(detail).toContain('EDF - Zen Week-End')
   verifierPolice([...general, ...detail])
 })
+
+it('dit sur la page et dans les deux PDF que les offres sont aux prix d’aujourd’hui', async () => {
+  const phrase = "Toutes les offres sont calculées aux prix d'aujourd'hui, sur votre consommation passée. " +
+    'Au tarif réglementé, le montant peut différer de la page Consommation (€), qui applique le prix en vigueur chaque jour.'
+  const page = await simuler(nuit, [zen])
+  expect(screen.getByText(phrase)).toBeInTheDocument()
+  // Le PDF coupe la phrase en lignes à la largeur de la page
+  const general = exporter(screen.getByRole('button', { name: 'Exporter en PDF' }))
+  expect(general.join(' ')).toContain(phrase)
+  const detail = exporter(page.deplier(zen).getByRole('button', { name: /Exporter en PDF/ }))
+  expect(detail.join(' ')).toContain(phrase)
+  verifierPolice([...general, ...detail])
+})

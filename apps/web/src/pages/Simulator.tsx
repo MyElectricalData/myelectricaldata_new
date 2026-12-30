@@ -24,6 +24,7 @@ import { computeWeekendCost, weekendLabel, weekendRuleOf } from '@/utils/simulat
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { computeHcHpCost, meterOffpeakShare } from '@/utils/simulatorOffpeak'
 import { pdfText } from '@/utils/pdfText'
+import { TODAY_PRICES_NOTICE } from '@/utils/simulatorNotices'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
@@ -1491,6 +1492,16 @@ export default function Simulator() {
     return y + height + 3
   }
 
+  // Sous la période d'un PDF : à quels prix les offres sont calculées ; renvoie la nouvelle ordonnée
+  const addPriceNoticeToPDF = (pdf: jsPDF, y: number, margin: number, pageWidth: number): number => {
+    pdf.setFontSize(8)
+    pdf.setTextColor(75, 85, 99)
+    const lines = pdf.splitTextToSize(TODAY_PRICES_NOTICE, pageWidth - 2 * margin) as string[]
+    pdf.text(lines, margin, y)
+    pdf.setTextColor(0, 0, 0)
+    return y + lines.length * 3.6 + 2
+  }
+
   const exportToPDF = async () => {
     if (!simulationResult || simulationResult.length === 0) return
 
@@ -1537,6 +1548,7 @@ export default function Simulator() {
     pdf.text(`Période analysée: ${simulatedRangeText}`, margin, infoY)
     infoY += 7
     infoY = addCoverageWarningToPDF(pdf, infoY, margin, pageWidth)
+    infoY = addPriceNoticeToPDF(pdf, infoY, margin, pageWidth)
     infoY += 3
 
     // Summary Box
@@ -2088,7 +2100,8 @@ export default function Simulator() {
     y += 4
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}`, margin, y)
     y += 7
-    y = addCoverageWarningToPDF(pdf, y, margin, pageWidth) + 1
+    y = addCoverageWarningToPDF(pdf, y, margin, pageWidth)
+    y = addPriceNoticeToPDF(pdf, y, margin, pageWidth) + 1
 
     // ===== COST SUMMARY BOX =====
     pdf.setFillColor(240, 249, 244) // Light green background
@@ -2823,6 +2836,8 @@ export default function Simulator() {
 
             {/* Couverture partielle des données (MED-255, #279) */}
             <CoverageWarning coverage={simulationCoverage} oldestAvailableDate={selectedPDLDetails?.oldest_available_data_date} />
+
+            <p className="mx-6 mb-4 text-sm text-gray-600 dark:text-gray-400">{TODAY_PRICES_NOTICE}</p>
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">
