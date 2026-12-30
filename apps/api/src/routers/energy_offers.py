@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
 from ..models.database import get_db
 from ..schemas import APIResponse, EnergyOffersResponse, ErrorDetail
-from ..middleware import get_current_user, require_permission, require_action, require_not_demo
+from ..middleware import get_current_user, get_role_name, require_permission, require_action, require_not_demo
 from ..services.email import email_service
 from ..services.slack import slack_service
 from ..services.offers import get_all_offer_types
@@ -750,6 +750,11 @@ async def delete_custom_offer(
     return APIResponse(success=True, data={"message": "Offre supprimée"})
 
 
+async def is_privileged_contributor(user: User, db: AsyncSession) -> bool:
+    """Administrateur ou modérateur : fiche des prix facultative, application directe permise."""
+    return user.is_admin or await get_role_name(user, db) in ("admin", "moderator")
+
+
 # Contribution endpoints
 @router.post("/contribute", response_model=APIResponse, status_code=status.HTTP_201_CREATED)
 async def create_contribution(
@@ -760,7 +765,7 @@ async def create_contribution(
     logger.info(f"[CONTRIBUTION] Data: {contribution_data}")
 
     # Check if user is admin or moderator (privileged user)
-    is_privileged = current_user.is_admin or (current_user.role and current_user.role.name in ["admin", "moderator"])
+    is_privileged = await is_privileged_contributor(current_user, db)
 
     # Validate required fields - price_sheet_url is optional for privileged users
     if not contribution_data.get("price_sheet_url") and not is_privileged:
@@ -858,7 +863,7 @@ async def create_contributions_batch(
     if not isinstance(contributions_list, list) or len(contributions_list) == 0:
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_FORMAT", message="Le champ 'contributions' doit être un tableau non vide"))
 
-    is_privileged = current_user.is_admin or (current_user.role and current_user.role.name in ["admin", "moderator"])
+    is_privileged = await is_privileged_contributor(current_user, db)
 
     # Application directe (sans validation) réservée aux admins/modérateurs
     auto_approve = batch_data.get("auto_approve", False)
@@ -1003,7 +1008,7 @@ async def update_contribution(
         raise HTTPException(status_code=400, detail="Seules les contributions en attente ou rejetées peuvent être modifiées")
 
     # Check if user is admin or moderator (privileged user)
-    is_privileged = current_user.is_admin or (current_user.role and current_user.role.name in ["admin", "moderator"])
+    is_privileged = await is_privileged_contributor(current_user, db)
 
     # Validate required fields - price_sheet_url is optional for privileged users
     if not contribution_data.get("price_sheet_url") and not is_privileged:

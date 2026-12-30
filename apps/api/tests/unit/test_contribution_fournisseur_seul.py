@@ -52,7 +52,7 @@ async def contributeur(db: AsyncSession) -> SimpleNamespace:
     user = User(email="c@example.org", hashed_password="x", client_id="cid", client_secret="s")
     db.add(user)
     await db.commit()
-    return SimpleNamespace(id=user.id, email=user.email, is_admin=False, role=None)
+    return SimpleNamespace(id=user.id, email=user.email, is_admin=False, role_id=None)
 
 
 def fournisseur_seul(**champs: object) -> dict:

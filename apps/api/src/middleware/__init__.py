@@ -5,6 +5,7 @@ from .auth import (
     DEMO_EMAIL,
     get_impersonation_context,
     get_encryption_key,
+    get_role_name,
 )
 from .admin import require_admin, require_admin_flag, require_permission, require_action
 
@@ -19,4 +20,5 @@ __all__ = [
     "DEMO_EMAIL",
     "get_impersonation_context",
     "get_encryption_key",
+    "get_role_name",
 ]
