@@ -155,6 +155,16 @@ Composant partage `ChatWhatsApp` :
 | `/energy/contributions/bulk-approve`      | POST    | Approbation masse   |
 | `/energy/contributions/bulk-reject`       | POST    | Rejet masse         |
 
+## Décisions simultanées (MED-312)
+
+Approuver, rejeter, modifier ou supprimer une contribution, seule ou en lot, la verrouille en base (`SELECT … FOR UPDATE`) jusqu'à la fin de la demande. Deux décisions simultanées passent donc l'une après l'autre, quel que soit le pod :
+
+- La seconde relit le statut à jour : `INVALID_STATUS` (approuver, rejeter), 400 (modifier, supprimer) ou élément compté dans `skipped` (lots).
+- Un lot verrouille toutes ses contributions en une requête, dans l'ordre des ids, puis les traite dans l'ordre reçu. Un id illisible, inconnu ou répété est compté dans `skipped`.
+- L'attente est bornée à 5 s (`CONTRIBUTION_LOCK_WAIT_MS`), lot entier compris. Au-delà rien n'est écrit : `CONTRIBUTION_LOCKED` (approuver, rejeter, lots) ou 409 (modifier, supprimer), et la demande peut être renvoyée.
+- Les mails partent après l'écriture, verrou rendu.
+- En SQLite (client local), `FOR UPDATE` est sans effet.
+
 ## Workflow moderation
 
 1. Utilisateur soumet via `/contribute`

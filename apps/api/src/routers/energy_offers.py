@@ -1,9 +1,12 @@
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
 from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import select, func, update
+from sqlalchemy import select, func, text, update
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
@@ -26,6 +29,7 @@ from ..services.offer_names import clean_offer_name
 from ..services.custom_offers import CUSTOM_PROVIDER_ID, apply_custom_prices, ensure_custom_provider, get_custom_offer
 from ..services.price_scrapers.safe_download import AdresseRefuseeError, check_url
 from ..services.price_update_service import PriceUpdateService
+from ..utils.auth import is_searchable_text
 from ..config import settings
 import logging
 from urllib.parse import urlparse
@@ -34,6 +38,67 @@ from urllib.parse import urlparse
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/energy", tags=["Energy Offers"])
+
+# Attente maximale d'une contribution déjà prise par une autre décision (MED-312). Plus courte que
+# DB_POOL_TIMEOUT : des décisions en attente ne privent pas les autres requêtes de connexion.
+CONTRIBUTION_LOCK_WAIT_MS = 5000
+CONTRIBUTION_LOCKED_MESSAGE = "Contribution en cours de traitement par une autre demande, réessayez dans quelques instants"
+QUERY_CANCELED = "57014"
+
+
+class ContributionLockedError(Exception):
+    """Une autre décision tient encore la contribution après CONTRIBUTION_LOCK_WAIT_MS ; rien n'a été écrit."""
+
+
+def contribution_locked_response() -> APIResponse:
+    return APIResponse(success=False, error=ErrorDetail(code="CONTRIBUTION_LOCKED", message=CONTRIBUTION_LOCKED_MESSAGE))
+
+
+@asynccontextmanager
+async def bounded_lock_wait(db: AsyncSession) -> AsyncGenerator[None, None]:
+    """Borne l'attente des verrous pris dans le bloc, puis rend son délai habituel à la transaction.
+
+    statement_timeout et non lock_timeout, qui repart à zéro à chaque ligne d'un lot. Sans effet en SQLite.
+    La session est annulée si le délai expire : ses objets ne sont plus lisibles ensuite.
+    """
+    if db.get_bind().dialect.name != "postgresql":
+        yield
+        return
+    await db.execute(text(f"SET LOCAL statement_timeout = {int(CONTRIBUTION_LOCK_WAIT_MS)}"))
+    try:
+        yield
+    except DBAPIError as e:
+        if getattr(e.orig, "sqlstate", None) != QUERY_CANCELED:
+            raise
+        await db.rollback()
+        raise ContributionLockedError from e
+    await db.execute(text("SET LOCAL statement_timeout TO DEFAULT"))
+
+
+async def get_contribution_for_decision(db: AsyncSession, contribution_id: str) -> OfferContribution | None:
+    """Contribution verrouillée jusqu'au commit : deux décisions simultanées passent l'une après l'autre (MED-312).
+
+    populate_existing : le statut lu est celui de la base, pas celui d'un objet déjà chargé dans la session.
+    """
+    query = select(OfferContribution).where(OfferContribution.id == contribution_id)
+    async with bounded_lock_wait(db):
+        result = await db.execute(query.with_for_update().execution_options(populate_existing=True))
+    return result.scalar_one_or_none()
+
+
+async def lock_contributions(db: AsyncSession, contribution_ids: list) -> set[str]:
+    """Verrouille un lot en une requête et rend les ids trouvés ; un id absent du résultat ne doit pas être traité.
+
+    Verrous pris dans l'ordre des ids : deux lots qui se recoupent ne s'interbloquent pas. Un id illisible
+    est écarté avant la requête, sinon son erreur annulerait tout le lot.
+    """
+    ids = {i for i in contribution_ids if isinstance(i, str) and is_searchable_text(i)}
+    if not ids:
+        return set()
+    query = select(OfferContribution.id).where(OfferContribution.id.in_(ids)).order_by(OfferContribution.id)
+    async with bounded_lock_wait(db):
+        result = await db.execute(query.with_for_update())
+    return set(result.scalars())
 
 
 def safe_offer_url(value: object) -> str | None:
@@ -997,10 +1062,10 @@ async def update_contribution(
 ) -> APIResponse:
     """Update an existing contribution (only pending or rejected ones owned by the user)"""
     # Find the contribution
-    result = await db.execute(
-        select(OfferContribution).where(OfferContribution.id == contribution_id)
-    )
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError as e:
+        raise HTTPException(status_code=409, detail=CONTRIBUTION_LOCKED_MESSAGE) from e
 
     if not contribution:
         raise HTTPException(status_code=404, detail="Contribution non trouvée")
@@ -1091,10 +1156,10 @@ async def delete_contribution(
 ) -> APIResponse:
     """Delete a contribution (only pending or rejected ones owned by the user)"""
     # Find the contribution
-    result = await db.execute(
-        select(OfferContribution).where(OfferContribution.id == contribution_id)
-    )
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError as e:
+        raise HTTPException(status_code=409, detail=CONTRIBUTION_LOCKED_MESSAGE) from e
 
     if not contribution:
         raise HTTPException(status_code=404, detail="Contribution non trouvée")
@@ -1507,8 +1572,10 @@ async def approve_contribution(
 ) -> APIResponse:
     """Approve a contribution and create/update provider/offer (requires contributions permission)"""
 
-    result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError:
+        return contribution_locked_response()
 
     if not contribution:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Contribution not found"))
@@ -1544,8 +1611,10 @@ async def reject_contribution(
     """Reject a contribution (requires contributions permission)"""
     reason = body.get("reason")
 
-    result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-    contribution = result.scalar_one_or_none()
+    try:
+        contribution = await get_contribution_for_decision(db, contribution_id)
+    except ContributionLockedError:
+        return contribution_locked_response()
 
     if not contribution:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Contribution not found"))
@@ -1590,6 +1659,11 @@ async def bulk_approve_contributions(
     if not isinstance(contribution_ids, list):
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_TYPE", message="contribution_ids must be an array"))
 
+    try:
+        locked_ids = await lock_contributions(db, contribution_ids)
+    except ContributionLockedError:
+        return contribution_locked_response()
+
     processed = 0
     skipped = 0
     errors = []
@@ -1599,8 +1673,10 @@ async def bulk_approve_contributions(
 
     for contribution_id in contribution_ids:
         try:
-            result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-            contribution = result.scalar_one_or_none()
+            contribution = None
+            if isinstance(contribution_id, str) and contribution_id in locked_ids:
+                result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
+                contribution = result.scalar_one_or_none()
 
             if not contribution:
                 skipped += 1
@@ -1692,6 +1768,11 @@ async def bulk_reject_contributions(
     if not reason:
         return APIResponse(success=False, error=ErrorDetail(code="MISSING_FIELD", message="reason is required"))
 
+    try:
+        locked_ids = await lock_contributions(db, contribution_ids)
+    except ContributionLockedError:
+        return contribution_locked_response()
+
     processed = 0
     skipped = 0
     email_errors = []
@@ -1700,8 +1781,10 @@ async def bulk_reject_contributions(
 
     for contribution_id in contribution_ids:
         try:
-            result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
-            contribution = result.scalar_one_or_none()
+            contribution = None
+            if isinstance(contribution_id, str) and contribution_id in locked_ids:
+                result = await db.execute(select(OfferContribution).where(OfferContribution.id == contribution_id))
+                contribution = result.scalar_one_or_none()
 
             if not contribution:
                 skipped += 1
