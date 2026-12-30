@@ -52,9 +52,12 @@ describe('OfferPricingCard : offre à tarif de week-end', () => {
     expect(screen.queryByText(/fériés/)).not.toBeInTheDocument()
   })
 
-  it.each([base, hc])('signale le jour choisi de Zen Week-End Plus ($offer_type)', offre => {
+  it.each([
+    [base, /jour choisi.*n'est pas pris en compte/],
+    [hc, /jour choisi.*n'est compté que si vous le cochez/],
+  ])('signale le jour choisi de Zen Week-End Plus ($offer_type)', (offre, texte) => {
     afficher({ ...offre, name: 'Zen Week-End Plus' })
-    expect(screen.getByText(/jour choisi.*n'est pas pris en compte/)).toBeInTheDocument()
+    expect(screen.getByText(texte)).toBeInTheDocument()
   })
 
   it('reprend le prix ordinaire sans prix de week-end', () => {

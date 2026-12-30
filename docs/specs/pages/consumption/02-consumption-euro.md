@@ -84,7 +84,8 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Offre saisonnière (MED-304) : prix d'hiver, d'été et de jour de pointe, avec ce qui fixe les heures creuses
   (compteur ou Enercoop) et la mention des jours de pointe estimés
 - Offre à tarif de week-end (MED-306) : prix de semaine et de week-end, jours concernés et ce qui fixe les heures
-  creuses ; OHM : heures creuses par défaut ; Zen Week-End Plus : jour choisi non pris en compte
+  creuses ; OHM : heures creuses par défaut ; Zen Week-End Plus : jour choisi
+  compté seulement s'il est coché entièrement creux sur le compteur (`HC_WEEKEND`), jamais en `BASE_WEEKEND`
 - Puissance souscrite
 - **Comparaison d'offres** : Possibilité de comparer avec une autre offre compatible
 - Tarif réglementé (MED-284) : la carte montre la grille en vigueur aujourd'hui et précise que les coûts suivent le prix de chaque jour

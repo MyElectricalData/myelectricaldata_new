@@ -404,7 +404,9 @@ export function OfferPricingCard({
           )}
           {isZenWeekendPlus && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
-              Le jour choisi en semaine (lundi, mercredi ou vendredi) n'est pas pris en compte : il est compté au prix de semaine, le coût affiché est donc trop élevé.
+              {weekendRule.kind === 'hc'
+                ? "Le jour choisi en semaine (lundi, mercredi ou vendredi) n'est compté que si vous le cochez dans les jours entièrement en heures creuses de votre compteur (tableau de bord). Sinon, le coût affiché est trop élevé."
+                : "Le jour choisi en semaine (lundi, mercredi ou vendredi) n'est pas pris en compte : il est compté au prix de semaine, le coût affiché est donc trop élevé."}
             </p>
           )}
         </div>

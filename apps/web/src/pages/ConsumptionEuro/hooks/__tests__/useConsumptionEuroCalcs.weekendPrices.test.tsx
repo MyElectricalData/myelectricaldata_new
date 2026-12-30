@@ -181,6 +181,14 @@ describe('Tarifs de week-end sur la page Euro', () => {
     },
   )
 
+  // Jour choisi de Zen Week-End Plus, coché « entièrement en heures creuses » sur le compteur (2 = mercredi)
+  it.each([[edfHc, 1], [edfBase, 2], [enercoop, 3]] as const)(
+    '$providerName, $offer_type un mercredi coché sur le compteur', (offre, euros) => {
+      expect(bilan(offre, heures('2026-07-15', '12:00'), { ...compteur, full_offpeak_weekdays: [2] }).consumptionCost)
+        .toBeCloseTo(euros)
+    },
+  )
+
   it('applique la règle historique sans fournisseur', () => {
     expect(bilan({ ...enercoop, providerName: undefined }).consumptionCost).toBeCloseTo(19.5)
   })

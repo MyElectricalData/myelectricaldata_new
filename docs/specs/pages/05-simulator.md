@@ -190,7 +190,7 @@ Calcul pur dans `apps/web/src/utils/simulatorWeekend.ts` (`weekendRuleOf`, `comp
 
 - Jour lu sur la chaîne du jour de Paris, jamais dans le fuseau du navigateur ; fériés nationaux de `frenchHolidays.ts` (Alsace-Moselle non modélisée).
 - Sans prix de week-end : prix de base, ou prix des heures creuses.
-- Limites : le jour de semaine choisi avec Zen Week-End Plus n'est demandé nulle part, le coût est donc surestimé ; OHM peut fixer d'autres heures creuses que celles du compteur.
+- Limites : le jour de semaine choisi avec Zen Week-End Plus n'est pas compté, le coût est donc surestimé (les jours cochés entièrement creux du compteur sont ignorés ici ; la page Euro les applique en `HC_WEEKEND`) ; OHM peut fixer d'autres heures creuses que celles du compteur.
 - Nouvelle offre de ce type : vérifier les fériés et les heures creuses dans les textes du fournisseur, puis ajouter une ligne à `PROVIDER_RULES`.
 
 ### Offres non chiffrables (jours sans couleur, MED-264, #286)
