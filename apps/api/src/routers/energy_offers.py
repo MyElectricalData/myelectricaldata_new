@@ -821,7 +821,7 @@ async def create_contribution(
         pricing_data=contribution_data.get("pricing_data") if not power_variants else None,
         hc_schedules=contribution_data.get("hc_schedules"),
         power_kva=power_kva_legacy if not power_variants else None,
-        price_sheet_url=contribution_data["price_sheet_url"],
+        price_sheet_url=contribution_data.get("price_sheet_url") or "",  # colonne NOT NULL
         screenshot_url=contribution_data.get("screenshot_url"),
         valid_from=parse_iso_datetime(contribution_data.get("valid_from")),  # Date de mise en service de l'offre
     )
@@ -1054,7 +1054,7 @@ async def update_contribution(
     contribution.pricing_data = contribution_data.get("pricing_data") if not power_variants else None
     contribution.hc_schedules = contribution_data.get("hc_schedules")
     contribution.power_kva = power_kva_legacy if not power_variants else None
-    contribution.price_sheet_url = contribution_data["price_sheet_url"]
+    contribution.price_sheet_url = contribution_data.get("price_sheet_url") or ""  # colonne NOT NULL
     contribution.screenshot_url = contribution_data.get("screenshot_url")
     contribution.valid_from = parse_iso_datetime(contribution_data.get("valid_from"))  # Date de mise en service
 
