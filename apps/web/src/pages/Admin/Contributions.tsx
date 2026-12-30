@@ -713,7 +713,7 @@ export default function Contributions() {
 
       {/* Bulk Actions Bar */}
       {selectedIds.size > 0 && (
-        <div className="fixed bottom-6 left-4 right-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-300 dark:border-gray-700 p-3 sm:p-4 flex flex-col sm:flex-row items-center gap-2 sm:gap-4">
+        <div className="fixed bottom-6 left-4 right-4 sm:left-1/2 sm:right-auto sm:w-max sm:-translate-x-1/2 z-50 bg-white dark:bg-gray-800 rounded-lg shadow-xl border border-gray-300 dark:border-gray-700 p-3 sm:p-4 flex flex-col sm:flex-row items-center gap-2 sm:gap-4">
           <span className="text-sm font-medium text-gray-700 dark:text-gray-300">
             {selectedIds.size} sélectionnée{selectedIds.size > 1 ? 's' : ''}
           </span>
@@ -1123,7 +1123,7 @@ export default function Contributions() {
                     <div key={contribution.id} className="border border-gray-200 dark:border-gray-700 rounded-lg overflow-hidden">
                       {/* Ligne compacte cliquable */}
                       <div
-                        className="flex flex-wrap sm:flex-nowrap items-center gap-x-3 gap-y-2 p-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
+                        className="flex flex-wrap xl:flex-nowrap items-center gap-x-3 gap-y-2 p-3 cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-800/50 transition-colors"
                         onClick={() => toggleOfferExpansion(contribution.id)}
                       >
                         {/* Checkbox */}
@@ -1148,13 +1148,13 @@ export default function Contributions() {
                         {/* Infos principales */}
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-medium min-w-0 break-words sm:truncate">{contribution.offer_name}</span>
+                            <span className="font-medium min-w-0 break-words xl:truncate">{contribution.offer_name}</span>
                             <span className="text-xs text-gray-500 dark:text-gray-400">({providerName})</span>
                           </div>
                         </div>
 
-                        {/* Badges et date : sous le nom sur mobile, à sa droite ensuite */}
-                        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto sm:flex-nowrap sm:flex-shrink-0">
+                        {/* Badges et date : sous le nom, à sa droite sur grand écran */}
+                        <div className="flex flex-wrap items-center gap-2 w-full xl:w-auto xl:flex-nowrap xl:flex-shrink-0">
                           {!providerOnly && (
                             <span className="px-2 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300">
                               {getOfferTypeLabel(contribution.offer_type)}
@@ -1174,7 +1174,7 @@ export default function Contributions() {
                               <span className="relative inline-flex rounded-full h-2 w-2 bg-orange-500"></span>
                             </span>
                           )}
-                          <span className="ml-auto sm:ml-1 text-xs text-gray-500 dark:text-gray-400">
+                          <span className="ml-auto xl:ml-1 text-xs text-gray-500 dark:text-gray-400">
                             {new Date(contribution.created_at).toLocaleDateString('fr-FR')}
                           </span>
                         </div>
