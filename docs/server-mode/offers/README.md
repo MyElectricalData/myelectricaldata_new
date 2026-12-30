@@ -32,7 +32,10 @@ Structure de donnees pour une offre:
 | `hc_price` | float | Prix kWh Heures Creuses TTC |
 | `power_kva` | int | Puissance souscrite : 3, 6, 9, 12, 15, 18, 24, 30, 36 kVA, et toutes de 3 à 36 chez TotalEnergies et ALPIQ |
 | `valid_from` | datetime | Date de debut de validite |
-| `offer_url` | str | URL source des donnees |
+| `offer_url` | str | Adresse du document lu, reportée sur l'offre comme page de l'offre |
+| `source_url` | str | Adresse demandée du document lu, même si elle redirige |
+| `source_read_on` | date | Jour de lecture, heure de Paris |
+| `source_sha256` | str | Empreinte SHA-256 des octets téléchargés |
 
 ### Types d'offres supportes
 
@@ -106,6 +109,37 @@ Les heures creuses des autres offres n'y sont pas. Ce sont celles du compteur, s
 donc pas dire que l'offre suit le compteur.
 
 Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
+
+## Source de chaque prix
+
+Chaque offre de `data` porte trois champs, toujours présents, `null` quand la valeur est inconnue (MED-300, issue #295) :
+
+| Champ | Type | Sens |
+|-------|------|------|
+| `source_url` | texte ou `null` | Adresse du document où le prix a été lu |
+| `source_read_on` | `AAAA-MM-JJ` ou `null` | Jour de lecture, heure de Paris. L'heure n'est pas gardée |
+| `source_sha256` | 64 caractères hexadécimaux minuscules ou `null` | Empreinte du fichier lu : une même adresse peut servir une autre édition plus tard |
+
+Les trois décrivent une seule lecture : pas d'empreinte sans date, pas de date sans adresse. La source prouve un prix,
+elle ne survit donc jamais à un prix qui change :
+
+| Geste | Source |
+|-------|--------|
+| Synchronisation d'un fournisseur : création, correction, remplacement | celle de la lecture, jamais reprise de l'ancienne grille |
+| Synchronisation d'un fournisseur : prix inchangés | rien n'est écrit |
+| Contribution : nouvelle grille ou prix corrigé | la fiche des prix, avec la date et l'empreinte si le contributeur les déclare |
+| Contribution identique du même jour | complète une source entièrement vide, sinon la garde |
+| Mise à jour (`UPDATE_OFFER`, `PUT /energy/offers/{id}`) | remplacée si un prix change ou si une lecture est fournie ; vidée si le prix change sans elle |
+| Clôture sans changement de prix, renommage, réactivation | gardée |
+| Prix saisis dans le client | `null` |
+
+- La date et l'empreinte d'une contribution sont **déclarées** par son auteur : le serveur n'ouvre pas le document.
+- `offer_url` est définie comme la page de l'offre, mais beaucoup d'offres y portent encore l'adresse d'un PDF : ne pas
+  la supposer toujours page de vente.
+- Les grilles d'avant MED-300 restent à `null` jusqu'à leur prochain changement de prix, sauf Tarif Bleu et Tempo
+  (voir [EDF](./edf.md#source-des-grilles-reglementees)).
+- Un client suit la passerelle : un champ `null` s'efface chez lui, un champ absent (passerelle plus ancienne) garde la
+  valeur locale.
 
 ## Fournisseurs lus
 
