@@ -70,8 +70,8 @@ export interface YearlyCost {
   avgMonthlyKwh: number
   // Zen Flex (MED-33) : jours avec relevés absents du calendrier EDF, facturés au prix Éco
   zenFlexUnknownDays?: number
-  // Tempo (MED-273) : jours Tempo sans couleur, exclus des euros, des kWh et des jours couverts (non chiffrables),
-  // avec le premier et le dernier (YYYY-MM-DD) ; posé à 0 pour toute période Tempo
+  // Tempo (MED-273) et prix de jour de pointe (MED-304) : jours sans couleur, exclus des euros, des kWh et des jours
+  // couverts (non chiffrables), avec le premier et le dernier (YYYY-MM-DD) ; posé à 0 pour toute période de ces offres
   tempoUncoloredDays?: number
   tempoUncoloredFirstDay?: string
   tempoUncoloredLastDay?: string

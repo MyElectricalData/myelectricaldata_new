@@ -11,7 +11,10 @@ import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, 
 import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useConsumptionDetailCache } from './useConsumptionDetailCache'
-import { tempoColorsFetchStart, tempoDayOf } from '@/utils/simulatorCalendar'
+import { ejpSeasonOf, seasonColorsFetchStart, tempoColorsFetchStart, tempoDayOf } from '@/utils/simulatorCalendar'
+import {
+  enercoopOffpeakRanges, hasPeakDayPrice, isEnercoopTwoSeasonsOffer, seasonalDayPrices, seasonalPeakDays, type SeasonalOffer,
+} from '@/utils/simulatorSeasonal'
 import { gridForDay } from '@/utils/regulatedTariff'
 
 interface UseConsumptionEuroCalcsProps {
@@ -92,7 +95,7 @@ const getOfferPrices = (offer: EnergyOffer | null): { hcPrice: number; hpPrice: 
         basePrice: parsePrice(offer.base_price)
       }
     case 'SEASONAL':
-      // Use winter prices as default (higher)
+      // Prix d'hiver : repli de toSeasonalOffer, qui donne le prix de chaque saison (MED-304)
       return {
         hcPrice: parsePrice(offer.hc_price_winter) || parsePrice(offer.hc_price),
         hpPrice: parsePrice(offer.hp_price_winter) || parsePrice(offer.hp_price),
@@ -104,6 +107,21 @@ const getOfferPrices = (offer: EnergyOffer | null): { hcPrice: number; hpPrice: 
         hpPrice: parsePrice(offer.hp_price) || parsePrice(offer.base_price),
         basePrice: parsePrice(offer.base_price)
       }
+  }
+}
+
+// Offre saisonnière à prix numériques (l'API rend des chaînes), pour la règle partagée avec le simulateur (MED-304).
+// Un prix d'été absent prend celui de l'hiver, comme avant, plutôt que zéro
+const toSeasonalOffer = (offer: EnergyOffer): SeasonalOffer => {
+  const winter = getOfferPrices(offer)
+  return {
+    name: offer.name,
+    offer_type: offer.offer_type,
+    hc_price_winter: winter.hcPrice,
+    hp_price_winter: winter.hpPrice,
+    hc_price_summer: parsePrice(offer.hc_price_summer) || winter.hcPrice,
+    hp_price_summer: parsePrice(offer.hp_price_summer) || winter.hpPrice,
+    peak_day_price: parsePrice(offer.peak_day_price),
   }
 }
 
@@ -152,16 +170,28 @@ export function useConsumptionEuroCalcs({
 
   const isTempo = selectedOffer?.offer_type === 'TEMPO'
 
+  // Offres saisonnières hors Zen Flex (MED-304) : prix de la saison, et pour Enercoop ses propres heures creuses
+  const seasonalOffer = useMemo(
+    () => (selectedOffer?.offer_type === 'SEASONAL' && !isZenFlex ? toSeasonalOffer(selectedOffer) : null),
+    [selectedOffer, isZenFlex]
+  )
+  const isEnercoop = !!seasonalOffer && isEnercoopTwoSeasonsOffer(seasonalOffer, selectedOffer?.providerName)
+  // Prix de jour de pointe (Pointe Mobile) : les jours rouges Tempo servent de jours de pointe
+  const hasPeakDays = !!seasonalOffer && hasPeakDayPrice(seasonalOffer)
+
   // Relevés dédoublonnés et périodes analysées, hors du calcul des coûts (MED-273) : la fenêtre des couleurs Tempo
   // en dépend, et le calcul reprend exactement les mêmes périodes
   const prepared = useMemo(() => {
     if (!selectedPDL || !selectedOffer) return null
 
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
-    // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293)
+    // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293).
+    // Enercoop 2 saisons : heures creuses de l'offre, selon la saison, les week-ends et les jours fériés (MED-304)
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
-      : offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
+      : isEnercoop
+        ? enercoopOffpeakRanges
+        : offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
 
     const allReadings: Array<{
       date: Date
@@ -246,23 +276,25 @@ export function useConsumptionEuroCalcs({
 
     if (periods.length === 0) return null
     return { periods }
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, detailResponses, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, isEnercoop, detailResponses, preset, customDate])
 
   // Couleurs Tempo depuis la veille du début de la plus ancienne période analysée (MED-273, MED-269 : les relevés
   // de 0 h à 6 h de ce premier jour appartiennent au jour Tempo précédent) jusqu'à aujourd'hui. Une fenêtre fixe de
-  // deux ans laissait sans couleur, donc facturés en bleu, les jours d'un cache arrêté tôt
+  // deux ans laissait sans couleur, donc facturés en bleu, les jours d'un cache arrêté tôt.
+  // Prix de jour de pointe : dès l'ouverture de la saison en cours, où commence le quota de jours (MED-304)
   const tempoStartDate = useMemo(() => {
     if (!prepared) return null
     const oldestStart = prepared.periods.reduce(
       (min, p) => (p.start.getTime() < min.getTime() ? p.start : min),
       prepared.periods[0].start
     )
-    return tempoColorsFetchStart(oldestStart.toISOString().slice(0, 10))
-  }, [prepared])
+    const oldestStartDay = oldestStart.toISOString().slice(0, 10)
+    return hasPeakDays ? seasonColorsFetchStart(oldestStartDay) : tempoColorsFetchStart(oldestStartDay)
+  }, [prepared, hasPeakDays])
   const tempoEndDate = new Date().toISOString().split('T')[0]
 
-  // Fetch Tempo days if offer is TEMPO type
-  const tempoQueryEnabled = isTempo && !!tempoStartDate
+  // Fetch Tempo days if offer is TEMPO type, or seasonal with a peak day price
+  const tempoQueryEnabled = (isTempo || hasPeakDays) && !!tempoStartDate
   const tempoQuery = useQuery({
     queryKey: ['tempo-days', tempoStartDate, tempoEndDate],
     queryFn: () => tempoApi.getDays(tempoStartDate ?? undefined, tempoEndDate),
@@ -285,6 +317,15 @@ export function useConsumptionEuroCalcs({
     }
     return map
   }, [tempoResponse])
+
+  // Jours de pointe sur tout le calendrier chargé, et non période par période : le quota d'Enercoop compte aussi les
+  // jours sans relevé et ne repart pas de zéro quand une saison est coupée entre les deux périodes (MED-304)
+  const peakDays = useMemo(
+    () => (seasonalOffer
+      ? seasonalPeakDays(seasonalOffer, isEnercoop, tempoColorMap.keys(), day => tempoColorMap.get(day))
+      : new Set<string>()),
+    [seasonalOffer, isEnercoop, tempoColorMap]
+  )
 
   // Calculate costs from detailed consumption data
   const yearlyCosts = useMemo((): YearlyCost[] => {
@@ -314,7 +355,8 @@ export function useConsumptionEuroCalcs({
       const periodReadings = period.readings
       // Jours avec relevés absents du calendrier Zen Flex : facturés au prix Éco, comptés pour l'affichage
       const zenFlexUnknownDays = new Set<string>()
-      // Jours Tempo sans couleur (MED-273) : non chiffrables, exclus des euros, des kWh et des jours couverts
+      // Jours sans couleur Tempo (MED-273) : non chiffrables, exclus des euros, des kWh et des jours couverts.
+      // Prix de jour de pointe : les seuls jours de novembre à mars, il n'y a pas de jour rouge l'été (MED-304)
       const tempoUncoloredDays = new Set<string>()
       // Jours avec relevés chiffrés sans grille réglementée connue (MED-284)
       const unknownGridDays = new Set<string>()
@@ -349,6 +391,15 @@ export function useConsumptionEuroCalcs({
           const tempoPrices = getTempoPrices(grid ?? selectedOffer, tempoColor)
           hcPrice = tempoPrices.hcPrice
           hpPrice = tempoPrices.hpPrice
+        } else if (seasonalOffer) {
+          // Prix de la saison et du jour de pointe au jour civil de Paris, comme au simulateur (MED-304)
+          if (hasPeakDays && ejpSeasonOf(dayKey) !== null && !tempoColorMap.has(dayKey)) {
+            tempoUncoloredDays.add(dayKey)
+            return
+          }
+          const seasonalPrices = seasonalDayPrices(seasonalOffer, dayKey, { isEnercoop, isPeakDay: peakDays.has(dayKey) })
+          hcPrice = seasonalPrices.hcPrice
+          hpPrice = seasonalPrices.hpPrice
         } else if (grid) {
           const gridPrices = getOfferPrices(grid)
           hcPrice = gridPrices.hcPrice
@@ -389,9 +440,9 @@ export function useConsumptionEuroCalcs({
         const data = monthlyData[monthKey]
         const totalKwh = data.hcKwh + data.hpKwh
 
-        // Tempo, Zen Flex et tarif réglementé : coûts calculés relevé par relevé (prix du jour)
+        // Tempo, Zen Flex, offres saisonnières et tarif réglementé : coûts calculés relevé par relevé (prix du jour)
         // Autres types : calculés ici
-        const pricedPerReading = isTempo || isZenFlex || isRegulated
+        const pricedPerReading = isTempo || isZenFlex || isRegulated || !!seasonalOffer
         const hcCost = pricedPerReading ? data.hcCost : data.hcKwh * defaultPrices.hcPrice
         const hpCost = pricedPerReading ? data.hpCost : data.hpKwh * defaultPrices.hpPrice
         const consumptionCost = hcCost + hpCost
@@ -450,13 +501,13 @@ export function useConsumptionEuroCalcs({
         avgMonthlyCost: days > 0 ? (totalCost / days) * MONTH_DAYS : 0,
         avgMonthlyKwh: days > 0 ? (totalKwh / days) * MONTH_DAYS : 0,
         ...(isZenFlex ? { zenFlexUnknownDays: zenFlexUnknownDays.size } : {}),
-        ...(isTempo ? tempoUncoloredSummary(tempoUncoloredDays) : {}),
+        ...(isTempo || hasPeakDays ? tempoUncoloredSummary(tempoUncoloredDays) : {}),
         ...(isRegulated ? unknownGridSummary(unknownGridDays) : {})
       }
     }) // Période gardée même entièrement sans couleur Tempo : le bandeau dit pourquoi elle est à zéro
 
     return result
-  }, [selectedOffer, regulatedGrids, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar])
+  }, [selectedOffer, regulatedGrids, prepared, tempoColorsPending, isTempo, tempoColorMap, isZenFlex, zenFlexCalendar, seasonalOffer, isEnercoop, hasPeakDays, peakDays])
 
   return {
     yearlyCosts
