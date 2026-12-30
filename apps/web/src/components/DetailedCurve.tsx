@@ -315,11 +315,13 @@ export function DetailedCurve({
       ? `Année -1 : aucune courbe pour le ${frenchDay(compared.year)}`
       : `Année -1 : le ${frenchDay(compared.year)} n'existe pas`
 
-  // Une comparaison devenue impossible est coupée : elle ne revient pas seule sur un autre jour
+  // Une comparaison impossible pour le jour affiché est coupée : elle ne revient pas seule sur un autre jour.
+  // Sans jour affiché (données en cours de rechargement), le choix est gardé
   useEffect(() => {
+    if (!displayedDay) return
     if (!weekComparisonAvailable) setShowDetailWeekComparison(false)
     if (!yearComparisonAvailable) setShowDetailYearComparison(false)
-  }, [weekComparisonAvailable, yearComparisonAvailable])
+  }, [displayedDay, weekComparisonAvailable, yearComparisonAvailable])
 
   const handleExport = () => {
     if (!detailByDayData[selectedDetailDay]) return

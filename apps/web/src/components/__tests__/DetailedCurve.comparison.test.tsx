@@ -142,6 +142,18 @@ describe.each(pages)('$page, comparaisons du jour affiché', ({ Curve, prefix, g
     expectNotice(/Semaine -1\s*:.*21\/12\/2026/)
   })
 
+  it('garde la comparaison quand la courbe se vide un instant, le temps d un rechargement', () => {
+    const measure = (days: string[]) => buildMeasure(days.flatMap(readings), { grandeurMetier, unite: 'W', pas: 'PT30M' })
+    const tree = (days: string[]) => <QueryClientProvider client={client}><Curve detailData={measure(days)} /></QueryClientProvider>
+    client.setQueryData([prefix, pdl, 'lot'], { data: measure(december) })
+    const { rerender } = render(tree(december))
+    fireEvent.click(week())
+    rerender(tree([]))
+    expect(screen.queryByRole('button', { name: 'Semaine -1' })).toBeNull()
+    rerender(tree(december))
+    expectDay('powerWeekAgo', '2026-12-22')
+  })
+
   it('le 29 février, explique que le 29/02/2027 n’existe pas et ne compare pas au 1er mars', () => {
     vi.setSystemTime(new Date('2028-03-01T12:00:00Z'))
     open(['2027-02-28', '2027-03-01', '2028-02-22', '2028-02-29'])
