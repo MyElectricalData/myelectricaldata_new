@@ -10,6 +10,8 @@ Un bandeau de votre client ou du site vous annonce une nouvelle version ou la fi
 
 Ouvrez `http://<votre machine>:8100/api/` dans un navigateur : le champ `version` donne la version installée. La dernière version publiée est sur la [page des versions GitHub](https://github.com/MyElectricalData/myelectricaldata_new/releases).
 
+Les images publiées avant l'arrivée du bandeau d'information affichent le numéro de la version précédente : une image `2.71.1` répond `2.71.0`. Ce n'est pas le signe d'une mise à jour ratée.
+
 ## Avant de commencer
 
 Faites une sauvegarde de la base : la mise à jour adapte sa structure au premier démarrage, et une version plus ancienne peut ensuite ne plus savoir la lire. Voir [Sauvegarde](./installation/docker.md#sauvegarde).
@@ -45,13 +47,13 @@ Portainer, Synology ou un autre gestionnaire : demandez à **télécharger de no
 Le chart se met à jour depuis le dépôt, et la version des images se fixe dans vos valeurs :
 
 ```yaml
-# my-values.yaml, avec la dernière version publiée
+# my-values.yaml : remplacez X.Y.Z par la dernière version publiée
 backend:
   image:
-    tag: "2.71.1"
+    tag: "X.Y.Z"
 frontend:
   image:
-    tag: "2.71.1"
+    tag: "X.Y.Z"
 ```
 
 ```bash
