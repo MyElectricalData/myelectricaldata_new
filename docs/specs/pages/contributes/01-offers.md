@@ -747,6 +747,8 @@ Response: { "created": 96, "errors": 0, "error_details": [], "message": "..." }
 
 **Droits et champs facultatifs :**
 
-- Tout compte non démo peut proposer. Sont privilégiés : `is_admin`, ou le rôle `admin` ou `moderator`. Eux seuls peuvent omettre la fiche des prix et demander l'application directe (`auto_approve: true`, sinon `FORBIDDEN`).
+- Tout compte non démo peut proposer. Sont privilégiés : `is_admin`, ou le rôle `admin` ou `moderator`.
+- `auto_approve: true` est réservé aux comptes privilégiés, sinon `FORBIDDEN`.
+- Le `price_sheet_url` du lot est obligatoire pour les autres comptes, même si chaque offre a le sien (`MISSING_FIELD`), sauf si toutes les offres sont des `[REACTIVATION]`.
 - Une offre du lot sans `price_sheet_url` (absent, null ou vide) prend celui du lot. Sans aucune fiche, la colonne reçoit une chaîne vide.
-- `offer_name` ou `valid_from` à null se traite comme une clé absente. Les offres sans date sont créées après les offres datées, dans l'ordre reçu.
+- `offer_name` ou `valid_from` à null se traite comme une clé absente. Une offre sans nom est refusée dans `error_details`, les autres sont créées. Les offres sans date sont créées après les offres datées, dans l'ordre reçu.
