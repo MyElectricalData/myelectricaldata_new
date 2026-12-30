@@ -54,10 +54,16 @@ COLUMNS: tuple[tuple[str, str, sa.types.TypeEngine[Any]], ...] = (
 CURRENT_PERIOD = "2026-08-01"
 CURRENT_READ_ON = date(2026, 12, 26)
 CURRENT_SHA256 = "a0c131fc33d0af392c444a308f2c4cbbe87b6ab5d40f8ddc57ecc1f073679d6c"
-# Grilles closes : copies de web.archive.org. Une empreinte n'est donnée que si l'adresse d'archive, relue, rend bien
-# le fichier lu ce jour-là ; sinon elle manque, sans être déduite
+# Grilles closes : copies de web.archive.org, lues le 25/12. Relues le 30/12, les six adresses rendent les mêmes octets
 ARCHIVES_READ_ON = date(2026, 12, 25)
-ARCHIVES_SHA256: dict[str, str] = {}
+ARCHIVES_SHA256: dict[str, str] = {
+    "2023-08-01": "e040c67a9e7d1140d4dd6cf4863141402ad09a399c6dd2f1ce6930971ee1bcef",
+    "2024-02-01": "9b8d088bb8960e61a610eebf26344c09adcfbee1a178bc2aee376ceb1f91b419",
+    "2024-11-01": "bfbc323748c8ad53cdf074dd2377c508f9ee5bdd62dfca1a59bcd83107c7805d",
+    "2025-02-01": "dd6bc13f02f00c8eee6f9ff5c6cb3089abb4c7b80abb4b0aa99e80a0dbfe43dd",
+    "2025-08-01": "93286590cba9e9301281cd2629319f451a26590266b6101ecfff6bccff9a6106",
+    "2026-02-01": "14041285e302d4ac806eedc522b0aeca83f65bd1a785e45a29a8fbc497217613",
+}
 
 PRICE_FIELDS: dict[str, tuple[str, ...]] = {
     "BASE": ("base_price",),

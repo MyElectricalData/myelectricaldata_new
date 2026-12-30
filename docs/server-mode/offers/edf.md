@@ -139,8 +139,7 @@ les prix sont exactement ceux du fichier de donnees. Elle ne change ni prix, ni 
 | depuis le 01/08/2026 | PDF d'EDF | 26/12/2026 |
 | avant le 01/08/2026 | copie de web.archive.org de chaque periode | 25/12/2026 |
 
-L'empreinte d'une grille passee n'est donnee que si l'adresse d'archive, relue, rend bien le fichier lu ce jour-la.
-Sinon elle vaut `null`.
+Toutes portent aussi leur empreinte : relues le 30/12/2026, les adresses rendent les memes fichiers, octet pour octet.
 
 ### Au prochain changement de tarif
 
