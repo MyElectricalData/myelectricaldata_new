@@ -107,6 +107,11 @@ async def test_droits_verifies_avant_le_format_du_lot(banc):
 @pytest.mark.parametrize("offre", [
     pytest.param({**OFFRE, "offer_name": None}, id="nom_nul"),
     pytest.param({"offer_name": "Sans type", "power_kva": 6}, id="type_absent"),
+    pytest.param({**OFFRE, "offer_name": "   "}, id="nom_espaces"),
+    pytest.param({**OFFRE, "offer_type": None}, id="type_nul"),
+    pytest.param({**OFFRE, "offer_type": "   "}, id="type_espaces"),
+    pytest.param({**OFFRE, "offer_type": 42}, id="type_entier"),
+    pytest.param({**OFFRE, "offer_type": []}, id="type_liste"),
 ])
 async def test_erreur_limitee_a_une_ligne(banc, offre):
     resultat = await proposer_lot(banc, [offre, OFFRE])

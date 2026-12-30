@@ -915,9 +915,12 @@ async def is_privileged_contributor(user: User, db: AsyncSession) -> bool:
     return user.is_admin or await get_role_name(user, db) in ("admin", "moderator")
 
 
+OFFER_IDENTITY = {"offer_name": "Le nom de l'offre", "offer_type": "Le type de l'offre"}
+
+
 def check_offer_identity(contribution_data: dict) -> ErrorDetail | None:
     """Nom et type de l'offre, colonnes obligatoires : refus clair au lieu d'une erreur 500."""
-    for key, label in (("offer_name", "Le nom de l'offre"), ("offer_type", "Le type de l'offre")):
+    for key, label in OFFER_IDENTITY.items():
         value = contribution_data.get(key)
         if value is None or (isinstance(value, str) and not value.strip()):
             return ErrorDetail(code="MISSING_FIELD", message=f"{label} est obligatoire")
@@ -1107,6 +1110,12 @@ async def create_contributions_batch(
                 if not isinstance(power_variants, list) or len(power_variants) == 0:
                     errors.append(f"Contribution {i + 1}: power_variants invalide")
                     continue
+
+            # Un type illisible ferait échouer le commit de tout le lot ; une clé absente est refusée à la construction
+            identity_error = check_offer_identity(contribution_data)
+            if identity_error and OFFER_IDENTITY.keys() <= contribution_data.keys():
+                errors.append(f"Contribution {i + 1}: {identity_error.message}")
+                continue
 
             # Vérifier que existing_offer_id existe en DB (sinon FK violation)
             raw_offer_id = contribution_data.get("existing_offer_id")
