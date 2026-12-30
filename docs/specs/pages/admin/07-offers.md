@@ -164,7 +164,7 @@ Corps de `POST /admin/offers/apply?provider=X` : `{ "fingerprint": "...", "creat
 
 - Offres desactivees non proposees dans simulateur
 - `PUT /energy/offers/{id}` (MED-160) : `price_updated_at` n'avance que si un prix change réellement (0.25 = 0.25000), jamais pour un nom, une description, `is_active`, `hc_schedules`, `offer_url` ou une date ; tous les champs de prix (week-end, hiver/ete, pointe compris) et `offer_url` (http ou https seulement) sont enregistres ; une date seule vaut minuit Paris (`valid_from`) ou 23:59:59 Paris (`valid_to`), un instant ISO est garde ; une date ou un prix illisible renvoie `INVALID_DATA`
-- Source des prix (MED-300) : `PUT /energy/offers/{id}` accepte `source_url`, `source_read_on` (`AAAA-MM-JJ`, jamais future) et `source_sha256`, remplaces **en bloc** : un champ non fourni est vide. Sans aucun des trois, un prix change vide la source, le reste la garde. Empreinte sans date ou date sans adresse : `INVALID_DATA`, rien n'est ecrit. Regles : [Source de chaque prix](../../../server-mode/offers/README.md#source-de-chaque-prix)
+- Source des prix (MED-300) : `PUT /energy/offers/{id}` accepte `source_url`, `source_read_on` (`AAAA-MM-JJ`, jamais future) et `source_sha256`, remplaces **en bloc** : un champ non fourni est vide. Sans aucun des trois, ou avec la source deja enregistree renvoyee telle quelle, un prix change vide la source, le reste la garde. Empreinte sans date ou date sans adresse : `INVALID_DATA`, rien n'est ecrit. Regles : [Source de chaque prix](../../../server-mode/offers/README.md#source-de-chaque-prix)
 - Tarifs > 6 mois signales avec alerte
 - Puissances : 3, 6, 9, 12, 15, 18, 24, 30, 36 kVA
 - Offres TEMPO : 6 tarifs (3 couleurs x 2 periodes)

@@ -86,6 +86,19 @@ async def test_edition_remplace_la_source_en_bloc(banc, corps, attendu):
         assert (offre.source_url, offre.source_read_on, offre.source_sha256) == attendu
 
 
+@pytest.mark.parametrize(("prix", "attendu"), [(0.2, SOURCE), (0.23, VIDE)], ids=["meme-prix", "prix-change"])
+async def test_source_renvoyee_telle_quelle_n_est_pas_une_lecture(banc, prix, attendu):
+    """Le formulaire d'administration renvoie toute l'offre lue, source comprise."""
+    await ajouter(banc)
+    (lue,) = (await banc.client.get("/energy/offers")).json()["data"]
+    rep = (await banc.client.put("/energy/offers/a", json=lue | {"base_price": prix})).json()
+    assert rep["success"], rep
+    async with banc.sessions() as db:
+        offre = await db.get(EnergyOffer, "a")
+        assert offre.base_price == Decimal(str(prix))
+        assert (offre.source_url, offre.source_read_on, offre.source_sha256) == attendu
+
+
 def sources_invalides(adresse):
     lecture = {adresse: FICHE, "source_read_on": JOUR.isoformat()}
     empreinte = r"empreinte|sha|hexad|64"
@@ -100,6 +113,7 @@ def sources_invalides(adresse):
         pytest.param({"source_read_on": JOUR.isoformat()}, lien, id="sans-adresse"),
         pytest.param(lecture | {adresse: "ftp://example.test/prix"}, lien, id="fiche-invalide"),
         pytest.param({"offer_url": "file:///prix"}, lien, id="page-invalide"),
+        pytest.param(lecture | {adresse: "https://:443/prix.pdf"}, lien, id="sans-hote"),
     ]
 
 

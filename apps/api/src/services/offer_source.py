@@ -44,7 +44,7 @@ def safe_offer_url(value: object) -> str | None:
     if len(url) > URL_MAX_LENGTH:
         raise ValueError(f"URL de grille trop longue : {URL_MAX_LENGTH} caractères au plus")
     parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError("URL de grille refusée : http ou https attendu")
     return url
 
@@ -82,11 +82,15 @@ def _declared(data: Mapping[str, Any], url: object) -> tuple[date | None, str | 
     return read_on, sha256
 
 
-def edited_source(data: Mapping[str, Any]) -> PriceSource | None:
-    """Source fournie par une édition d'offre ; None si elle n'en donne aucune, ValueError si elle est invalide."""
+def edited_source(data: Mapping[str, Any], stored: PriceSource) -> PriceSource | None:
+    """Source fournie par une édition d'offre ; None si elle n'en donne aucune, ValueError si elle est invalide.
+
+    La source déjà enregistrée, renvoyée telle quelle (formulaire qui réécrit toute l'offre lue), n'est pas une
+    nouvelle lecture : elle ne prouve pas un prix changé.
+    """
     url = safe_offer_url(data.get("source_url"))
     source = PriceSource(url, *_declared(data, url))
-    return source if source != NO_SOURCE else None
+    return source if source not in (NO_SOURCE, stored) else None
 
 
 def contribution_source_fields(data: Mapping[str, Any], price_sheet_url: object) -> dict[str, Any]:
@@ -94,5 +98,8 @@ def contribution_source_fields(data: Mapping[str, Any], price_sheet_url: object)
 
     Une fiche qui n'est pas une adresse web (« N/A ») reste acceptée tant qu'aucune lecture n'est déclarée.
     """
+    # La fiche est enregistrée telle que reçue : au-delà de la colonne, le commit de tout le lot échouerait
+    if isinstance(price_sheet_url, str) and len(price_sheet_url) > URL_MAX_LENGTH:
+        raise ValueError(f"URL de grille trop longue : {URL_MAX_LENGTH} caractères au plus")
     read_on, sha256 = _declared(data, price_sheet_url)
     return {"source_read_on": read_on, "source_sha256": sha256, "offer_url": safe_offer_url(data.get("offer_url"))}

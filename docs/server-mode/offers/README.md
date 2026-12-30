@@ -130,6 +130,7 @@ elle ne survit donc jamais à un prix qui change :
 | Contribution : nouvelle grille ou prix corrigé | la fiche des prix, avec la date et l'empreinte si le contributeur les déclare |
 | Contribution identique du même jour | complète une source entièrement vide, sinon la garde |
 | Mise à jour (`UPDATE_OFFER`, `PUT /energy/offers/{id}`) | remplacée si un prix change ou si une lecture est fournie ; vidée si le prix change sans elle |
+| `PUT` qui renvoie la source déjà enregistrée | pas une nouvelle lecture : gardée à prix égal, vidée si un prix change |
 | Clôture sans changement de prix, renommage, réactivation | gardée |
 | Prix saisis dans le client | `null` |
 
@@ -139,7 +140,9 @@ elle ne survit donc jamais à un prix qui change :
 - Les grilles d'avant MED-300 restent à `null` jusqu'à leur prochain changement de prix, sauf Tarif Bleu et Tempo
   (voir [EDF](./edf.md#source-des-grilles-reglementees)).
 - Un client suit la passerelle : un champ `null` s'efface chez lui, un champ absent (passerelle plus ancienne) garde la
-  valeur locale.
+  valeur locale tant que les prix ne changent pas, et la vide avec eux.
+- Une mise à jour par contribution (`UPDATE_OFFER`) se déclare par `pricing_data` : avec `power_variants`,
+  l'approbation est refusée, la grille n'est pas touchée.
 
 ## Fournisseurs lus
 

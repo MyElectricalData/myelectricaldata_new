@@ -359,7 +359,8 @@ async def find_same_day_offer(
             EnergyOffer.valid_to >= start_of_day(end_day),
             EnergyOffer.valid_to < start_of_day(end_day + timedelta(days=1)),
         )
-    result = await db.execute(query)
+    # Verrouillée et relue : la source s'écrit d'après l'état réel, pas d'après une lecture périmée (MED-300)
+    result = await db.execute(query.with_for_update().execution_options(populate_existing=True))
     return result.scalars().first()
 
 
@@ -665,8 +666,18 @@ async def apply_contribution_changes(
                 )
 
         elif contribution.existing_offer_id:
-            # Mise à jour d'une offre existante
-            offer_result = await db.execute(select(EnergyOffer).where(EnergyOffer.id == contribution.existing_offer_id))
+            # Mise à jour d'une offre existante, par pricing_data seul : des variantes remettraient ses prix à zéro
+            if contribution.power_variants:
+                raise ValueError(
+                    "Une mise à jour d'offre ne se déclare pas par variantes de puissance : "
+                    "une contribution par offre, avec ses prix dans pricing_data"
+                )
+            offer_result = await db.execute(
+                select(EnergyOffer)
+                .where(EnergyOffer.id == contribution.existing_offer_id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
             offer_maybe = offer_result.scalar_one_or_none()
 
             if offer_maybe:
@@ -2060,14 +2071,14 @@ async def update_offer(
 ) -> APIResponse:
     """Update an existing energy offer (requires offers.edit permission)"""
 
-    result = await db.execute(select(EnergyOffer).where(EnergyOffer.id == offer_id))
+    result = await db.execute(select(EnergyOffer).where(EnergyOffer.id == offer_id).with_for_update())
     offer = result.scalar_one_or_none()
 
     if not offer:
         return APIResponse(success=False, error=ErrorDetail(code="NOT_FOUND", message="Offer not found"))
 
     try:
-        source = edited_source(offer_data)
+        source = edited_source(offer_data, PriceSource.of(offer))
         old_type = offer.offer_type
         # Métadonnées : jamais une modification tarifaire
         for field in ("name", "offer_type", "description", "is_active", "hc_schedules"):

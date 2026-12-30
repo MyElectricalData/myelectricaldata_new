@@ -35,6 +35,24 @@ def test_creation_depuis_la_passerelle(champs, attendu):
     pytest.param(VIDE, VIDE, id="tout-efface"),
 ])
 async def test_source_et_compteurs_du_catalogue(sessions, champs, modification):
+    bilan, source = await synchroniser(sessions, champs)
+    assert (bilan["updated"], bilan["unchanged"]) == ((1, 0) if modification else (0, 1))
+    assert source == LOCALE | modification
+
+
+@pytest.mark.parametrize(("champs", "attendu"), [
+    pytest.param({}, VIDE, id="ancienne-passerelle"),
+    pytest.param({"source_url": "https://example.test/b"}, VIDE | {"source_url": "https://example.test/b"}, id="partielle"),
+])
+@pytest.mark.parametrize("prix", ["base_price", "subscription_price"])
+async def test_un_prix_change_ne_garde_rien_de_l_ancienne_source(sessions, prix, champs, attendu):
+    bilan, source = await synchroniser(sessions, champs | {prix: OFFRE[prix] + 0.03})
+    assert bilan["updated"] == 1
+    assert source == attendu
+
+
+async def synchroniser(sessions, champs):
+    """Synchronise une offre locale sourcée avec celle reçue ; rend le bilan et la source restée."""
     async with sessions.begin() as db:
         db.add(EnergyProvider(id="local", name="EDF"))
         await db.flush()
@@ -50,7 +68,6 @@ async def test_source_et_compteurs_du_catalogue(sessions, champs, modification):
     async with sessions() as service.db:
         bilan = await service.sync_energy_offers()
     assert not bilan["errors"], bilan
-    assert (bilan["updated"], bilan["unchanged"]) == ((1, 0) if modification else (0, 1))
     async with sessions() as db:
         offre = await db.get(EnergyOffer, "o")
-        assert {cle: getattr(offre, cle) for cle in SOURCE} == LOCALE | modification
+        return bilan, {cle: getattr(offre, cle) for cle in SOURCE}

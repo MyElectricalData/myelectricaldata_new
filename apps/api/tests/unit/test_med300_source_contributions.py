@@ -233,3 +233,30 @@ async def test_valeur_hors_norme_refusee_sans_perdre_le_lot(banc, champs):
     }))
     assert (donnees["created"], donnees["errors"]) == (1, 1), donnees
     assert [c["offer_name"] for c in (await photo(banc)).values()] == ["Azur"]
+
+
+async def test_fiche_trop_longue_refusee_sans_emporter_le_lot(banc):
+    """La fiche est enregistrée brute : des espaces suffisent à dépasser la colonne sous PostgreSQL."""
+    longue = proposition(banc, offer_name="Refusée", price_sheet_url=FICHE + " " * 1024, **DECLARATION)
+    donnees = succes(await banc.client.post("/energy/contribute/batch", json={
+        "contributions": [longue, proposition(banc, **DECLARATION)],
+    }))
+    assert (donnees["created"], donnees["errors"]) == (1, 1), donnees
+    assert "trop longue" in donnees["error_details"][0]
+
+
+async def test_mise_a_jour_par_variantes_refusee_sans_rien_ecrire(banc):
+    """Une mise à jour ne lit que pricing_data : avec des variantes, elle remettrait les prix à zéro."""
+    await ajouter(banc)
+    identifiant = await envoyer(banc, proposition(
+        banc, contribution_type="UPDATE_OFFER", existing_offer_id="a", pricing_data=None,
+        power_variants=[{"power_kva": 6, "subscription_price": 16}], **DECLARATION,
+    ))
+    rep = (await banc.client.post(f"/energy/contributions/{identifiant}/approve")).json()
+    assert rep["success"] is False, rep
+    assert "variantes" in rep["error"]["message"]
+    async with banc.sessions() as db:
+        offre = await db.get(EnergyOffer, "a")
+        assert (offre.subscription_price, offre.base_price) == (15, Decimal("0.2"))
+        assert (offre.source_url, offre.source_read_on, offre.source_sha256) == SOURCE
+        assert (await db.get(OfferContribution, identifiant)).status == "pending"

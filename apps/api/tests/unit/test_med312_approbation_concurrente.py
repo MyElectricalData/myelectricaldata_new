@@ -190,7 +190,8 @@ async def test_lot_verrouille_en_une_lecture_triee_et_traite_dans_l_ordre_recu(p
     await pg.verifier([(i, "Tarif", statut, pg.admin.id) for i in "az"],
                       grilles("Tarif", JANVIER, FIN_JANVIER) + grilles("Tarif") if approbation else [])
     bilan(reponse, 2, 0)
-    verrous = [sql.lower() for sql in pg.sql if re.search(r"\bfor\s+update\b", sql, re.I)]
+    # Les grilles écrites se verrouillent à part (MED-300) : seuls les verrous de contribution sont comptés
+    verrous = [sql.lower() for sql in pg.sql if re.search(r"\bfrom\s+offer_contributions\b.*\bfor\s+update\b", sql, re.I | re.S)]
     assert len(verrous) == 1, verrous
 
 

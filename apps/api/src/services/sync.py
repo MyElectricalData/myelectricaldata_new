@@ -2431,6 +2431,7 @@ class SyncService:
             "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
             "peak_day_price",
         ]
+        prices_changed = False
         for field in price_fields:
             remote_value = remote_data.get(field)
             current_value = getattr(offer, field)
@@ -2438,10 +2439,10 @@ class SyncService:
             if remote_value is not None:
                 if current_value is None or float(current_value) != float(remote_value):
                     setattr(offer, field, remote_value)
-                    changed = True
+                    changed = prices_changed = True
             elif current_value is not None:
                 setattr(offer, field, None)
-                changed = True
+                changed = prices_changed = True
 
         # Integer fields
         if offer.power_kva != remote_data.get("power_kva"):
@@ -2483,8 +2484,12 @@ class SyncService:
                 setattr(offer, field, remote_date)
                 changed = True
 
-        # Source des prix (MED-300) : une passerelle plus ancienne ne l'envoie pas, la valeur locale reste
-        for field, value in self._remote_source(remote_data).items():
+        # Source des prix (MED-300) : une passerelle plus ancienne ne l'envoie pas, la valeur locale reste tant
+        # que les prix ne changent pas ; un prix changé ne garde rien de l'ancienne lecture
+        source = self._remote_source(remote_data)
+        if prices_changed:
+            source = dict.fromkeys(("source_url", "source_read_on", "source_sha256")) | source
+        for field, value in source.items():
             if getattr(offer, field) != value:
                 setattr(offer, field, value)
                 changed = True
