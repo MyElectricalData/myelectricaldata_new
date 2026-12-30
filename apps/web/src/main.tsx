@@ -7,6 +7,7 @@ import { HelmetProvider } from 'react-helmet-async'
 import { get, set, del } from 'idb-keyval'
 import { BrowserRouter } from 'react-router-dom'
 import App from './App'
+import { shouldPersistQuery } from '@/utils/queryPersistence'
 import './index.css'
 
 const queryClient = new QueryClient({
@@ -49,42 +50,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           // Aucune saisie en attente n'est gardée : restaurée sans sa fonction d'envoi, elle resterait en tête de
           // la file de son PDL (useContractSave) et bloquerait tous les enregistrements suivants (MED-294)
           shouldDehydrateMutation: () => false,
-          shouldDehydrateQuery: (query) => {
-            const queryKey = query.queryKey[0] as string
-
-            // Don't persist auth-related queries to avoid session issues
-            if (queryKey === 'user' || queryKey === 'admin-users') {
-              return false
-            }
-
-            // Don't persist PDL list - it changes frequently (consent, add, delete)
-            // and must always be fresh from the server
-            if (queryKey === 'pdls') {
-              return false
-            }
-
-            // Ne pas persister les configurations d'export : après une réinstallation (base neuve),
-            // l'ancienne configuration restait affichée et son identifiant donnait des 404
-            // (enregistrement, test et lancement de l'export Home Assistant, MQTT, VictoriaMetrics)
-            if (queryKey === 'export-configs') {
-              return false
-            }
-
-            // Don't persist energy providers/offers - they change when scrapers run
-            // and must always be fresh from the server to avoid stale cache issues
-            if (queryKey === 'energy-providers' || queryKey === 'energy-offers' || queryKey === 'energy-providers-with-scrapers' || queryKey === 'sync-status') {
-              return false
-            }
-
-            // Always persist detail queries if they have data
-            // Using IndexedDB persister to handle large data (~3MB per query)
-            if (queryKey === 'consumptionDetail' || queryKey === 'productionDetail') {
-              return query.state.data != null
-            }
-
-            // Persist other queries only if they have data
-            return query.state.status === 'success'
-          }
+          shouldDehydrateQuery: (query) => shouldPersistQuery(query),
         }
       }}
     >

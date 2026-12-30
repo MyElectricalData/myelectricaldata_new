@@ -10,9 +10,8 @@ vi.stubGlobal('__APP_VERSION__', 'test')
 window.scrollTo = vi.fn() as unknown as typeof window.scrollTo
 
 vi.mock('@/hooks/useAppMode', () => ({ useAppMode: vi.fn() }))
-vi.mock('@/hooks/useAuth', () => ({
-  useAuth: () => ({ user: { id: '1', email: 'test@example.com' }, logout: vi.fn() }),
-}))
+const session = vi.hoisted(() => ({ user: null as { id: string; email: string } | null }))
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: session.user, logout: vi.fn() }) }))
 vi.mock('@/hooks/usePermissions', () => ({
   usePermissions: () => ({
     hasPermission: () => false,
@@ -48,10 +47,26 @@ vi.mock('@/api/debug', () => ({
 const liste = vi.hoisted(() => vi.fn())
 vi.mock('@/api/announcements', () => ({ announcementsApi: { list: liste } }))
 
+function afficher() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  render(
+    <HelmetProvider>
+      <QueryClientProvider client={client}>
+        <MemoryRouter initialEntries={['/dashboard']}>
+          <Layout>
+            <div>Contenu de la page</div>
+          </Layout>
+        </MemoryRouter>
+      </QueryClientProvider>
+    </HelmetProvider>
+  )
+}
+
 describe.each(['client', 'server'] as const)('Annonces du Layout en mode %s', (mode) => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    session.user = { id: '1', email: 'test@example.com' }
     vi.mocked(useAppMode).mockReturnValue({ mode, isClientMode: mode === 'client', isServerMode: mode === 'server' })
   })
 
@@ -61,18 +76,7 @@ describe.each(['client', 'server'] as const)('Annonces du Layout en mode %s', (m
       severity: 'end_of_support', link: null, revision: 1,
     }
     liste.mockResolvedValue({ success: true, data: { announcements: [message] } })
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    render(
-      <HelmetProvider>
-        <QueryClientProvider client={client}>
-          <MemoryRouter initialEntries={['/dashboard']}>
-            <Layout>
-              <div>Contenu de la page</div>
-            </Layout>
-          </MemoryRouter>
-        </QueryClientProvider>
-      </HelmetProvider>
-    )
+    afficher()
     expect(screen.getByText('Contenu de la page')).toBeInTheDocument()
     const bandeau = await screen.findByTestId('announcement')
     expect(liste).toHaveBeenCalledTimes(1)
@@ -80,4 +84,13 @@ describe.each(['client', 'server'] as const)('Annonces du Layout en mode %s', (m
     expect(within(bandeau).getByText(message.title)).toBeVisible()
     expect(within(bandeau).getByText(message.body)).toBeVisible()
   })
+})
+
+it('ne lit pas les messages sans compte sur le site : le 401 renverrait vers /login', async () => {
+  vi.clearAllMocks()
+  session.user = null
+  vi.mocked(useAppMode).mockReturnValue({ mode: 'server', isClientMode: false, isServerMode: true })
+  afficher()
+  expect(await screen.findByText('Contenu de la page')).toBeInTheDocument()
+  expect(liste).not.toHaveBeenCalled()
 })
