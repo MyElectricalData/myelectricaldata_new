@@ -114,6 +114,35 @@ async def test_connexion_coupee(pg, monkeypatch, operation):
         await verifier_annulation(pg, reponse)
 
 
+@operations
+async def test_point_de_sauvegarde_refuse(pg, monkeypatch, operation):
+    """L'erreur frappe la pose du point de sauvegarde de b : tout le lot est annulé, « a » compris, et le commit se tait."""
+    poses = 0
+
+    def refuser_celui_de_b(conn, nom):
+        nonlocal poses
+        poses += 1
+        if poses == 2:
+            conn.exec_driver_sql("SELECT 1 / 0")
+
+    async with asyncio.timeout(10):
+        await preparer(pg, monkeypatch)
+        event.listen(pg.moteur.sync_engine, "savepoint", refuser_celui_de_b)
+        reponse = await pg.appeler(operation, *"abc")
+        assert poses >= 2
+        await verifier_annulation(pg, reponse)
+
+
+@operations
+async def test_id_repete_apres_echec(pg, monkeypatch, operation):
+    """Panne passagère sur b, demandée deux fois : jamais à la fois traitée et en échec."""
+    async with asyncio.timeout(10):
+        await preparer(pg, monkeypatch)
+        with intercepter(pg):
+            reponse = await pg.appeler(operation, *"abbc")
+        await verifier_lot(pg, reponse, operation, ignorees=1)
+
+
 async def test_mail_de_rejet_unitaire(pg, monkeypatch):
     async with asyncio.timeout(10):
         await preparer(pg, monkeypatch, "ab")

@@ -168,7 +168,7 @@ Approuver, rejeter, modifier ou supprimer une contribution, seule ou en lot, la 
 - Un lot verrouille toutes ses contributions en une requête, dans l'ordre des ids, puis les traite dans l'ordre reçu. Un id illisible, inconnu ou répété est compté dans `skipped`.
 - L'attente est bornée à 5 s (`CONTRIBUTION_LOCK_WAIT_MS`), lot entier compris. Au-delà rien n'est écrit : `CONTRIBUTION_LOCKED` (approuver, rejeter, lots) ou 409 (modifier, supprimer), et la demande peut être renvoyée.
 - Les mails partent après l'écriture, verrou rendu.
-- En SQLite (client local), `FOR UPDATE` est sans effet. Un lot y ouvre sa transaction par `BEGIN IMMEDIATE` ; si la base reste occupée, il répond `CONTRIBUTION_LOCKED`.
+- En SQLite (client local), `FOR UPDATE` est sans effet. Un lot y ouvre sa transaction par `BEGIN IMMEDIATE`, avec la même attente de 5 s ; si la base reste occupée, il répond `CONTRIBUTION_LOCKED`.
 
 ## Échec d'une contribution dans un lot (MED-314)
 
@@ -178,7 +178,8 @@ Approuver, rejeter, modifier ou supprimer une contribution, seule ou en lot, la 
 - `processed` : contributions réellement écrites. `skipped` : toutes les autres, échecs compris.
 - `errors` : les échecs seulement (`contribution_id`, `error`), ou `null`. Le nombre de contributions ignorées (inconnues, déjà traitées, sans fournisseur) est donc `skipped` moins la taille d'`errors`.
 - Les mails ne citent que les contributions écrites et partent après le commit.
-- Si le commit échoue, rien n'est écrit et aucun mail ne part : `DATABASE_ERROR`.
+- Un id répété n'est traité qu'une fois, même si sa première tentative échoue ; les suivantes sont ignorées.
+- Si le commit échoue, ou si une erreur emporte la transaction du lot (connexion perdue, disque plein), rien n'est écrit et aucun mail ne part : `DATABASE_ERROR`.
 
 ## Workflow moderation
 

@@ -97,14 +97,20 @@ async def lock_contributions(db: AsyncSession, contribution_ids: list) -> set[st
 
     SQLite n'a pas de verrou de ligne : la transaction d'écriture du lot est ouverte ici. Sans elle, libérer
     un point de sauvegarde vaut commit ; IMMEDIATE, car une écriture qui suit une lecture échoue sans attendre
-    si une autre connexion a écrit entre les deux.
+    si une autre connexion a écrit entre les deux. Même borne d'attente que PostgreSQL.
     """
     ids = {i for i in contribution_ids if isinstance(i, str) and is_searchable_text(i)}
     if not ids:
         return set()
     if db.get_bind().dialect.name == "sqlite":
+        usual_wait = await db.scalar(text("PRAGMA busy_timeout"))
+        await db.execute(text(f"PRAGMA busy_timeout = {int(CONTRIBUTION_LOCK_WAIT_MS)}"))
         try:
-            await db.execute(text("BEGIN IMMEDIATE"))
+            try:
+                await db.execute(text("BEGIN IMMEDIATE"))
+            finally:
+                # Réglage de la connexion, pas de la transaction : à rendre avant son retour au pool
+                await db.execute(text(f"PRAGMA busy_timeout = {int(usual_wait)}"))
         except OperationalError as e:
             if getattr(e.orig, "sqlite_errorname", None) != "SQLITE_BUSY":
                 raise
@@ -163,18 +169,26 @@ async def decide_batch(
     Un point de sauvegarde par contribution (MED-314) : son échec n'annule que ses écritures. Toute requête d'un
     élément y reste, lecture comprise : en PostgreSQL, une erreur SQL au dehors annule le lot entier et le commit
     n'écrit rien, sans erreur.
+
+    Lève une erreur si un échec a emporté la transaction du lot (point de sauvegarde refusé, disque plein en
+    SQLite, connexion perdue) : les contributions déjà comptées ne seraient pas écrites, l'appelant doit tout annuler.
     """
     outcome = BatchOutcome()
+    to_decide = set(locked_ids)
+    # Témoin de la transaction du lot : le libérer échoue si elle est perdue, en PostgreSQL comme en SQLite
+    await db.execute(text("SAVEPOINT batch_alive"))
     for contribution_id in contribution_ids:
         try:
             async with db.begin_nested():
                 contribution = None
-                if isinstance(contribution_id, str) and contribution_id in locked_ids:
+                if isinstance(contribution_id, str) and contribution_id in to_decide:
+                    # Un id répété n'est pas retenté : il serait compté en échec et traité à la fois
+                    to_decide.remove(contribution_id)
                     query = select(OfferContribution).where(OfferContribution.id == contribution_id)
                     result = await db.execute(query.execution_options(populate_existing=True))
                     contribution = result.scalar_one_or_none()
                 if not contribution:
-                    raise ContributionIgnoredError("not found")
+                    raise ContributionIgnoredError("not found or repeated")
                 if contribution.status != "pending":
                     raise ContributionIgnoredError(f"already reviewed (status: {contribution.status})")
                 await decide(contribution)
@@ -189,6 +203,8 @@ async def decide_batch(
             logger.error(f"{log_prefix} Error processing contribution {contribution_id}: {str(e)}")
             outcome.errors.append({"contribution_id": contribution_id, "error": str(e) or type(e).__name__})
             outcome.skipped += 1
+            await db.execute(text("RELEASE SAVEPOINT batch_alive"))
+            await db.execute(text("SAVEPOINT batch_alive"))
             continue
         # Après la sortie du point de sauvegarde, qui envoie les écritures et peut encore échouer
         outcome.processed += 1
@@ -1805,9 +1821,8 @@ async def bulk_approve_contributions(
         # grille du jour, clôture), mises à jour, suppressions et statut approuvé
         await apply_contribution_changes(contribution, db, current_user.id)
 
-    outcome = await decide_batch(db, contribution_ids, locked_ids, approve, "[BULK APPROVE]")
-
     try:
+        outcome = await decide_batch(db, contribution_ids, locked_ids, approve, "[BULK APPROVE]")
         await db.commit()
     except Exception as e:
         await db.rollback()
@@ -1867,9 +1882,8 @@ async def bulk_reject_contributions(
         contribution.reviewed_at = datetime.now(UTC)
         contribution.review_comment = reason
 
-    outcome = await decide_batch(db, contribution_ids, locked_ids, reject, "[BULK REJECT]")
-
     try:
+        outcome = await decide_batch(db, contribution_ids, locked_ids, reject, "[BULK REJECT]")
         await db.commit()
     except Exception as e:
         await db.rollback()
