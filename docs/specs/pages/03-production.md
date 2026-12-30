@@ -212,6 +212,8 @@ Le filtre des PDL de production autonomes passe aussi par un helper pur, `linked
 
 - Cache : Granulaire par jour avec TTL 24h
 - Suivi du cache React Query (MED-185, remplace l'ancien sondage de 10 s) : `useProductionData` s'abonne au `QueryCache` (`useDetailCache('productionDetail', pdl, { exact: true })`, clé exacte `['productionDetail', pdl]`) ; événements `updated`, `removed` et `added` (cache persisté restauré). Un « Récupérer » lancé à tout moment actualise l'écran sans changer de page ; la courbe détaillée s'affiche même quand la quotidienne est refusée. Le hook est partagé avec la page Consommation €, qui lit toutes les clés `['consumptionDetail', pdl, ...]` (MED-181)
+- Heure de Paris (MED-319) : jours et heures de la courbe, comparaisons S-1 et A-1 et `datetime` de l'export ne dépendent pas du fuseau du navigateur, comme sur la page kWh (`zenFlexDateKey`, `zenFlexClock`, `parisInstant`)
+- Comparaisons S-1 et A-1 (MED-319) : même composant `DetailedCurve` que la page kWh, jours comparés calculés depuis le jour affiché ; un jour absent est nommé sous les boutons (voir `consumption/01-consumption-kwh.md`, section 4.1)
 - Chiffrement : Fernet avec `client_secret` utilisateur
 - Rate limiting : 5 req/s niveau adapter, 50 req/jour non-caché
 - Auto-load démo : Déclenché si `isDemo` et pas de cache

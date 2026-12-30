@@ -159,6 +159,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 - Afficher la consommation annuelle avec graphiques
 - Proposer une comparaison mensuelle sur plusieurs années
 - Fournir un bouton d'export en JSON
+- ✅ **L'export d'une carte contient les relevés de son total** (MED-319) : total et export partagent les bornes de `analysisPeriodBlocks` et le filtre `isDayInRange`, dans tous les réglages de période (glissante, calendaire, Tempo, personnalisée). La somme des `value_wh` exportés égale `consommation_wh`, et aucun jour n'est dans deux cartes. Les dates des cartes (`formatPeriodDay`) ne dépendent pas du fuseau du navigateur
 
 #### 2.2 Répartition HC/HP par année ✅
 
@@ -196,7 +197,9 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
   - Il y a un an
 - ✅ Comparer avec l'année et la semaine précédentes lorsqu'elles sont disponibles
   - Chargement automatique depuis le cache React Query (batch data)
-  - Extraction intelligente des données de comparaison par filtrage de date
+  - Jours comparés calculés depuis le **jour affiché** (`comparedDays` de `utils/historyRange.ts`, MED-319), jamais depuis le rang de l'onglet : un jour manquant ne décale plus la comparaison
+  - Jour comparé absent du cache : bouton grisé et ligne « Semaine -1 : aucune courbe pour le 22/12/2026 ». Un 29 février n'a pas d'« Année -1 » : « le 29/02/2027 n'existe pas », sans repli sur un jour voisin
+- ✅ **Export JSON de la courbe** (MED-319) : `time` et `date` à l'heure de Paris, `datetime` = instant réel en UTC (`parisInstant` de `utils/zenFlex.ts`), quel que soit le fuseau du navigateur ; le jour du passage à l'heure d'hiver, les deux relevés de 02:00 ont deux `datetime` distincts. `apiDatetime` reste la date reçue
 - ✅ **Heures creuses du contrat** (MED-136, #216) : pour un contrat HC/HP, les plages HC sont ombrées sur la courbe (une zone par suite de créneaux HC, la zone va jusqu'à la fin du dernier créneau : 00:00 à 06:00 et non 05:30) et les kWh HC / HP du jour s'affichent sous chaque onglet de jour (répartition au prorata des minutes passées en HC). Sans plages HC (BASE, HC/HP sans plage, production) : ni zone ni répartition. Un PDL Tempo sans plage remontée reçoit les zones 22 h-6 h (deux zones : 00:00 à 06:00 et 22:00 à 24:00, MED-236). Une offre Zen Flex reçoit les zones de la grille EDF, week-end compris, même en option Base (00:00 à 08:00, 13:00 à 18:00 et 20:00 à 24:00, MED-237). Une offre qui impose ses heures creuses reçoit ses propres zones, jour par jour (prop `offerOffpeakRangesAt`), et la légende dit « heures creuses de votre offre » (MED-313)
 - ✅ Export JSON disponible
 
