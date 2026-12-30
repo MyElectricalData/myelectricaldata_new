@@ -178,7 +178,8 @@ async def decide_batch(
                 if contribution.status != "pending":
                     raise ContributionIgnoredError(f"already reviewed (status: {contribution.status})")
                 await decide(contribution)
-                contributor = await db.scalar(select(User).where(User.id == contribution.contributor_user_id))
+                # get : pas de requête pour un contributeur déjà lu dans le lot, verrous tenus moins longtemps
+                contributor = await db.get(User, contribution.contributor_user_id)
                 offer = DecidedOffer(contribution.offer_name, contribution.offer_type, contribution.created_at)
         except ContributionIgnoredError as e:
             outcome.skipped += 1
