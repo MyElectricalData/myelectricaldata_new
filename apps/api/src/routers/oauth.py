@@ -30,6 +30,16 @@ OAUTH_STATE_TTL = 600
 # Regex pattern for PDL validation: exactly 14 digits
 PDL_PATTERN = re.compile(r"^\d{14}$")
 
+# Identifiants du callback bons à journaliser : des chiffres, plusieurs PRM séparés par des points-virgules
+LOGGABLE_ID_PATTERN = re.compile(r"[\d; ]+")
+
+
+def loggable_id(value: str | None) -> str:
+    """Identifiant reçu dans l'URL du callback, ouvert à tous : une autre saisie peut être une adresse (MED-331)."""
+    if not value:
+        return "absent"
+    return value if LOGGABLE_ID_PATTERN.fullmatch(value) else "(malformed id)"
+
 
 @router.get("/authorize", response_model=APIResponse)
 async def get_authorize_url(
@@ -115,7 +125,7 @@ async def resolve_autorisation_id(autorisation_id: str) -> list[str]:
     Rend une liste vide si l'identifiant est invalide ou si Enedis ne renvoie aucun PRM actif.
     """
     if not autorisation_id.isdigit():
-        logger.error(f"[OAUTH CALLBACK] autorisation_id invalide: {autorisation_id}")
+        logger.error(f"[OAUTH CALLBACK] autorisation_id invalide: {loggable_id(autorisation_id)}")
         return []
     # Consentement d'un usager (MED-176) : le jeton non plus n'est jamais refusé pour file pleine
     token_data = await enedis_adapter.get_client_credentials_token(bounded=False)
@@ -146,8 +156,8 @@ async def oauth_callback(
     logger.debug("[OAUTH CALLBACK] ===== DEBUT CALLBACK ENEDIS =====")
     logger.debug(f"[OAUTH CALLBACK] Code: {'present' if code else 'absent'}")
     logger.debug(f"[OAUTH CALLBACK] State: {'present' if state else 'absent'}")
-    logger.debug(f"[OAUTH CALLBACK] Usage Point ID recu: {usage_point_id}")
-    logger.debug(f"[OAUTH CALLBACK] Autorisation ID recue: {autorisation_id}")
+    logger.debug(f"[OAUTH CALLBACK] Usage Point ID recu: {loggable_id(usage_point_id)}")
+    logger.debug(f"[OAUTH CALLBACK] Autorisation ID recue: {loggable_id(autorisation_id)}")
     logger.debug(f"[OAUTH CALLBACK] Frontend URL: {frontend_url}")
     logger.info("=" * 60)
 
@@ -178,7 +188,7 @@ async def oauth_callback(
                 return RedirectResponse(url=f"{frontend_url}?consent_error=rate_limited")
             pdl_from_authorization = await resolve_autorisation_id(autorisation_id)
             if not pdl_from_authorization:
-                logger.error(f"[OAUTH CALLBACK] Aucun PRM actif pour l'autorisation {autorisation_id}")
+                logger.error(f"[OAUTH CALLBACK] Aucun PRM actif pour l'autorisation {loggable_id(autorisation_id)}")
                 return RedirectResponse(url=f"{frontend_url}?consent_error=no_usage_point_for_authorization")
             usage_point_id = ";".join(pdl_from_authorization)
 
@@ -192,7 +202,7 @@ async def oauth_callback(
         # Validate PDL format: must be exactly 14 digits
         for pdl_id in pdl_ids:
             if not PDL_PATTERN.match(pdl_id):
-                logger.error(f"[OAUTH CALLBACK] Format PDL invalide: {pdl_id} (doit etre 14 chiffres)")
+                logger.error(f"[OAUTH CALLBACK] Format PDL invalide: {loggable_id(pdl_id)} (doit etre 14 chiffres)")
                 return RedirectResponse(url=f"{frontend_url}?consent_error=invalid_pdl_format&pdl={pdl_id}")
 
         usage_points_list = [{"usage_point_id": pdl_id} for pdl_id in pdl_ids]

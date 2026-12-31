@@ -183,7 +183,10 @@ async def decide_batch(
     to_decide = set(locked_ids)
     # Témoin de la transaction du lot : le libérer échoue si elle est perdue, en PostgreSQL comme en SQLite
     await db.execute(text("SAVEPOINT batch_alive"))
-    for contribution_id in contribution_ids:
+    for rank, contribution_id in enumerate(contribution_ids, 1):
+        # Valeur reçue du client : recopiée seulement si la base la connaît, sinon son rang dans le lot (MED-331)
+        known = isinstance(contribution_id, str) and contribution_id in locked_ids
+        label = contribution_id if known else f"{rank}/{len(contribution_ids)}"
         try:
             async with db.begin_nested():
                 contribution = None
@@ -203,10 +206,10 @@ async def decide_batch(
                 offer = DecidedOffer(contribution.offer_name, contribution.offer_type, contribution.created_at)
         except ContributionIgnoredError as e:
             outcome.skipped += 1
-            logger.warning(f"{log_prefix} Contribution {contribution_id} {e}")
+            logger.warning(f"{log_prefix} Contribution {label} {e}")
             continue
         except Exception as e:
-            logger.error(f"{log_prefix} Error processing contribution {contribution_id}: {str(e)}")
+            logger.error(f"{log_prefix} Error processing contribution {label}: {str(e)}")
             outcome.errors.append({"contribution_id": contribution_id, "error": str(e) or type(e).__name__})
             outcome.skipped += 1
             await db.execute(text("RELEASE SAVEPOINT batch_alive"))

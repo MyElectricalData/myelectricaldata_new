@@ -5,6 +5,7 @@ Depuis apps/api : python -m pytest tests/unit/test_med331_journaux_sans_adresse.
 
 import re
 from datetime import UTC, datetime
+from unittest.mock import AsyncMock
 from urllib.parse import parse_qs
 
 import email_validator
@@ -17,11 +18,12 @@ from src.config import settings
 from src.middleware.auth import get_impersonation_context
 from src.models import EmailVerificationToken, OfferContribution, PasswordResetToken, Role, User
 from src.models.seed import sync_admin_users
-from src.routers import accounts, energy_offers
+from src.routers import accounts, energy_offers, oauth
 from src.services import email
 
 from .test_med288_journaux_sans_secret import (  # noqa: F401
     MOT_DE_PASSE,
+    accès,
     api,
     journalisation,
     ligne_utile,
@@ -147,14 +149,19 @@ async def test_échec_mailgun(api, compte, journal, route, monkeypatch):  # noqa
     ligne_utile("\n".join(alertes), destinataire.id)
 
 
-@pytest.mark.parametrize("cas,motif", [("redirection", "302"), ("délai", "ReadTimeout")])
+@pytest.mark.parametrize(
+    "cas,motif", [("redirection", "302"), ("délai", "ReadTimeout"), ("protocole", "RemoteProtocolError")]
+)
 async def test_motif_échec_mailgun(journal, monkeypatch, cas, motif):
-    """httpx cite l'en-tête Location dans son erreur, et rend un texte vide pour certains délais dépassés."""
+    """httpx cite l'en-tête Location dans son erreur (même mal formé), et rend un texte vide pour certains délais."""
     jeton = "Q6x1Bd-lien"
 
     def répondre(requête):
         if cas == "délai":
             raise httpx.ReadTimeout("", request=requête)
+        if cas == "protocole":
+            ligne = f"Location : https://ailleurs.test/?to={ADRESSE}&suite={jeton}"
+            raise httpx.RemoteProtocolError(f"illegal header line: bytearray(b'{ligne}')", request=requête)
         return httpx.Response(302, headers={"Location": f"https://ailleurs.test/?to={ADRESSE}&suite={jeton}"})
 
     simuler_http(monkeypatch, email, répondre)
@@ -169,7 +176,8 @@ async def test_motif_échec_mailgun(journal, monkeypatch, cas, motif):
 async def test_contenu_contribution(api, compte, journal, monkeypatch, acceptée):  # noqa: F811
     """Le corps reçu est un texte libre : ni adresse ni lien signé n'en sort, même si la demande est refusée."""
     jeton = "T3n8Kc-capture"
-    monkeypatch.setattr(settings, "SLACK_WEBHOOK_URL", "")
+    # Le service copie sa configuration à l'import : changer `settings` ici n'empêcherait pas un vrai envoi.
+    monkeypatch.setattr(energy_offers.slack_service, "send_contribution_notification", AsyncMock())
     corps = {
         "contribution_type": "NEW_OFFER",
         "provider_name": "Fournisseur fictif",
@@ -190,6 +198,54 @@ async def test_contenu_contribution(api, compte, journal, monkeypatch, acceptée
     ligne_utile(texte, "INFO", "[CONTRIBUTION]", compte.id)
     if acceptée:
         ligne_utile(texte, "INFO", "[CONTRIBUTION]", compte.id, réponse.data["id"])
+
+
+@pytest.mark.parametrize("route", ["approve", "reject"])
+async def test_lot_identifiants_non_conformes(api, compte, journal, route):  # noqa: F811
+    """Un élément du lot n'est recopié que si la base le connaît, les autres sont désignés par leur rang."""
+    connue = OfferContribution(
+        id="0b8c7b0e-53c1-4b3d-8f0e-3f1f4f0c3310",
+        contributor_user_id=compte.id,
+        contribution_type="NEW_OFFER",
+        status="approved",
+        offer_name="Offre fictive",
+        offer_type="BASE",
+        price_sheet_url="https://fiche.test/prix.pdf",
+    )
+    api.db.add(connue)
+    await api.db.commit()
+    corps = {"contribution_ids": [{"email": INCONNUE}, INCONNUE, connue.id], "reason": "motif"}
+    réponse = await getattr(energy_offers, f"bulk_{route}_contributions")(corps, compte, api.db)
+    assert réponse.success and réponse.data["skipped"] == 3
+    texte = journal.tout()
+    sans_adresse(texte)
+    préfixe = f"[BULK {route.upper()}]"
+    for repère in ("1/3", "2/3", connue.id):
+        ligne_utile(texte, "WARNING", préfixe, repère)
+
+
+@pytest.mark.parametrize("clé", ["usage_point_id", "autorisation_id"])
+@pytest.mark.parametrize("connu", [False, True], ids=["anonyme", "connecté"])
+async def test_callback_oauth_saisie_non_conforme(api, compte, journal, monkeypatch, clé, connu):  # noqa: F811
+    monkeypatch.setattr(oauth, "get_current_user_optional", AsyncMock(return_value=compte if connu else None))
+    réponse = await api.client.get("/oauth/callback", params={clé: ADRESSE})
+    assert réponse.status_code == 307
+    accès(réponse.request.url.raw_path.decode(), réponse.status_code)
+    texte = journal.tout()
+    sans_adresse(texte)
+    ligne_utile(texte, "DEBUG", "[OAUTH CALLBACK]", "(malformed id)")
+    ligne_utile(texte, "uvicorn.access", f"/oauth/callback?{clé}=***")
+    if connu:
+        ligne_utile(texte, "ERROR", "[OAUTH CALLBACK]", "(malformed id)")
+
+
+@pytest.mark.parametrize("clé,valeur", [("usage_point_id", "01234567890123;12345678901234"), ("autorisation_id", "4321")])
+async def test_callback_oauth_saisie_conforme(api, compte, journal, monkeypatch, clé, valeur):  # noqa: F811
+    """Un identifiant bien formé reste écrit : il sert à diagnostiquer un consentement perdu."""
+    monkeypatch.setattr(oauth, "get_current_user_optional", AsyncMock(return_value=None))
+    réponse = await api.client.get("/oauth/callback", params={clé: valeur})
+    assert réponse.status_code == 307
+    ligne_utile(journal.tout(), "DEBUG", "[OAUTH CALLBACK]", valeur)
 
 
 NOTIFICATIONS = {

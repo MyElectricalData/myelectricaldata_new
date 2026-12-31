@@ -152,7 +152,8 @@ class SQLAlchemyFilter(logging.Filter):
 
 
 # MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…).
-# `email` (MED-331) : aucune route ne l'attend dans l'URL, mais un client peut l'y mettre par erreur.
+# `email` (MED-331) : aucune route ne l'attend dans l'URL, mais un client peut l'y mettre par erreur. De même, une
+# valeur qui contient « @ » est masquée quelle que soit sa clé (adresse saisie à la place d'un identifiant).
 SENSITIVE_QUERY_KEYS = frozenset(
     {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password", "email"}
 )
@@ -162,8 +163,8 @@ _NESTED_QUERY = re.compile(r"(?:\?|%(?:25)*3f).*", re.IGNORECASE | re.DOTALL)
 
 
 def _redact_pair(pair: str) -> str:
-    key, equals, _ = pair.partition("=")
-    if equals and unquote_plus(key).lower() in SENSITIVE_QUERY_KEYS:
+    key, equals, value = pair.partition("=")
+    if equals and (unquote_plus(key).lower() in SENSITIVE_QUERY_KEYS or "@" in unquote_plus(value)):
         return f"{key}={REDACTED}"
     return _NESTED_QUERY.sub(f"?{REDACTED}", pair)
 
