@@ -7,7 +7,7 @@ import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZ
 import type { EnergyOffer } from '@/api/energy'
 import type { YearlyCost, MonthlyCost, SelectedOfferWithProvider } from '../types/euro.types'
 import type { MeasureReading, PDL } from '@/types/api'
-import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { dedupeLots, getIntervalLength, getReadings, getUnit, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useConsumptionDetailCache } from './useConsumptionDetailCache'
@@ -196,8 +196,7 @@ export function useConsumptionEuroCalcs({
           ? (day: string) => weekendOffpeakRanges(weekendRule, day) ?? meterRangesAt(day)
           : meterRangesAt
 
-    const allReadings: Array<{
-      date: Date
+    const uniqueReadings: Array<{
       dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
       // jour civil de Paris du relevé (YYYY-MM-DD, début de créneau) : bornes des périodes (MED-38), mois et jours du
       // détail mensuel, plages creuses du jour (MED-269). Égal au jour de l'API pour un horodatage naïf de la passerelle
@@ -207,23 +206,14 @@ export function useConsumptionEuroCalcs({
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
     }> = []
 
-    detailResponses.forEach((response) => {
+    // Doublons retirés entre les lots du cache, l'heure répétée d'octobre gardée deux fois (MED-308)
+    const lots = dedupeLots(detailResponses.map(response => getReadings(response?.data)))
+    detailResponses.forEach((response, i) => {
       const data = response?.data
-
-      if (!hasReadings(data)) return
-
-      const readings = getReadings(data)
       const unit = getUnit(data) || 'W'
       const intervalLength = getIntervalLength(data) || 'PT30M'
 
-      readings.forEach((reading: MeasureReading) => {
-        if (!reading.date || Number.isNaN(reading.value)) return
-
-        const dateTimeStr = reading.date.includes('T')
-          ? reading.date
-          : reading.date.replace(' ', 'T')
-        const apiDateTime = new Date(dateTimeStr)
-
+      lots[i].forEach((reading: MeasureReading) => {
         // Énergie du relevé, au pas qui lui est propre (MED-24)
         const energyWh = readingEnergyWh(reading, unit, intervalLength)
         const energyKwh = energyWh / 1000
@@ -236,8 +226,7 @@ export function useConsumptionEuroCalcs({
         const dateKey = tempoDayOf(`${parisDay}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`)
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(parisDay))
 
-        allReadings.push({
-          date: apiDateTime,
+        uniqueReadings.push({
           dateKey,
           day: parisDay,
           ...(isZenFlex ? { zenFlexDay: parisDay } : {}),
@@ -247,18 +236,8 @@ export function useConsumptionEuroCalcs({
       })
     })
 
-    if (allReadings.length === 0) return null
+    if (uniqueReadings.length === 0) return null
 
-    // Remove duplicates
-    const uniqueReadingsMap = new Map<string, (typeof allReadings)[number]>()
-    allReadings.forEach(reading => {
-      const key = reading.date.toISOString()
-      if (!uniqueReadingsMap.has(key)) {
-        uniqueReadingsMap.set(key, reading)
-      }
-    })
-
-    const uniqueReadings = Array.from(uniqueReadingsMap.values())
     // Bornes au JOUR des relevés (minuit UTC), reduce et non Math.max(...) : six ans de courbe dépassent la
     // limite d'arguments de Safari (MED-64)
     const mostRecentDay = uniqueReadings.reduce((max, r) => r.day > max ? r.day : max, uniqueReadings[0].day)

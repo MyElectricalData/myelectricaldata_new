@@ -133,6 +133,20 @@ au catalogue avec leurs offres, tenues à jour par les contributions (relevé du
 | Engie | site officiel fermé aux robots ; l'ancienne source était un comparateur |
 | Octopus Energy | site officiel fermé aux robots ; l'ancienne source était un comparateur |
 
+## Contrôle hebdomadaire des grilles
+
+Un second outil surveille tout le catalogue, fournisseurs sans scraper compris, et **ne corrige rien** (MED-315).
+Chaque lundi, le workflow `catalogue-watch.yml` compare le catalogue public aux grilles publiées. Quand la variable de
+dépôt `CATALOGUE_WATCH_OUTPUT` vaut `issue`, il tient à jour une seule issue GitHub (label `catalogue-grilles`) et ne la
+commente que si la liste change.
+
+Il signale les offres retirées de la vente, les nouvelles éditions et les nouvelles grilles, et liste les pages à lire à
+la main. Chaque ligne se vérifie avant d'être corrigée : par un scraper pour les fournisseurs qui en ont un, sinon par
+une contribution ou l'administration.
+
+Règles, limites et lancement à la main :
+[scripts/catalogue_watch](https://github.com/MyElectricalData/myelectricaldata_new/tree/main/scripts/catalogue_watch).
+
 ## Mise a jour des tarifs
 
 Les tarifs se mettent à jour un fournisseur à la fois, en deux temps (MED-282) :

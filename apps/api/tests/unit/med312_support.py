@@ -38,10 +38,14 @@ class Pause:
                 await self.feu_vert.wait()
 
 
+def contribution_touchee(session):
+    return any(isinstance(obj, OfferContribution) for obj in (*session.dirty, *session.deleted))
+
+
 class SessionRequete(AsyncSession):
     async def commit(self):
         pause = self.info.get("pause")
-        if pause and any(isinstance(obj, OfferContribution) for obj in (*self.dirty, *self.deleted)):
+        if pause and (self.info.get("contribution_ecrite") or contribution_touchee(self)):
             await pause.premier_appel()
         await super().commit()
 
@@ -173,6 +177,13 @@ async def ouvrir_banc(url, monkeypatch):
                 assert objet.status == "pending"
                 db.info["precharge"] = objet
             db.info["pause"] = banc.pause_commit
+
+            # Un point de sauvegarde vide les objets modifiés avant le commit (lots, MED-314)
+            @event.listens_for(db.sync_session, "before_flush")
+            def relever_ecriture(session, *_):
+                if contribution_touchee(session):
+                    session.info["contribution_ecrite"] = True
+
             yield db
 
     app = FastAPI()

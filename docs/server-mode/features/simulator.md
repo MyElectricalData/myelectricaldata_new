@@ -102,14 +102,12 @@ Tarif avec deux prix selon l'heure de la journée.
 
 ```typescript
 for (const reading of allConsumption) {
-  const hour = reading.hour;
   const kwh = reading.value / 1000;
+  // Part du relevé en heures creuses (0 à 1), au prorata des minutes
+  const hc = kwh * offpeakShareOf(reading);
 
-  if (isOffpeakHour(hour, pdl.offpeak_hours)) {
-    hcKwh += kwh; // Heures creuses
-  } else {
-    hpKwh += kwh; // Heures pleines
-  }
+  hcKwh += hc; // Heures creuses
+  hpKwh += kwh - hc; // Heures pleines
 }
 
 energyCost = hcKwh * offer.hc_price + hpKwh * offer.hp_price;

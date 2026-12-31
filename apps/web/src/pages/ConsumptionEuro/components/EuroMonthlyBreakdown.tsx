@@ -15,6 +15,7 @@ import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
 import { offerPriceMonth, sumTaxBreakdown } from '@/utils/electricityTaxes'
 import { EuroTaxBreakdown } from './EuroTaxBreakdown'
+import { euroMonthAxisProps, euroMonthRows, euroSeriesName, euroTooltipStyles } from './euroMonths'
 
 interface EuroMonthlyBreakdownProps {
   yearlyCosts: YearlyCost[]
@@ -41,12 +42,6 @@ const YEAR_COLORS = [
   { main: '#6366f1', light: '#e0e7ff' }, // Indigo
   { main: '#f59e0b', light: '#fef3c7' }, // Amber
   { main: '#ec4899', light: '#fce7f3' }, // Pink
-]
-
-// Full month names in French
-const MONTH_NAMES = [
-  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
-  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
 ]
 
 export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, isRegulated = false }: EuroMonthlyBreakdownProps) {
@@ -88,22 +83,12 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
   }
 
   // Prepare year comparison data - always show all years
-  const comparisonData = useMemo(() => {
-    if (yearlyCosts.length === 0) return []
-
-    return MONTH_NAMES.map((label, idx) => {
-      const monthNum = String(idx + 1).padStart(2, '0')
-      const dataPoint: Record<string, string | number> = { month: label }
-
-      yearlyCosts.forEach((year) => {
-        const monthData = year.months.find(m => m.month.endsWith(`-${monthNum}`))
-        dataPoint[year.year] = monthData?.totalCost || 0
-        dataPoint[`${year.year}_kWh`] = monthData?.totalKwh || 0
-      })
-
-      return dataPoint
-    })
-  }, [yearlyCosts])
+  const comparisonData = useMemo(() => (
+    yearlyCosts.length === 0 ? [] : euroMonthRows(yearlyCosts, (year, month) => ({
+      [year]: month?.totalCost ?? 0,
+      [`${year}_kWh`]: month?.totalKwh ?? 0
+    }))
+  ), [yearlyCosts])
 
   const colors = {
     grid: isDarkMode ? '#374151' : '#e5e7eb',
@@ -146,7 +131,7 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
                   tickLine={{ stroke: colors.grid }}
                   angle={-45}
                   textAnchor="end"
-                  height={60}
+                  {...euroMonthAxisProps(comparisonData)}
                 />
                 <YAxis
                   tick={{ fill: colors.text, fontSize: 11 }}
@@ -157,9 +142,11 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
                   contentStyle={{
                     backgroundColor: isDarkMode ? '#1f2937' : '#ffffff',
                     border: `1px solid ${isDarkMode ? '#374151' : '#e5e7eb'}`,
-                    borderRadius: '8px'
+                    borderRadius: '8px',
+                    ...euroTooltipStyles(comparisonData).content
                   }}
-                  formatter={(value: number, name: string) => [formatCurrency(value), name]}
+                  itemStyle={euroTooltipStyles(comparisonData).item}
+                  formatter={(value: number, name: string, item) => [formatCurrency(value), euroSeriesName(name, item)]}
                 />
                 {yearlyCosts.map((year, idx) => {
                   const color = YEAR_COLORS[idx % YEAR_COLORS.length].main

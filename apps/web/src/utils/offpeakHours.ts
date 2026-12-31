@@ -236,27 +236,6 @@ export function offpeakRangesResolver(
 export type OffpeakConfig = Record<string, string | string[]> | string[] | { ranges?: string[] }
 
 /**
- * Configuration HC du PDL à appliquer au jour donné (AAAA-MM-JJ de l'API, jour de Paris) : plages
- * de la saison (clé « seasons ») à partir de leur date de début, sinon la configuration habituelle,
- * rendue telle quelle (un PDL sans heures creuses saisonnières est donc inchangé). Sert au simulateur,
- * dont le classement par heure entière lit la configuration brute, pas des OffpeakRange.
- */
-export function offpeakConfigResolver(offpeakConfig?: OffpeakConfig): (day: string) => OffpeakConfig | undefined {
-  const seasons = parseOffpeakSeasons(offpeakConfig)
-  if (!seasons || !offpeakConfig || Array.isArray(offpeakConfig)) return () => offpeakConfig
-  const raw = (offpeakConfig as Record<string, unknown>)[SEASONS_KEY] as Record<string, unknown>
-  const seasonal = (['summer', 'winter'] as const).reduce<Record<string, string[] | null>>((acc, season) => {
-    const values = Array.isArray(raw[season]) ? (raw[season] as unknown[]).filter((v): v is string => typeof v === 'string') : []
-    acc[season] = parseOffpeakHours(values).length > 0 ? values : null
-    return acc
-  }, {})
-  return (day: string) => {
-    if (seasons.since && day < seasons.since) return offpeakConfig
-    return seasonal[seasonOf(day)] ?? offpeakConfig
-  }
-}
-
-/**
  * Parse offpeak hours configuration from PDL
  * Supports both array format ["22:00-06:00"] and legacy object format {"HC": "22h00-06h00"}
  */
@@ -336,38 +315,6 @@ export function isOffpeakTime(hour: number, minute: number, ranges: OffpeakRange
   }
 
   return false
-}
-
-/**
- * HC d'une heure entière d'après la configuration brute du PDL ({ranges}, liste, objet Enedis, « HC (22H00-6H00) »),
- * lue à l'heure près (minutes ignorées). Sert au simulateur, qui classe par heure entière.
- * Sans plage lisible : 22h-6h. Avec au moins une plage lisible, une heure hors de toutes les plages est
- * HP (heures creuses saisonnières : un hiver en 13h-15h n'a pas de HC la nuit).
- */
-export function isOffpeakHourInConfig(hour: number, offpeakConfig?: OffpeakConfig): boolean {
-  const defaultOffpeak = hour >= 22 || hour < 6
-  if (!offpeakConfig) return defaultOffpeak
-
-  let values: unknown[] = []
-  if (Array.isArray(offpeakConfig)) {
-    values = offpeakConfig
-  } else if (typeof offpeakConfig === 'object') {
-    const config = offpeakConfig as Record<string, unknown>
-    values = Array.isArray(config.ranges) ? config.ranges : Object.values(config).flat()
-  }
-
-  let parsedAny = false
-  for (const range of values) {
-    if (typeof range !== 'string') continue
-    const match = range.match(/(\d{1,2})[hH:]\d{0,2}\s*-\s*(\d{1,2})[hH:]?\d{0,2}/)
-    if (!match) continue
-    parsedAny = true
-    const startHour = parseInt(match[1])
-    const endHour = parseInt(match[2])
-    // Une plage qui passe minuit (22-6) couvre 22h-23h59 et 0h-5h59
-    if (startHour > endHour ? hour >= startHour || hour < endHour : hour >= startHour && hour < endHour) return true
-  }
-  return parsedAny ? false : defaultOffpeak
 }
 
 /**

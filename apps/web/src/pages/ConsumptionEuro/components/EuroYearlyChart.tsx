@@ -13,6 +13,7 @@ import { toast } from '@/stores/notificationStore'
 import type { YearlyCost } from '../types/euro.types'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
+import { euroMonthAxisProps, euroMonthRows, euroSeriesName, euroTooltipStyles } from './euroMonths'
 
 interface EuroYearlyChartProps {
   yearlyCosts: YearlyCost[]
@@ -35,12 +36,6 @@ const YEAR_COLORS = [
   { main: '#6366f1', light: '#e0e7ff' }, // Indigo
   { main: '#f59e0b', light: '#fef3c7' }, // Amber
   { main: '#ec4899', light: '#fce7f3' }, // Pink
-]
-
-// Full month names in French
-const MONTH_NAMES = [
-  'Janvier', 'Février', 'Mars', 'Avril', 'Mai', 'Juin',
-  'Juillet', 'Août', 'Septembre', 'Octobre', 'Novembre', 'Décembre'
 ]
 
 export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProps) {
@@ -75,42 +70,18 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
   }
 
   // Prepare chart data for monthly comparison - always show all years
-  const chartData = useMemo(() => {
-    if (yearlyCosts.length === 0) return []
-
-    return MONTH_NAMES.map((label, monthIdx) => {
-      const monthNum = String(monthIdx + 1).padStart(2, '0')
-      const dataPoint: Record<string, string | number> = { month: label }
-
-      yearlyCosts.forEach((year) => {
-        // Find all months matching this month number in the period
-        // A rolling year period may have the same month number twice (e.g., Nov 2024 and Nov 2025)
-        // We sum them up to represent the full month's data for this period
-        const matchingMonths = year.months.filter(m => {
-          const parts = m.month.split('-')
-          return parts[1] === monthNum
-        })
-
-        // Sum up all matching months (handles partial months at period boundaries)
-        const totalCost = matchingMonths.reduce((sum, m) => sum + m.totalCost, 0)
-        const hcCost = matchingMonths.reduce((sum, m) => sum + m.hcCost, 0)
-        const hpCost = matchingMonths.reduce((sum, m) => sum + m.hpCost, 0)
-        const subscriptionCost = matchingMonths.reduce((sum, m) => sum + m.subscriptionCost, 0)
-        const totalKwh = matchingMonths.reduce((sum, m) => sum + m.totalKwh, 0)
-
-        if (showBreakdown) {
-          dataPoint[`${year.year}_HC`] = hcCost
-          dataPoint[`${year.year}_HP`] = hpCost
-          dataPoint[`${year.year}_Abo`] = subscriptionCost
-        } else {
-          dataPoint[year.year] = totalCost
-        }
-        dataPoint[`${year.year}_kWh`] = totalKwh
-      })
-
-      return dataPoint
-    })
-  }, [yearlyCosts, showBreakdown])
+  const chartData = useMemo(() => (
+    yearlyCosts.length === 0 ? [] : euroMonthRows(yearlyCosts, (year, month) => ({
+      ...(showBreakdown
+        ? {
+            [`${year}_HC`]: month?.hcCost ?? 0,
+            [`${year}_HP`]: month?.hpCost ?? 0,
+            [`${year}_Abo`]: month?.subscriptionCost ?? 0
+          }
+        : { [year]: month?.totalCost ?? 0 }),
+      [`${year}_kWh`]: month?.totalKwh ?? 0
+    }))
+  ), [yearlyCosts, showBreakdown])
 
   // Calculate totals for all years
   const yearTotals = useMemo(() => {
@@ -268,7 +239,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
               tickLine={{ stroke: colors.grid }}
               angle={-45}
               textAnchor="end"
-              height={60}
+              {...euroMonthAxisProps(chartData)}
             />
             <YAxis
               tick={{ fill: colors.text, fontSize: 12 }}
@@ -280,12 +251,14 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
                 backgroundColor: isDarkMode ? '#1f2937' : '#ffffff',
                 border: `1px solid ${isDarkMode ? '#374151' : '#e5e7eb'}`,
                 borderRadius: '8px',
-                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'
+                boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)',
+                ...euroTooltipStyles(chartData).content
               }}
+              itemStyle={euroTooltipStyles(chartData).item}
               labelStyle={{ color: isDarkMode ? '#f3f4f6' : '#111827', fontWeight: 'bold' }}
-              formatter={(value: number, name: string) => {
+              formatter={(value: number, name: string, item) => {
                 if (name.includes('_kWh')) return [`${Math.round(value)} kWh`, name.replace('_kWh', '')]
-                return [formatCurrency(value), name.replace('_HC', ' HC').replace('_HP', ' HP').replace('_Abo', ' Abo')]
+                return [formatCurrency(value), euroSeriesName(name.replace('_HC', ' HC').replace('_HP', ' HP').replace('_Abo', ' Abo'), item)]
               }}
             />
 
