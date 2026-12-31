@@ -11,6 +11,7 @@ import {
 import { ChevronDown, ChevronUp, Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { SelectedOfferWithProvider, YearlyCost } from '../types/euro.types'
+import { toEjpExport } from '@/utils/ejp'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
 import { offerPriceMonth, sumTaxBreakdown } from '@/utils/electricityTaxes'
@@ -45,6 +46,8 @@ const YEAR_COLORS = [
 ]
 
 export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, isRegulated = false }: EuroMonthlyBreakdownProps) {
+  // Offre EJP (issue #299) : « hc » porte les heures normales, « hp » les heures de pointe
+  const isEjp = selectedOffer?.offer_type === 'EJP'
   const priceMonth = isRegulated ? undefined : offerPriceMonth(selectedOffer)
   const [expandedYear, setExpandedYear] = useState<string | null>(yearlyCosts[0]?.year || null)
 
@@ -64,6 +67,7 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
       // Tempo (MED-273) : jours sans couleur, exclus des totaux
       ...tempoUncoloredExportFields(year),
       ...regulatedGridExportFields(year),
+      ejpUnknownDays: year.ejpUnknownDays,
       months: year.months.map(m => ({
         month: m.month,
         monthLabel: m.monthLabel,
@@ -77,7 +81,7 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
         hpKwh: m.hpKwh
       }))
     }))
-    const jsonData = JSON.stringify(exportData, null, 2)
+    const jsonData = JSON.stringify(isEjp ? toEjpExport(exportData) : exportData, null, 2)
     navigator.clipboard.writeText(jsonData)
     toast.success('Détail mensuel copié dans le presse-papier')
   }
@@ -225,13 +229,13 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
                     </div>
                   </div>
                   <div className="bg-purple-50 dark:bg-purple-900/20 p-3 rounded-lg">
-                    <span className="text-purple-600 dark:text-purple-400 text-xs">Heures Creuses</span>
+                    <span className="text-purple-600 dark:text-purple-400 text-xs">{isEjp ? 'Heures normales' : 'Heures Creuses'}</span>
                     <div className="font-semibold text-purple-900 dark:text-purple-100">
                       {formatCurrency(year.hcCost)}
                     </div>
                   </div>
                   <div className="bg-pink-50 dark:bg-pink-900/20 p-3 rounded-lg">
-                    <span className="text-pink-600 dark:text-pink-400 text-xs">Heures Pleines</span>
+                    <span className="text-pink-600 dark:text-pink-400 text-xs">{isEjp ? 'Heures de pointe' : 'Heures Pleines'}</span>
                     <div className="font-semibold text-pink-900 dark:text-pink-100">
                       {formatCurrency(year.hpCost)}
                     </div>
@@ -245,8 +249,8 @@ export function EuroMonthlyBreakdown({ yearlyCosts, isDarkMode, selectedOffer, i
                       <tr className="bg-gray-50 dark:bg-gray-800/50">
                         <th className="text-left py-2 px-2 text-gray-500 dark:text-gray-400">Mois</th>
                         <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">Total kWh</th>
-                        <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">HC kWh</th>
-                        <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">HP kWh</th>
+                        <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">{isEjp ? 'Normales kWh' : 'HC kWh'}</th>
+                        <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">{isEjp ? 'Pointe kWh' : 'HP kWh'}</th>
                         <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">Coût Conso</th>
                         <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400">Abo</th>
                         <th className="text-right py-2 px-2 text-gray-500 dark:text-gray-400 font-semibold">Total</th>

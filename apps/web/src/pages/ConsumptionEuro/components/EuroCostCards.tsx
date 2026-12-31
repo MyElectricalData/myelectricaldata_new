@@ -1,6 +1,7 @@
 import { Euro, TrendingDown, TrendingUp, Zap, Moon, Sun, Calendar, Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { YearlyCost, SelectedOfferWithProvider } from '../types/euro.types'
+import { toEjpExport } from '@/utils/ejp'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
 
@@ -39,6 +40,8 @@ const formatCoverage = (days: number): string => {
 }
 
 export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCostCardsProps) {
+  // Offre EJP (issue #299) : « hc » porte les heures normales, « hp » les heures de pointe
+  const isEjp = selectedOffer?.offer_type === 'EJP'
   const handleExportAll = () => {
     const exportData = {
       offer: selectedOffer,
@@ -58,10 +61,12 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         hpKwh: year.hpKwh,
         // Tempo (MED-273) : jours sans couleur, exclus des totaux ci-dessus
         ...tempoUncoloredExportFields(year),
-        ...regulatedGridExportFields(year)
+        ...regulatedGridExportFields(year),
+        // Absent sans jour inconnu
+        ejpUnknownDays: year.ejpUnknownDays,
       }))
     }
-    const jsonData = JSON.stringify(exportData, null, 2)
+    const jsonData = JSON.stringify(isEjp ? toEjpExport(exportData) : exportData, null, 2)
     navigator.clipboard.writeText(jsonData)
     toast.success('Données coûts annuels copiées dans le presse-papier')
   }
@@ -191,24 +196,24 @@ export function EuroCostCards({ yearlyCosts, selectedOffer, isLoading }: EuroCos
         {/* HC/HP Split */}
         <div className="bg-gray-50 dark:bg-gray-800/80 rounded-xl p-4 border-2 border-purple-500 shadow-sm hover:shadow-md transition-all duration-200">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">Répartition HC/HP</span>
+            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">{isEjp ? 'Heures normales / pointe' : 'Répartition HC/HP'}</span>
             <div className="flex gap-1">
               <Moon className="text-purple-500" size={14} />
               <Sun className="text-purple-500" size={14} />
             </div>
           </div>
           <div className="text-2xl font-bold text-gray-900 dark:text-white">
-            {hcPercent.toFixed(0)}% HC
+            {hcPercent.toFixed(0)}% {isEjp ? 'normales' : 'HC'}
           </div>
           <div className="flex gap-2 mt-2">
             <div className="flex-1">
-              <div className="text-xs text-gray-500 dark:text-gray-400">Heures Creuses</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">{isEjp ? 'Heures normales' : 'Heures Creuses'}</div>
               <div className="text-sm font-semibold text-gray-700 dark:text-gray-200">
                 {formatCurrency(currentYear.hcCost)}
               </div>
             </div>
             <div className="flex-1">
-              <div className="text-xs text-gray-500 dark:text-gray-400">Heures Pleines</div>
+              <div className="text-xs text-gray-500 dark:text-gray-400">{isEjp ? 'Heures de pointe' : 'Heures Pleines'}</div>
               <div className="text-sm font-semibold text-gray-700 dark:text-gray-200">
                 {formatCurrency(currentYear.hpCost)}
               </div>

@@ -11,12 +11,15 @@ import {
 import { Download } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import type { YearlyCost } from '../types/euro.types'
+import { toEjpExport } from '@/utils/ejp'
 import { tempoUncoloredExportFields } from './tempoUncoloredExport'
 import { regulatedGridExportFields } from './regulatedGridExport'
 import { euroMonthAxisProps, euroMonthRows, euroSeriesName, euroTooltipStyles } from './euroMonths'
 
 interface EuroYearlyChartProps {
   yearlyCosts: YearlyCost[]
+  /** Offre EJP : heures normales et de pointe au lieu des HC et HP */
+  isEjp?: boolean
   isDarkMode: boolean
 }
 
@@ -38,8 +41,10 @@ const YEAR_COLORS = [
   { main: '#ec4899', light: '#fce7f3' }, // Pink
 ]
 
-export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProps) {
+export function EuroYearlyChart({ yearlyCosts, isDarkMode, isEjp = false }: EuroYearlyChartProps) {
   const [showBreakdown, setShowBreakdown] = useState(false)
+
+  const [hcName, hpName] = isEjp ? ['Normales', 'Pointe'] : ['HC', 'HP']
 
   const handleExportChart = () => {
     const exportData = yearlyCosts.map(year => ({
@@ -52,6 +57,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
       // Tempo (MED-273) : jours sans couleur, exclus des totaux
       ...tempoUncoloredExportFields(year),
       ...regulatedGridExportFields(year),
+      ejpUnknownDays: year.ejpUnknownDays,
       months: year.months.map(m => ({
         month: m.month,
         monthLabel: m.monthLabel,
@@ -64,7 +70,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
         hpKwh: m.hpKwh
       }))
     }))
-    const jsonData = JSON.stringify(exportData, null, 2)
+    const jsonData = JSON.stringify(isEjp ? toEjpExport(exportData) : exportData, null, 2)
     navigator.clipboard.writeText(jsonData)
     toast.success('Données comparaison annuelle copiées dans le presse-papier')
   }
@@ -224,7 +230,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
             onChange={(e) => setShowBreakdown(e.target.checked)}
             className="rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
           />
-          Voir détail HC/HP
+          {isEjp ? 'Voir détail heures normales / pointe' : 'Voir détail HC/HP'}
         </label>
       </div>
 
@@ -270,7 +276,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
                   <Bar
                     key={`${year.year}_HC`}
                     dataKey={`${year.year}_HC`}
-                    name={`${year.year} HC`}
+                    name={`${year.year} ${hcName}`}
                     fill={color}
                     fillOpacity={0.4}
                     stackId={`stack_${idx}`}
@@ -278,7 +284,7 @@ export function EuroYearlyChart({ yearlyCosts, isDarkMode }: EuroYearlyChartProp
                   <Bar
                     key={`${year.year}_HP`}
                     dataKey={`${year.year}_HP`}
-                    name={`${year.year} HP`}
+                    name={`${year.year} ${hpName}`}
                     fill={color}
                     fillOpacity={0.7}
                     stackId={`stack_${idx}`}

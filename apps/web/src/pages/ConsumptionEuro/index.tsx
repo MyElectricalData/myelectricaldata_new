@@ -19,6 +19,8 @@ import { useConsumptionEuroCalcs } from './hooks/useConsumptionEuroCalcs'
 import { useConsumptionDetailCache } from './hooks/useConsumptionDetailCache'
 import { useEuroOffers } from './hooks/useEuroOffers'
 import { EuroCostCards } from './components/EuroCostCards'
+import { EjpNotice } from '@/components/EjpNotice'
+import { mergeEjpUnknownDays } from '@/utils/ejp'
 import { TempoUncoloredNotice } from './components/TempoUncoloredNotice'
 import { RegulatedGridNotice } from './components/RegulatedGridNotice'
 import { EuroYearlyChart } from './components/EuroYearlyChart'
@@ -300,6 +302,11 @@ export default function ConsumptionEuro() {
         <TempoUncoloredNotice yearlyCosts={yearlyCosts} />
       )}
 
+      {/* EJP (issue #299) : règle appliquée et jours absents du calendrier, exclus de toutes les sections */}
+      {hasDataInCache && hasCostData && displayOffer?.offer_type === 'EJP' && (
+        <EjpNotice unknownDays={mergeEjpUnknownDays(yearlyCosts.map(year => year.ejpUnknownDays))} />
+      )}
+
       {/* Tarif réglementé (MED-284) : jours chiffrés sans grille connue */}
       {hasDataInCache && hasOffer && hasCostData && (
         <RegulatedGridNotice yearlyCosts={yearlyCosts} />
@@ -399,6 +406,7 @@ export default function ConsumptionEuro() {
           {isChartSectionExpanded && (
             <div className="px-6 pb-6">
               <EuroYearlyChart
+                isEjp={displayOffer?.offer_type === 'EJP'}
                 yearlyCosts={yearlyCosts}
                 isDarkMode={isDarkMode}
               />

@@ -1,4 +1,5 @@
 import { Info } from 'lucide-react'
+import { EJP_PEAK_HOURS } from '@/utils/ejp'
 
 interface InfoBlockProps {
   isExpanded: boolean
@@ -59,6 +60,7 @@ export function InfoBlock({ isExpanded, onToggle }: InfoBlockProps) {
                 <li>Au <strong>tarif réglementé</strong> (Tarif Bleu, Tempo d'EDF), chaque jour est calculé au prix en vigueur ce jour-là, abonnement compris ; les autres offres gardent la même grille sur toute la période</li>
                 <li>Avec une offre <strong>saisonnière</strong>, chaque jour est calculé au prix de sa saison : hiver de novembre à mars, été d'avril à octobre</li>
                 <li>Avec une offre à <strong>tarif de week-end</strong>, les samedis et dimanches sont calculés au prix de week-end, comme les jours fériés nationaux chez EDF, Engie et Enercoop</li>
+                <li>Avec l'<strong>EJP</strong>, le prix de pointe s'applique de {EJP_PEAK_HOURS} les jours EJP publiés par EDF ; un jour absent de ce calendrier est exclu et signalé</li>
                 <li>L'abonnement est calculé au <strong>prorata du nombre de jours</strong> de chaque mois</li>
                 <li>Les calculs suivent la <strong>période d'analyse</strong> choisie dans les réglages (année Tempo, glissante, calendaire ou date personnalisée) : période en cours et période précédente</li>
                 <li>Les prix affichés sont <strong>TTC</strong> (toutes taxes comprises)</li>

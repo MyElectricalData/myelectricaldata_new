@@ -17,6 +17,8 @@ import {
 } from '@/utils/simulatorSeasonal'
 import { weekendDayPrices, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { offerOffpeakRule } from '@/utils/offerOffpeak'
+import { ejpOffpeakRanges, summarizeEjpUnknownDays } from '@/utils/ejp'
+import { useEjpCalendar } from '@/hooks/useEjpCalendar'
 import { gridForDay } from '@/utils/regulatedTariff'
 
 interface UseConsumptionEuroCalcsProps {
@@ -83,10 +85,10 @@ const getOfferPrices = (offer: EnergyOffer | null): { hcPrice: number; hpPrice: 
         basePrice: 0
       }
     case 'EJP':
-      // Use normal price for most days
+      // « hc » porte les heures normales, « hp » les heures de pointe des jours EJP (issue #299)
       return {
         hcPrice: parsePrice(offer.ejp_normal),
-        hpPrice: parsePrice(offer.ejp_normal),
+        hpPrice: parsePrice(offer.ejp_peak),
         basePrice: parsePrice(offer.ejp_normal)
       }
     case 'SEASONAL':
@@ -165,6 +167,9 @@ export function useConsumptionEuroCalcs({
 
   const isTempo = selectedOffer?.offer_type === 'TEMPO'
 
+  // Offre EJP (issue #299) : calendrier d'EDF, null tant qu'il n'est pas arrivé (aucun calcul d'ici là)
+  const ejpCalendar = useEjpCalendar(selectedOffer?.offer_type === 'EJP')
+
   // Offres saisonnières hors Zen Flex (MED-304) : prix de la saison, et pour Enercoop ses propres heures creuses
   const seasonalOffer = useMemo(
     () => (selectedOffer?.offer_type === 'SEASONAL' && !isZenFlex ? toSeasonalOffer(selectedOffer) : null),
@@ -183,7 +188,7 @@ export function useConsumptionEuroCalcs({
   // Relevés dédoublonnés et périodes analysées, hors du calcul des coûts (MED-273) : la fenêtre des couleurs Tempo
   // en dépend, et le calcul reprend exactement les mêmes périodes
   const prepared = useMemo(() => {
-    if (!selectedPDL || !selectedOffer) return null
+    if (!selectedPDL || !selectedOffer || ejpCalendar === null) return null
 
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
     // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293).
@@ -191,11 +196,14 @@ export function useConsumptionEuroCalcs({
     // Tarif de week-end : jours réduits entièrement en heures creuses, 23h-6h si le fournisseur les fixe (MED-306).
     // Ces deux règles sont celles de la page kWh (offerOffpeakRule, MED-313)
     const meterRangesAt = offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
-    const offpeakRangesAt = isZenFlex
-      ? () => ZEN_FLEX_OFFPEAK_RANGES
-      : offpeakRule
-        ? (day: string) => offpeakRule.rangesAt(day) ?? meterRangesAt(day)
-        : meterRangesAt
+    // EJP : heures normales du calendrier, null pour un jour absent (jamais les plages du compteur, issue #299)
+    const offpeakRangesAt = ejpCalendar
+      ? (day: string) => ejpOffpeakRanges(day, ejpCalendar)
+      : isZenFlex
+        ? () => ZEN_FLEX_OFFPEAK_RANGES
+        : offpeakRule
+          ? (day: string) => offpeakRule.rangesAt(day) ?? meterRangesAt(day)
+          : meterRangesAt
 
     const uniqueReadings: Array<{
       dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
@@ -204,7 +212,8 @@ export function useConsumptionEuroCalcs({
       day: string
       zenFlexDay?: string // jour civil de Paris du relevé, pour le calendrier Zen Flex
       energyKwh: number
-      hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
+      // part du relevé en heures creuses (0 à 1, au prorata des minutes) ; EJP : en heures normales, null si jour inconnu
+      hcShare: number | null
     }> = []
 
     // Doublons retirés entre les lots du cache, l'heure répétée d'octobre gardée deux fois (MED-308)
@@ -225,7 +234,8 @@ export function useConsumptionEuroCalcs({
         const parisDay = zenFlexDateKey(reading.date)
         // Jour Tempo (6 h-6 h) sur l'heure murale de Paris : un relevé avant 6 h prend la couleur de la veille
         const dateKey = tempoDayOf(`${parisDay}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`)
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(parisDay))
+        const ranges = offpeakRangesAt(parisDay)
+        const hcShare = ranges && offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, ranges)
 
         uniqueReadings.push({
           dateKey,
@@ -259,7 +269,7 @@ export function useConsumptionEuroCalcs({
 
     if (periods.length === 0) return null
     return { periods }
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, offpeakRule, detailResponses, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, ejpCalendar, isTempo, isZenFlex, offpeakRule, detailResponses, preset, customDate])
 
   // Couleurs Tempo depuis la veille du début de la plus ancienne période analysée (MED-273, MED-269 : les relevés
   // de 0 h à 6 h de ce premier jour appartiennent au jour Tempo précédent) jusqu'à aujourd'hui. Une fenêtre fixe de
@@ -343,6 +353,8 @@ export function useConsumptionEuroCalcs({
       const tempoUncoloredDays = new Set<string>()
       // Jours avec relevés chiffrés sans grille réglementée connue (MED-284)
       const unknownGridDays = new Set<string>()
+      // Jours absents du calendrier EJP (issue #299) : non chiffrables, exclus comme un jour Tempo sans couleur
+      const ejpUnknownDays = new Set<string>()
 
       // Group by month
       const monthlyData: Record<string, {
@@ -357,6 +369,10 @@ export function useConsumptionEuroCalcs({
         // Mois et jour de Paris (MED-269), pas ceux du fuseau du navigateur
         const monthKey = reading.day.slice(0, 7)
         const dayKey = reading.day
+        if (reading.hcShare === null) {
+          ejpUnknownDays.add(dayKey)
+          return
+        }
 
         // Get the price for this reading
         let hcPrice = defaultPrices.hcPrice
@@ -489,6 +505,7 @@ export function useConsumptionEuroCalcs({
         avgMonthlyKwh: days > 0 ? (totalKwh / days) * MONTH_DAYS : 0,
         ...(isZenFlex ? { zenFlexUnknownDays: zenFlexUnknownDays.size } : {}),
         ...(isTempo || hasPeakDays ? tempoUncoloredSummary(tempoUncoloredDays) : {}),
+        ...(ejpUnknownDays.size > 0 ? { ejpUnknownDays: summarizeEjpUnknownDays(ejpUnknownDays) } : {}),
         ...(isRegulated ? unknownGridSummary(unknownGridDays) : {})
       }
     }) // Période gardée même entièrement sans couleur Tempo : le bandeau dit pourquoi elle est à zéro

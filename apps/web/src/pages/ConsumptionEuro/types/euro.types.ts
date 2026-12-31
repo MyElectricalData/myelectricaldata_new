@@ -1,3 +1,4 @@
+import type { EjpUnknownDays } from '@/utils/ejp'
 import type { EnergyOffer } from '@/api/energy'
 
 // Date range type
@@ -75,6 +76,8 @@ export interface YearlyCost {
   tempoUncoloredDays?: number
   tempoUncoloredFirstDay?: string
   tempoUncoloredLastDay?: string
+  // EJP (issue #299) : jours absents du calendrier d'EDF, exclus des euros, des kWh et des jours couverts
+  ejpUnknownDays?: EjpUnknownDays
   // Tarif réglementé (MED-284) : jours chiffrés sans grille connue, au prix de l'offre choisie, avec le premier et le
   // dernier (YYYY-MM-DD) ; posé à 0 pour toute période au tarif réglementé
   unknownGridDays?: number
