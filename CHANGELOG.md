@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.72.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.3...2.72.0) (2026-12-31)
+
+### Features
+
+* **announcements:** MED-317 / messages d'information de la passerelle et relais client ([17a2906](https://github.com/MyElectricalData/myelectricaldata_new/commit/17a2906c0a31e8b361bcea94af4f622000109397))
+* **web:** MED-317 / bandeau d'information et page Administration, Messages ([609e82f](https://github.com/MyElectricalData/myelectricaldata_new/commit/609e82f8fa059f8b1e0712d24e376bb500de05a6))
+
+### Bug Fixes
+
+* **announcements:** MED-317 / trois défauts trouvés à la revue croisée ([d419953](https://github.com/MyElectricalData/myelectricaldata_new/commit/d4199532136b51b9f9b4974754d06017581a5203))
+
 ## [2.71.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.2...2.71.3) (2026-12-31)
 
 ### Bug Fixes
