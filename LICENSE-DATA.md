@@ -25,6 +25,13 @@ Source : [MyElectricalData](https://www.myelectricaldata.fr), données sous lice
 
 Si vous avez modifié les données, ajoutez par exemple « données modifiées ».
 
+Si vous reprenez des tarifs réglementés de la période du 1er août 2016 au 31 juillet 2023 (l'historique complet en
+contient), ajoutez leur origine :
+
+```markdown
+Tarifs réglementés du 01/08/2016 au 31/07/2023 : [Commission de régulation de l'énergie](https://www.cre.fr/documents/open-data/historique-des-tarifs-reglementes-de-vente-delectricite-pour-les-consommateurs-residentiels.html), fichiers mis à jour le 26/08/2026.
+```
+
 ## Ce qui n'est pas couvert
 
 - les PDF et autres documents publiés par les fournisseurs, même quand le catalogue donne leur adresse ;
@@ -48,7 +55,8 @@ Ceux du 1er août 2016 au 31 juillet 2023 viennent de la Commission de régulati
 [Historique des tarifs réglementés de vente d'électricité pour les consommateurs résidentiels](https://www.cre.fr/documents/open-data/historique-des-tarifs-reglementes-de-vente-delectricite-pour-les-consommateurs-residentiels.html),
 fichiers mis à jour le 26 août 2026. La CRE présente ces données comme « réutilisables librement », sans nommer de
 licence, et demande de citer la source et sa date avec un lien. Seul changement : l'abonnement annuel est divisé par 12,
-arrondi au centime. Si vous réutilisez ces lignes, citez aussi la CRE.
+arrondi au centime. Si vous réutilisez ces lignes, citez aussi la CRE, avec la phrase
+donnée dans « Citer la source ».
 
 L'origine de chaque prix n'est pas toujours connue. Les champs `source_url`, `source_read_on` et `source_sha256` d'une
 offre indiquent où son prix a été lu ; à `null`, sa source n'y est pas documentée.
