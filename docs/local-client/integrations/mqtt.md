@@ -124,6 +124,10 @@ Pour un contrat à heures creuses disposant de données détaillées (30 min), i
 L'offre sélectionnée dans le client décide de l'option (Heures Creuses, Tempo...), avant celle de la passerelle ;
 une offre à prix unique garde une ventilation HC/HP existante, et une offre Tempo compte ses heures creuses de
 22h à 6h (détail : [Home Assistant](home-assistant.md)).
+Une offre sélectionnée qui a ses propres règles les suit aussi : jours fériés chez EDF et Enercoop, horaires fixés par
+Enercoop, week-end entièrement creux (tableau :
+[Règles propres à une offre](home-assistant.md#règles-propres-à-une-offre)). Ces totaux sont recalculés à chaque
+export : après la mise à jour qui apporte ces règles, ils les suivent sur toute leur période, sans rien à refaire.
 Un créneau à cheval sur une limite d'heures creuses (plage 23h32-5h32, par exemple) est réparti au
 prorata des minutes.
 

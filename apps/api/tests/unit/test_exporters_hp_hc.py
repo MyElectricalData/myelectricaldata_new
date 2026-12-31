@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from src.services.exporters.home_assistant import HomeAssistantExporter
-from src.services.exporters.tariff import TariffProfile
+from src.services.exporters.tariff import TariffProfile, ranges_for_day
 
 
 def make_exporter() -> HomeAssistantExporter:
@@ -126,9 +126,18 @@ async def test_contract_info_zen_flex_profile_ignores_pricing_option(pricing_opt
 
 
 async def test_contract_info_other_offer_keeps_contract_ranges() -> None:
+    octopus = offer_row("SEASONAL", "Eco-saison - 6 kVA")
+    _, ranges, _ = await make_exporter()._get_pdl_contract_info(fake_db_with_offer(pdl_with_offer("HC_HP"), octopus), "123")
+    assert ranges == [(1320, 360)]
+
+
+async def test_contract_info_flexiwatt_two_seasons_uses_the_offer_hours() -> None:
+    """Enercoop fixe ses heures creuses par saison, quel que soit le compteur (MED-311)"""
     flexiwatt = offer_row("SEASONAL", "FlexiWatt 2 saisons - 6 kVA")
     _, ranges, _ = await make_exporter()._get_pdl_contract_info(fake_db_with_offer(pdl_with_offer("HC_HP"), flexiwatt), "123")
-    assert ranges == [(1320, 360)]
+    assert ranges_for_day(ranges, date(2026, 1, 14)) == [(0, 420), (780, 960)]
+    assert ranges_for_day(ranges, date(2026, 7, 15)) == [(660, 1020)]
+    assert ranges_for_day(ranges, date(2026, 7, 14)) == [(0, 1440)]
 
 
 # =============================================================================

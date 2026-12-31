@@ -92,6 +92,9 @@ class FakeRecorder:
                 if period == "month":
                     bucket = start.astimezone(PARIS).replace(day=1, hour=0)
                 buckets[bucket] = {"start": int(bucket.timestamp() * 1000), "sum": row["sum"]}
+                # Sans `types`, le vrai HA rend aussi la valeur de l'heure
+                if "state" in msg.get("types", ("state",)):
+                    buckets[bucket]["state"] = row["state"]
             if buckets:
                 result[stat_id] = list(buckets.values())
         return result

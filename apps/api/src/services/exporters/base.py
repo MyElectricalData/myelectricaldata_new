@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .analysis_period import analysis_year_window, load_analysis_period
+from .offer_rules import apply_offer_rule, offer_rule_of
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
     ZEN_FLEX_OFFPEAK_RANGES,
@@ -146,12 +147,15 @@ class BaseExporter(ABC):
         - Offre Tempo choisie : 22h-6h, les heures creuses de l'option Tempo, quelles que soient les plages
           enregistrées (lecture seule, elles ne sont pas modifiées). Option Tempo sans offre Tempo : les plages
           enregistrées, 22h-6h s'il n'y en a pas.
+        - Offre choisie avec une règle de fournisseur (week-end, jours fériés, heures creuses fixées par l'offre) :
+          plages du jour de offer_rules.OfferRanges, comme la page Euro (MED-311). Sans offre choisie, aucun
+          fournisseur n'est connu : l'option du PDL et ses plages.
 
         Returns:
             Tuple (profil tarifaire, plages HC en minutes, subscribed_power_kva)
         """
         from ...models.client_mode import ContractData
-        from ...models.energy_provider import EnergyOffer
+        from ...models.energy_provider import EnergyOffer, EnergyProvider
         from ...models.pdl import PDL
         from ..custom_offers import is_custom_provider
         from ..effective_contract import effective_values
@@ -183,8 +187,14 @@ class BaseExporter(ABC):
         if selected_offer_id:
             result = await db.execute(
                 select(
-                    EnergyOffer.offer_type, EnergyOffer.name, EnergyOffer.hc_schedules, EnergyOffer.provider_id
-                ).where(EnergyOffer.id == selected_offer_id)
+                    EnergyOffer.offer_type,
+                    EnergyOffer.name,
+                    EnergyOffer.hc_schedules,
+                    EnergyOffer.provider_id,
+                    EnergyProvider.name.label("provider_name"),
+                )
+                .outerjoin(EnergyProvider, EnergyProvider.id == EnergyOffer.provider_id)
+                .where(EnergyOffer.id == selected_offer_id)
             )
             offer = result.first()
 
@@ -219,6 +229,9 @@ class BaseExporter(ABC):
         # fournisseur fixes de Tempo et Zen Flex, une journée Tempo ne devient jamais HC entière)
         if profile.family == "HC_HP" and not zen_flex:
             profile = dataclasses.replace(profile, full_offpeak_days=full_days)
+            if offer:
+                rule = offer_rule_of(offer.offer_type, offer.name, getattr(offer, "provider_name", None))
+                profile, offpeak_ranges = apply_offer_rule(rule, profile, offpeak_ranges)
         return profile, offpeak_ranges, subscribed_power
 
     async def _get_hp_hc_summary(self, db: AsyncSession, pdl: str, today: date) -> dict[str, float] | None:

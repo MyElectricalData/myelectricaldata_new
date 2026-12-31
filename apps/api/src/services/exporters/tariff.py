@@ -64,12 +64,19 @@ def season_of(day: date) -> Literal["summer", "winter"]:
     return "summer" if day.month in SUMMER_MONTHS else "winter"
 
 
-class SeasonalRanges(list[tuple[int, int]]):
-    """Plages HC habituelles (contenu de la liste) et plages par saison à partir d'une date
+class DayRanges(list[tuple[int, int]]):
+    """Plages HC qui dépendent du jour ; le contenu de la liste est la plage habituelle
 
     S'utilise partout comme une liste de plages : is_offpeak, offpeak_fraction et
     offpeak_slot_fraction choisissent les plages du jour (cf. ranges_for_day).
     """
+
+    def for_day(self, day: date) -> list[tuple[int, int]]:
+        raise NotImplementedError
+
+
+class SeasonalRanges(DayRanges):
+    """Plages HC habituelles (contenu de la liste) et plages par saison à partir d'une date"""
 
     def __init__(
         self,
@@ -92,8 +99,8 @@ class SeasonalRanges(list[tuple[int, int]]):
 
 
 def ranges_for_day(ranges: list[tuple[int, int]], day: date) -> list[tuple[int, int]]:
-    """Plages HC applicables au jour donné (saisonnières si définies, sinon les plages données)"""
-    return ranges.for_day(day) if isinstance(ranges, SeasonalRanges) else ranges
+    """Plages HC applicables au jour donné : saison du compteur ou règle de l'offre, sinon les plages données"""
+    return ranges.for_day(day) if isinstance(ranges, DayRanges) else ranges
 
 
 def parse_seasons(raw: Any) -> dict[str, Any] | None:

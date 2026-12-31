@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from ..config import settings
+from .french_holidays import is_french_holiday
 
 logger = logging.getLogger(__name__)
 
@@ -94,41 +95,12 @@ PUBLISHED_COLORS = ("BLUE", "WHITE", "RED")
 PUBLISHED_FORECAST_TYPE = "RTE_PUBLISHED"
 
 
-def easter_sunday(year: int) -> date:
-    """Dimanche de Pâques (algorithme de Meeus/Jones/Butcher)."""
-    a, b, c = year % 19, year // 100, year % 100
-    d, e = b // 4, b % 4
-    f = (b + 8) // 25
-    g = (b - f + 1) // 3
-    h = (19 * a + b - d - g + 15) % 30
-    i, k = c // 4, c % 4
-    lv = (32 + 2 * e + 2 * i - h - k) % 7
-    m = (a + 11 * h + 22 * lv) // 451
-    month = (h + lv - 7 * m + 114) // 31
-    day = (h + lv - 7 * m + 114) % 31 + 1
-    return date(year, month, day)
-
-
 def is_red_excluded_day(day: date) -> bool:
     """Jour jamais rouge (MED-238) : férié national, ou 24/31 décembre depuis le 1er novembre 2026 (CRE).
 
     Seul le rouge est exclu : un férié peut être blanc (1er janvier 2026).
     """
-    easter = easter_sunday(day.year)
-    holidays = {
-        date(day.year, 1, 1),
-        easter + timedelta(days=1),  # lundi de Pâques
-        date(day.year, 5, 1),
-        date(day.year, 5, 8),
-        easter + timedelta(days=39),  # Ascension
-        easter + timedelta(days=50),  # lundi de Pentecôte
-        date(day.year, 7, 14),
-        date(day.year, 8, 15),
-        date(day.year, 11, 1),
-        date(day.year, 11, 11),
-        date(day.year, 12, 25),
-    }
-    if day in holidays:
+    if is_french_holiday(day):
         return True
     return day >= CHRISTMAS_RED_EXCLUSION_START and day.month == 12 and day.day in (24, 31)
 
