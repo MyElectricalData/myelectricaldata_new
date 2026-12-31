@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.73.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.73.0...2.73.1) (2026-12-31)
+
+### Bug Fixes
+
+* **client:** MED-325 / les longues plages de relevés s'écrivent par lots ([394beeb](https://github.com/MyElectricalData/myelectricaldata_new/commit/394beebd313817d838861627bf290287a502d1b4))
+* **client:** MED-325 / retrait d'un partage et écriture des relevés ne se croisent plus ([f69b516](https://github.com/MyElectricalData/myelectricaldata_new/commit/f69b516bbb69112773f8131f1bbdc67871578db2)), closes [#302](https://github.com/MyElectricalData/myelectricaldata_new/issues/302)
+* **client:** MED-325 / un PDL retiré pendant une lecture ne revient pas en base ([ee67695](https://github.com/MyElectricalData/myelectricaldata_new/commit/ee67695898c6af7da9b5c254e57e1cf9ac5931c8))
+* **client:** MED-325 / une écriture ratée n'empêche plus les blocs suivants ([94a7115](https://github.com/MyElectricalData/myelectricaldata_new/commit/94a71154254dcfa12f0588339dabc0db4502e165))
+* **client:** persister les relevés lus par les routes de lecture ([#302](https://github.com/MyElectricalData/myelectricaldata_new/issues/302)) ([10b2f65](https://github.com/MyElectricalData/myelectricaldata_new/commit/10b2f654cbaae568f6c3604f27fdca8882890930))
+
 ## [2.73.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.72.0...2.73.0) (2026-12-31)
 
 ### Features
