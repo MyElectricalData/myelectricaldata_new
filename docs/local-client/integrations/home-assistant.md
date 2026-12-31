@@ -628,6 +628,7 @@ jours expliqués. Il n'a pas de bouton Fermer : l'import suivant le met à jour,
 | --- | --- | --- | --- |
 | Il manque des jours | Absents de la base locale et de Home Assistant | Laisser la synchronisation les récupérer | Incomplet |
 | En base mais absents de Home Assistant | Arrivés après l'import de jours plus récents | Lancer un import **Complet** | Incomplet |
+| En base mais pas enregistrés par Home Assistant | Home Assistant a refusé une partie de l'import | Relancer un import, puis lire les journaux du client si le message revient | Incomplet |
 | En attente chez Enedis | Trois derniers jours, pas encore publiés | Rien | Succès |
 | Sans mesure chez Enedis | Enedis a confirmé qu'il n'a rien pour ce jour | Rien | Succès |
 | Faute de calendrier | Jour en base, couleur Tempo ou type Zen Flex encore inconnu | Rien, repris ensuite | Succès |

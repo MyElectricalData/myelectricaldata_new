@@ -355,9 +355,13 @@ export default function HomeAssistant() {
   }
   // Jours manquants du panneau Énergie : constat du dernier import, gardé par le serveur (MED-328, #302)
   const [dayReport, setDayReport] = useState<HADayReport | null>(null)
+  // Export Énergie désactivé : un constat ancien n'est plus tenu à jour, celui d'un import lancé ici se montre
+  const [dayReportIsFresh, setDayReportIsFresh] = useState(false)
   const replaceDayReport = (result?: HAImportDays) => {
     // Import absent ou en échec : pas de nouveau constat, l'ancien reste vrai
-    if (result?.day_report) setDayReport(result.day_report)
+    if (!result?.day_report) return
+    setDayReport(result.day_report)
+    setDayReportIsFresh(true)
   }
   const dayWarnings = dayReport?.warnings ?? []
   const dayNotices = dayReport?.notices ?? []
@@ -378,6 +382,7 @@ export default function HomeAssistant() {
   // Form state
   const [mqttExportEnabled, setMqttExportEnabled] = useState(true)
   const [energyExportEnabled, setEnergyExportEnabled] = useState(true)
+  const showDayReport = energyExportEnabled || dayReportIsFresh
   const [formConsumption, setFormConsumption] = useState(true)
   const [formProduction, setFormProduction] = useState(true)
   const [formDetailed, setFormDetailed] = useState(false)
@@ -820,7 +825,7 @@ export default function HomeAssistant() {
 
       {/* Jours manquants du panneau Énergie : suit le dernier import, donc sans bouton Fermer. Hier est souvent en
           attente chez Enedis : sans jour à traiter, une simple ligne repliée */}
-      {energyExportEnabled && dayWarnings.length > 0 && (
+      {showDayReport && dayWarnings.length > 0 && (
         <div
           role="status"
           className="mb-4 flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-700 dark:text-amber-300"
@@ -837,7 +842,7 @@ export default function HomeAssistant() {
           </div>
         </div>
       )}
-      {energyExportEnabled && dayWarnings.length === 0 && dayNotices.length > 0 && (
+      {showDayReport && dayWarnings.length === 0 && dayNotices.length > 0 && (
         <details className="mb-4 text-sm text-gray-500 dark:text-gray-400">
           <summary className="cursor-pointer">Jours absents du panneau Énergie, sans action de votre part</summary>
           {dayNotices.map((notice) => (

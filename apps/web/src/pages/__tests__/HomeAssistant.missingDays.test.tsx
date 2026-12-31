@@ -136,6 +136,24 @@ describe('Jours manquants du panneau Énergie', () => {
     ])
   })
 
+  it('montre le constat d’un import lancé à la main même si l’export Énergie est désactivé', async () => {
+    const detail = { ...config, config: { ...reglages, energy_enabled: false, day_report: ancien } }
+    vi.mocked(exportApi.getConfig).mockResolvedValue(ok(detail))
+    vi.mocked(exportApi.importHAStatisticsWithProgress).mockImplementation((_id, _c, _d, _t, _i, _p, terminer) => {
+      terminer({
+        success: true, message: 'Import terminé', consumption: 24, cost: 24, production: 0, errors: [],
+        warnings: nouveau.warnings, notices: nouveau.notices, incomplete: true, day_report: nouveau,
+      })
+      return {} as EventSource
+    })
+    afficherPage()
+    const bouton = await screen.findByRole('button', { name: 'Importer les statistiques' })
+    // Aucun import planifié ne remplacerait plus l'ancien constat : il reste masqué
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+    fireEvent.click(bouton)
+    expect(screen.getByRole('status')).toHaveTextContent(nouveau.warnings[0])
+  })
+
   it('retire le constat précédent quand le nouvel import ne signale plus aucun jour', async () => {
     simulerExport({ warnings: [], notices: [] })
     afficherPage()

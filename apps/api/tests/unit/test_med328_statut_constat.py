@@ -160,6 +160,21 @@ async def test_put_garde_le_constat_du_serveur(client, config, fourni):
     assert config.config["day_report"] == ANCIEN
 
 
+@pytest.mark.parametrize(
+    "changement,garde",
+    [({"ha_url": "http://autre.invalid"}, False), ({"statistic_id_prefix": "autre"}, False),
+     ({"ha_url": "http://ha.invalid/", "statistic_id_prefix": "myelectricaldata"}, True)],
+    ids=["adresse", "prefixe", "meme-cible"],
+)
+async def test_put_retire_le_constat_d_une_autre_cible(client, config, changement, garde):
+    """Le conseil d'import Complet de l'ancienne cible effacerait les séries de la nouvelle pour rien."""
+    saisie = routes.ExportConfigUpdate(config={**REGLAGES, **changement})
+    await routes.update_export_config(config.id, saisie, client.db)
+    await client.db.refresh(config)
+    assert ("day_report" in config.config) is garde
+    assert config.config["series_changes"] == {PRM: "séries modifiées"}
+
+
 async def test_creation_et_put_ne_peuvent_pas_inventer_un_constat(client):
     saisie = {**REGLAGES, "day_report": ANCIEN}
     creation = routes.ExportConfigCreate(name="Maison", export_type=ExportType.HOME_ASSISTANT, config=saisie)

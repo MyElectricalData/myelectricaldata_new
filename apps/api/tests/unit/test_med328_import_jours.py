@@ -19,7 +19,7 @@ from .test_med285_zen_flex_types_de_jour_reprise import FakeRecorder
 PREFIXE = "med328"
 CONSO = f"{PREFIXE}:consumption_{PRM}_"
 PROD = f"{PREFIXE}:production_{PRM}"
-CATEGORIES = ("missing", "full_import", "pending", "confirmed_empty", "withheld", "erased_by_full_import")
+CATEGORIES = ("missing", "full_import", "not_written", "pending", "confirmed_empty", "withheld", "erased_by_full_import")
 
 
 def avant(n: int) -> date:

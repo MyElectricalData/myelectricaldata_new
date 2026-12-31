@@ -24,12 +24,13 @@ def avant(n: int) -> date:
 def test_rapport_immuable_et_incomplet_seulement_si_intervention_necessaire():
     rapport = module().DayReport
     vide = rapport()
-    assert astuple(vide) == ((),) * 6
+    assert astuple(vide) == ((),) * 7
     with pytest.raises(FrozenInstanceError):
         vide.missing = (avant(4),)
     assert vide.incomplete is False
     assert rapport(missing=(avant(4),)).incomplete is True
     assert rapport(full_import=(avant(5),)).incomplete is True
+    assert rapport(not_written=(avant(1),)).incomplete is True
     assert rapport(
         pending=(avant(1),), confirmed_empty=(avant(6),), withheld=(avant(7),), erased_by_full_import=(avant(8),)
     ).incomplete is False
@@ -46,23 +47,27 @@ def test_attente_de_trois_jours_prioritaire_sur_un_marqueur_vide():
     )
 
 
-def test_trou_avant_la_derniere_heure_et_suite_reprise_en_differentiel():
+def test_trou_avant_la_derniere_heure_et_jour_non_ecrit_apres_elle():
     jours = module()
     base = {avant(n) for n in range(1, 8)}
     assert jours.classify_days(
         today=AUJOURDHUI, base_days=base, producible_days=base - {avant(5), avant(2)},
         empty_days={avant(6)}, ha_days={avant(7), avant(3)},
-    ) == jours.DayReport(full_import=(avant(6), avant(4)), withheld=(avant(5), avant(2)))
+    ) == jours.DayReport(full_import=(avant(6), avant(4)), not_written=(avant(1),), withheld=(avant(5), avant(2)))
 
 
-@pytest.mark.parametrize("historique", [None, set()], ids=["lecture-impossible", "historique-vide"])
-def test_sans_historique_pas_de_conseil_d_import_complet(historique):
+@pytest.mark.parametrize(
+    "historique,non_ecrits", [(None, ()), (set(), (avant(5), avant(3), avant(1)))],
+    ids=["lecture-impossible", "historique-vide"],
+)
+def test_sans_historique_pas_de_conseil_d_import_complet(historique, non_ecrits):
+    """Home Assistant vide APRÈS un import : il a tout refusé, ce n'est pas un succès."""
     jours = module()
     base = {avant(5), avant(3), avant(2), avant(1)}
     assert jours.classify_days(
         today=AUJOURDHUI, base_days=base, producible_days=base - {avant(2)},
         empty_days=set(), ha_days=historique,
-    ) == jours.DayReport(missing=(avant(4),), withheld=(avant(2),))
+    ) == jours.DayReport(missing=(avant(4),), not_written=non_ecrits, withheld=(avant(2),))
 
 
 def test_historique_seul_avant_et_dans_la_fenetre_prioritaire_sur_attente_et_marqueur():

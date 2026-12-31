@@ -28,8 +28,11 @@ class DayReport:
 
     # Ni en base ni dans Home Assistant, sans explication
     missing: tuple[date, ...] = ()
-    # En base, absents de Home Assistant et antérieurs à sa dernière heure : seul un import Complet les y mettrait
+    # En base, absents de Home Assistant et antérieurs à sa dernière heure ou au point de reprise : seul un import Complet
+    # les y mettrait
     full_import: tuple[date, ...] = ()
+    # En base et exportables, sans aucun jour plus récent dans Home Assistant : l'import vient de les envoyer, en vain
+    not_written: tuple[date, ...] = ()
     # Absents de la base mais récents : Enedis peut encore les publier
     pending: tuple[date, ...] = ()
     # Absents de la base, confirmés sans mesure par la passerelle
@@ -41,8 +44,8 @@ class DayReport:
 
     @property
     def incomplete(self) -> bool:
-        """Vrai s'il manque vraiment des jours, ou s'il faut un import Complet"""
-        return bool(self.missing or self.full_import)
+        """Vrai s'il manque vraiment des jours, s'il faut un import Complet ou si Home Assistant a refusé des jours"""
+        return bool(self.missing or self.full_import or self.not_written)
 
 
 class LocalDays(NamedTuple):
@@ -50,6 +53,11 @@ class LocalDays(NamedTuple):
 
     base: set[date]
     confirmed_empty: set[date]
+
+
+async def read_base_days(db: AsyncSession, pdl: str, model: Any) -> set[date]:
+    """Jours en base d'un PDL, relevé quotidien ou courbe (`model` : ConsumptionData ou ProductionData)"""
+    return set((await db.execute(select(model.date).where(model.usage_point_id == pdl).distinct())).scalars())
 
 
 async def read_local_days(db: AsyncSession, pdl: str, *, has_consumption: bool) -> dict[str, LocalDays]:
@@ -68,7 +76,6 @@ async def read_local_days(db: AsyncSession, pdl: str, *, has_consumption: bool) 
 
     local_days: dict[str, LocalDays] = {}
     for data_type, model in models.items():
-        base = await db.execute(select(model.date).where(model.usage_point_id == pdl).distinct())
         empty = await db.execute(
             select(ConfirmedEmptyDay.day).where(
                 ConfirmedEmptyDay.usage_point_id == pdl,
@@ -76,7 +83,7 @@ async def read_local_days(db: AsyncSession, pdl: str, *, has_consumption: bool) 
                 ConfirmedEmptyDay.granularity == DataGranularity.DAILY.value,
             )
         )
-        local_days[data_type] = LocalDays(set(base.scalars()), set(empty.scalars()))
+        local_days[data_type] = LocalDays(await read_base_days(db, pdl, model), set(empty.scalars()))
     return local_days
 
 
@@ -87,6 +94,7 @@ def classify_days(
     producible_days: Collection[date],
     empty_days: Collection[date],
     ha_days: Collection[date] | None,
+    sent_since: date | None = None,
 ) -> DayReport:
     """Classe chaque jour, du premier jour en base (3 ans au plus) jusqu'à hier
 
@@ -96,6 +104,7 @@ def classify_days(
         producible_days: Jours pour lesquels l'exporteur produit au moins une heure
         empty_days: Jours confirmés sans mesure
         ha_days: Jours présents dans Home Assistant après l'import, None si la lecture a échoué
+        sent_since: Premier jour envoyé par un import différentiel, None si tout l'historique l'a été
     """
     present = {day for day in ha_days or () if day < today}
     # Le jour courant compte ici : une heure de ce matin suffit pour que le Différentiel ne revienne plus sur hier
@@ -104,7 +113,9 @@ def classify_days(
     if not base_days:
         return DayReport(erased_by_full_import=erased)
 
-    found: dict[str, list[date]] = {"missing": [], "full_import": [], "pending": [], "confirmed_empty": [], "withheld": []}
+    found: dict[str, list[date]] = {
+        key: [] for key in ("missing", "full_import", "not_written", "pending", "confirmed_empty", "withheld")
+    }
     day = max(min(base_days), today - timedelta(days=CONTROL_DAYS))
     while day < today:
         if day in present:
@@ -114,6 +125,11 @@ def classify_days(
                 found["withheld"].append(day)
             elif last_present is not None and day < last_present:
                 found["full_import"].append(day)
+            elif ha_days is not None:
+                # Jamais envoyé (production arrivée après coup, quand la consommation est déjà à jour) : relancer un
+                # Différentiel n'y changerait rien
+                unsent = sent_since is not None and day < sent_since
+                found["full_import" if unsent else "not_written"].append(day)
         elif day >= today - timedelta(days=PENDING_DAYS):
             found["pending"].append(day)
         elif day in empty_days:
@@ -185,6 +201,17 @@ def report_messages(
         if foreign_series:
             text += "Il effacerait aussi les séries des PDL qui ne font pas partie de cet export. "
         warnings.append(message(report.full_import, text.rstrip()))
+
+    if report.not_written:
+        warnings.append(
+            message(
+                report.not_written,
+                "{count} de {label} en base locale, mais pas enregistré"
+                + ("s" if len(report.not_written) > 1 else "")
+                + " par Home Assistant pendant cet import ({days}). Relancez un import ; si le message revient, "
+                + "consultez les journaux du client.",
+            )
+        )
 
     notices: list[str] = []
     if report.pending:

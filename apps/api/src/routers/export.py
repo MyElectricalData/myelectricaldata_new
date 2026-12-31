@@ -1088,6 +1088,7 @@ def _merge_server_keys(
     L'état reçu est ignoré ; celui en base est gardé tant que la cible (url, base) ne change pas, sinon
     retiré : la nouvelle cible reçoit alors tout l'historique au passage suivant.
     """
+    from ..services.exporters.home_assistant import energy_target
     from ..services.exporters.victoriametrics import same_target
 
     merged = _without_server_keys(received)
@@ -1101,8 +1102,13 @@ def _merge_server_keys(
     if export_type == ExportType.HOME_ASSISTANT and current.get("series_changes"):
         # Avertissement encore affiché dans la page (MED-293) : enregistrer un réglage ne le ferme pas
         merged["series_changes"] = current["series_changes"]
-    if export_type == ExportType.HOME_ASSISTANT and current.get("day_report"):
-        # Constat des jours manquants (MED-328) : seul l'import Énergie suivant le remplace
+    if (
+        export_type == ExportType.HOME_ASSISTANT
+        and current.get("day_report")
+        and energy_target(current) == energy_target(merged)
+    ):
+        # Constat des jours manquants (MED-328) : seul l'import Énergie suivant le remplace. Il ne dit rien d'un autre
+        # Home Assistant ni d'un autre préfixe, où l'import Complet qu'il conseille effacerait des séries pour rien
         merged["day_report"] = current["day_report"]
     return merged
 

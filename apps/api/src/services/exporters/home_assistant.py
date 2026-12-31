@@ -61,7 +61,7 @@ from ..regulated_tariff import (
 )
 from .analysis_period import analysis_previous_window, analysis_year_window, load_analysis_period
 from .base import BaseExporter
-from .missing_days import DayReport, LocalDays, classify_days, read_local_days, report_messages
+from .missing_days import DayReport, LocalDays, classify_days, read_base_days, read_local_days, report_messages
 from .offer_rules import (
     OfferRanges,
     OfferRule,
@@ -451,6 +451,11 @@ async def close_series_change(db: AsyncSession, config: Any, usage_point_id: str
         config.config = {**current, "series_changes": remaining}
         await db.commit()
     return remaining
+
+
+def energy_target(config: dict[str, Any]) -> tuple[str, str]:
+    """Où l'import Énergie écrit : l'adresse de Home Assistant et le préfixe des séries"""
+    return (config.get("ha_url") or "").rstrip("/"), config.get("statistic_id_prefix", "myelectricaldata")
 
 
 def has_missing_days(config: dict[str, Any] | None) -> bool:
@@ -5076,7 +5081,12 @@ class HomeAssistantExporter(BaseExporter):
         """
         prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
         tz_paris = ZoneInfo("Europe/Paris")
-        listing = await self.list_statistics(prefix)
+        try:
+            async with asyncio.timeout(self._HISTORY_TIMEOUT_S):
+                listing = await self.list_statistics(prefix)
+        except TimeoutError:
+            logger.warning("[HA-WS] Séries de Home Assistant illisibles pour le contrôle des jours : délai dépassé")
+            return None
         if not listing.get("success"):
             return None
         self._foreign_series = any(
@@ -5098,10 +5108,12 @@ class HomeAssistantExporter(BaseExporter):
             return exported
         try:
             async with self._ws_connect() as ws:
-                await ws.recv()  # auth_required
-                await ws.send(json.dumps({"type": "auth", "access_token": self.config.get("ha_token")}))
-                if json.loads(await ws.recv()).get("type") != "auth_ok":
-                    return None
+                # open_timeout ne couvre que l'ouverture : un serveur muet retiendrait l'import
+                async with asyncio.timeout(self._WS_TEST_TIMEOUT_S):
+                    await ws.recv()  # auth_required
+                    await ws.send(json.dumps({"type": "auth", "access_token": self.config.get("ha_token")}))
+                    if json.loads(await ws.recv()).get("type") != "auth_ok":
+                        return None
                 for msg_id, ids in enumerate(ids_by_pdl.values(), start=1):
                     response = await self._ws_send_and_receive(
                         ws,
@@ -5152,16 +5164,11 @@ class HomeAssistantExporter(BaseExporter):
         """Jours d'une série produite par l'exporteur (`start` à l'heure de Paris)"""
         return {date.fromisoformat(day) for day in {stat["start"][:10] for stat in stats}}
 
-    async def _producible_consumption_days(
-        self, db: AsyncSession, pdl: str, produced: set[date], since: datetime | None, absent: set[date]
-    ) -> set[date]:
-        """Parmi les jours `absent` de Home Assistant et ceux de l'import, ceux que l'exporteur sait produire
+    async def _full_import_consumption_days(self, db: AsyncSession, pdl: str) -> set[date]:
+        """Jours de consommation qu'un import Complet écrirait
 
-        Un import différentiel ne calcule que les heures depuis `since`. Tout n'est relu que si un jour plus ancien
-        manque, et depuis le début : un trou du calendrier arrête l'export pour tous les jours qui le suivent.
+        Relus depuis le début : un trou du calendrier arrête l'export pour tous les jours qui le suivent.
         """
-        if since is None or not any(day < since.date() for day in absent):
-            return produced
         # Relecture de contrôle : ses avertissements de calendrier sont ceux de l'import, déjà donnés
         warnings, self._export_warnings = self._export_warnings, []
         try:
@@ -5185,7 +5192,20 @@ class HomeAssistantExporter(BaseExporter):
             await self._fill_day_report(db, results, exported, checks)
         except Exception as e:
             logger.exception("[HA-WS] Contrôle des jours manquants en échec")
-            self._warn(f"Vérification des jours manquants impossible : {e}")
+            message = f"Vérification des jours manquants impossible : {e}"
+            self._warn(message)
+            results.update(incomplete=True, notices=[], day_report={"warnings": [message], "notices": []})
+
+    def _days_in_ha(self, exported: dict[str, set[date]], data_type: str, pdl: str) -> set[date]:
+        """Jours d'un PDL dans Home Assistant après l'import, toutes séries confondues"""
+        series = f"{self.config.get('statistic_id_prefix', 'myelectricaldata')}:{data_type}_{pdl}"
+        return {
+            day
+            for source in (exported, self._accepted_days)
+            for stat_id, stat_days in source.items()
+            if stat_id == series or stat_id.startswith(f"{series}_")
+            for day in stat_days
+        }
 
     async def _fill_day_report(
         self,
@@ -5204,7 +5224,9 @@ class HomeAssistantExporter(BaseExporter):
 
         `checks` : par PDL, (jours en base, jours produits par l'import, date depuis laquelle la base a été relue).
         """
-        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        from ...models.client_mode import ProductionData
+
+        today = self._now().date()
         unverified: list[str] = []
         if exported is None:
             unverified.append(
@@ -5212,35 +5234,49 @@ class HomeAssistantExporter(BaseExporter):
                 "panneau Énergie n'ont pas pu être recherchés"
             )
         reports: dict[str, dict[str, DayReport]] = {}
+        # Jours d'avant la relecture supposés exportables, faute d'absent : à recalculer avant de conseiller un Complet
+        assumed: dict[str, tuple[LocalDays, set[date]]] = {}
         for pdl, (local_days, produced, since) in checks.items():
             if local_days is None:
                 unverified.append(f"{pdl} : vérification des jours manquants impossible, base locale illisible")
                 continue
             reports[pdl] = {}
             for data_type, days in local_days.items():
-                in_ha: set[date] | None = None
-                if exported is not None:
-                    series = f"{prefix}:{data_type}_{pdl}"
-                    in_ha = {
-                        day
-                        for source in (exported, self._accepted_days)
-                        for stat_id, stat_days in source.items()
-                        if stat_id == series or stat_id.startswith(f"{series}_")
-                        for day in stat_days
-                    }
+                in_ha = None if exported is None else self._days_in_ha(exported, data_type, pdl)
                 producible = days.base
                 if data_type == "consumption":
-                    # Historique illisible : les jours d'avant la relecture sont supposés exportés
-                    absent = days.base - in_ha if in_ha is not None else set()
-                    producible = await self._producible_consumption_days(db, pdl, produced, since, absent)
-                    if producible is produced and since is not None:
-                        producible = produced | {day for day in days.base if day < since.date()}
+                    producible = produced
+                    if since is not None:
+                        # Un Différentiel ne calcule que les heures depuis `since`
+                        older = {day for day in days.base if day < since.date()}
+                        if in_ha is None or older <= in_ha:
+                            producible = produced | older
+                            if in_ha is not None:
+                                assumed[pdl] = (days, in_ha)
+                        else:
+                            producible = await self._full_import_consumption_days(db, pdl)
                 reports[pdl][data_type] = classify_days(
-                    today=self._now().date(), base_days=days.base, producible_days=producible,
-                    empty_days=days.confirmed_empty, ha_days=in_ha,
+                    today=today, base_days=days.base, producible_days=producible,
+                    empty_days=days.confirmed_empty, ha_days=in_ha, sent_since=since.date() if since else None,
                 )
 
-        total_erased = sum(len(r.erased_by_full_import) for by_type in reports.values() for r in by_type.values())
+        # Un Complet va être conseillé : compter tout ce qu'il effacerait sans pouvoir le réécrire
+        lost_production = 0
+        if exported is not None and any(r.full_import for by_type in reports.values() for r in by_type.values()):
+            for pdl, (days, in_ha) in assumed.items():
+                reports[pdl]["consumption"] = classify_days(
+                    today=today, base_days=days.base,
+                    producible_days=await self._full_import_consumption_days(db, pdl),
+                    empty_days=days.confirmed_empty, ha_days=in_ha,
+                )
+            for pdl, by_type in reports.items():
+                # Production d'un PDL qui n'en a plus : pas contrôlée, mais effacée comme les autres
+                if "production" not in by_type and (old := self._days_in_ha(exported, "production", pdl)):
+                    lost_production += len(old - await read_base_days(db, pdl, ProductionData))
+
+        total_erased = lost_production + sum(
+            len(r.erased_by_full_import) for by_type in reports.values() for r in by_type.values()
+        )
         warnings: list[str] = [*unverified]
         notices: list[str] = []
         for pdl, by_type in reports.items():
