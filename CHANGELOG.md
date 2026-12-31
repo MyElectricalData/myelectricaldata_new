@@ -1,5 +1,21 @@
 # Changelog
 
+## [2.73.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.72.0...2.73.0) (2026-12-31)
+
+### Features
+
+* **api:** MED-300 / colonnes de source des prix et reprise du Tarif Bleu et de Tempo ([83676f4](https://github.com/MyElectricalData/myelectricaldata_new/commit/83676f44c3c07b593bd4db967d99906aa88b517b))
+* **api:** MED-300 / empreinte des grilles EDF passées, archives relues à l'identique ([519a3dd](https://github.com/MyElectricalData/myelectricaldata_new/commit/519a3dd4bf8e8123edd15128b729e0bab1952fe9))
+* **api:** MED-300 / source de chaque prix dans le catalogue, les scrapers, les contributions et la synchro ([a86f788](https://github.com/MyElectricalData/myelectricaldata_new/commit/a86f788b89c2b8684ad18a7818c9e8761a458bbf))
+* **web:** MED-300 / lecture déclarée et page de l'offre montrées au relecteur ([5998013](https://github.com/MyElectricalData/myelectricaldata_new/commit/5998013b1e5c6d15c2c9d23e504366be7c9c2f2a))
+
+### Bug Fixes
+
+* **api:** MED-300 / la migration de la source suit celle des annonces (MED-317) ([23e26dc](https://github.com/MyElectricalData/myelectricaldata_new/commit/23e26dcb825ccd2178e695186e8c19ee22d8655d))
+* **api:** MED-300 / la source ne suit jamais un prix qu'elle ne prouve pas ([90db975](https://github.com/MyElectricalData/myelectricaldata_new/commit/90db975473075920c23b7d42d21908d876dccaac))
+* **demo:** MED-323 / date les pics de puissance et aligne le contrat de secours ([9b0ed13](https://github.com/MyElectricalData/myelectricaldata_new/commit/9b0ed13531c8f2ea301441c0fb0ecc7efa8ac214))
+* **demo:** MED-323 / rend les mesures du compte démo aux unités réelles d'Enedis ([e032592](https://github.com/MyElectricalData/myelectricaldata_new/commit/e032592ffd957cb8302e714d5cd20b6977822fde))
+
 ## [2.72.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.3...2.72.0) (2026-12-31)
 
 ### Features
