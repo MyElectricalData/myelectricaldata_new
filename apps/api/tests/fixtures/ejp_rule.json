@@ -1,0 +1,97 @@
+[
+  {
+    "name": "Jour EJP à 6 h 30, dernière demi-heure normale",
+    "calendar": {"2025-12-01": false, "2025-12-02": true},
+    "day": "2025-12-02", "hour": 6, "minute": 30, "duration": 30, "normal_share": 1
+  },
+  {
+    "name": "Jour EJP à 7 h, début de la pointe",
+    "calendar": {"2025-12-01": false, "2025-12-02": true},
+    "day": "2025-12-02", "hour": 7, "minute": 0, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "Jour EJP à 23 h 30, encore en pointe",
+    "calendar": {"2025-12-01": false, "2025-12-02": true},
+    "day": "2025-12-02", "hour": 23, "minute": 30, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "Jour EJP de 6 h 30 à 7 h 30, moitié normale",
+    "calendar": {"2025-12-01": false, "2025-12-02": true},
+    "day": "2025-12-02", "hour": 6, "minute": 30, "duration": 60, "normal_share": 0.5
+  },
+  {
+    "name": "Lendemain d'un jour EJP à minuit, la pointe continue",
+    "calendar": {"2025-12-02": true, "2025-12-03": false},
+    "day": "2025-12-03", "hour": 0, "minute": 0, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "Lendemain d'un jour EJP à 0 h 30, dernière demi-heure de pointe",
+    "calendar": {"2025-12-02": true, "2025-12-03": false},
+    "day": "2025-12-03", "hour": 0, "minute": 30, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "Lendemain d'un jour EJP à 1 h, retour aux heures normales",
+    "calendar": {"2025-12-02": true, "2025-12-03": false},
+    "day": "2025-12-03", "hour": 1, "minute": 0, "duration": 30, "normal_share": 1
+  },
+  {
+    "name": "Deux jours EJP consécutifs, pointe de la veille à 0 h 30",
+    "calendar": {"2025-12-02": true, "2025-12-03": true},
+    "day": "2025-12-03", "hour": 0, "minute": 30, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "Deux jours EJP consécutifs, les six heures entre les pointes sont normales",
+    "calendar": {"2025-12-02": true, "2025-12-03": true},
+    "day": "2025-12-03", "hour": 1, "minute": 0, "duration": 360, "normal_share": 1
+  },
+  {
+    "name": "Deux jours EJP consécutifs, nouvelle pointe à 7 h",
+    "calendar": {"2025-12-02": true, "2025-12-03": true},
+    "day": "2025-12-03", "hour": 7, "minute": 0, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "1er avril à 0 h 30, pointe du 31 mars",
+    "calendar": {"2026-03-31": true},
+    "day": "2026-04-01", "hour": 0, "minute": 30, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "1er avril à 1 h, fin de la dernière pointe de la saison",
+    "calendar": {"2026-03-31": true},
+    "day": "2026-04-01", "hour": 1, "minute": 0, "duration": 30, "normal_share": 1
+  },
+  {
+    "name": "1er avril inconnu toute la journée si le 31 mars manque",
+    "calendar": {},
+    "day": "2026-04-01", "hour": 12, "minute": 0, "duration": 30, "normal_share": null
+  },
+  {
+    "name": "1er novembre à 0 h 30, heure normale sans le 31 octobre",
+    "calendar": {"2025-11-01": true},
+    "day": "2025-11-01", "hour": 0, "minute": 30, "duration": 30, "normal_share": 1
+  },
+  {
+    "name": "1er novembre à 7 h, première pointe possible",
+    "calendar": {"2025-11-01": true},
+    "day": "2025-11-01", "hour": 7, "minute": 0, "duration": 30, "normal_share": 0
+  },
+  {
+    "name": "En juillet, heures normales sans calendrier",
+    "calendar": {},
+    "day": "2025-07-15", "hour": 10, "minute": 0, "duration": 30, "normal_share": 1
+  },
+  {
+    "name": "Jour d'hiver ordinaire après une veille ordinaire",
+    "calendar": {"2025-11-30": false, "2025-12-01": false},
+    "day": "2025-12-01", "hour": 10, "minute": 0, "duration": 30, "normal_share": 1
+  },
+  {
+    "name": "Jour d'hiver absent, même le créneau de 6 h est inconnu",
+    "calendar": {"2025-12-01": false},
+    "day": "2025-12-02", "hour": 6, "minute": 0, "duration": 30, "normal_share": null
+  },
+  {
+    "name": "Veille d'hiver absente, même la pointe du jour est inconnue",
+    "calendar": {"2025-12-02": true},
+    "day": "2025-12-02", "hour": 10, "minute": 0, "duration": 30, "normal_share": null
+  }
+]
