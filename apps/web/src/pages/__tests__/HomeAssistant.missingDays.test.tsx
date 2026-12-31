@@ -3,6 +3,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { exportApi } from '@/api/export'
 import type { ExportConfig, ExportRunCompleteEvent } from '@/api/export'
+import { toast } from '@/stores/notificationStore'
 import HomeAssistant from '../HomeAssistant'
 
 vi.mock('@/api/export', () => ({
@@ -104,6 +105,35 @@ describe('Jours manquants du panneau Énergie', () => {
     for (const message of [...ancien.warnings, ...ancien.notices]) {
       expect(encadre).not.toHaveTextContent(message)
     }
+  })
+
+  it('replie les informations quand aucun jour n’est à traiter', async () => {
+    const seul = { ...config, config: { ...reglages, day_report: { ...ancien, warnings: [] } } }
+    vi.mocked(exportApi.getConfig).mockResolvedValue(ok(seul))
+    afficherPage()
+    const ligne = await screen.findByText(/sans action de votre part/)
+    expect(ligne.closest('details')).not.toHaveAttribute('open')
+    expect(ligne.closest('details')).toHaveTextContent(ancien.notices[0])
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+
+  it('un import seul incomplet ne s’annonce pas comme réussi et met à jour l’encadré', async () => {
+    vi.mocked(exportApi.importHAStatisticsWithProgress).mockImplementation((_id, _c, _d, _t, _i, _p, terminer) => {
+      terminer({
+        success: true, message: 'Import terminé', consumption: 24, cost: 24, production: 0, errors: [],
+        warnings: ['autre avertissement', ...nouveau.warnings], notices: nouveau.notices, incomplete: true, day_report: nouveau,
+      })
+      return {} as EventSource
+    })
+    afficherPage()
+    expect(await screen.findByRole('status')).toHaveTextContent(ancien.warnings[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Importer les statistiques' }))
+    expect(screen.getByRole('status')).toHaveTextContent(nouveau.warnings[0])
+    expect(toast.success).not.toHaveBeenCalled()
+    // Le constat est dans l'encadré : seul l'autre avertissement garde sa notification
+    expect(vi.mocked(toast.warning).mock.calls.map(([texte]) => texte)).toEqual([
+      expect.stringContaining('Import incomplet'), 'autre avertissement',
+    ])
   })
 
   it('retire le constat précédent quand le nouvel import ne signale plus aucun jour', async () => {

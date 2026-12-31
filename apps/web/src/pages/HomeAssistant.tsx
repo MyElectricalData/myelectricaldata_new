@@ -15,7 +15,9 @@ import {
   ExportConfig,
   ExportConfigCreate,
   HomeAssistantConfig,
+  HAImportDays,
   HAImportProgressEvent,
+  HADayReport,
   ExportRunProgressEvent,
   ExportRunCompleteEvent,
   ExportRunEDProgressEvent,
@@ -351,9 +353,20 @@ export default function HomeAssistant() {
   const addSeriesChanges = (changes?: Record<string, string>) => {
     if (changes) setSeriesChanges((prev) => ({ ...prev, ...changes }))
   }
+  // Jours manquants du panneau Énergie : constat du dernier import, gardé par le serveur (MED-328, #302)
+  const [dayReport, setDayReport] = useState<HADayReport | null>(null)
+  const replaceDayReport = (result?: HAImportDays) => {
+    // Import absent ou en échec : pas de nouveau constat, l'ancien reste vrai
+    if (result?.day_report) setDayReport(result.day_report)
+  }
+  const dayWarnings = dayReport?.warnings ?? []
+  const dayNotices = dayReport?.notices ?? []
+
   // Déjà affichés dans leur encadré : pas une seconde fois parmi les avertissements de l'import
-  const otherWarnings = (warnings?: string[], changes?: Record<string, string>) =>
-    (warnings ?? []).filter((warning) => !Object.values(changes ?? {}).includes(warning))
+  const otherWarnings = (result?: HAImportDays & { warnings?: string[]; series_changes?: Record<string, string> }) => {
+    const shown = [...Object.values(result?.series_changes ?? {}), ...(result?.day_report?.warnings ?? [])]
+    return (result?.warnings ?? []).filter((warning) => !shown.includes(warning))
+  }
 
   // Run export modal state
   const [runModalOpen, setRunModalOpen] = useState(false)
@@ -508,6 +521,7 @@ export default function HomeAssistant() {
       const cfg = fullConfig.config as HomeAssistantConfig
       if (cfg) {
         setSeriesChanges(cfg.series_changes ?? {})
+        setDayReport(cfg.day_report ?? null)
         // MQTT config
         setMqttBroker(cfg.mqtt_broker || '')
         setMqttPort(cfg.mqtt_port || 1883)
@@ -652,6 +666,7 @@ export default function HomeAssistant() {
       (result) => {
         setRunComplete(result)
         addSeriesChanges(result.energy_dashboard?.series_changes)
+        replaceDayReport(result.energy_dashboard)
         queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       },
       (error) => setRunError(error),
@@ -803,6 +818,34 @@ export default function HomeAssistant() {
         </div>
       ))}
 
+      {/* Jours manquants du panneau Énergie : suit le dernier import, donc sans bouton Fermer. Hier est souvent en
+          attente chez Enedis : sans jour à traiter, une simple ligne repliée */}
+      {energyExportEnabled && dayWarnings.length > 0 && (
+        <div
+          role="status"
+          className="mb-4 flex items-start gap-3 p-4 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-700 dark:text-amber-300"
+        >
+          <AlertCircle size={18} className="mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
+          <div className="flex-1 min-w-0 break-words space-y-1">
+            <p className="font-medium">Le panneau Énergie est incomplet</p>
+            {dayWarnings.map((warning) => (
+              <p key={warning}>{warning}</p>
+            ))}
+            {dayNotices.map((notice) => (
+              <p key={notice} className="text-xs">{notice}</p>
+            ))}
+          </div>
+        </div>
+      )}
+      {energyExportEnabled && dayWarnings.length === 0 && dayNotices.length > 0 && (
+        <details className="mb-4 text-sm text-gray-500 dark:text-gray-400">
+          <summary className="cursor-pointer">Jours absents du panneau Énergie, sans action de votre part</summary>
+          {dayNotices.map((notice) => (
+            <p key={notice} className="mt-1 pl-4 text-xs break-words">{notice}</p>
+          ))}
+        </details>
+      )}
+
       {/* Main Card */}
       <div className="bg-white dark:bg-gray-800 rounded-xl shadow-md border border-gray-300 dark:border-gray-700 p-6">
         {/* Status Header */}
@@ -834,6 +877,11 @@ export default function HomeAssistant() {
                   Dernier export: {new Date(existingConfig.last_export_at).toLocaleString('fr-FR')}
                   {existingConfig.last_export_status === 'success' && (
                     <CheckCircle size={14} className="text-green-500" />
+                  )}
+                  {existingConfig.last_export_status === 'partial' && (
+                    <span title="Dernier export incomplet">
+                      <AlertCircle size={14} className="text-amber-500" />
+                    </span>
                   )}
                   {existingConfig.last_export_status === 'failed' && (
                     <AlertCircle size={14} className="text-red-500" />
@@ -1678,11 +1726,16 @@ export default function HomeAssistant() {
                     setImportingStats(false)
                     setImportProgress(null)
                     addSeriesChanges(result.series_changes)
+                    replaceDayReport(result)
+                    queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
                     if (result.success) {
-                      toast.success(
-                        `Import réussi : ${result.consumption} conso, ${result.cost} coût, ${result.production} prod`
-                      )
-                      otherWarnings(result.warnings, result.series_changes).forEach((warning) => toast.warning(warning, { duration: 0 }))
+                      const counts = `${result.consumption} conso, ${result.cost} coût, ${result.production} prod`
+                      if (result.incomplete) {
+                        toast.warning(`Import incomplet, voir les jours en haut de la page : ${counts}`)
+                      } else {
+                        toast.success(`Import réussi : ${counts}`)
+                      }
+                      otherWarnings(result).forEach((warning) => toast.warning(warning, { duration: 0 }))
                     } else {
                       toast.error(result.message || 'Erreur lors de l\'import')
                     }
@@ -1833,10 +1886,17 @@ export default function HomeAssistant() {
             {/* Résultat final */}
             {runComplete && (
               <div className="space-y-3">
-                <div className="flex items-center gap-2 text-green-600 dark:text-green-400">
-                  <CheckCircle size={20} />
-                  <span className="font-medium">{runComplete.message}</span>
-                </div>
+                {runComplete.energy_dashboard?.incomplete ? (
+                  <div className="flex items-center gap-2 text-amber-600 dark:text-amber-400">
+                    <AlertCircle size={20} />
+                    <span className="font-medium">Export incomplet</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-green-600 dark:text-green-400">
+                    <CheckCircle size={20} />
+                    <span className="font-medium">{runComplete.message}</span>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-3 p-3 bg-gray-50 dark:bg-gray-900/30 rounded-lg text-sm">
                   <div>
                     <span className="text-gray-500 dark:text-gray-400">Tempo</span>
@@ -1879,10 +1939,15 @@ export default function HomeAssistant() {
                     </div>
                   </div>
                 )}
-                {otherWarnings(runComplete.energy_dashboard?.warnings, runComplete.energy_dashboard?.series_changes).length > 0 && (
+                {(runComplete.energy_dashboard?.day_report?.warnings ?? []).map((warning) => (
+                  <p key={warning} className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-xs text-amber-700 dark:text-amber-300 break-words">
+                    {warning}
+                  </p>
+                ))}
+                {otherWarnings(runComplete.energy_dashboard).length > 0 && (
                   <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm">
                     <p className="font-medium text-amber-700 dark:text-amber-300 mb-1">Avertissements :</p>
-                    {otherWarnings(runComplete.energy_dashboard?.warnings, runComplete.energy_dashboard?.series_changes).map((warning, i) => (
+                    {otherWarnings(runComplete.energy_dashboard).map((warning, i) => (
                       <p key={i} className="text-amber-600 dark:text-amber-400 text-xs">{warning}</p>
                     ))}
                   </div>
