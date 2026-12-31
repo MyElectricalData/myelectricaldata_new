@@ -156,7 +156,9 @@ describe('Jours manquants du panneau Énergie', () => {
   })
 
   it('relit le constat après un enregistrement : une autre destination n’a pas l’alerte de l’ancienne', async () => {
-    vi.mocked(exportApi.updateConfig).mockResolvedValue(ok(config))
+    vi.mocked(exportApi.updateConfig).mockResolvedValue(
+      ok({ id: config.id, name: config.name, export_type: config.export_type, is_enabled: true, message: 'Enregistré' }),
+    )
     afficherPage()
     expect(await screen.findByRole('status')).toHaveTextContent(ancien.warnings[0])
     // Le serveur a retiré le constat : l'adresse ou le préfixe a changé
