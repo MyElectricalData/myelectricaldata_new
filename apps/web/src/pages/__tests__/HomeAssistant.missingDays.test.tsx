@@ -1,0 +1,117 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { exportApi } from '@/api/export'
+import type { ExportConfig, ExportRunCompleteEvent } from '@/api/export'
+import HomeAssistant from '../HomeAssistant'
+
+vi.mock('@/api/export', () => ({
+  exportApi: {
+    listConfigs: vi.fn(),
+    getConfig: vi.fn(),
+    readMetrics: vi.fn(),
+    runExportWithProgress: vi.fn(),
+    importHAStatisticsWithProgress: vi.fn(),
+    dismissSeriesChange: vi.fn(),
+  },
+}))
+vi.mock('@/api/pdl', () => ({ pdlApi: { list: vi.fn().mockResolvedValue({ success: true, data: [] }) } }))
+vi.mock('@/stores/notificationStore', () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}))
+
+const PDL = '99999999999991'
+const DATE = '2026-12-28T12:00:00Z'
+const ancien = {
+  at: DATE,
+  warnings: [
+    `${PDL} : il manque 2 jours de consommation du 08/12/2026 au 09/12/2026`,
+    `${PDL} : un import Complet rétablirait 1 jour de production le 10/12/2026`,
+  ],
+  notices: [
+    `${PDL} : 1 jour de consommation en attente le 27/12/2026`,
+    `${PDL} : 1 jour de production sans mesure le 11/12/2026`,
+  ],
+}
+const nouveau = {
+  warnings: [`${PDL} : il manque 1 jour de consommation le 15/12/2026`],
+  notices: [`${PDL} : 1 jour de production en attente le 26/12/2026`],
+}
+const reglages = { mqtt_enabled: false, energy_enabled: true, ha_url: 'http://ha.invalid', ha_token: 'jeton' }
+const config: ExportConfig = {
+  id: 'ha-1', name: 'Maison', export_type: 'home_assistant',
+  config: reglages,
+  is_enabled: true, export_consumption: true, export_production: true, export_detailed: true,
+  export_interval_minutes: 30, export_count: 1, last_export_at: DATE, last_export_status: 'partial',
+}
+const ok = <T,>(data: T) => ({ success: true as const, data, timestamp: DATE })
+
+function afficherPage() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
+  render(<QueryClientProvider client={client}><HomeAssistant /></QueryClientProvider>)
+}
+
+function simulerExport(constat: typeof nouveau) {
+  const energie = {
+    success: true, consumption: 24, cost: 24, production: 0,
+    warnings: constat.warnings, notices: constat.notices,
+    incomplete: constat.warnings.length > 0, day_report: constat,
+  }
+  const fin: ExportRunCompleteEvent = {
+    success: true, message: 'Export terminé', consumption: 0, production: 0, tempo: 0, ecowatt: 0, linky_card: 0,
+    energy_dashboard: energie,
+  }
+  vi.mocked(exportApi.runExportWithProgress).mockImplementation((_id, _progression, terminer) => {
+    terminer(fin)
+    return {} as EventSource
+  })
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  vi.mocked(exportApi.listConfigs).mockResolvedValue(ok({ configs: [config], count: 1 }))
+  const detail = { ...config, config: { ...reglages, day_report: ancien } }
+  vi.mocked(exportApi.getConfig).mockResolvedValue(ok(detail))
+})
+
+describe('Jours manquants du panneau Énergie', () => {
+  it('affiche toutes les alertes et informations enregistrées sans bouton de fermeture', async () => {
+    afficherPage()
+    const encadre = await screen.findByRole('status')
+    for (const message of [...ancien.warnings, ...ancien.notices]) {
+      expect(encadre).toHaveTextContent(message)
+    }
+    expect(within(encadre).queryByRole('button')).not.toBeInTheDocument()
+  })
+
+  it('signale le dernier export partiel par une icône avec un titre accessible', async () => {
+    afficherPage()
+    expect(await screen.findByTitle('Dernier export incomplet')).toBeInTheDocument()
+  })
+
+  it('annonce un export incomplet dans la modale et remplace le constat de la page', async () => {
+    simulerExport(nouveau)
+    afficherPage()
+    expect(await screen.findByRole('status')).toHaveTextContent(ancien.warnings[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Exécuter' }))
+    expect(await screen.findByText('Export incomplet')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Fermer' }))
+    expect(screen.queryByText('Export incomplet')).not.toBeInTheDocument()
+    const encadre = screen.getByRole('status')
+    for (const message of [...nouveau.warnings, ...nouveau.notices]) {
+      expect(encadre).toHaveTextContent(message)
+    }
+    for (const message of [...ancien.warnings, ...ancien.notices]) {
+      expect(encadre).not.toHaveTextContent(message)
+    }
+  })
+
+  it('retire le constat précédent quand le nouvel import ne signale plus aucun jour', async () => {
+    simulerExport({ warnings: [], notices: [] })
+    afficherPage()
+    expect(await screen.findByRole('status')).toHaveTextContent(ancien.warnings[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Exécuter' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Fermer' }))
+    expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  })
+})
