@@ -38,10 +38,11 @@ Si vous avez modifié les données, ajoutez par exemple « données modifiées �
 Cette licence ne porte que sur les droits que nous détenons. Nous ne pouvons pas garantir ceux de chaque fournisseur ni
 d'autres tiers.
 
-Les prix viennent des grilles publiées par les fournisseurs, relevées par le projet ou par ses contributeurs. Les tarifs
-réglementés (Tarif Bleu et Tempo) sont repris des grilles d'EDF, qui ne déclare pas de licence pour elles.
+La plupart des prix ont été relevés dans les grilles publiées par les fournisseurs, par le projet ou par ses
+contributeurs. Les tarifs réglementés (Tarif Bleu et Tempo) sont repris des grilles d'EDF, qui ne déclare pas de licence
+pour elles.
 
-L'origine de chaque prix n'est pas toujours connue : quand elle l'est, les champs `source_url`, `source_read_on` et
-`source_sha256` de l'offre l'indiquent. Quand ils sont à `null`, elle n'est pas documentée dans ces champs.
+L'origine de chaque prix n'est pas toujours connue. Les champs `source_url`, `source_read_on` et `source_sha256` d'une
+offre indiquent où son prix a été lu ; à `null`, sa source n'y est pas documentée.
 
 Les données sont fournies en l'état, sans garantie d'exactitude ni de mise à jour. Seule la grille du fournisseur fait foi.
