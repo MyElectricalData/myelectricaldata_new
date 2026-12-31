@@ -181,6 +181,16 @@ class SyncScheduler:
             next_run_time=_startup_run_time(),  # Run au démarrage
         )
 
+        # EJP : la passerelle relit EDF chaque heure, un jour nouveau par jour de saison
+        self._scheduler.add_job(
+            self._run_ejp_sync,
+            trigger=CronTrigger(minute="*/15", hour="6-23", jitter=FREQUENT_GATEWAY_JITTER_SECONDS),
+            id="sync_ejp",
+            name="Sync EJP calendar from gateway",
+            replace_existing=True,
+            next_run_time=_startup_run_time(),  # Run au démarrage
+        )
+
         # Add EcoWatt sync jobs
         # 1. Daily at 17h00 - RTE updates J+3 around 17h
         self._scheduler.add_job(
@@ -687,6 +697,28 @@ class SyncScheduler:
 
         except Exception as e:
             logger.error(f"[SCHEDULER] Zen Flex sync failed: {e}", exc_info=True)
+
+    async def _run_ejp_sync(self) -> None:
+        """Synchro EJP si un PDL en EJP s'en sert et qu'un jour de saison manque (aucun appel d'avril à octobre)"""
+        try:
+            from .models.database import async_session_maker
+            from .services import calendar_demand
+            from .services.edf_zen_flex import paris_today
+            from .services.sync import SyncService
+
+            async with async_session_maker() as db:
+                if not await calendar_demand.ejp_needed(db):
+                    self._log_calendar_skip("EJP")
+                    return
+                self._calendar_skip_logged.discard("EJP")
+                if await calendar_demand.ejp_up_to_date(db, paris_today()):
+                    return
+                sync_result = await SyncService(db).sync_ejp()
+                if sync_result["errors"]:
+                    logger.warning(f"[SCHEDULER] EJP sync completed with errors: {sync_result['errors']}")
+
+        except Exception as e:
+            logger.error(f"[SCHEDULER] EJP sync failed: {e}", exc_info=True)
 
     async def _run_ecowatt_sync(self) -> None:
         """Run EcoWatt sync job (unconditional)

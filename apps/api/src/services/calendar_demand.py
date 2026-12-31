@@ -1,10 +1,10 @@
-"""Calendriers Tempo et Zen Flex à la demande (issue #272)
+"""Calendriers Tempo, Zen Flex et EJP à la demande (issue #272)
 
 Mode client : les jobs planifiés ne synchronisent un calendrier depuis la passerelle que si un
 lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo,
-en Pointe Mobile ou en Zen Flex, même inactif s'il est encore exporté vers Home Assistant). Les pages du client
-(Tempo, Zen Flex, Simulateur, Conso en euros) lisent la base locale par GET /tempo/days et
-/zen-flex/days : ces routes appellent refresh_for_read, qui rattrape le calendrier au plus une fois
+en Pointe Mobile, en Zen Flex ou en EJP, même inactif s'il est encore exporté vers Home Assistant). Les pages du client
+(Tempo, Zen Flex, Simulateur, Conso) lisent la base locale par GET /tempo/days, /zen-flex/days
+et /ejp/days : ces routes appellent refresh_for_read, qui rattrape le calendrier au plus une fois
 par heure, en tâche de fond, et ne fait attendre la page que READ_REFRESH_WAIT secondes au plus (le
 Simulateur calcule une seule fois sur la réponse).
 
@@ -25,16 +25,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ..models import PDL, EnergyOffer, EnergyProvider, ExportConfig, ExportType
 from ..models.client_mode import ConsumptionData, ContractData
 from ..models.database import async_session_maker
+from ..models.ejp_day import EjpDay
 from ..models.tempo_day import TempoDay
 from ..models.zen_flex_day import ZenFlexDay
+from .edf_ejp import missing_ejp_days
 from .edf_zen_flex import OFFER_START
 from .custom_offers import is_custom_provider
+from .exporters.ejp_rule import is_ejp
 from .exporters.offer_rules import has_mobile_peak, offer_rule_of
 from .exporters.tariff import effective_option, is_tempo, is_zen_flex_offer
 
 logger = logging.getLogger(__name__)
 
-CalendarKind = Literal["tempo", "zen_flex"]
+CalendarKind = Literal["tempo", "zen_flex", "ejp"]
 
 PARIS = ZoneInfo("Europe/Paris")
 READ_REFRESH_MIN_INTERVAL = timedelta(hours=1)
@@ -87,12 +90,13 @@ async def _active_pdl_offers(db: AsyncSession) -> list[tuple[str | None, str | N
 
 
 async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: CalendarKind) -> bool:
-    """Un export Home Assistant activé lit-il un PDL en Tempo (ou en Zen Flex), même inactif ? (MED-286)
+    """Un export Home Assistant activé lit-il un PDL en Tempo (en Zen Flex, en EJP), même inactif ? (MED-286)
 
     Sans couleur ni type de jour connu, l'export d'un tel PDL s'arrête : sans cette règle, un PDL inactif
     encore exporté resterait bloqué. Mêmes PDL que l'export planifié (ceux de la config, sinon ceux qui ont
     des relevés) et même tarif que l'exporteur (cf. _get_pdl_contract_info) : pour Tempo, l'option effective
-    (tariff.effective_option) ou l'option Pointe Mobile ; pour Zen Flex, l'offre choisie seule.
+    (tariff.effective_option) ou l'option Pointe Mobile ; pour l'EJP, l'option effective ; pour Zen Flex, l'offre
+    choisie seule.
     """
     rows = (await db.execute(
         select(ExportConfig.config, ExportConfig.usage_point_ids)
@@ -115,17 +119,16 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
         .where(PDL.has_consumption.is_not(False))
     )).all()
     mobile_peak = await _mobile_peak_offers(db) if kind == "tempo" else set()
-    readers = {
-        pdl
-        for pdl, option, offer_type, offer_name, provider_id, contract_option, offer_id in pdls
-        if (
-            offer_id in mobile_peak or is_tempo(effective_option(
-                option, offer_type, contract_option, custom_offer=is_custom_provider(provider_id)
-            ))
-            if kind == "tempo"
-            else is_zen_flex_offer(offer_type, offer_name)
-        )
-    }
+    readers = set()
+    for pdl, option, offer_type, offer_name, provider_id, contract_option, offer_id in pdls:
+        effective = effective_option(option, offer_type, contract_option, custom_offer=is_custom_provider(provider_id))
+        reads = {
+            "tempo": offer_id in mobile_peak or is_tempo(effective),
+            "zen_flex": is_zen_flex_offer(offer_type, offer_name),
+            "ejp": is_ejp(effective),
+        }
+        if reads[kind]:
+            readers.add(pdl)
     if not readers:
         return False
     if any(readers.intersection(selected) for selected in selections if selected):
@@ -177,8 +180,25 @@ async def zen_flex_needed(db: AsyncSession) -> bool:
     return await _calendar_pdl_exported_to_home_assistant(db, "zen_flex")
 
 
+async def ejp_needed(db: AsyncSession) -> bool:
+    """Un lecteur planifié lit-il le calendrier EJP ? Seuls les PDL en EJP s'en servent (répartition et coûts)"""
+    if any(is_ejp(option) for option, _, _ in await _active_pdl_offers(db)):
+        return True
+    return await _calendar_pdl_exported_to_home_assistant(db, "ejp")
+
+
+async def ejp_up_to_date(db: AsyncSession, today: date) -> bool:
+    """Tous les jours de saison connus jusqu'à aujourd'hui (demain n'est jamais publié, cf. edf_ejp)"""
+    return not missing_ejp_days(set((await db.execute(select(EjpDay.date))).scalars()), today)
+
+
 async def _up_to_date(db: AsyncSession, kind: CalendarKind, today: date) -> bool:
-    """Calendrier local à jour : demain connu, et pour Zen Flex l'historique complet (même test que le job)"""
+    """Calendrier local à jour : demain connu, et pour Zen Flex l'historique complet (même test que le job)
+
+    EJP : ejp_up_to_date.
+    """
+    if kind == "ejp":
+        return await ejp_up_to_date(db, today)
     tomorrow = today + timedelta(days=1)
     if kind == "tempo":
         found = await db.execute(select(TempoDay.id).where(TempoDay.id == tomorrow.isoformat()))
@@ -213,7 +233,8 @@ async def refresh_on_read(kind: CalendarKind, now: datetime | None = None) -> bo
 
             async with async_session_maker() as db:
                 service = SyncService(db)
-                result = await (service.sync_tempo() if kind == "tempo" else service.sync_zen_flex())
+                sync = {"tempo": service.sync_tempo, "zen_flex": service.sync_zen_flex, "ejp": service.sync_ejp}[kind]
+                result = await sync()
             if result.get("errors"):
                 logger.warning(f"[CALENDAR] {kind} : rafraîchissement à la lecture avec erreurs : {result['errors']}")
         except Exception as e:

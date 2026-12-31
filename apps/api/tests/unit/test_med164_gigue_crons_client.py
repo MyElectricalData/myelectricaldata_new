@@ -22,6 +22,7 @@ CRONS_PASSERELLE = {
     "sync_all_daytime",
     "sync_tempo",
     "sync_zen_flex",
+    "sync_ejp",
     "sync_ecowatt_daily",
     "sync_ecowatt_friday",
     "sync_ecowatt_fallback",

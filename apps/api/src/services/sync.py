@@ -29,7 +29,9 @@ from ..config import settings
 from ..models import PDL, EnergyProvider, EnergyOffer
 from ..models.ecowatt import EcoWatt
 from ..models.tempo_day import TempoDay, TempoColor
+from ..models.ejp_day import EjpDay
 from ..models.zen_flex_day import ZenFlexDay, ZenFlexDayType
+from .edf_ejp import missing_ejp_days
 from .edf_zen_flex import OFFER_START, paris_today
 from .consumption_france_cache import invalidate_consumption_france_cache
 from .ecowatt_forecast_cache import invalidate_forecast_cache
@@ -2924,6 +2926,59 @@ class SyncService:
                 result["errors"].append(str(e))
         except Exception as e:
             logger.error(f"[SYNC] Failed to sync Zen Flex: {e}")
+            result["errors"].append(str(e))
+
+        return result
+
+    async def sync_ejp(self) -> dict[str, Any]:
+        """Synchronise le calendrier EJP depuis la passerelle (issue #299)
+
+        Calendrier local incomplet : tout est redemandé ; sinon les derniers jours, qu'EDF a pu corriger.
+        """
+        result: dict[str, Any] = {"created": 0, "updated": 0, "errors": []}
+        try:
+            await self._update_sync_tracker("ejp_client")
+
+            today = paris_today()
+            known: dict[str, EjpDay] = {str(row.id): row for row in (await self.db.execute(select(EjpDay))).scalars()}
+            complete = not missing_ejp_days({row.date for row in known.values()}, today)  # type: ignore[misc]
+            start = (today - timedelta(days=7)).isoformat() if complete else None
+
+            response = await self.adapter.get_ejp_calendar(start=start)
+            calendar_data = response.get("data") if isinstance(response, dict) else None
+            if not isinstance(calendar_data, list) or not response.get("success"):
+                error = response.get("error") if isinstance(response, dict) else None
+                result["errors"].append(f"Réponse de la passerelle invalide : {error or response}")
+                return result
+
+            for day_data in calendar_data:
+                day_id, is_peak = str(day_data.get("date") or "")[:10], day_data.get("is_peak")
+                try:
+                    day = date.fromisoformat(day_id)
+                except ValueError:
+                    day = None
+                if day is None or not isinstance(is_peak, bool):
+                    logger.warning(f"[SYNC] Jour EJP invalide ignoré : {day_data}")
+                    continue
+                existing = known.get(day_id)
+                if existing is None:
+                    self.db.add(EjpDay(id=day_id, date=day, is_peak=is_peak))
+                    result["created"] += 1
+                elif existing.is_peak != is_peak:
+                    existing.is_peak = is_peak  # type: ignore[assignment]
+                    result["updated"] += 1
+
+            await self.db.commit()
+            logger.info(f"[SYNC] EJP sync complete: {result['created']} created, {result['updated']} updated")
+
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code == 404:
+                logger.info("[SYNC] EJP calendar not available on remote gateway (404 Not Found), skipping")
+            else:
+                logger.error(f"[SYNC] Failed to sync EJP: {e}")
+                result["errors"].append(str(e))
+        except Exception as e:
+            logger.error(f"[SYNC] Failed to sync EJP: {e}")
             result["errors"].append(str(e))
 
         return result

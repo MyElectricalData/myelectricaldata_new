@@ -514,6 +514,10 @@ class MyElectricalDataAdapter:
         params = {key: value for key, value in (("start", start), ("end", end)) if value}
         return await self._make_request("GET", "/zen-flex/days", params=params or None)
 
+    async def get_ejp_calendar(self, start: Optional[str] = None) -> dict[str, Any]:
+        """Calendrier EJP de la passerelle, du jour `start` inclus (YYYY-MM-DD, défaut : 1er novembre 2019) à aujourd'hui"""
+        return await self._make_request("GET", "/ejp/days", params={"start": start} if start else None)
+
     async def get_tempo_remaining(self) -> dict[str, Any]:
         """Get remaining Tempo days for current season"""
         return await self._make_request("GET", "/tempo/remaining")

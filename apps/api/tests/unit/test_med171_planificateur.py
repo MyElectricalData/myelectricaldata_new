@@ -18,7 +18,7 @@ from src.config import settings
 from src.routers import sync as route_sync
 
 DEMARRAGES = (
-    "sync_all_startup", "sync_tempo_startup", "sync_zen_flex",
+    "sync_all_startup", "sync_tempo_startup", "sync_zen_flex", "sync_ejp",
     "sync_ecowatt_fallback", "sync_consumption_france_startup",
     "sync_generation_forecast_startup",
 )
@@ -33,7 +33,7 @@ async def planificateur_reel(monkeypatch):
         pass
 
     for nom in (
-        "_run_sync", "_run_tempo_sync", "_run_zen_flex_sync", "_run_ecowatt_sync",
+        "_run_sync", "_run_tempo_sync", "_run_zen_flex_sync", "_run_ejp_sync", "_run_ecowatt_sync",
         "_run_ecowatt_sync_if_incomplete", "_run_consumption_france_sync",
         "_run_generation_forecast_sync", "_run_scheduled_exports",
     ):
