@@ -565,6 +565,8 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
 - un jour exporté depuis le relevé quotidien (courbe pas encore disponible) n'est pas réécrit quand
   sa courbe arrive plus tard : le cumul reste juste, seul le découpage HC/HP ou Tempo de ce jour reste
   approché ;
+- un jour absent au moment d'un import, avec des jours plus récents déjà importés, n'est pas repris par le
+  Différentiel, même quand ses relevés arrivent ensuite en base : seul un import Complet comble ce trou ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale
   depuis sa dernière heure à chaque import, ce qui ralentit l'import sans fausser les sommes.
 
