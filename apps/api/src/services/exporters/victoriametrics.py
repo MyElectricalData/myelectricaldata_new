@@ -19,6 +19,7 @@ Metrics exported:
 """
 
 import asyncio
+import dataclasses
 import hashlib
 import json
 import logging
@@ -33,6 +34,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base import BaseExporter
+from .offer_rules import OfferRanges
 from .tariff import (
     TariffProfile,
     declared_interval_minutes,
@@ -49,6 +51,8 @@ logger = logging.getLogger(__name__)
 BATCH_SIZE = 5000
 BATCH_PAUSE_SECONDS = 0.25
 CURSOR_MARGIN = timedelta(minutes=5)
+# Key of export_state set by every successful pass since the offer rules (MED-311), cf. known_before_offer_rules
+OFFER_RULES_KEY = "offer_rules"
 # Relecture VictoriaMetrics (MED-259) : fenêtre commune au listage (start) et aux
 # rollups PromQL. Sans elle, le listage ne rend que les noms vus depuis la veille
 # et la requête instantanée ne voit pas un point de plusieurs jours. 30 ans couvrent
@@ -108,7 +112,14 @@ def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> s
     another key, and the whole curve history is split again. SeasonalRanges is a list: its seasons are read
     explicitly, and every list of ranges is sorted (the same minutes written in another order are the same split).
     sha256 of a sorted JSON, never hash() (salted per process: history sent again at each restart).
+
+    An offer with its own rule (OfferRanges, MED-311) adds a key, and ONLY such an offer: a payload changed for
+    everyone would send every history again. Hours fixed by the offer do not depend on the meter.
     """
+    if isinstance(ranges, OfferRanges):
+        rule = json.dumps(dataclasses.asdict(ranges.rule), sort_keys=True)
+        meter = "" if ranges.rule.fixed_hours else hchp_fingerprint(profile, ranges.weekday)
+        return hashlib.sha256(f"{rule}|{meter}".encode()).hexdigest()[:16]
     payload = {
         "ranges": sorted(list(r) for r in ranges),
         "summer": sorted(list(r) for r in getattr(ranges, "summer", [])),
@@ -118,6 +129,23 @@ def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> s
         "full_days": sorted(profile.full_offpeak_days),
     }
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
+
+
+def known_before_offer_rules(
+    export_state: Any, known_series: set[str], pdl: str, ranges: list[tuple[int, int]]
+) -> bool:
+    """First pass after the update that brought the offer rules (MED-311): is the HC/HP history already sent?
+
+    The user chose to correct what comes next only: on VictoriaMetrics every old point sent again is a duplicate.
+    True when the state has the fingerprint this PDL had before its offer rule. Only for a state written before the
+    update (no OFFER_RULES_KEY): later, the same fingerprint means a real change of offer, whose history is sent again.
+    """
+    return (
+        isinstance(ranges, OfferRanges)
+        and isinstance(export_state, dict)
+        and not export_state.get(OFFER_RULES_KEY)
+        and f"{pdl}:hchp:{hchp_fingerprint(ranges.meter_profile, ranges.meter)}" in known_series
+    )
 
 
 class VictoriaMetricsWriteError(Exception):
@@ -451,7 +479,8 @@ class VictoriaMetricsExporter(BaseExporter):
                     if tariff:
                         key = f"{pdl}:hchp:{hchp_fingerprint(*tariff)}"
                         enabled_series.append(key)
-                        since = cursor if key in known_series else None
+                        known = key in known_series or known_before_offer_rules(export_state, known_series, pdl, tariff[1])
+                        since = cursor if known else None
                         async for chunk in self._iter_hchp_lines(db, pdl, *tariff, since=since):
                             lines.extend(chunk)
                             results["hchp"] += len(chunk)
@@ -503,6 +532,7 @@ class VictoriaMetricsExporter(BaseExporter):
             results["export_state"] = {
                 "cursor": (started_at - CURSOR_MARGIN).isoformat(),
                 "series": sorted(enabled_series),
+                OFFER_RULES_KEY: True,
             }
 
         logger.info(

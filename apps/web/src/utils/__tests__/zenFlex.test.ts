@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isOffpeakTime, offpeakFraction } from '@/utils/offpeakHours'
-import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, zenFlexClock, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, buildZenFlexCalendar, zenFlexYearBalance, countZenFlexDaysByYear } from '@/utils/zenFlex'
+import { ZEN_FLEX_OFFPEAK_RANGES, isZenFlexOffer, zenFlexClock, getZenFlexSeasons, getZenFlexDayPrices, zenFlexDateKey, parisInstant, buildZenFlexCalendar, zenFlexYearBalance, countZenFlexDaysByYear } from '@/utils/zenFlex'
 import type { ZenFlexDayType } from '@/utils/zenFlex'
 
 const offer = { offer_type: 'SEASONAL', name: 'Zen Week-End - Option Flex', hc_price_winter: 0.2142, hp_price_winter: 0.7467, hc_price_summer: 0.1595, hp_price_summer: 0.2142 }
@@ -110,5 +110,42 @@ describe('Zen Flex : année civile', () => {
     const calendar = fullYear('2025-04-16')
     calendar.delete('2025-02-03')
     expect(remaining(calendar, '2025-04-16')).toEqual([null, null])
+  })
+})
+
+describe('parisInstant : instant réel d un relevé sans fuseau (MED-319)', () => {
+  it('redonne le jour et l heure du relevé, à chaque heure des jours de changement d heure de 2015 à 2035', () => {
+    for (let year = 2015; year <= 2035; year++) {
+      for (const month of ['03', '10']) {
+        for (let day = 24; day <= 31; day++) {
+          for (let hour = 0; hour < 24; hour++) {
+            const lu = `${year}-${month}-${day}T${String(hour).padStart(2, '0')}:30:00`
+            const instants = [0, 1].map(pass => parisInstant(lu, pass).toISOString())
+            // Heure sautée de mars : aucun instant ne la porte, Enedis n'en envoie pas
+            if (month === '03' && hour === 2 && zenFlexClock(instants[0]).hour !== 2) continue
+            instants.forEach(instant => {
+              expect(`${zenFlexDateKey(instant)} ${zenFlexClock(instant).hour}`).toBe(`${lu.slice(0, 10)} ${hour}`)
+            })
+          }
+        }
+      }
+    }
+  })
+
+  it('heure répétée d octobre : une heure entre les deux passages, aucun effet sur une heure ordinaire', () => {
+    expect(parisInstant('2026-10-25T02:30:00', 0).toISOString()).toBe('2026-10-25T00:30:00.000Z')
+    expect(parisInstant('2026-10-25 02:30:00', 1).toISOString()).toBe('2026-10-25T01:30:00.000Z')
+    expect(parisInstant('2026-10-25T03:00:00', 1)).toEqual(parisInstant('2026-10-25T03:00:00'))
+    expect(parisInstant('2026-10-25T01:30:00', 1)).toEqual(parisInstant('2026-10-25T01:30:00'))
+  })
+
+  it('heure sautée de mars : comme un navigateur à Paris, une heure plus tard', () => {
+    expect(parisInstant('2026-03-29T02:30:00').toISOString()).toBe('2026-03-29T01:30:00.000Z')
+  })
+
+  it('date seule : minuit à Paris ; date avec fuseau : l instant tel quel', () => {
+    expect(parisInstant('2026-07-15').toISOString()).toBe('2026-07-14T22:00:00.000Z')
+    expect(parisInstant('2026-07-15T00:00:00+02:00').toISOString()).toBe('2026-07-14T22:00:00.000Z')
+    expect(parisInstant('2026-07-14T22:00:00Z', 1).toISOString()).toBe('2026-07-14T22:00:00.000Z')
   })
 })

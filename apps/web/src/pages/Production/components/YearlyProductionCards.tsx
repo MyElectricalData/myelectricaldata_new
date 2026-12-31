@@ -1,7 +1,7 @@
 import { Download, TrendingUp, TrendingDown, Zap } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { getIntervalLength, getReadings, getUnit, readingEnergyWh } from '@/utils/enedisMeasure'
-import { isDayInRange } from '@/utils/historyRange'
+import { formatPeriodDay, isDayInRange } from '@/utils/historyRange'
 
 interface YearlyProductionCardsProps {
   chartData: {
@@ -49,16 +49,8 @@ export function YearlyProductionCards({ chartData, productionData }: YearlyProdu
     // Mesure quotidienne : énergie en Wh, jamais multipliée par le pas (MED-24)
     const unit = getUnit(productionData) || 'Wh'
 
-    const startDateFormatted = yearData.startDate.toLocaleDateString('fr-FR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    })
-    const endDateFormatted = yearData.endDate.toLocaleDateString('fr-FR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    })
+    const startDateFormatted = formatPeriodDay(yearData.startDate)
+    const endDateFormatted = formatPeriodDay(yearData.endDate)
 
     // Relevés de l'année, chacun converti en Wh à son propre pas (MED-24)
     const yearReadings = getReadings(productionData).filter((reading) => {
@@ -119,16 +111,8 @@ export function YearlyProductionCards({ chartData, productionData }: YearlyProdu
         }`}>
           {chartData.byYear.map((yearData, index) => {
             const colors = cardColors[index % cardColors.length]
-            const startDateFormatted = yearData.startDate.toLocaleDateString('fr-FR', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric'
-            })
-            const endDateFormatted = yearData.endDate.toLocaleDateString('fr-FR', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric'
-            })
+            const startDateFormatted = formatPeriodDay(yearData.startDate)
+            const endDateFormatted = formatPeriodDay(yearData.endDate)
 
             // Évolution face à la même plage un an avant (MED-38) : une période entamée se compare à durée égale.
             // Rien pour la période la plus ancienne, dont la plage N-1 précède l'historique.
@@ -148,7 +132,7 @@ export function YearlyProductionCards({ chartData, productionData }: YearlyProdu
                     <div className="flex items-center gap-2">
                       <Zap size={18} className={colors.icon} />
                       <p className={`text-lg font-bold text-gray-900 dark:${colors.title}`}>
-                        12 mois ({yearData.startDate.getFullYear()}-{yearData.endDate.getFullYear()})
+                        12 mois ({yearData.startDate.getUTCFullYear()}-{yearData.endDate.getUTCFullYear()})
                       </p>
                     </div>
                     <button

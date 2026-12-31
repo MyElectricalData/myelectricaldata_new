@@ -6,7 +6,9 @@ import { ModernButton } from './ModernButton'
 import { BaseEstimateNotice } from './BaseEstimateNotice'
 import { TempoDefaultOffpeakNotice } from './TempoDefaultOffpeakNotice'
 import { ZenFlexOffpeakNotice } from './ZenFlexOffpeakNotice'
-import { effectiveOffpeakHours, hasOffpeakRanges, isBasePricing as isBasePricingOf, isTempoOffpeakFallback, isTempoOption, type OffpeakOffer } from '@/utils/offpeakHours'
+import { OfferOffpeakNotice } from './OfferOffpeakNotice'
+import { hasOffpeakRanges, isBasePricing as isBasePricingOf, isTempoOffpeakFallback, isTempoOption } from '@/utils/offpeakHours'
+import { meterOffpeakHours, offerOffpeakRule, type OfferWithProvider } from '@/utils/offerOffpeak'
 import { isZenFlexOffer } from '@/utils/zenFlex'
 
 // Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
@@ -34,8 +36,8 @@ interface YearData {
 interface MonthlyHcHpProps {
   monthlyHcHpByYear: YearData[]
   selectedPDLDetails: any
-  /** Offre choisie pour le PDL : une offre Zen Flex impose la grille EDF (MED-237) */
-  selectedOffer?: OffpeakOffer | null
+  /** Offre choisie pour le PDL : elle peut imposer ses heures creuses (Zen Flex MED-237, week-end et saisons MED-313) */
+  selectedOffer?: OfferWithProvider | null
   isDarkMode: boolean
 }
 
@@ -79,14 +81,17 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
   // Offre Zen Flex choisie : grille EDF 13h-18h et 20h-8h, quelles que soient l'option et les plages
   // Enedis du PDL, sans mention d'estimation Base ni de repli Tempo (MED-237)
   const isZenFlex = isZenFlexOffer(selectedOffer)
+  // Offre qui impose ses heures creuses (FlexiWatt 2 saisons, week-end) : répartition affichée même sans plage
+  // du compteur, avec la règle appliquée pour seule mention (MED-313)
+  const offerRule = offerOffpeakRule(selectedOffer)
   // L'offre choisie l'emporte sur l'option du PDL, comme dans les exports (MED-293, #294)
   const isBasePricing = isBasePricingOf(selectedPDLDetails?.pricing_option, selectedOffer)
   const isTempoOffer = isTempoOption(selectedOffer?.offer_type)
   // Tempo sans plage remontée par Enedis ni saisie : 22h-6h, signalé par une mention (MED-236, #274)
-  const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
-  const isTempoFallback = !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
+  const offpeakHours = meterOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
+  const isTempoFallback = !offerRule && !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
-  if (monthlyHcHpByYear.length === 0 || !offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))) {
+  if (monthlyHcHpByYear.length === 0 || (!offerRule && (!offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))))) {
     return null
   }
 
@@ -149,12 +154,12 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
       .map(index => monthlyHcHpByYear[index])
       .sort((a, b) => a.year.localeCompare(b.year)) // Sort by year ascending (2024 before 2025)
 
-    // Rang d'un mois dans sa fenêtre : écart en mois depuis startDate, ou position dans le tableau
+    // Rang d'un mois dans sa fenêtre : écart en mois depuis startDate (minuit UTC), ou position dans le tableau
     const rankOf = (yearData: YearData, monthData: MonthlyData, position: number) => {
       const match = monthData.monthKey?.match(/^(\d{4})-(\d{2})$/)
       if (!match) return position
       const start = new Date(yearData.startDate)
-      return (Number(match[1]) - start.getFullYear()) * 12 + (Number(match[2]) - 1 - start.getMonth())
+      return (Number(match[1]) - start.getUTCFullYear()) * 12 + (Number(match[2]) - 1 - start.getUTCMonth())
     }
 
     const rows = new Map<number, Record<string, any>>()
@@ -194,6 +199,7 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
       {isBasePricing && <BaseEstimateNotice />}
       {(isTempoFallback || isTempoOffer) && <TempoDefaultOffpeakNotice offerChosen={isTempoOffer} />}
       {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
+      {offerRule && <OfferOffpeakNotice rule={offerRule} meterHours={offpeakHours} isProviderMissing={selectedOffer?.providerName === null} />}
 
       {/* Tabs and buttons - responsive layout */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">

@@ -224,16 +224,35 @@ describe('enedisMeasure : courbe de comparaison sur les créneaux du jour affich
     expect(power[2]).toBeNull()
   })
 
-  it('date suffixée d\'un fuseau (démo) : même créneau que l\'heure locale calculée par les hooks', () => {
+  it('date suffixée d\'un fuseau (démo) : créneau à l\'heure de Paris, comme les hooks', () => {
     const date = '2026-07-22T10:00:00+01:00'
-    const local = new Date(date)
-    const slot = `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}`
-    const power = resamplePowerKw([{ date, value: 1000, interval_length: 'PT30M' }], [slot], 'W')
+    const power = resamplePowerKw([{ date, value: 1000, interval_length: 'PT30M' }], ['11:00'], 'W')
     expect(power[0]).toBeCloseTo(1)
   })
 
   it('énergie (Wh) ramenée à une puissance moyenne', () => {
     const power = resamplePowerKw([{ date: '2026-09-22T10:00:00', value: 250, interval_length: 'PT15M' }], ['10:00', '10:15'], 'Wh')
     expect(power[0]).toBeCloseTo(1)
+  })
+})
+
+// MED-319 : l'heure affichée saute (mars) ou revient en arrière (octobre), un créneau garde sa durée
+describe('resamplePowerKw : jours de changement d\'heure', () => {
+  const clock = (from: number, to: number, step: number) => Array.from({ length: (to - from) / step }, (_, i) => {
+    const minutes = from + i * step
+    return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
+  })
+  // Jour comparé ordinaire : la puissance (kW) vaut le rang du créneau, un mélange se voit
+  const ordinary = (step: number) => clock(0, 1440, step).map((time, i) => ({ date: `2026-01-15T${time}:00`, value: i * 1000 }))
+
+  it.each([[10, 'PT10M'], [15, 'PT15M'], [30, 'PT30M'], [60, 'PT60M']])('pas de %i min : chaque créneau lit le sien', (step, interval) => {
+    const rank = (time: string) => clock(0, 1440, step).indexOf(time)
+    const march = [...clock(0, 120, step), ...clock(180, 1440, step)]
+    const october = [...clock(0, 180, step), ...clock(120, 1440, step)]
+    for (const times of [march, october]) {
+      const power = resamplePowerKw(ordinary(step), times, 'W', interval)
+      expect(power).toHaveLength(times.length)
+      times.forEach((time, i) => expect(power[i], `${time}, rang ${i}`).toBeCloseTo(rank(time)))
+    }
   })
 })

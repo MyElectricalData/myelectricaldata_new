@@ -13,9 +13,10 @@ import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useConsumptionDetailCache } from './useConsumptionDetailCache'
 import { ejpSeasonOf, seasonColorsFetchStart, tempoColorsFetchStart, tempoDayOf } from '@/utils/simulatorCalendar'
 import {
-  enercoopOffpeakRanges, hasPeakDayPrice, isEnercoopTwoSeasonsOffer, seasonalDayPrices, seasonalPeakDays, type SeasonalOffer,
+  hasPeakDayPrice, isEnercoopTwoSeasonsOffer, seasonalDayPrices, seasonalPeakDays, type SeasonalOffer,
 } from '@/utils/simulatorSeasonal'
-import { weekendDayPrices, weekendOffpeakRanges, weekendRuleOf } from '@/utils/simulatorWeekend'
+import { weekendDayPrices, weekendRuleOf } from '@/utils/simulatorWeekend'
+import { offerOffpeakRule } from '@/utils/offerOffpeak'
 import { gridForDay } from '@/utils/regulatedTariff'
 
 interface UseConsumptionEuroCalcsProps {
@@ -177,6 +178,7 @@ export function useConsumptionEuroCalcs({
     () => (selectedOffer ? weekendRuleOf(selectedOffer, selectedOffer.providerName) : null),
     [selectedOffer]
   )
+  const offpeakRule = useMemo(() => offerOffpeakRule(selectedOffer), [selectedOffer])
 
   // Relevés dédoublonnés et périodes analysées, hors du calcul des coûts (MED-273) : la fenêtre des couleurs Tempo
   // en dépend, et le calcul reprend exactement les mêmes périodes
@@ -186,15 +188,14 @@ export function useConsumptionEuroCalcs({
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
     // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293).
     // Enercoop 2 saisons : heures creuses de l'offre, selon la saison, les week-ends et les jours fériés (MED-304)
-    // Tarif de week-end : jours réduits entièrement en heures creuses, 23h-6h si le fournisseur les fixe (MED-306)
+    // Tarif de week-end : jours réduits entièrement en heures creuses, 23h-6h si le fournisseur les fixe (MED-306).
+    // Ces deux règles sont celles de la page kWh (offerOffpeakRule, MED-313)
     const meterRangesAt = offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
-      : isEnercoop
-        ? enercoopOffpeakRanges
-        : weekendRule
-          ? (day: string) => weekendOffpeakRanges(weekendRule, day) ?? meterRangesAt(day)
-          : meterRangesAt
+      : offpeakRule
+        ? (day: string) => offpeakRule.rangesAt(day) ?? meterRangesAt(day)
+        : meterRangesAt
 
     const uniqueReadings: Array<{
       dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
@@ -258,7 +259,7 @@ export function useConsumptionEuroCalcs({
 
     if (periods.length === 0) return null
     return { periods }
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, isEnercoop, weekendRule, detailResponses, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, offpeakRule, detailResponses, preset, customDate])
 
   // Couleurs Tempo depuis la veille du début de la plus ancienne période analysée (MED-273, MED-269 : les relevés
   // de 0 h à 6 h de ce premier jour appartiennent au jour Tempo précédent) jusqu'à aujourd'hui. Une fenêtre fixe de

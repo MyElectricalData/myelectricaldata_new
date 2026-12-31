@@ -382,6 +382,19 @@ Limites :
      brute, en double à son tour ; l'export suivant, lui, ne renverrait plus rien.
 
   Mesuré : nouvelle ventilation relue sur tous les pas.
+- **Règles propres à une offre** : une offre sélectionnée avec ses propres jours réduits ou horaires (EDF Zen Week-End
+  HC/HP, Enercoop FlexiWatt…) est ventilée comme dans Home Assistant (tableau :
+  [Règles propres à une offre](home-assistant.md#règles-propres-à-une-offre)). À la mise à jour qui apporte ces règles,
+  seuls les **nouveaux relevés** les suivent : l'historique n'est pas renvoyé, car VictoriaMetrics le
+  garderait en double. Les agrégats `electricity_hchp_stats`, recalculés à chaque export, suivent tout de suite les
+  nouvelles règles et peuvent donc différer de la somme des anciens pas. Pour ventiler aussi le passé :
+  - InfluxDB : lancer le rattrapage de la ventilation seule (`{"hchp_only": true}`), les points sont remplacés ;
+  - VictoriaMetrics : supprimer d'abord la ventilation de ce PDL et de cette base (étape 2 ci-dessus), puis lancer le
+    même rattrapage. Il ne renvoie que ce que contient la base locale.
+
+  Ensuite, un changement d'offre ou de plages renvoie tout l'historique, comme ci-dessus. Seule exception : passer de
+  HC/HP à FlexiWatt 2 saisons, ou à Zen Week-End HC/HP, avant le premier export qui suit la mise à jour. L'ancienne
+  ventilation est alors gardée, le même rattrapage la corrige.
 - **Sans ventilation** : contrat BASE ou sans plage d'heures creuses (aucune ligne `electricity_hchp`), PDL en
   production seule, case **Données détaillées** décochée, ou jours sans courbe de charge (un relevé quotidien
   ne se ventile pas).

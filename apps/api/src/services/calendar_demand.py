@@ -1,8 +1,8 @@
 """Calendriers Tempo et Zen Flex à la demande (issue #272)
 
 Mode client : les jobs planifiés ne synchronisent un calendrier depuis la passerelle que si un
-lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo
-ou en Zen Flex, même inactif s'il est encore exporté vers Home Assistant). Les pages du client
+lecteur PLANIFIÉ s'en sert (export Home Assistant, MQTT, VictoriaMetrics, coûts d'un PDL en Tempo,
+en Pointe Mobile ou en Zen Flex, même inactif s'il est encore exporté vers Home Assistant). Les pages du client
 (Tempo, Zen Flex, Simulateur, Conso en euros) lisent la base locale par GET /tempo/days et
 /zen-flex/days : ces routes appellent refresh_for_read, qui rattrape le calendrier au plus une fois
 par heure, en tâche de fond, et ne fait attendre la page que READ_REFRESH_WAIT secondes au plus (le
@@ -22,13 +22,14 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..models import PDL, EnergyOffer, ExportConfig, ExportType
+from ..models import PDL, EnergyOffer, EnergyProvider, ExportConfig, ExportType
 from ..models.client_mode import ConsumptionData, ContractData
 from ..models.database import async_session_maker
 from ..models.tempo_day import TempoDay
 from ..models.zen_flex_day import ZenFlexDay
 from .edf_zen_flex import OFFER_START
 from .custom_offers import is_custom_provider
+from .exporters.offer_rules import has_mobile_peak, offer_rule_of
 from .exporters.tariff import effective_option, is_tempo, is_zen_flex_offer
 
 logger = logging.getLogger(__name__)
@@ -57,6 +58,21 @@ async def _enabled_exports(db: AsyncSession) -> list[tuple[ExportType, dict[str,
     return [(export_type, config or {}) for export_type, config in rows]
 
 
+async def _mobile_peak_offers(db: AsyncSession) -> set[str]:
+    """Offres choisies avec l'option Pointe Mobile : leurs jours de pointe sont estimés d'après Tempo (MED-311)"""
+    rows = (await db.execute(
+        select(EnergyOffer.id, EnergyOffer.offer_type, EnergyOffer.name, EnergyOffer.peak_day_price, EnergyProvider.name)
+        .join(PDL, PDL.selected_offer_id == EnergyOffer.id)
+        .outerjoin(EnergyProvider, EnergyProvider.id == EnergyOffer.provider_id)
+        .where(EnergyOffer.peak_day_price > 0)
+    )).all()
+    return {
+        offer_id
+        for offer_id, offer_type, name, peak_day_price, provider_name in rows
+        if has_mobile_peak(offer_rule_of(offer_type, name, provider_name), peak_day_price)
+    }
+
+
 async def _active_pdl_offers(db: AsyncSession) -> list[tuple[str | None, str | None, str | None]]:
     """(option effective, offer_type, nom de l'offre) de chaque PDL actif"""
     rows = (await db.execute(
@@ -76,7 +92,7 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
     Sans couleur ni type de jour connu, l'export d'un tel PDL s'arrête : sans cette règle, un PDL inactif
     encore exporté resterait bloqué. Mêmes PDL que l'export planifié (ceux de la config, sinon ceux qui ont
     des relevés) et même tarif que l'exporteur (cf. _get_pdl_contract_info) : pour Tempo, l'option effective
-    (tariff.effective_option) ; pour Zen Flex, l'offre choisie seule.
+    (tariff.effective_option) ou l'option Pointe Mobile ; pour Zen Flex, l'offre choisie seule.
     """
     rows = (await db.execute(
         select(ExportConfig.config, ExportConfig.usage_point_ids)
@@ -92,17 +108,18 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
     pdls = (await db.execute(
         select(
             PDL.usage_point_id, PDL.pricing_option, EnergyOffer.offer_type, EnergyOffer.name,
-            EnergyOffer.provider_id, ContractData.pricing_option
+            EnergyOffer.provider_id, ContractData.pricing_option, PDL.selected_offer_id
         )
         .outerjoin(EnergyOffer, EnergyOffer.id == PDL.selected_offer_id)
         .outerjoin(ContractData, ContractData.usage_point_id == PDL.usage_point_id)
         .where(PDL.has_consumption.is_not(False))
     )).all()
+    mobile_peak = await _mobile_peak_offers(db) if kind == "tempo" else set()
     readers = {
         pdl
-        for pdl, option, offer_type, offer_name, provider_id, contract_option in pdls
+        for pdl, option, offer_type, offer_name, provider_id, contract_option, offer_id in pdls
         if (
-            is_tempo(effective_option(
+            offer_id in mobile_peak or is_tempo(effective_option(
                 option, offer_type, contract_option, custom_offer=is_custom_provider(provider_id)
             ))
             if kind == "tempo"
@@ -136,6 +153,12 @@ async def tempo_needed(db: AsyncSession) -> bool:
             return True
     # Séries et coûts (Energy Dashboard, statistiques, carte Linky) : option effective Tempo, comme les exports
     if any(is_tempo(option) for option, _, _ in await _active_pdl_offers(db)):
+        return True
+    # Coûts d'une offre Pointe Mobile d'un PDL actif
+    mobile_peak = await _mobile_peak_offers(db)
+    if mobile_peak and (await db.execute(
+        select(PDL.id).where(PDL.is_active.is_(True), PDL.selected_offer_id.in_(mobile_peak)).limit(1)
+    )).first():
         return True
     return await _calendar_pdl_exported_to_home_assistant(db, "tempo")
 
