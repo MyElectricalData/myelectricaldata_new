@@ -41,6 +41,7 @@ def make_exporter() -> HomeAssistantExporter:
     exporter.prefix = PREFIX
     # PDL avec consommation (#234) : la base de ces tests est un MagicMock, la lecture du drapeau est doublée
     exporter._pdls_without_consumption = AsyncMock(return_value=set())  # type: ignore[method-assign]
+    exporter._shared_pdls = AsyncMock(return_value=set())  # type: ignore[method-assign]  # MED-330
     return exporter
 
 

@@ -25,7 +25,7 @@ import json
 import logging
 import math
 from collections import Counter
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from itertools import groupby
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -542,7 +542,7 @@ class VictoriaMetricsExporter(BaseExporter):
         # Send everything through one HTTP client, in batches of BATCH_SIZE lines
         if lines:
             try:
-                await self._send_lines(lines)
+                await self._send_lines(lines, **self._drop_between_batches(db, shared, lines, removed))
                 results["batches"] = math.ceil(len(lines) / BATCH_SIZE)
                 logger.info(f"[VM] Sent {len(lines)} metrics in {results['batches']} batch(es)")
             except Exception as e:
@@ -553,7 +553,8 @@ class VictoriaMetricsExporter(BaseExporter):
         if raw_ok:
             results["export_state"] = {
                 "cursor": (started_at - CURSOR_MARGIN).isoformat(),
-                "series": sorted(enabled_series),
+                # A share removed during the sending leaves the cursor too, as one removed before it
+                "series": sorted(series for series in enabled_series if series.split(":")[0] not in removed),
                 OFFER_RULES_KEY: True,
             }
 
@@ -635,7 +636,7 @@ class VictoriaMetricsExporter(BaseExporter):
 
         if lines:
             try:
-                await self._send_lines(lines)
+                await self._send_lines(lines, **self._drop_between_batches(db, shared, lines, removed))
                 results["batches"] = math.ceil(len(lines) / BATCH_SIZE)
             except Exception as e:
                 logger.error(f"[VM] Backfill send failed: {e}")
@@ -672,24 +673,54 @@ class VictoriaMetricsExporter(BaseExporter):
             return None
         return analysis_year_window(period, date.today())
 
-    async def _send_lines(self, lines: list[str]) -> None:
+    def _drop_between_batches(
+        self, db: AsyncSession, shared: set[str], lines: list[str], removed: set[str]
+    ) -> dict[str, Any]:
+        """Extra argument of _send_lines for a pass holding shared PDLs (MED-330), nothing without one
+
+        A share removed (and purged) while the batches leave loses its lines not sent yet; its PDL joins `removed`.
+        `lines` is shortened in place: what the caller counts afterwards is what left.
+        """
+        if not shared:
+            return {}
+
+        async def drop(sent: int) -> None:
+            gone = await self._removed_shares(db, shared - removed)
+            if not gone:
+                return
+            removed.update(gone)
+            tags = [f"usage_point_id={pdl}" for pdl in gone]
+            before = len(lines)
+            lines[sent:] = [line for line in lines[sent:] if not any(tag in line for tag in tags)]
+            logger.info(f"[VM] Shared PDL removed during the sending, {before - len(lines)} metrics not sent")
+
+        return {"before_batch": drop}
+
+    async def _send_lines(self, lines: list[str], before_batch: Callable[[int], Awaitable[None]] | None = None) -> None:
         """Send lines in batches of BATCH_SIZE through ONE HTTP client, pausing between batches (MED-233)
 
         BATCH_SIZE follows the InfluxDB recommendation (5000 lines per write); the pause spares the target
         during a first pass that sends years of curve. The first refused batch raises: the rest is not sent.
+        before_batch(number of lines sent) runs after each pause and may shorten what is left of `lines`.
         """
         async with httpx.AsyncClient(timeout=30.0) as client:
-            for i in range(0, len(lines), BATCH_SIZE):
-                if i:
+            sent = 0
+            while sent < len(lines):
+                if sent:
                     await _sleep(BATCH_PAUSE_SECONDS)
+                    if before_batch:
+                        await before_batch(sent)
+                        if sent >= len(lines):
+                            break
                 response = await client.post(
                     f"{self.url}/write",
                     params={"db": self.database},
-                    content="\n".join(lines[i : i + BATCH_SIZE]),
+                    content="\n".join(lines[sent : sent + BATCH_SIZE]),
                     headers={"Content-Type": "text/plain"},
                     auth=self._get_auth(),
                 )
                 response.raise_for_status()
+                sent += BATCH_SIZE
 
     # =========================================================================
     # DATA LINES BUILDERS

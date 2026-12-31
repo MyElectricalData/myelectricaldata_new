@@ -1,6 +1,7 @@
 """MED-330, retrait d'un PDL partagé pendant une synchronisation ou une lecture de page."""
 
 import asyncio
+import json
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 
@@ -29,7 +30,7 @@ from src.routers import enedis_client
 from src.routers import sync as routes_sync
 from src.services import sync
 from src.services.client_auth import get_or_create_local_user
-from src.services.exporters import VictoriaMetricsExporter
+from src.services.exporters import HomeAssistantExporter, VictoriaMetricsExporter, victoriametrics
 from tests.unit.postgres_reel import postgres_url  # noqa: F401
 
 TIERS = "99999999999991"
@@ -476,7 +477,7 @@ async def test_export_avec_retrait_avant_l_envoi(sessions, partage, monkeypatch,
             db.add(ConsumptionData(usage_point_id=pdl, date=hier, granularity=DataGranularity.DAILY, value=7200))
     envoyees = []
 
-    async def envoyer(self, lignes):
+    async def envoyer(self, lignes, **_):
         envoyees.extend(lignes)
 
     construire = VictoriaMetricsExporter._build_stats_lines
@@ -517,7 +518,7 @@ async def test_reprise_d_historique_avec_retrait_avant_l_envoi(sessions, partage
             ))
     envoyees = []
 
-    async def envoyer(self, lignes):
+    async def envoyer(self, lignes, **_):
         envoyees.extend(lignes)
 
     lire_tarif = VictoriaMetricsExporter._hchp_tariff
@@ -535,3 +536,115 @@ async def test_reprise_d_historique_avec_retrait_avant_l_envoi(sessions, partage
     assert bilan["errors"] == []
     assert {identifiant(ligne) for ligne in envoyees} == ({COMPTE} if retire else {TIERS, COMPTE})
     assert bilan["consumption"] == (1 if retire else 2), bilan
+
+
+@pytest.mark.parametrize("passage", ["export", "reprise"])
+async def test_retrait_entre_deux_lots_de_l_envoi(sessions, partage, monkeypatch, passage):
+    async with sessions.begin() as db:
+        # Deux jours par PDL : avec des lots d'une ligne, il en reste du tiers après le premier lot
+        for pdl in (TIERS, COMPTE):
+            for n in (1, 2):
+                db.add(ConsumptionData(
+                    usage_point_id=pdl, date=date.today() - timedelta(days=n),
+                    granularity=DataGranularity.DAILY, value=7200,
+                ))
+    envoyes, retire = [], []
+
+    async def recevoir(client, url, *, content, **kwargs):
+        envoyes.append((bool(retire), content))
+        return httpx.Response(204, request=httpx.Request("POST", url))
+
+    async def pause_avec_retrait(_secondes):
+        # Au premier lot du tiers parti : les lignes globales (Tempo) passent avant celles des PDL
+        if not retire and any(TIERS in ligne for _, ligne in envoyes):
+            await retirer(sessions)
+            retire.append(True)
+
+    monkeypatch.setattr(victoriametrics, "BATCH_SIZE", 1)
+    monkeypatch.setattr(victoriametrics, "_sleep", pause_avec_retrait)
+    monkeypatch.setattr(httpx.AsyncClient, "post", recevoir)
+    async with sessions() as db:
+        exporteur = VictoriaMetricsExporter({"url": "http://faux.invalid"})
+        if passage == "export":
+            bilan = await exporteur.run_full_export(
+                db, [TIERS, COMPTE], export_consumption=True, export_production=True, export_detailed=True
+            )
+        else:
+            bilan = await exporteur.run_backfill(db, [TIERS, COMPTE])
+
+    assert bilan["errors"] == []
+    avant = [ligne for purge, ligne in envoyes if not purge]
+    apres = [ligne for purge, ligne in envoyes if purge]
+    assert sum(TIERS in ligne for ligne in avant) == 1, envoyes
+    assert not [ligne for ligne in apres if TIERS in ligne], f"Lots du tiers envoyés après la purge : {apres}"
+    assert sum(identifiant(ligne) == COMPTE and "electricity_consumption" in ligne for ligne in apres) == 2, apres
+    assert all(ligne for ligne in apres), "Aucun lot vide"
+    assert bilan["batches"] == len(envoyes), bilan
+    if passage == "export":
+        assert not [s for s in bilan["export_state"]["series"] if s.startswith(TIERS)], bilan["export_state"]
+
+
+class FauxHomeAssistant:
+    """WebSocket de Home Assistant : accepte tout, retire le partage au premier lot du tiers, note les envois"""
+
+    def __init__(self, sessions):
+        self.sessions = sessions
+        self.reponses = [{"type": "auth_required"}]
+        self.envois = []  # (après la purge, statistic_id)
+        self.retire = False
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return None
+
+    async def send(self, brut):
+        message = json.loads(brut)
+        if message["type"] == "auth":
+            self.reponses.append({"type": "auth_ok", "ha_version": "2026.1.0"})
+            return
+        if message["type"] == "recorder/import_statistics":
+            serie = message["metadata"]["statistic_id"]
+            self.envois.append((self.retire, serie))
+            if not self.retire and TIERS in serie:
+                await retirer(self.sessions)
+                self.retire = True
+        self.reponses.append({"id": message["id"], "type": "result", "success": True, "result": []})
+
+    async def recv(self):
+        return json.dumps(self.reponses.pop(0))
+
+
+@pytest.mark.parametrize("avec_progression", [False, True], ids=["planifie", "avec-progression"])
+async def test_import_home_assistant_arrete_au_retrait(sessions, partage, monkeypatch, avec_progression):
+    hier = date.today() - timedelta(days=1)
+    async with sessions.begin() as db:
+        for pdl in (TIERS, COMPTE):
+            db.add_all(
+                ConsumptionData(
+                    usage_point_id=pdl, date=hier, granularity=DataGranularity.DETAILED,
+                    interval_start=f"{heure:02d}:00", value=300, raw_data={"p": "PT30M"},
+                )
+                for heure in range(3)
+            )
+    faux = FauxHomeAssistant(sessions)
+    monkeypatch.setattr(HomeAssistantExporter, "_ws_connect", lambda self: faux)
+    exporteur = HomeAssistantExporter({"ha_url": "http://faux.invalid", "ha_token": "t"})
+    options = {"clear_first": False, "sync_delay_ms": 0, "chunk_size": 1}
+
+    async with sessions() as db:
+        if avec_progression:
+            async def progression(_evenement):
+                return None
+
+            bilan = await exporteur.import_statistics_with_progress(
+                db, [TIERS, COMPTE], progress_callback=progression, **options
+            )
+        else:
+            bilan = await exporteur.import_statistics(db, [TIERS, COMPTE], **options)
+
+    assert bilan["success"] and bilan["errors"] == [], bilan
+    apres = [serie for purge, serie in faux.envois if purge]
+    assert faux.retire and not [s for s in apres if TIERS in s], f"Lots du tiers envoyés après la purge : {apres}"
+    assert [s for s in apres if COMPTE in s], "Le PDL du compte doit rester importé"

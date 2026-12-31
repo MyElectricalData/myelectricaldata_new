@@ -37,8 +37,9 @@ import logging
 import re
 import ssl
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -494,6 +495,8 @@ class HomeAssistantExporter(BaseExporter):
     # Changements de séries à annoncer dès que HA accepte une heure (cf. _confirm_series_change) :
     # préfixe des nouvelles séries -> (PDL, message)
     _pending_series_changes: dict[str, tuple[str, str]] = {}
+    # PDL partagé en cours d'import (MED-330) : rend son numéro s'il vient d'être retiré ; None = PDL du compte
+    _share_gone: Callable[[], Awaitable[set[str]]] | None = None
 
     def _validate_config(self) -> None:
         """Validate Home Assistant configuration
@@ -4024,6 +4027,10 @@ class HomeAssistantExporter(BaseExporter):
         except ValueError:
             return None
 
+    async def _share_removed(self) -> bool:
+        """Le PDL partagé en cours d'import vient-il d'être retiré (MED-330) ? Ses lots restants ne partent plus."""
+        return self._share_gone is not None and bool(await self._share_gone())
+
     async def _import_stats_in_chunks(
         self,
         ws: websockets.WebSocketClientProtocol,
@@ -4055,6 +4062,8 @@ class HomeAssistantExporter(BaseExporter):
 
         # Si stats est vide, envoyer quand même pour créer l'entité dans HA
         if not stats:
+            if await self._share_removed():
+                return 0, msg_id, errors
             response = await self._ws_send_and_receive(
                 ws,
                 {
@@ -4081,6 +4090,9 @@ class HomeAssistantExporter(BaseExporter):
 
         # Split stats into chunks
         for i in range(0, len(stats), chunk_size):
+            if await self._share_removed():
+                logger.info(f"[HA-WS] {metadata.get('statistic_id')} : partage retiré, suite non envoyée")
+                break
             chunk = stats[i:i + chunk_size]
 
             response = await self._ws_send_and_receive(
@@ -5133,7 +5145,9 @@ class HomeAssistantExporter(BaseExporter):
                 # Import statistics for each PDL
                 mode_str = "incremental" if incremental else "full"
                 logger.info(f"[HA-WS] Processing {len(usage_point_ids)} PDLs ({mode_str} mode): {usage_point_ids}")
+                shared = await self._shared_pdls(db, usage_point_ids)
                 for pdl in usage_point_ids:
+                    self._share_gone = partial(self._removed_shares, db, {pdl}) if pdl in shared else None
                     (
                         init_consumption, init_cost, init_production, last_consumption, last_cost, last_production
                     ) = self._extract_per_pdl_state(prefix, pdl, last_sums_raw, last_dates_raw)
@@ -5435,7 +5449,9 @@ class HomeAssistantExporter(BaseExporter):
                     **ZEN_FLEX_SERIES,
                 }
 
+                shared = await self._shared_pdls(db, usage_point_ids)
                 for pdl_idx, pdl in enumerate(usage_point_ids):
+                    self._share_gone = partial(self._removed_shares, db, {pdl}) if pdl in shared else None
                     (
                         init_consumption, init_cost, init_production, last_consumption, last_cost, last_production
                     ) = self._extract_per_pdl_state(prefix, pdl, last_sums_raw, last_dates_raw)
