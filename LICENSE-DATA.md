@@ -8,7 +8,8 @@ Vous pouvez les copier, les redistribuer et les modifier, y compris pour un usag
 
 ## Ce qui est couvert
 
-Tout le catalogue, grilles passées comprises, tel que le rend `GET /api/energy/offers` :
+Tout le catalogue publié sur <https://www.myelectricaldata.fr>, grilles passées comprises, tel que le rend
+[`GET /api/energy/offers?include_history=true`](https://www.myelectricaldata.fr/api/energy/offers?include_history=true) :
 
 - les prix ;
 - les abonnements ;
@@ -29,6 +30,7 @@ Si vous avez modifié les données, ajoutez par exemple « données modifiées �
 - les PDF et autres documents publiés par les fournisseurs, même quand le catalogue donne leur adresse ;
 - les textes commerciaux des fournisseurs ;
 - les marques et logos des fournisseurs ;
+- les prix saisis à la main dans le client local (« Mes prix (saisie manuelle) ») : votre installation les affiche avec le catalogue, mais ils n'en font pas partie ;
 - les données de consommation, de production et de compte des utilisateurs, qui ne font pas partie du catalogue ;
 - les données d'Enedis et de RTE ;
 - le code et la documentation du projet, sous licence [Apache 2.0](LICENSE).
