@@ -268,6 +268,8 @@ export function PowerPeaks({
             {selectedPDLDetails?.subscribed_power && (
               <ReferenceLine
                 y={selectedPDLDetails.subscribed_power}
+                // Pics loin du contrat : sans cela, l'axe s'arrête avant la ligne et elle n'est pas dessinée
+                ifOverflow="extendDomain"
                 stroke="#8B5CF6"
                 strokeWidth={2}
                 strokeDasharray="5 5"
