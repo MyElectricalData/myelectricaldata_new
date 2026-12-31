@@ -252,7 +252,7 @@ async def _replace_daily_records(
     distincts, ON CONFLICT n'y joue jamais et chaque synchro ajoutait une copie de chaque jour
     (issue #201). Supprimer puis insérer, sous un verrou transactionnel par table, garde une
     seule ligne par jour, même entre deux synchros simultanées, et efface au passage les copies
-    déjà stockées pour ces jours. Le verrou tombe au commit de `_upsert_energy_records`.
+    déjà stockées pour ces jours. Le verrou tombe au commit de `upsert_energy_records`.
     """
     table = model_class.__tablename__
     if not is_sqlite(db):
@@ -268,6 +268,11 @@ async def _replace_daily_records(
     )
     now = datetime.now(UTC)
     await db.execute(dialect_insert(db, model_class).values([{**r, "updated_at": now} for r in records]))
+
+
+# Lignes par INSERT : 8 paramètres chacune, pour environ 32 766 au plus par requête (SQLite, asyncpg).
+# /detail lit sa plage d'un bloc, 90 jours de courbe font déjà 4 320 lignes (MED-325).
+UPSERT_MAX_ROWS = 1000
 
 
 async def upsert_energy_records(
@@ -300,19 +305,17 @@ async def upsert_energy_records(
         batches = [(records, False)]
 
     constraint = f"uq_{model_class.__tablename__}"
+    now = datetime.now(UTC)
     for batch, is_daily in batches:
-        stmt = dialect_insert(db, model_class).values(batch)
+        target = daily_index_target(ENERGY_KEY) if is_daily else conflict_target(db, constraint, ENERGY_KEY)
+        for start in range(0, len(batch), UPSERT_MAX_ROWS):
+            stmt = dialect_insert(db, model_class).values(batch[start : start + UPSERT_MAX_ROWS])
+            # On conflict, update value and raw_data; updated_at only moves with the value (MED-233)
+            await db.execute(
+                stmt.on_conflict_do_update(**target, set_=energy_update_set(model_class, stmt, now))
+            )
 
-        # On conflict, update value and raw_data; updated_at only moves with the value (MED-233)
-        target = (
-            daily_index_target(ENERGY_KEY) if is_daily else conflict_target(db, constraint, ENERGY_KEY)
-        )
-        stmt = stmt.on_conflict_do_update(
-            **target,
-            set_=energy_update_set(model_class, stmt, datetime.now(UTC)),
-        )
-        await db.execute(stmt)
-
+    # Un seul commit pour tous les lots : une plage est écrite en entier ou pas du tout
     await db.commit()
     return len(records)
 
@@ -332,19 +335,6 @@ async def upsert_energy(
     if not records:
         return 0
     return await upsert_energy_records(db, records, model_class)
-
-
-async def upsert_detailed_energy(
-    db: AsyncSession,
-    model_class: type[ConsumptionData | ProductionData],
-    points: list[dict[str, Any]],
-    usage_point_id: str,
-) -> int:
-    """Upsert des points de courbe (granularité DETAILED) lus hors synchro, commit compris (MED-192).
-
-    `SyncStatus` n'est pas touché : la synchro reste la source. Renvoie le nombre de lignes écrites.
-    """
-    return await upsert_energy(db, model_class, points, usage_point_id, DataGranularity.DETAILED)
 
 
 def _parse_iso_date(value: Any) -> date | None:
@@ -2106,14 +2096,6 @@ class SyncService:
     ) -> None:
         """Upsert energy records using ON CONFLICT (PostgreSQL or SQLite)"""
         await upsert_energy_records(self.db, records, model_class)
-
-    async def _replace_daily_records(
-        self,
-        records: list[dict[str, Any]],
-        model_class: type[ConsumptionData | ProductionData],
-    ) -> None:
-        """Remplacer les lignes quotidiennes quand aucune contrainte ne les rend uniques (MED-103)."""
-        await _replace_daily_records(self.db, records, model_class)
 
     async def _get_or_create_sync_status(
         self,
