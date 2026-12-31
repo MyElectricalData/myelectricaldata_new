@@ -58,6 +58,8 @@ async def compte(api, utilisateur, monkeypatch):  # noqa: F811
     # Le client_id de MED-288 reprend la partie locale de son adresse initiale.
     utilisateur.email = ADRESSE
     await api.db.commit()
+    # En mode client (défaut), l'utilisateur local remplacerait ce compte.
+    monkeypatch.setattr(settings, "SERVER_MODE", True)
     monkeypatch.setattr(settings, "ADMIN_EMAILS", "")
     monkeypatch.setattr(settings, "REQUIRE_CAPTCHA", False)
     monkeypatch.setattr(email_validator, "TEST_ENVIRONMENT", True)
