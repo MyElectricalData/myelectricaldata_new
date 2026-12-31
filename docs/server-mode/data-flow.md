@@ -311,6 +311,9 @@ Enedis, in integer values:
 Timestamps are Paris local time without offset (`2026-07-15 18:00:00`), at the
 start of the slot. A day has 48 slots, 46 or 50 when the clocks change.
 
+The API keeps its usual cache for the demo account too; `use_cache=false`
+bypasses it.
+
 **Contract and address** are read from Redis (`demo:contract:{pdl}`,
 `demo:address:{pdl}`), with default values when the cache is empty.
 
