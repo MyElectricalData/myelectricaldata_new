@@ -642,8 +642,8 @@ seraient perdus. S'il manque encore des jours en base, attendez la synchronisati
   importé en partie n'est pas signalé, les coûts manquants non plus ;
 - la production n'est contrôlée que pour un PDL qui en a, la consommation que pour un PDL qui n'est pas en production
   seule ;
-- si l'historique de Home Assistant ne peut pas être relu, l'import se fait quand même et le signale : seuls les jours
-  absents de la base locale sont alors recherchés.
+- si l'historique de Home Assistant ou la base locale ne peut pas être relu, l'import se fait quand même, avec le statut
+  Incomplet et un message : l'import suivant refait la vérification.
 
 ---
 

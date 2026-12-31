@@ -151,12 +151,13 @@ def _count(days: Collection[date]) -> str:
 
 
 def report_messages(
-    pdl: str, data_type: str, report: DayReport, erased_elsewhere: int = 0
+    pdl: str, data_type: str, report: DayReport, erased_elsewhere: int = 0, foreign_series: bool = False
 ) -> tuple[list[str], list[str]]:
     """(avertissements, informations) d'un constat, en français
 
     `erased_elsewhere` : jours que seul Home Assistant a encore dans les AUTRES séries. L'import Complet efface toutes les
     séries du préfixe : le conseiller pour un PDL sans dire ce que les autres y perdraient serait un piège.
+    `foreign_series` : Home Assistant a aussi des séries de PDL absents de cet export, que rien ne reconstruirait.
     """
     label = DATA_TYPE_LABELS[data_type]
 
@@ -181,6 +182,8 @@ def report_messages(
             lost.append(f"{erased_elsewhere} jour{'s' if erased_elsewhere > 1 else ''} d'autres séries")
         if lost:
             text += f"Attention, il effacerait {' et '.join(lost)} que la base locale ne peut pas reconstruire. "
+        if foreign_series:
+            text += "Il effacerait aussi les séries des PDL qui ne font pas partie de cet export. "
         warnings.append(message(report.full_import, text.rstrip()))
 
     notices: list[str] = []

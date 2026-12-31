@@ -95,6 +95,44 @@ async def test_relecture_complete_sans_doubler_les_avertissements(client, import
     assert not [m for m in resultat["warnings"] if "calendrier Tempo" in m]
 
 
+@pytest.mark.parametrize("panne", ["home-assistant", "base"])
+async def test_une_verification_impossible_ne_cache_pas_l_alerte_precedente(client, ha, importer, monkeypatch, panne):  # noqa: F811
+    """Un trou à combler par un Complet, puis une panne de lecture : le statut ne doit pas repasser en succès."""
+    periode = [avant(n) for n in range(48, 0, -1)]
+    await quotidiens(client, [j for j in periode if j != avant(40)])
+    await importer(differentiel=True)
+    await quotidiens(client, [avant(40)])
+    config = ExportConfig(
+        id="ha", name="Maison", export_type=ExportType.HOME_ASSISTANT, last_export_status="success",
+        config={"ha_url": "http://ha.invalid", "ha_token": "jeton"},
+    )
+    client.db.add(config)
+    await client.db.commit()
+    await store_day_report(client.db, config, await importer(differentiel=True))
+    assert config.last_export_status == "partial" and "import Complet" in config.config["day_report"]["warnings"][0]
+
+    if panne == "base":
+        monkeypatch.setattr(home_assistant, "read_local_days", AsyncMock(side_effect=RuntimeError("panne")))
+    else:
+        monkeypatch.setattr(HomeAssistantExporter, "_read_exported_days", AsyncMock(return_value=None))
+    resultat = await importer(differentiel=True)
+    await store_day_report(client.db, config, resultat)
+    assert resultat["incomplete"] is True and config.last_export_status == "partial"
+    alerte, = config.config["day_report"]["warnings"]
+    assert "impossible" in alerte and resultat["warnings"] == [alerte]
+
+
+async def test_le_conseil_signale_les_series_d_un_pdl_hors_export(client, ha, importer):  # noqa: F811
+    await quotidiens(client, [j for j in DAYS if j != avant(5)])
+    await importer(differentiel=True)
+    await quotidiens(client, [avant(5)])
+    alerte, = (await importer(differentiel=True))["warnings"]
+    assert "ne font pas partie de cet export" not in alerte
+    ha.ajouter_minuit("med328:consumption_99999999999991_base", avant(5))
+    alerte, = (await importer(differentiel=True))["warnings"]
+    assert "ne font pas partie de cet export" in alerte
+
+
 @pytest.mark.parametrize("fautive", ["read_local_days", "classify_days"])
 async def test_un_controle_en_echec_n_annule_pas_l_import(client, ha, importer, monkeypatch, fautive):  # noqa: F811
     await quotidiens(client, DAYS)
@@ -105,7 +143,7 @@ async def test_un_controle_en_echec_n_annule_pas_l_import(client, ha, importer, 
     monkeypatch.setattr(home_assistant, fautive, panne)
     resultat = await importer()
     assert ha.jours_conso() == set(DAYS)
-    assert any("impossible" in m and "panne fictive" in m for m in resultat["warnings"])
+    assert any("impossible" in m for m in resultat["warnings"])
 
 
 @pytest.mark.parametrize(
@@ -115,7 +153,7 @@ async def test_un_controle_en_echec_n_annule_pas_l_import(client, ha, importer, 
 )
 async def test_un_import_seul_actualise_le_statut_sans_effacer_une_erreur(client, statut, erreur, alertes, attendu):
     config = ExportConfig(
-        id="ha", name="Maison", export_type=ExportType.HOME_ASSISTANT, config={"day_report": {"warnings": ["ancienne"]}},
+        id="ha", name="Maison", export_type=ExportType.HOME_ASSISTANT, config={"ha_url": "http://ha.invalid", "ha_token": "jeton", "day_report": {"warnings": ["ancienne"]}},
         last_export_status=statut, last_export_error=erreur,
     )
     client.db.add(config)

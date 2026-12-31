@@ -457,10 +457,12 @@ def has_missing_days(config: dict[str, Any] | None) -> bool:
     """Le dernier import Énergie a-t-il signalé des jours manquants ou un import Complet nécessaire ? (MED-328)
 
     Lu dans le constat gardé, pas dans le résultat du passage : un export MQTT seul ne doit pas repasser l'export en
-    succès complet. Sans objet quand le panneau Énergie est désactivé.
+    succès complet. Sans objet quand le panneau Énergie est désactivé ou n'a plus d'adresse : aucun import ne
+    remplacerait plus ce constat.
     """
     config = config or {}
-    return bool(config.get("energy_enabled", True) and (config.get("day_report") or {}).get("warnings"))
+    imported = config.get("energy_enabled", True) and config.get("ha_url") and config.get("ha_token")
+    return bool(imported and (config.get("day_report") or {}).get("warnings"))
 
 
 async def store_day_report(db: AsyncSession, config: Any, result: dict[str, Any] | None) -> None:
@@ -522,6 +524,8 @@ class HomeAssistantExporter(BaseExporter):
     # des lots acceptés par Home Assistant, par statistique
     _export_warnings: list[str]
     _accepted_days: dict[str, set[date]]
+    # Home Assistant a-t-il des séries de PDL absents de cet export ? Un import Complet les effacerait aussi
+    _foreign_series: bool = False
     # Plus grosse réponse acceptée (défaut de websockets : 1 Mio). Trois ans d'heures Tempo d'un PDL pèsent 1,5 Mo
     # (mesuré, MED-328) et l'historique de Home Assistant n'a pas de limite de durée
     _WS_MAX_SIZE: int = 64 * 1024 * 1024
@@ -5075,6 +5079,11 @@ class HomeAssistantExporter(BaseExporter):
         listing = await self.list_statistics(prefix)
         if not listing.get("success"):
             return None
+        self._foreign_series = any(
+            stat_id.startswith((f"{prefix}:consumption_", f"{prefix}:production_"))
+            and not self._statistic_belongs_to(prefix, stat_id, usage_point_ids)
+            for stat_id in listing.get("statistic_ids", [])
+        )
         ids_by_pdl = {
             pdl: [
                 stat_id
@@ -5117,14 +5126,13 @@ class HomeAssistantExporter(BaseExporter):
             return None
         return exported
 
-    async def _read_local_days(self, db: AsyncSession, pdl: str, has_consumption: bool) -> dict[str, LocalDays]:
-        """Jours en base d'un PDL (cf. read_local_days) ; illisibles, le PDL n'est pas contrôlé et l'import continue"""
+    async def _read_local_days(self, db: AsyncSession, pdl: str, has_consumption: bool) -> dict[str, LocalDays] | None:
+        """Jours en base d'un PDL (cf. read_local_days), None si illisibles : le PDL est signalé, l'import continue"""
         try:
             return await read_local_days(db, pdl, has_consumption=has_consumption)
         except Exception as e:
-            logger.exception(f"[HA-WS] {pdl} : jours en base illisibles")
-            self._warn(f"{pdl} : vérification des jours manquants impossible : {e}")
-            return {}
+            logger.warning(f"[HA-WS] {pdl} : jours en base illisibles : {e}")
+            return None
 
     @staticmethod
     def _forget_cleared(exported: dict[str, set[date]] | None, clear_result: dict[str, Any]) -> None:
@@ -5167,7 +5175,7 @@ class HomeAssistantExporter(BaseExporter):
         db: AsyncSession,
         results: dict[str, Any],
         exported: dict[str, set[date]] | None,
-        checks: dict[str, tuple[dict[str, LocalDays], set[date], datetime | None]],
+        checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]],
     ) -> None:
         """Complète le résultat d'un import avec les jours qui manquent dans Home Assistant (MED-328)
 
@@ -5184,12 +5192,15 @@ class HomeAssistantExporter(BaseExporter):
         db: AsyncSession,
         results: dict[str, Any],
         exported: dict[str, set[date]] | None,
-        checks: dict[str, tuple[dict[str, LocalDays], set[date], datetime | None]],
+        checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]],
     ) -> None:
         """Écrit le constat des jours dans le résultat de l'import
 
         `missing_days` (dates par PDL et type), `notices`, `incomplete` et `day_report`, le constat à garder pour la page.
         Jamais dans `errors` : l'import a réussi.
+
+        Ce qui n'a pas pu être vérifié est un avertissement et rend l'import incomplet : le constat remplace le précédent,
+        une alerte encore vraie disparaîtrait sinon derrière un succès.
 
         `checks` : par PDL, (jours en base, jours produits par l'import, date depuis laquelle la base a été relue).
         """
@@ -5202,6 +5213,9 @@ class HomeAssistantExporter(BaseExporter):
             )
         reports: dict[str, dict[str, DayReport]] = {}
         for pdl, (local_days, produced, since) in checks.items():
+            if local_days is None:
+                unverified.append(f"{pdl} : vérification des jours manquants impossible, base locale illisible")
+                continue
             reports[pdl] = {}
             for data_type, days in local_days.items():
                 in_ha: set[date] | None = None
@@ -5227,14 +5241,16 @@ class HomeAssistantExporter(BaseExporter):
                 )
 
         total_erased = sum(len(r.erased_by_full_import) for by_type in reports.values() for r in by_type.values())
-        warnings: list[str] = []
+        warnings: list[str] = [*unverified]
         notices: list[str] = []
         for pdl, by_type in reports.items():
             for data_type, report in by_type.items():
-                found = report_messages(pdl, data_type, report, total_erased - len(report.erased_by_full_import))
+                found = report_messages(
+                    pdl, data_type, report, total_erased - len(report.erased_by_full_import), self._foreign_series
+                )
                 warnings += found[0]
                 notices += found[1]
-        for message in [*unverified, *warnings]:
+        for message in warnings:
             self._warn(message)
         for message in notices:
             logger.info(f"[HA-WS] {message}")
@@ -5246,8 +5262,8 @@ class HomeAssistantExporter(BaseExporter):
             for pdl, by_type in reports.items()
         }
         results["notices"] = notices
-        results["incomplete"] = any(r.incomplete for by_type in reports.values() for r in by_type.values())
-        results["day_report"] = {"warnings": warnings, "notices": [*unverified, *notices]}
+        results["incomplete"] = bool(warnings)
+        results["day_report"] = {"warnings": warnings, "notices": notices}
 
     async def import_statistics(
         self,
@@ -5307,7 +5323,7 @@ class HomeAssistantExporter(BaseExporter):
         replaced: set[str] = set()
         # Jours déjà dans Home Assistant, lus avant l'effacement : cf. _report_days
         exported_days = await self._read_exported_days(usage_point_ids)
-        day_checks: dict[str, tuple[dict[str, LocalDays], set[date], datetime | None]] = {}
+        day_checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]] = {}
 
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
@@ -5616,7 +5632,7 @@ class HomeAssistantExporter(BaseExporter):
         replaced: set[str] = set()
         # Jours déjà dans Home Assistant, lus avant l'effacement : cf. _report_days
         exported_days = await self._read_exported_days(usage_point_ids)
-        day_checks: dict[str, tuple[dict[str, LocalDays], set[date], datetime | None]] = {}
+        day_checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]] = {}
 
         # Step 1: Clear si demandé (disabled for incremental mode)
         if clear_first and not incremental:

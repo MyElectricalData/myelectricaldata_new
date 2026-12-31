@@ -827,7 +827,7 @@ export default function HomeAssistant() {
         >
           <AlertCircle size={18} className="mt-0.5 flex-shrink-0 text-amber-600 dark:text-amber-400" />
           <div className="flex-1 min-w-0 break-words space-y-1">
-            <p className="font-medium">Le panneau Énergie est incomplet</p>
+            <p className="font-medium">Le panneau Énergie est incomplet ou n'a pas pu être vérifié</p>
             {dayWarnings.map((warning) => (
               <p key={warning}>{warning}</p>
             ))}
