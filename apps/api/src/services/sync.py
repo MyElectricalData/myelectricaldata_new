@@ -215,6 +215,125 @@ def _dedupe_energy_records(records: list[dict[str, Any]]) -> list[dict[str, Any]
     return records
 
 
+async def _daily_upsert_mode(db: AsyncSession) -> bool | str:
+    """Cible d'unicité des lignes quotidiennes : voir `_daily_upsert_effective`."""
+    global _daily_upsert_effective
+    if _daily_upsert_effective is None:
+        if is_sqlite(db):
+            # SQLite : index partiel des lignes quotidiennes, à la place de NULLS NOT DISTINCT
+            _daily_upsert_effective = await index_exists(db, "uq_consumption_data_daily")
+        else:
+            result = await db.execute(
+                text("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'uq_consumption_data'")
+            )
+            definition = result.scalar() or ""
+            if "NULLS NOT DISTINCT" in definition:
+                _daily_upsert_effective = True
+            elif await index_exists(db, "uq_consumption_data_daily"):
+                _daily_upsert_effective = "index"
+            else:
+                _daily_upsert_effective = False
+        if not _daily_upsert_effective:
+            logger.warning(
+                "[SYNC] Lignes quotidiennes sans contrainte d'unicité (PostgreSQL < 15 non migré, ou index "
+                "SQLite absent) : remplacement sous verrou, pas de rafraîchissement forcé de J-2/J-1"
+            )
+    return _daily_upsert_effective
+
+
+async def _replace_daily_records(
+    db: AsyncSession,
+    records: list[dict[str, Any]],
+    model_class: type[ConsumptionData | ProductionData],
+) -> None:
+    """Remplacer les lignes quotidiennes de `records` quand aucune contrainte ne les rend uniques (MED-103).
+
+    PostgreSQL < 15 sans la migration b8d1f3a5c7e9 : la contrainte uq_<table> laisse deux NULL
+    distincts, ON CONFLICT n'y joue jamais et chaque synchro ajoutait une copie de chaque jour
+    (issue #201). Supprimer puis insérer, sous un verrou transactionnel par table, garde une
+    seule ligne par jour, même entre deux synchros simultanées, et efface au passage les copies
+    déjà stockées pour ces jours. Le verrou tombe au commit de `_upsert_energy_records`.
+    """
+    table = model_class.__tablename__
+    if not is_sqlite(db):
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": DAILY_REPLACE_LOCK.format(table=table)}
+        )
+    keys = sorted({(r["usage_point_id"], r["date"], r["granularity"]) for r in records})
+    await db.execute(
+        delete(model_class).where(
+            model_class.interval_start.is_(None),
+            tuple_(model_class.usage_point_id, model_class.date, model_class.granularity).in_(keys),
+        )
+    )
+    now = datetime.now(UTC)
+    await db.execute(dialect_insert(db, model_class).values([{**r, "updated_at": now} for r in records]))
+
+
+async def upsert_energy_records(
+    db: AsyncSession,
+    records: list[dict[str, Any]],
+    model_class: type[ConsumptionData | ProductionData],
+) -> int:
+    """Upsert de relevés consommation/production, quotidien ou détaillé, commit compris.
+
+    Même logique que la synchro : PostgreSQL 15+ vise la contrainte uq_<table> (NULLS NOT DISTINCT) ;
+    l'index partiel uq_<table>_daily (SQLite, PostgreSQL < 15 migré) ne couvre que les lignes
+    quotidiennes (interval_start NULL) : quotidiennes et détaillées passent alors dans deux requêtes.
+    Sans aucune cible pour les quotidiennes, ON CONFLICT ne joue jamais : remplacement sous verrou.
+    """
+    if not records:
+        return 0
+
+    records = _dedupe_energy_records(records)
+
+    mode = await _daily_upsert_mode(db)
+    daily = [record for record in records if record.get("interval_start") is None]
+    detailed = [record for record in records if record.get("interval_start") is not None]
+    if not mode:
+        if daily:
+            await _replace_daily_records(db, daily, model_class)
+        batches = [(detailed, False)] if detailed else []
+    elif is_sqlite(db) or mode == "index":
+        batches = [(batch, batch is daily) for batch in (daily, detailed) if batch]
+    else:
+        batches = [(records, False)]
+
+    constraint = f"uq_{model_class.__tablename__}"
+    for batch, is_daily in batches:
+        stmt = dialect_insert(db, model_class).values(batch)
+
+        # On conflict, update value and raw_data; updated_at only moves with the value (MED-233)
+        target = (
+            daily_index_target(ENERGY_KEY) if is_daily else conflict_target(db, constraint, ENERGY_KEY)
+        )
+        stmt = stmt.on_conflict_do_update(
+            **target,
+            set_=energy_update_set(model_class, stmt, datetime.now(UTC)),
+        )
+        await db.execute(stmt)
+
+    await db.commit()
+    return len(records)
+
+
+async def upsert_energy(
+    db: AsyncSession,
+    model_class: type[ConsumptionData | ProductionData],
+    points: list[dict[str, Any]],
+    usage_point_id: str,
+    granularity: DataGranularity,
+) -> int:
+    """Upsert des points lus hors synchro (quotidien ou courbe), commit compris (MED-192, #302).
+
+    `SyncStatus` n'est pas touché : la synchro reste la source principale. Renvoie le nombre de lignes écrites.
+    """
+    records = parse_energy_points(points, usage_point_id, granularity)
+    if not records:
+        return 0
+    return await upsert_energy_records(db, records, model_class)
+
+
 async def upsert_detailed_energy(
     db: AsyncSession,
     model_class: type[ConsumptionData | ProductionData],
@@ -223,22 +342,9 @@ async def upsert_detailed_energy(
 ) -> int:
     """Upsert des points de courbe (granularité DETAILED) lus hors synchro, commit compris (MED-192).
 
-    Les lignes détaillées ont toujours un début d'intervalle : quel que soit le mode des quotidiennes
-    (PostgreSQL 15+, index partiel, SQLite), elles visent la contrainte uq_<table>, comme dans
-    `SyncService._upsert_energy_records`. `SyncStatus` n'est pas touché : la synchro reste la source.
-    Renvoie le nombre de lignes écrites.
+    `SyncStatus` n'est pas touché : la synchro reste la source. Renvoie le nombre de lignes écrites.
     """
-    records = _dedupe_energy_records(parse_energy_points(points, usage_point_id, DataGranularity.DETAILED))
-    if not records:
-        return 0
-    stmt = dialect_insert(db, model_class).values(records)
-    stmt = stmt.on_conflict_do_update(
-        **conflict_target(db, f"uq_{model_class.__tablename__}", ENERGY_KEY),
-        set_=energy_update_set(model_class, stmt, datetime.now(UTC)),
-    )
-    await db.execute(stmt)
-    await db.commit()
-    return len(records)
+    return await upsert_energy(db, model_class, points, usage_point_id, DataGranularity.DETAILED)
 
 
 def _parse_iso_date(value: Any) -> date | None:
@@ -1384,28 +1490,7 @@ class SyncService:
 
     async def _daily_upsert_mode(self) -> bool | str:
         """Cible d'unicité des lignes quotidiennes : voir `_daily_upsert_effective`."""
-        global _daily_upsert_effective
-        if _daily_upsert_effective is None:
-            if is_sqlite(self.db):
-                # SQLite : index partiel des lignes quotidiennes, à la place de NULLS NOT DISTINCT
-                _daily_upsert_effective = await index_exists(self.db, "uq_consumption_data_daily")
-            else:
-                result = await self.db.execute(
-                    text("SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'uq_consumption_data'")
-                )
-                definition = result.scalar() or ""
-                if "NULLS NOT DISTINCT" in definition:
-                    _daily_upsert_effective = True
-                elif await index_exists(self.db, "uq_consumption_data_daily"):
-                    _daily_upsert_effective = "index"
-                else:
-                    _daily_upsert_effective = False
-            if not _daily_upsert_effective:
-                logger.warning(
-                    "[SYNC] Lignes quotidiennes sans contrainte d'unicité (PostgreSQL < 15 non migré, ou index "
-                    "SQLite absent) : remplacement sous verrou, pas de rafraîchissement forcé de J-2/J-1"
-                )
-        return _daily_upsert_effective
+        return await _daily_upsert_mode(self.db)
 
     def _force_refresh_from(self, sync_status: SyncStatus, start_date: date, end_date: date) -> date | None:
         """Début de la fenêtre à redemander (J-2, J-1) si le dernier passage date de plus de 6 h."""
@@ -2019,76 +2104,16 @@ class SyncService:
         records: list[dict[str, Any]],
         model_class: type[ConsumptionData | ProductionData],
     ) -> None:
-        """Upsert energy records using ON CONFLICT (PostgreSQL or SQLite)
-
-        Args:
-            records: List of record dicts
-            model_class: SQLAlchemy model class
-        """
-        if not records:
-            return
-
-        records = _dedupe_energy_records(records)
-
-        # INSERT ... ON CONFLICT UPDATE. PostgreSQL 15+ vise la contrainte uq_<table> (NULLS NOT DISTINCT) ;
-        # l'index partiel uq_<table>_daily (SQLite, PostgreSQL < 15 migré) ne couvre que les lignes
-        # quotidiennes (interval_start NULL) : quotidiennes et détaillées passent alors dans deux requêtes.
-        # Sans aucune cible pour les quotidiennes, ON CONFLICT ne joue jamais : remplacement sous verrou.
-        mode = await self._daily_upsert_mode()
-        daily = [record for record in records if record.get("interval_start") is None]
-        detailed = [record for record in records if record.get("interval_start") is not None]
-        if not mode:
-            if daily:
-                await self._replace_daily_records(daily, model_class)
-            batches = [(detailed, False)] if detailed else []
-        elif is_sqlite(self.db) or mode == "index":
-            batches = [(batch, batch is daily) for batch in (daily, detailed) if batch]
-        else:
-            batches = [(records, False)]
-
-        constraint = f"uq_{model_class.__tablename__}"
-        for batch, is_daily in batches:
-            stmt = dialect_insert(self.db, model_class).values(batch)
-
-            # On conflict, update value and raw_data; updated_at only moves with the value (MED-233)
-            target = (
-                daily_index_target(ENERGY_KEY) if is_daily else conflict_target(self.db, constraint, ENERGY_KEY)
-            )
-            stmt = stmt.on_conflict_do_update(
-                **target,
-                set_=energy_update_set(model_class, stmt, datetime.now(UTC)),
-            )
-            await self.db.execute(stmt)
-
-        await self.db.commit()
+        """Upsert energy records using ON CONFLICT (PostgreSQL or SQLite)"""
+        await upsert_energy_records(self.db, records, model_class)
 
     async def _replace_daily_records(
         self,
         records: list[dict[str, Any]],
         model_class: type[ConsumptionData | ProductionData],
     ) -> None:
-        """Remplacer les lignes quotidiennes de `records` quand aucune contrainte ne les rend uniques (MED-103).
-
-        PostgreSQL < 15 sans la migration b8d1f3a5c7e9 : la contrainte uq_<table> laisse deux NULL
-        distincts, ON CONFLICT n'y joue jamais et chaque synchro ajoutait une copie de chaque jour
-        (issue #201). Supprimer puis insérer, sous un verrou transactionnel par table, garde une
-        seule ligne par jour, même entre deux synchros simultanées, et efface au passage les copies
-        déjà stockées pour ces jours. Le verrou tombe au commit de `_upsert_energy_records`.
-        """
-        table = model_class.__tablename__
-        if not is_sqlite(self.db):
-            await self.db.execute(
-                text("SELECT pg_advisory_xact_lock(hashtext(:key))"), {"key": DAILY_REPLACE_LOCK.format(table=table)}
-            )
-        keys = sorted({(r["usage_point_id"], r["date"], r["granularity"]) for r in records})
-        await self.db.execute(
-            delete(model_class).where(
-                model_class.interval_start.is_(None),
-                tuple_(model_class.usage_point_id, model_class.date, model_class.granularity).in_(keys),
-            )
-        )
-        now = datetime.now(UTC)
-        await self.db.execute(dialect_insert(self.db, model_class).values([{**r, "updated_at": now} for r in records]))
+        """Remplacer les lignes quotidiennes quand aucune contrainte ne les rend uniques (MED-103)."""
+        await _replace_daily_records(self.db, records, model_class)
 
     async def _get_or_create_sync_status(
         self,
