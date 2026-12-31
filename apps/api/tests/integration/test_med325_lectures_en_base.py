@@ -25,6 +25,8 @@ from src.models.database import make_engine
 from src.routers import enedis_client
 from src.schemas import APIResponse
 from src.services import sync
+from src.services.exporters.home_assistant import HomeAssistantExporter
+from src.services.exporters.tariff import TariffProfile
 from tests.unit.postgres_reel import postgres_url  # noqa: F401
 
 PDL = "99999999999991"
@@ -341,6 +343,94 @@ async def test_pdl_partage_retire_pendant_la_lecture(sessions, monkeypatch, cas,
         assert lignes == []
     else:
         verifier_lignes(lignes, cas, debut, 5, {passerelle.valeur})
+
+
+@pytest.mark.parametrize("cas", [CONSO_COURBE, LOTS[0], CONSO_JOUR], ids=["courbe", "lots", "quotidien"])
+async def test_capteurs_hc_hp_tempo_apres_une_lecture(sessions, monkeypatch, cas):
+    """Symptôme de l'issue #302 : les capteurs HC/HP se remplissent dès que la courbe est lue, jamais du quotidien."""
+    nom = cas.route.__name__.removesuffix("_batch")
+    fausse_passerelle(monkeypatch, cas._replace(route=getattr(enedis_client, nom)))
+    exporteur = HomeAssistantExporter({"mqtt_broker": "mqtt.local"})
+    contrat = (TariffProfile("TEMPO"), [(22 * 60, 6 * 60)], None)
+    monkeypatch.setattr(exporteur, "_get_pdl_contract_info", AsyncMock(return_value=contrat))
+
+    await lire(sessions, cas, AUJOURDHUI - 5 * JOUR)
+
+    async with sessions() as session:
+        capteurs = await exporteur._get_hp_hc_summary(session, PDL, AUJOURDHUI)
+    if cas is CONSO_JOUR:
+        assert capteurs is None
+        return
+    # 300 W toute la journée : 16 h pleines et 8 h creuses
+    assert capteurs["yesterday_hp_kwh"] == pytest.approx(4.8)
+    assert capteurs["yesterday_hc_kwh"] == pytest.approx(2.4)
+
+
+@pytest.mark.parametrize("premier", ["purge", "ecriture"])
+async def test_retrait_du_partage_au_moment_de_l_ecriture(sessions, monkeypatch, caplog, premier):
+    """Retrait et écriture se croisent : l'un attend l'autre, aucun relevé du tiers ne survit au retrait."""
+    controle = enedis_client.verify_pdl_ownership
+    fausse_passerelle(monkeypatch, CONSO_COURBE)
+    monkeypatch.setattr(enedis_client, "verify_pdl_ownership", controle)
+    utilisateur = User(id="local", email="local@example.org", client_id="cli_essai", hashed_password="x", client_secret="x")
+    async with sessions.begin() as session:
+        session.add(utilisateur)
+    async with sessions.begin() as session:
+        session.add(Pdl(user_id="local", usage_point_id=PDL, is_active=True, shared_owner_id="proprietaire"))
+    debut = AUJOURDHUI - 5 * JOUR
+    async with sessions.begin() as session:
+        # Des relevés déjà en base : la purge et l'écriture visent aussi les mêmes lignes
+        await sync.upsert_energy(session, ConsumptionData, points(debut, AUJOURDHUI, COURBE, 1), PDL, COURBE)
+
+    purge_faite = asyncio.Event()
+
+    async def purger(attente=0.0):
+        async with sessions() as session:
+            service = sync.SyncService.__new__(sync.SyncService)
+            service.db = session
+            await service.purge_pdl(PDL)
+            purge_faite.set()
+            await asyncio.sleep(attente)
+            await session.commit()
+
+    async def ecrire():
+        async with sessions() as session:
+            await enedis_client._persist_energy(
+                session, utilisateur, ConsumptionData, PDL, points(debut, AUJOURDHUI, COURBE, 300), COURBE
+            )
+
+    if premier == "purge":
+        purge = asyncio.create_task(purger(attente=0.5))
+        await purge_faite.wait()
+        await ecrire()
+    else:
+        upsert, retraits = enedis_client.upsert_energy, []
+
+        async def purger_puis_ecrire(*args, **kwargs):
+            retraits.append(asyncio.create_task(purger()))
+            await asyncio.sleep(0.5)
+            return await upsert(*args, **kwargs)
+
+        monkeypatch.setattr(enedis_client, "upsert_energy", purger_puis_ecrire)
+        await ecrire()
+        [purge] = retraits
+    await purge
+
+    assert erreurs_ecriture(caplog) == [], "ni interblocage ni attente dépassée"
+    assert await relire(sessions, Pdl) == []
+    assert await relire(sessions, ConsumptionData) == []
+
+
+async def test_points_illisibles_ne_gardent_pas_le_verrou(sessions, monkeypatch):
+    """Rien à écrire : le verrou pris pour l'écriture tombe quand même, avant l'appel suivant à la passerelle."""
+    async with sessions.begin() as session:
+        session.add(User(id="local", email="local@example.org", client_id="cli_essai", hashed_password="x", client_secret="x"))
+    async with sessions.begin() as session:
+        session.add(Pdl(user_id="local", usage_point_id=PDL, is_active=True))
+    async with sessions() as session:
+        utilisateur = await session.get_one(User, "local")
+        await enedis_client._persist_energy(session, utilisateur, ConsumptionData, PDL, [{"d": "illisible", "v": "1"}], COURBE)
+        assert not session.in_transaction()
 
 
 @pytest.mark.parametrize("avec_cache", [True, False], ids=["avec-cache", "sans-cache"])

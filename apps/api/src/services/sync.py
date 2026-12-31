@@ -865,6 +865,14 @@ class SyncService:
 
     async def purge_pdl(self, usage_point_id: str) -> None:
         """Supprime un PDL partagé et toutes ses données locales (mesures, statut, contrat, adresse)."""
+        # PDL verrouillé AVANT les mesures, comme l'écriture d'une lecture de page (`_persist_energy`) : elle finit
+        # d'abord et ses lignes sont purgées, ou elle attend et ne trouve plus le PDL. L'ordre inverse interbloque.
+        await self.db.execute(
+            update(PDL)
+            .where(PDL.usage_point_id == usage_point_id)
+            .values(updated_at=PDL.updated_at)
+            .execution_options(synchronize_session=False)
+        )
         for model in (
             ConsumptionData, ProductionData, MaxPowerData, SyncStatus, ContractData, AddressData, ConfirmedEmptyDay
         ):

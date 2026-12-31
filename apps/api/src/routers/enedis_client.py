@@ -15,7 +15,7 @@ import logging
 from datetime import date, datetime, timedelta
 
 from fastapi import APIRouter, Depends, Path, Query
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..adapters.myelectricaldata import get_med_adapter
@@ -65,16 +65,19 @@ async def _persist_energy(
     (qui lit la base) n'en voyait rien. La synchro planifiée reste la source principale : `SyncStatus`
     n'est pas touché. Une écriture ratée est journalisée et n'empêche pas de servir les points lus.
 
-    Le PDL est revérifié ici : un partage retiré pendant l'attente de la passerelle a purgé ses relevés,
-    et la synchro ne purge que les PDL encore présents, donc jamais des lignes réécrites après coup (MED-325).
+    Le PDL est revérifié ici, et verrouillé jusqu'au commit : un partage retiré pendant l'attente de la passerelle
+    a purgé ses relevés, et la synchro ne purge que les PDL encore présents, donc jamais des lignes réécrites
+    après coup (MED-325).
     """
     if not readings:
         return
     try:
-        if not await verify_pdl_ownership(usage_point_id, user, db):
+        if await verify_pdl_ownership(usage_point_id, user, db, lock=True):
+            await upsert_energy(db, model_class, readings, usage_point_id, granularity)
+        else:
             logger.info(f"[{usage_point_id}] PDL retiré pendant la lecture, points non écrits en base")
-            return
-        await upsert_energy(db, model_class, readings, usage_point_id, granularity)
+        # Même sans rien à écrire, le verrou ne doit pas tenir pendant l'appel suivant à la passerelle
+        await db.commit()
     except Exception as e:
         await db.rollback()
         logger.warning(f"[{usage_point_id}] Points lus à la passerelle non écrits en base: {e}")
@@ -127,15 +130,27 @@ router = APIRouter(
 )
 
 
-async def verify_pdl_ownership(usage_point_id: str, user: User, db: AsyncSession) -> bool:
-    """Verify that the PDL belongs to the current user and is active"""
-    result = await db.execute(
-        select(PDL).where(
-            PDL.user_id == user.id,
-            PDL.usage_point_id == usage_point_id,
-            PDL.is_active == True  # noqa: E712
-        )
+async def verify_pdl_ownership(usage_point_id: str, user: User, db: AsyncSession, lock: bool = False) -> bool:
+    """Verify that the PDL belongs to the current user and is active
+
+    `lock` : garde aussi le PDL jusqu'à la fin de la transaction, `SyncService.purge_pdl` attend (MED-325).
+    """
+    owned = (
+        PDL.user_id == user.id,
+        PDL.usage_point_id == usage_point_id,
+        PDL.is_active == True,  # noqa: E712
     )
+    if lock:
+        # UPDATE sans effet plutôt que FOR UPDATE, que SQLite ignore : il y prend le verrou d'écriture
+        touched = await db.execute(
+            update(PDL)
+            .where(*owned)
+            .values(updated_at=PDL.updated_at)
+            .returning(PDL.id)
+            .execution_options(synchronize_session=False)
+        )
+        return touched.scalar_one_or_none() is not None
+    result = await db.execute(select(PDL).where(*owned))
     pdl = result.scalar_one_or_none()
     return pdl is not None
 
