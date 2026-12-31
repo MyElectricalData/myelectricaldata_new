@@ -23,6 +23,8 @@ from src.models.tempo_day import TempoColor, TempoDay
 from src.models.user import User
 from src.services.exporters.home_assistant import HomeAssistantExporter
 
+from .med328_support import hors_jours
+
 TEMPO, TEMPO_2, BASE, HC_HP = (f"9999999999999{n}" for n in range(1, 5))
 OFFERS = {TEMPO: "TEMPO", TEMPO_2: "TEMPO", BASE: "BASE", HC_HP: "HC_HP"}
 PREFIX = "med286"
@@ -265,7 +267,7 @@ async def test_avertissement_unique_par_pdl_tempo(db, importer, incremental):
     """Chaque PDL Tempo est signalé une fois, avec la marche à suivre ; le PDL Base ne l'est pas."""
     pdls = (TEMPO, BASE, TEMPO_2)
     await readings(db, DAYS[:3], *pdls)
-    warnings = (await importer(FakeRecorder(), *pdls, incremental=incremental))["warnings"]
+    warnings = hors_jours(await importer(FakeRecorder(), *pdls, incremental=incremental))
     assert [[pdl for pdl in pdls if pdl in warning] for warning in warnings] == [[TEMPO], [TEMPO_2]]
     for warning in warnings:
         for word in ("calendrier tempo", "vide", "conserv", "complet"):
@@ -287,7 +289,7 @@ async def test_temoin_import_complet_efface_tout_le_prefixe(db, importer, pdl, k
     result = await importer(recorder, pdl)
     assert sorted(recorder.cleared) == sorted([*before, FOREIGN])
     assert recorder.rows == before
-    assert result["warnings"] == []
+    assert hors_jours(result) == []
 
 
 @pytest.mark.parametrize("known", [False, True], ids=["calendrier_vide", "calendrier_rempli"])
@@ -358,7 +360,7 @@ async def test_calendrier_rempli_pendant_l_import_complet(db, importer, monkeypa
 
     with monkeypatch.context() as patch:
         patch.setattr(HomeAssistantExporter, "_clear_for_full_import", clear_then_sync)
-        (warning,) = (await importer(recorder))["warnings"]
+        (warning,) = hors_jours(await importer(recorder))
     assert used(recorder) == history
     assert len(production_of(recorder)) == 96
     for word in ("calendrier", "conserv", "complet"):

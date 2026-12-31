@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import delete
 
 from src.models.zen_flex_day import ZenFlexDay
+from tests.unit.med328_support import hors_jours
 from tests.unit.test_med285_zen_flex_types_de_jour_reprise import (
     CATEGORIES,
     DAYS,
@@ -58,7 +59,7 @@ async def test_import_complet_sans_calendrier_garde_l_historique(db, importer, s
 
     await forget_calendar(db)
     await readings(db, DAYS[3:5], production=True)
-    (warning,) = (await importer(recorder))["warnings"]
+    (warning,) = hors_jours(await importer(recorder))
     assert used(recorder) == history
     assert len(recorder.rows[PRODUCTION]) == 120
     for word in ("calendrier zen flex", FIRST.isoformat(), "conserv", "complet"):
@@ -97,7 +98,7 @@ async def test_trou_apres_le_premier_jour_l_historique_est_reecrit(db, importer)
     await importer(recorder)
     await forget_calendar(db)
     await calendar(db, (DAYS[0], DAYS[2]))
-    (warning,) = (await importer(recorder))["warnings"]
+    (warning,) = hors_jours(await importer(recorder))
     assert "conserv" not in warning
     first_day = {midnight(FIRST) + timedelta(hours=h) for h in range(24)}
     assert recorder.rows[TOTAL].keys() == first_day
@@ -111,6 +112,6 @@ async def test_option_coupee_l_import_complet_efface_les_six_series(db, importer
     await importer(recorder)
     await forget_calendar(db)
     result = await importer(recorder, split=False)
-    assert result["warnings"] == []
+    assert hors_jours(result) == []
     assert not tagged(recorder, "consumption", PRICES)
     assert len(tagged(recorder, "consumption", PERIODS)) == 72

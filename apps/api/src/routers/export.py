@@ -749,7 +749,12 @@ async def run_export_stream(
     async def generate_events() -> AsyncGenerator[str, None]:
         from datetime import datetime
 
-        from ..services.exporters.home_assistant import HomeAssistantExporter, store_series_changes
+        from ..services.exporters.home_assistant import (
+            HomeAssistantExporter,
+            has_missing_days,
+            store_day_report,
+            store_series_changes,
+        )
 
         progress_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
 
@@ -785,13 +790,14 @@ async def run_export_stream(
             cfg = result2.scalar_one_or_none()
             if cfg:
                 await store_series_changes(db, cfg, (results.get("energy_dashboard") or {}).get("series_changes"))
+                await store_day_report(db, cfg, results.get("energy_dashboard"))
                 cfg.last_export_at = datetime.now()
                 cfg.export_count += 1
                 if results.get("errors"):
                     cfg.last_export_status = "partial" if results.get("consumption", 0) > 0 else "failed"
                     cfg.last_export_error = "; ".join(results["errors"][:3])
                 else:
-                    cfg.last_export_status = "success"
+                    cfg.last_export_status = "partial" if has_missing_days(cfg.config) else "success"
                     cfg.last_export_error = None
                 await db.commit()
 
@@ -831,12 +837,18 @@ async def _run_home_assistant_full_export(
     """
     from datetime import datetime
 
-    from ..services.exporters.home_assistant import HomeAssistantExporter, store_series_changes
+    from ..services.exporters.home_assistant import (
+        HomeAssistantExporter,
+        has_missing_days,
+        store_day_report,
+        store_series_changes,
+    )
 
     try:
         exporter = HomeAssistantExporter(config.config)
         export_results = await exporter.run_full_export(db, usage_point_ids)
         await store_series_changes(db, config, (export_results.get("energy_dashboard") or {}).get("series_changes"))
+        await store_day_report(db, config, export_results.get("energy_dashboard"))
 
         # Update export status
         config.last_export_at = datetime.now()
@@ -849,7 +861,7 @@ async def _run_home_assistant_full_export(
                 config.last_export_status = "partial"
             config.last_export_error = "; ".join(export_results["errors"][:3])
         else:
-            config.last_export_status = "success"
+            config.last_export_status = "partial" if has_missing_days(config.config) else "success"
             config.last_export_error = None
 
         await db.commit()
@@ -1061,7 +1073,7 @@ async def _run_victoriametrics_full_export(
 
 # Clés de config tenues par le serveur, jamais reçues du client : la page reconstruit `config` depuis son
 # formulaire et les effacerait (MED-233)
-SERVER_CONFIG_KEYS = ("export_state", "series_changes")
+SERVER_CONFIG_KEYS = ("export_state", "series_changes", "day_report")
 
 
 def _without_server_keys(config: dict[str, Any]) -> dict[str, Any]:
@@ -1089,6 +1101,9 @@ def _merge_server_keys(
     if export_type == ExportType.HOME_ASSISTANT and current.get("series_changes"):
         # Avertissement encore affiché dans la page (MED-293) : enregistrer un réglage ne le ferme pas
         merged["series_changes"] = current["series_changes"]
+    if export_type == ExportType.HOME_ASSISTANT and current.get("day_report"):
+        # Constat des jours manquants (MED-328) : seul l'import Énergie suivant le remplace
+        merged["day_report"] = current["day_report"]
     return merged
 
 
@@ -1293,12 +1308,13 @@ async def import_ha_statistics(
 
     usage_point_ids = [pdl.usage_point_id for pdl in pdls]
 
-    from ..services.exporters.home_assistant import HomeAssistantExporter, store_series_changes
+    from ..services.exporters.home_assistant import HomeAssistantExporter, store_day_report, store_series_changes
 
     try:
         exporter = HomeAssistantExporter(config.config)
         result = await exporter.import_statistics(db, usage_point_ids, clear_first, incremental=incremental)
         await store_series_changes(db, config, result.get("series_changes"))
+        await store_day_report(db, config, result)
 
         return {
             "success": True,
@@ -1377,7 +1393,7 @@ async def import_ha_statistics_stream(
 
     async def generate_events() -> AsyncGenerator[str, None]:
         """Generate SSE events for import progress"""
-        from ..services.exporters.home_assistant import HomeAssistantExporter, store_series_changes
+        from ..services.exporters.home_assistant import HomeAssistantExporter, store_day_report, store_series_changes
 
         # Queue pour recevoir les événements de progression
         progress_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
@@ -1416,6 +1432,7 @@ async def import_ha_statistics_stream(
             # Récupérer le résultat final
             result = await import_task
             await store_series_changes(db, config, result.get("series_changes"))
+            await store_day_report(db, config, result)
             yield f"event: complete\ndata: {json.dumps(result)}\n\n"
 
         except Exception as e:
