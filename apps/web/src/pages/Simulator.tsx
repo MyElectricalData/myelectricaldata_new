@@ -10,7 +10,7 @@ import { offersWithHistoryQueryOptions, providersQueryOptions } from '@/api/ener
 import { tempoApi, type TempoDay } from '@/api/tempo'
 import { zenFlexApi } from '@/api/zen-flex'
 import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZenFlexOffer, type ZenFlexDayType } from '@/utils/zenFlex'
-import { isOffpeakHourInConfig as isOffpeakHour, isOffpeakTime, offpeakConfigResolver } from '@/utils/offpeakHours'
+import { isOffpeakTime } from '@/utils/offpeakHours'
 import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
@@ -18,10 +18,13 @@ import { isOfferExpired } from '@/utils/offers'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
-import { buildMeasure, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
+import { buildMeasure, getIntervalLength, getReadings, getUnit, hasReadings } from '@/utils/enedisMeasure'
 import { computeSeasonalCost, ENERCOOP_PEAK_DAYS_PER_SEASON, isWeekend, peakDayLabel } from '@/utils/simulatorSeasonal'
 import { computeWeekendCost, weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
+import { computeHcHpCost, meterOffpeakShare } from '@/utils/simulatorOffpeak'
+import { pdfText } from '@/utils/pdfText'
+import { TODAY_PRICES_NOTICE } from '@/utils/simulatorNotices'
 import { ModernButton } from './Simulator/components/ModernButton'
 import { CoverageWarning } from './Simulator/components/CoverageWarning'
 import { ContributeLink } from './Simulator/components/ContributeLink'
@@ -624,7 +627,12 @@ export default function Simulator() {
       // Create response structure compatible with the rest of the code
       const response = {
         success: true,
-        data: buildMeasure(allPoints, { grandeurMetier: 'CONS', unite: getUnit(cachedConsumptionData.data) ?? 'W' })
+        data: buildMeasure(allPoints, {
+          grandeurMetier: 'CONS',
+          unite: getUnit(cachedConsumptionData.data) ?? 'W',
+          // Pas des relevés qui n'ont pas le leur : sans lui, une courbe horaire serait lue comme demi-horaire
+          pas: getIntervalLength(cachedConsumptionData.data),
+        })
       }
 
       const allData = [response.data]
@@ -772,9 +780,9 @@ export default function Simulator() {
       ? 12
       : Math.round(rawPeriodMonths * 100) / 100
 
-    // Heures creuses du PDL au jour du relevé (heures creuses saisonnières, #218). Les offres Tempo et
-    // Zen Flex gardent leur propre grille et n'appellent pas isOffpeakHour.
-    const offpeakConfigAt = offpeakConfigResolver(pdl?.offpeak_hours)
+    // Part de chaque relevé en heures creuses du compteur, commune à toutes les offres qui le suivent. Les
+    // offres dont le fournisseur fixe la grille (Tempo, Zen Flex, Enercoop) ne l'appellent pas.
+    const offpeakShareOf = meterOffpeakShare(pdl?.offpeak_hours)
 
     // Couleurs Tempo et jours EJP, calculés une fois pour toutes les offres (MED-264, #286) :
     // un jour sans couleur rend l'offre Tempo (tout jour) ou EJP (jour de saison) non chiffrable,
@@ -824,7 +832,7 @@ export default function Simulator() {
       const weekendRule = weekendRuleOf(offer, provider?.name)
       if (weekendRule && (weekendRule.kind === 'base' ? offer.base_price : offer.hc_price && offer.hp_price)) {
         // Offres à tarif de week-end : règle partagée avec la page Euro (MED-306)
-        const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakConfigAt })
+        const weekend = computeWeekendCost(allConsumptionFinal, offer, { providerName: provider?.name, offpeakShareOf })
         ;({ baseWeekdayKwh, baseWeekendKwh, hcKwh, hpKwh, hcWeekendKwh, energyCost } = weekend)
         logger.log(`[SIMULATOR] ${offer.offer_type} result for ${offer.name}:`, weekend)
       } else if (offer.offer_type === 'BASE' && offer.base_price) {
@@ -863,7 +871,7 @@ export default function Simulator() {
         })
 
         const seasonal = computeSeasonalCost(allConsumptionFinal, offer, {
-          providerName: provider?.name, offpeakConfigAt, colorOf, calendarDays: tempoColorMap.keys(),
+          providerName: provider?.name, offpeakShareOf, colorOf, calendarDays: tempoColorMap.keys(),
         })
         hcWinterKwh = seasonal.hcWinterKwh
         hpWinterKwh = seasonal.hpWinterKwh
@@ -886,67 +894,13 @@ export default function Simulator() {
         // HC/HP calculation using PDL offpeak hours configuration
         logger.log(`[SIMULATOR] ${offer.offer_type} calculation for ${offer.name}`)
 
-        let hcCount = 0
-        let hpCount = 0
-        const hourSamples = new Set<number>()
-        const hasWeekendPricing = !!(offer.hc_price_weekend || offer.hp_price_weekend)
-
-        allConsumptionFinal.forEach((item, index) => {
-          const hour = item.hour || 0
-          const kwh = item.value / 1000
-          const itemIsWeekend = isWeekend(item.date)
-
-          // Collect hour samples for first 10 items
-          if (index < 10) {
-            hourSamples.add(hour)
-          }
-
-          if (isOffpeakHour(hour, offpeakConfigAt(item.dateOnly))) {
-            if (hasWeekendPricing && itemIsWeekend) {
-              hcWeekendKwh += kwh
-            } else {
-              hcKwh += kwh
-            }
-            hcCount++
-          } else {
-            if (hasWeekendPricing && itemIsWeekend) {
-              hpWeekendKwh += kwh
-            } else {
-              hpKwh += kwh
-            }
-            hpCount++
-          }
-        })
-
-        // Calculate energy cost with weekend pricing if available
-        const weekdayCost = (hcKwh * offer.hc_price) + (hpKwh * offer.hp_price)
-        let weekendCost = 0
-
-        if (hasWeekendPricing) {
-          weekendCost = (hcWeekendKwh * (offer.hc_price_weekend || offer.hc_price)) +
-                        (hpWeekendKwh * (offer.hp_price_weekend || offer.hp_price))
-        }
-
-        energyCost = weekdayCost + weekendCost
-
-        logger.log(`HC/HP result for ${offer.name}:`, {
-          weekday: {
-            hcKwh: hcKwh.toFixed(2),
-            hpKwh: hpKwh.toFixed(2),
-            cost: weekdayCost.toFixed(2)
-          },
-          ...(hasWeekendPricing && {
-            weekend: {
-              hcKwh: hcWeekendKwh.toFixed(2),
-              hpKwh: hpWeekendKwh.toFixed(2),
-              cost: weekendCost.toFixed(2)
-            }
-          }),
-          totalEnergyCost: energyCost.toFixed(2),
-          hcCount,
-          hpCount,
-          firstHoursSample: Array.from(hourSamples).sort((a, b) => a - b)
-        })
+        const hcHp = computeHcHpCost(
+          allConsumptionFinal,
+          { ...offer, hc_price: offer.hc_price, hp_price: offer.hp_price },
+          offpeakShareOf,
+        )
+        ;({ hcKwh, hpKwh, hcWeekendKwh, hpWeekendKwh, energyCost } = hcHp)
+        logger.log(`HC/HP result for ${offer.name}:`, hcHp)
       } else if (offer.offer_type === 'TEMPO') {
         // TEMPO : couleurs RTE du jour Tempo 6 h-6 h, heures creuses fixes 22 h-6 h (MED-267).
         // L'agrégat (tempoAggregate) ne dépend pas de l'offre : calculé une fois avant la boucle.
@@ -1111,7 +1065,9 @@ export default function Simulator() {
     if (offersLoading || providersLoading || isConsumptionCacheLoading) return
 
     // Don't auto-launch if PDL data, offers, or providers are not loaded yet
-    if (!pdlsData || offersData.length === 0 || providersData.length === 0) return
+    // Compteur choisi pas encore reçu : le calcul se ferait sans ses heures creuses ni sa puissance
+    if (!pdlsData.some((p) => p.usage_point_id === selectedPdl)) return
+    if (offersData.length === 0 || providersData.length === 0) return
 
     // Use cachedConsumptionData from state (populated via subscription, handles IndexedDB hydration)
     if (!hasReadings(cachedConsumptionData?.data)) return
@@ -1536,6 +1492,16 @@ export default function Simulator() {
     return y + height + 3
   }
 
+  // Sous la période d'un PDF : à quels prix les offres sont calculées ; renvoie la nouvelle ordonnée
+  const addPriceNoticeToPDF = (pdf: jsPDF, y: number, margin: number, pageWidth: number): number => {
+    pdf.setFontSize(8)
+    pdf.setTextColor(75, 85, 99)
+    const lines = pdf.splitTextToSize(TODAY_PRICES_NOTICE, pageWidth - 2 * margin) as string[]
+    pdf.text(lines, margin, y)
+    pdf.setTextColor(0, 0, 0)
+    return y + lines.length * 3.6 + 2
+  }
+
   const exportToPDF = async () => {
     if (!simulationResult || simulationResult.length === 0) return
 
@@ -1570,7 +1536,7 @@ export default function Simulator() {
     pdf.text(`PDL: ${currentPdl?.usage_point_id || selectedPdl || 'N/A'}`, margin, infoY)
     infoY += 5
     if (currentPdl?.name) {
-      pdf.text(`Nom: ${currentPdl.name}`, margin, infoY)
+      pdf.text(`Nom: ${pdfText(currentPdl.name)}`, margin, infoY)
       infoY += 5
     }
     if (currentPdl?.subscribed_power) {
@@ -1582,6 +1548,7 @@ export default function Simulator() {
     pdf.text(`Période analysée: ${simulatedRangeText}`, margin, infoY)
     infoY += 7
     infoY = addCoverageWarningToPDF(pdf, infoY, margin, pageWidth)
+    infoY = addPriceNoticeToPDF(pdf, infoY, margin, pageWidth)
     infoY += 3
 
     // Summary Box
@@ -1608,7 +1575,7 @@ export default function Simulator() {
       pdf.text(`• Offres non chiffrables (jours sans couleur Tempo), hors classement: ${unpriceableResults.length}`, margin + 3, infoY)
       infoY += 5
     }
-    pdf.text(`• Meilleure offre: ${bestOffer.providerName} - ${bestOffer.offerName}`, margin + 3, infoY)
+    pdf.text(`• Meilleure offre: ${pdfText(`${bestOffer.providerName} - ${bestOffer.offerName}`)}`, margin + 3, infoY)
     infoY += 5
     pdf.text(`  Coût ${periodWording(summaryPeriod)}: ${bestOffer.totalCost.toFixed(2)} €`, margin + 3, infoY)
     infoY += 5
@@ -1632,7 +1599,7 @@ export default function Simulator() {
       pdf.text('>> Votre offre actuelle', margin + 3, infoY + 3)
       pdf.setFont('helvetica', 'normal')
       pdf.setFontSize(8)
-      pdf.text(`${currentOfferResult.providerName} - ${currentOfferResult.offerName}`, margin + 3, infoY + 8)
+      pdf.text(pdfText(`${currentOfferResult.providerName} - ${currentOfferResult.offerName}`), margin + 3, infoY + 8)
       pdf.text(`Cout: ${currentOfferResult.totalCost.toFixed(2)} EUR${periodAscii(summaryPeriod)}  |  Rang: ${currentOfferRank}/${simulationResult.length}`, margin + 3, infoY + 13)
       if (savingsVsCurrent > 0) {
         pdf.setTextColor(22, 163, 74) // Green
@@ -1702,8 +1669,8 @@ export default function Simulator() {
 
       const rankLabel = isBestOffer ? `${index + 1} *` : isCurrentOffer ? `${index + 1} >>` : `${index + 1}`
       pdf.text(rankLabel, margin, infoY)
-      pdf.text(result.providerName.substring(0, 14), margin + 12, infoY)
-      pdf.text(result.offerName.substring(0, 24), margin + 40, infoY)
+      pdf.text(pdfText(result.providerName).substring(0, 14), margin + 12, infoY)
+      pdf.text(pdfText(result.offerName).substring(0, 24), margin + 40, infoY)
       pdf.text(getTypeLabel(result.offerType).substring(0, 8), margin + 85, infoY)
       pdf.text(`${result.subscriptionCost.toFixed(0)} €`, margin + 105, infoY)
       pdf.text(`${result.energyCost.toFixed(0)} €`, margin + 122, infoY)
@@ -1757,11 +1724,11 @@ export default function Simulator() {
       // Offer title
       pdf.setFontSize(14)
       pdf.setTextColor(37, 99, 235)
-      pdf.text(`${index + 1}. ${result.providerName}`, margin, detailY)
+      pdf.text(`${index + 1}. ${pdfText(result.providerName)}`, margin, detailY)
       detailY += 7
       pdf.setFontSize(11)
       pdf.setTextColor(0, 0, 0)
-      pdf.text(result.offerName, margin, detailY)
+      pdf.text(pdfText(result.offerName), margin, detailY)
       detailY += 10
 
       // Cost summary box
@@ -2116,7 +2083,7 @@ export default function Simulator() {
     pdf.setFontSize(12)
     pdf.setTextColor(0, 0, 0)
     pdf.setFont('helvetica', 'bold')
-    pdf.text(`${result.providerName} - ${result.offerName}`, margin, y)
+    pdf.text(pdfText(`${result.providerName} - ${result.offerName}`), margin, y)
     pdf.setFont('helvetica', 'normal')
     y += 10
 
@@ -2133,7 +2100,8 @@ export default function Simulator() {
     y += 4
     pdf.text(`Date de génération: ${new Date().toLocaleDateString('fr-FR')} à ${new Date().toLocaleTimeString('fr-FR')}`, margin, y)
     y += 7
-    y = addCoverageWarningToPDF(pdf, y, margin, pageWidth) + 1
+    y = addCoverageWarningToPDF(pdf, y, margin, pageWidth)
+    y = addPriceNoticeToPDF(pdf, y, margin, pageWidth) + 1
 
     // ===== COST SUMMARY BOX =====
     pdf.setFillColor(240, 249, 244) // Light green background
@@ -2229,7 +2197,7 @@ export default function Simulator() {
 
         if (result.breakdown.hcWeekendKwh > 0) {
           // With weekend differentiation
-          pdf.text('  📅 SEMAINE:', margin + 3, y)
+          pdf.text('  SEMAINE:', margin + 3, y)
           y += 5
 
           const hcCost = result.breakdown.hcKwh * result.offer.hc_price
@@ -2240,7 +2208,7 @@ export default function Simulator() {
           pdf.text(`    -> Heures Pleines: ${result.breakdown.hpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price, 5)} €/kWh = ${hpCost.toFixed(2)} €`, margin + 3, y)
           y += 6
 
-          pdf.text(`  🌴 ${weekendLabel(result.offer, result.providerName).toUpperCase()} (tout en HC):`, margin + 3, y)
+          pdf.text(`  ${weekendLabel(result.offer, result.providerName).toUpperCase()} (tout en HC):`, margin + 3, y)
           y += 5
 
           const weekendPrice = result.offer.hc_price_weekend || result.offer.hc_price
@@ -2277,7 +2245,7 @@ export default function Simulator() {
           y += 6
         }
 
-        pdf.text('  ❄️ HIVER (novembre à mars):', margin + 3, y)
+        pdf.text('  HIVER (novembre à mars):', margin + 3, y)
         y += 5
 
         const hcWinterCost = result.breakdown.hcWinterKwh * result.offer.hc_price_winter
@@ -2288,7 +2256,7 @@ export default function Simulator() {
         pdf.text(`    -> HP: ${result.breakdown.hpWinterKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.hp_price_winter, 5)} €/kWh = ${hpWinterCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  ☀️ ÉTÉ (avril à octobre):', margin + 3, y)
+        pdf.text('  ÉTÉ (avril à octobre):', margin + 3, y)
         y += 5
 
         const hcSummerCost = result.breakdown.hcSummerKwh * result.offer.hc_price_summer
@@ -2326,13 +2294,13 @@ export default function Simulator() {
 
         currentPage = checkNewPage(30, currentPage)
 
-        pdf.text(`  🟢 JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
+        pdf.text(`  JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
         y += 5
         const ejpNormalCost = result.breakdown.ejpNormalKwh * result.offer.ejp_normal
         pdf.text(`    -> ${result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_normal, 5)} €/kWh = ${ejpNormalCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text(`  🔴 JOURS DE POINTE MOBILE (${result.breakdown.ejpPeakDaysCount} jours détectés):`, margin + 3, y)
+        pdf.text(`  JOURS DE POINTE MOBILE (${result.breakdown.ejpPeakDaysCount} jours détectés):`, margin + 3, y)
         y += 5
         const ejpPeakCost = result.breakdown.ejpPeakKwh * result.offer.ejp_peak
         pdf.text(`    -> ${result.breakdown.ejpPeakKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_peak, 5)} €/kWh = ${ejpPeakCost.toFixed(2)} €`, margin + 3, y)
@@ -2350,7 +2318,7 @@ export default function Simulator() {
 
         currentPage = checkNewPage(50, currentPage)
 
-        pdf.text('  🔵 JOURS BLEUS (~300 jours/an - les moins chers):', margin + 3, y)
+        pdf.text('  JOURS BLEUS (~300 jours/an - les moins chers):', margin + 3, y)
         y += 5
         const blueHcCost = result.breakdown.blueHcKwh * result.offer.tempo_blue_hc
         pdf.text(`    -> HC: ${result.breakdown.blueHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_blue_hc, 5)} €/kWh = ${blueHcCost.toFixed(2)} €`, margin + 3, y)
@@ -2359,7 +2327,7 @@ export default function Simulator() {
         pdf.text(`    -> HP: ${result.breakdown.blueHpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_blue_hp, 5)} €/kWh = ${blueHpCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  ⚪ JOURS BLANCS (~43 jours/an - tarif intermédiaire):', margin + 3, y)
+        pdf.text('  JOURS BLANCS (~43 jours/an - tarif intermédiaire):', margin + 3, y)
         y += 5
         const whiteHcCost = result.breakdown.whiteHcKwh * result.offer.tempo_white_hc
         pdf.text(`    -> HC: ${result.breakdown.whiteHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_white_hc, 5)} €/kWh = ${whiteHcCost.toFixed(2)} €`, margin + 3, y)
@@ -2368,7 +2336,7 @@ export default function Simulator() {
         pdf.text(`    -> HP: ${result.breakdown.whiteHpKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_white_hp, 5)} €/kWh = ${whiteHpCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text('  🔴 JOURS ROUGES (22 jours/an - les plus chers):', margin + 3, y)
+        pdf.text('  JOURS ROUGES (22 jours/an - les plus chers):', margin + 3, y)
         y += 5
         const redHcCost = result.breakdown.redHcKwh * result.offer.tempo_red_hc
         pdf.text(`    -> HC: ${result.breakdown.redHcKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.tempo_red_hc, 5)} €/kWh = ${redHcCost.toFixed(2)} €`, margin + 3, y)
@@ -2868,6 +2836,8 @@ export default function Simulator() {
 
             {/* Couverture partielle des données (MED-255, #279) */}
             <CoverageWarning coverage={simulationCoverage} oldestAvailableDate={selectedPDLDetails?.oldest_available_data_date} />
+
+            <p className="mx-6 mb-4 text-sm text-gray-600 dark:text-gray-400">{TODAY_PRICES_NOTICE}</p>
 
             {/* Period Selector */}
             <div className="mx-6 mb-4">

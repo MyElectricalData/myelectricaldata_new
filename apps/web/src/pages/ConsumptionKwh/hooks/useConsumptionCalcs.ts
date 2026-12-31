@@ -2,7 +2,7 @@ import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { effectiveOffpeakHours, ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction, type OffpeakOffer } from '@/utils/offpeakHours'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
-import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
 import { analysisPeriodBlocks, isDayInRange, rollingYearPeriods } from '@/utils/historyRange'
 import type { ConsumptionAPIResponse, MaxPowerAPIResponse, DetailAPIResponse } from '../types/consumption.types'
@@ -514,21 +514,17 @@ export function useConsumptionCalcs({
       exact: false,
     })
 
-    const allReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
+    const uniqueReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
 
-    allDetailQueries.forEach((query) => {
+    // Doublons retirés entre les lots du cache, l'heure répétée d'octobre gardée deux fois (MED-308)
+    const lots = dedupeLots(allDetailQueries.map((query) => getReadings((query.state.data as any)?.data)))
+    allDetailQueries.forEach((query, i) => {
       const response = query.state.data as any
       const data = response?.data
-
-      if (!hasReadings(data)) return
-
-      const readings = getReadings(data)
       const unit = getUnit(data) || 'W'
       const intervalLength = getIntervalLength(data) || 'PT30M'
 
-      readings.forEach((reading: any) => {
-        if (!reading.date || Number.isNaN(reading.value)) return
-
+      lots[i].forEach((reading) => {
         const dateTimeStr = reading.date.includes('T')
           ? reading.date
           : reading.date.replace(' ', 'T')
@@ -542,7 +538,7 @@ export function useConsumptionCalcs({
         // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
-        allReadings.push({
+        uniqueReadings.push({
           date: apiDateTime,
           day: dateTimeStr.slice(0, 10),
           energyKwh,
@@ -551,18 +547,7 @@ export function useConsumptionCalcs({
       })
     })
 
-    if (allReadings.length === 0) return []
-
-    // Remove duplicates by keeping only unique date/time combinations
-    const uniqueReadingsMap = new Map<string, { date: Date; day: string; energyKwh: number; hcShare: number }>()
-    allReadings.forEach(reading => {
-      const key = reading.date.toISOString()
-      if (!uniqueReadingsMap.has(key)) {
-        uniqueReadingsMap.set(key, reading)
-      }
-    })
-
-    const uniqueReadings = Array.from(uniqueReadingsMap.values())
+    if (uniqueReadings.length === 0) return []
 
     // Bornes au JOUR des relevés (minuit UTC), comme les relevés journaliers (MED-38)
     const days = uniqueReadings.map(r => r.day).sort()
@@ -624,21 +609,17 @@ export function useConsumptionCalcs({
     const isReferencePreset = preset === 'calendar' || preset === 'tempo' || (preset === 'custom' && !!customDate)
 
 
-    const allReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
+    const uniqueReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
 
-    allDetailQueries.forEach((query) => {
+    // Doublons retirés entre les lots du cache, l'heure répétée d'octobre gardée deux fois (MED-308)
+    const lots = dedupeLots(allDetailQueries.map((query) => getReadings((query.state.data as any)?.data)))
+    allDetailQueries.forEach((query, i) => {
       const response = query.state.data as any
       const data = response?.data
-
-      if (!hasReadings(data)) return
-
-      const readings = getReadings(data)
       const unit = getUnit(data) || 'W'
       const intervalLength = getIntervalLength(data) || 'PT30M'
 
-      readings.forEach((reading: any) => {
-        if (!reading.date || Number.isNaN(reading.value)) return
-
+      lots[i].forEach((reading) => {
         const dateTimeStr = reading.date.includes('T') ? reading.date : reading.date.replace(' ', 'T')
         const apiDateTime = new Date(dateTimeStr)
         const energyWh = readingEnergyWh(reading, unit, intervalLength)
@@ -648,22 +629,11 @@ export function useConsumptionCalcs({
         // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
 
-        allReadings.push({ date: apiDateTime, day: dateTimeStr.slice(0, 10), energyKwh, hcShare })
+        uniqueReadings.push({ date: apiDateTime, day: dateTimeStr.slice(0, 10), energyKwh, hcShare })
       })
     })
 
-    if (allReadings.length === 0) return []
-
-    // Remove duplicates by keeping only unique date/time combinations
-    const uniqueReadingsMap = new Map<string, { date: Date; day: string; energyKwh: number; hcShare: number }>()
-    allReadings.forEach(reading => {
-      const key = reading.date.toISOString()
-      if (!uniqueReadingsMap.has(key)) {
-        uniqueReadingsMap.set(key, reading)
-      }
-    })
-
-    const uniqueReadings = Array.from(uniqueReadingsMap.values())
+    if (uniqueReadings.length === 0) return []
 
     // Bornes au JOUR des relevés (minuit UTC), comme les relevés journaliers (MED-38)
     const days = uniqueReadings.map(r => r.day).sort()

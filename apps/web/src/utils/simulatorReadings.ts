@@ -2,7 +2,7 @@
  * Relevés de consommation du simulateur, convertis en énergie par demi-heure (MED-268, extrait de Simulator.tsx).
  */
 import type { EnedisMeasure } from '@/types/api'
-import { dedupeReadings, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh } from '@/utils/enedisMeasure'
+import { dedupeReadings, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 
 export interface ConsumptionPoint {
   /** Horodatage Enedis tel que reçu (heure locale naïve, début d'intervalle) */
@@ -13,6 +13,10 @@ export interface ConsumptionPoint {
   value: number
   /** Heure locale 0-23 lue dans l'horodatage */
   hour: number
+  /** Minute de début lue dans l'horodatage */
+  minute: number
+  /** Durée du relevé en minutes, d'après son propre pas */
+  durationMinutes: number
 }
 
 /**
@@ -36,12 +40,15 @@ export function consumptionPointsFromMeasures(measures: EnedisMeasure[]): Consum
       if (Number.isNaN(reading.value) || !reading.date) continue
       // « 2024-10-04T01:00:00 » ou « 2024-10-04 01:00:00 »
       const [dateOnly, timePart] = reading.date.split(/[ T]/)
+      const [hour, minute] = (timePart ?? '').split(':')
       points.push({
         date: reading.date,
         dateOnly,
         // Énergie du relevé (Wh) : puissance × SON pas, sinon celui de la mesure, sinon 30 min (MED-24)
         value: readingEnergyWh(reading, unit, intervalLength),
-        hour: timePart ? parseInt(timePart.split(':')[0]) : 0,
+        hour: parseInt(hour) || 0,
+        minute: parseInt(minute) || 0,
+        durationMinutes: Math.round(readingHours(reading, intervalLength) * 60),
       })
     }
   }
