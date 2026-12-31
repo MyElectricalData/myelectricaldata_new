@@ -82,10 +82,10 @@ Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une
 
 ### Adresses mail jamais écrites (MED-331)
 
-Une adresse mail est une donnée personnelle : aucune ligne de journal de la passerelle n'en cite. Un compte y est désigné par son identifiant interne (`user.id`), une adresse de `ADMIN_EMAILS` par son rang dans la liste (`1/2`). Les traces d'administration (`[ADMIN_ACCESS]`, `[ADMIN_FETCH]`, `[IMPERSONATION]`) portent l'identifiant de l'administrateur et celui du compte consulté.
+Une adresse mail est une donnée personnelle : aucune ligne de journal de la passerelle n'en cite. Un compte y est désigné par son identifiant interne (`user.id`), une adresse de `ADMIN_EMAILS` par son rang dans la liste (`1/2`). Les traces d'administration (`[ADMIN_ACCESS]`, `[ADMIN_FETCH]`, `[IMPERSONATION]`) portent l'identifiant de l'administrateur, et celui du compte quand un seul est visé.
 
 - **Pas de masque automatique** : le formateur n'efface pas les adresses, la règle est de ne pas les écrire. Le test de MED-288 cité plus haut échoue si un appel de journalisation cite une variable `email`, `emails`, `*_email` ou `*_emails` ; `test_med331_journaux_sans_adresse.py` le vérifie sur les routes de compte, l'impersonation et les notifications.
-- **« Mot de passe oublié » sur un compte inconnu** : une ligne INFO sans adresse, donc sur la sortie standard seulement. Une faute de frappe n'est pas une erreur du service.
+- **« Mot de passe oublié » sur un compte inconnu** : une ligne INFO sans adresse, sur la sortie standard et dans `/logs/app.log`, pas dans `/admin/logs`. Une faute de frappe n'est pas une erreur du service.
 - **Mail non parti** : `[EMAIL]` donne le motif en ERROR, puis une ligne WARNING de la route appelante nomme le compte (`[SIGNUP]`, `[RESEND_VERIFICATION]`, `[FORGOT_PASSWORD]`, `[CONTRIBUTION]`).
 
 Restent hors de portée de ces protections les journaux d'un ingress ou d'un proxy placé devant l'application, à configurer de son côté.
