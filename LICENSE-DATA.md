@@ -44,6 +44,12 @@ La plupart des prix ont été relevés dans les grilles publiées par les fourni
 contributeurs. Les tarifs réglementés (Tarif Bleu et Tempo) sont repris des grilles d'EDF, qui ne déclare pas de licence
 pour elles.
 
+Ceux du 1er août 2016 au 31 juillet 2023 viennent de la Commission de régulation de l'énergie (CRE) :
+[Historique des tarifs réglementés de vente d'électricité pour les consommateurs résidentiels](https://www.cre.fr/documents/open-data/historique-des-tarifs-reglementes-de-vente-delectricite-pour-les-consommateurs-residentiels.html),
+fichiers mis à jour le 26 août 2026. La CRE présente ces données comme « réutilisables librement », sans nommer de
+licence, et demande de citer la source et sa date avec un lien. Seul changement : l'abonnement annuel est divisé par 12,
+arrondi au centime. Si vous réutilisez ces lignes, citez aussi la CRE.
+
 L'origine de chaque prix n'est pas toujours connue. Les champs `source_url`, `source_read_on` et `source_sha256` d'une
 offre indiquent où son prix a été lu ; à `null`, sa source n'y est pas documentée.
 
