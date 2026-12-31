@@ -485,6 +485,11 @@ Par défaut, un PDL à l'offre EDF Zen Flex est exporté en deux séries, `hc` e
 `eco_hc`, `eco_hp`, `sobriete_hc`, `sobriete_hp`, `bonus_hc`, `bonus_hp`. Le type vaut pour le jour civil
 entier (0 h à 24 h), comme le prix. L'option est sans effet sur les PDL à une autre offre.
 
+La case « EDF Zen Flex : une série par type de jour » n'apparaît dans la page **Home Assistant** que si elle peut
+servir : l'offre choisie d'au moins un PDL, même inactif, est Zen Flex, ou l'option est déjà enregistrée. Elle reste
+aussi visible quand les PDL ou leurs offres n'ont pas pu être lus. Vous ne la voyez pas ? Choisissez d'abord l'offre
+Zen Flex sur le PDL. Masquer la case ne change pas la valeur enregistrée.
+
 - Les jours antérieurs au lancement de l'offre (novembre 2023) sont rangés en Éco, sans coût.
 - L'export de la consommation et du coût s'arrête avant un jour absent du calendrier synchronisé, avec un
   avertissement dans le résultat de l'import. Il reprend, sans rien perdre, à l'import qui suit l'arrivée de ce
