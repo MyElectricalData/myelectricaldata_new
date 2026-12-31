@@ -284,40 +284,38 @@ ENCRYPTION: user.client_secret
 ```
 DEMO ACCOUNT
 ├─ Email: demo@myelectricaldata.fr
-├─ Password: DemoPassword123!
+├─ Password: demo
 ├─ email_verified: True (skip verification)
 ├─ debug_mode: True (verbose logging)
 └─ client_id/secret: Generated
 
-DEMO PDLs (2)
-├─ PDL 1: 12345678901234 (Main House)
-│  ├─ has_consumption: True
-│  ├─ has_production: True (solar)
-│  └─ subscribed_power: 9 kVA
-│
-└─ PDL 2: 98765432109876 (Apartment)
-   ├─ has_consumption: True
-   ├─ has_production: False
-   └─ subscribed_power: 6 kVA
-
-MOCK DATA (365 days)
-├─ Consumption: 15-25 kWh/day
-│  ├─ Winter: +30%
-│  ├─ Summer: -20%
-│  └─ Quality: "CORRIGE"
-│
-└─ Production: 0-20 kWh/day (solar only)
-   ├─ Summer: 20 kWh/day
-   ├─ Winter: 3 kWh/day
-   ├─ Cloudy days: -60%
-   └─ Quality: "CORRIGE"
-
-CACHED IN REDIS
-├─ consumption:daily:{pdl}:{date} (365 entries)
-├─ production:daily:{pdl}:{date} (365 entries)
-├─ consumption:reading_type:{pdl}
-└─ production:reading_type:{pdl}
+DEMO PDLs (3)
+├─ 04004253849200  Résidence principale            6 kVA  consumption
+├─ 04004253849201  Maison avec panneaux solaires   9 kVA  consumption + production
+└─ 04004253849202  Résidence secondaire            3 kVA  consumption (seasonal)
 ```
+
+For this account, `apps/api/src/adapters/demo_adapter.py` replaces the Enedis
+adapter. No Enedis call is made.
+
+**Measures** are generated on each call, not read from the demo cache. A given
+PDL and day always give the same values, across restarts. Units are those of
+Enedis, in integer values:
+
+| Measure | Unit | Step |
+|---------|------|------|
+| Daily consumption and production | `Wh` | `P1D` |
+| Load curve (mean power of the slot) | `W` | `PT30M` |
+| Max power | `VA` | one point per day |
+
+Timestamps are Paris local time without offset (`2026-07-15 18:00:00`), at the
+start of the slot. A day has 48 slots, 46 or 50 when the clocks change.
+
+**Contract and address** are read from Redis (`demo:contract:{pdl}`,
+`demo:address:{pdl}`), with default values when the cache is empty.
+
+The generation script also writes `demo:consumption:daily:{pdl}` and
+`demo:production:daily:{pdl}`: the adapter does not read them.
 
 ---
 
@@ -365,7 +363,7 @@ apps/api/
 ├─ scripts/
 │  ├─ seed_edf_offers.py
 │  ├─ import_github_offers.py
-│  └─ create_demo_account.py  <- NEW
+│  └─ generate_demo_account.py
 │
 ├─ migrations/           <- Alembic DB migrations
 └─ tests/
@@ -434,14 +432,15 @@ ADMIN_EMAILS=admin@example.com,admin2@example.com
 ## Testing the Demo Account
 
 ```bash
-# 1. Create demo account
+# 1. Create demo account (PostgreSQL and Valkey must be running)
 cd apps/api
-python scripts/create_demo_account.py
+PYTHONPATH=. python scripts/generate_demo_account.py
 
-# Output:
-# ✓ Created demo user: demo@myelectricaldata.fr
-# Client ID: cli_abc123...
-# Client Secret: def456...
+# Output (excerpt):
+# ✅ User created:
+#    Email: demo@myelectricaldata.fr
+#    Client ID: cli_abc123...
+#    Client Secret: def456...
 
 # 2. Get access token
 curl -X POST http://localhost:8000/api/accounts/token \
@@ -459,26 +458,31 @@ curl http://localhost:8000/api/pdl/ \
 # {
 #   "success": true,
 #   "data": [
-#     {"usage_point_id": "12345678901234", "name": "Demo - Main House", ...},
-#     {"usage_point_id": "98765432109876", "name": "Demo - Apartment", ...}
+#     {"usage_point_id": "04004253849200", "name": "Résidence principale", ...},
+#     {"usage_point_id": "04004253849201", "name": "Maison avec panneaux solaires", ...},
+#     {"usage_point_id": "04004253849202", "name": "Résidence secondaire", ...}
 #   ]
 # }
 
-# 4. Get consumption data (cached)
-curl "http://localhost:8000/api/enedis/consumption/daily/12345678901234?start=2024-01-01&end=2025-01-01&use_cache=true" \
-  -H "Authorization: Bearer eyJ..."
+# 4. Get daily consumption (end date excluded, values in Wh)
+curl "http://localhost:8000/api/enedis/consumption/daily/04004253849200?start=2026-01-01&end=2026-01-03" \
+  -H "Authorization: Bearer eyJ..." -H "X-MED-Format: 2026"
 
 # Response:
 # {
 #   "success": true,
 #   "data": {
-#     "meter_reading": {
-#       "interval_reading": [
-#         {"date": "2024-01-01", "value": 18.5, "quality": "CORRIGE"},
-#         {"date": "2024-01-02", "value": 19.2, "quality": "CORRIGE"},
-#         ...
-#       ]
-#     }
+#     "idPrm": "04004253849200",
+#     "periode": {"dateDebut": "2026-01-01", "dateFin": "2026-01-03"},
+#     "grandeur": [
+#       {
+#         "grandeurMetier": "CONS",
+#         "grandeurPhysique": "EA",
+#         "unite": "Wh",
+#         "points": [{"v": "26429", "d": "2026-01-01"}, {"v": "27178", "d": "2026-01-02"}]
+#       }
+#     ],
+#     "pas": "P1D"
 #   }
 # }
 ```

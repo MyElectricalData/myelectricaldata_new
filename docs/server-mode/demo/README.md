@@ -6,6 +6,12 @@ description: Guide d'implémentation du compte de démonstration
 
 # MyElectricalData Demo Account Implementation - Complete Guide
 
+:::warning
+Ces guides décrivent le projet initial, pas le code en service (unités, PDL,
+identifiants). La référence est la section « Demo Account Implementation » de
+`docs/server-mode/data-flow.md` et `apps/api/src/adapters/demo_adapter.py`.
+:::
+
 Welcome! This guide helps you implement a `/demo` command to create a demo account with realistic mock data for testing the MyElectricalData application.
 
 ## Documentation Files
