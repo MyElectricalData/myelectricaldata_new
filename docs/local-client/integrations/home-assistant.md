@@ -644,6 +644,8 @@ seraient perdus. S'il manque encore des jours en base, attendez la synchronisati
 
 - un jour compte comme présent dès qu'une heure se trouve dans une série du PDL, même d'un ancien découpage : un jour
   importé en partie n'est pas signalé, les coûts manquants non plus ;
+- tant qu'un jour ancien en base manque dans Home Assistant, chaque import relit toute la base locale pour ce
+  contrôle, ce qui le ralentit (quelques secondes par PDL avec 3 ans de courbe) ; un import Complet y met fin ;
 - la production n'est contrôlée que pour un PDL qui en a, la consommation que pour un PDL qui n'est pas en production
   seule ;
 - si l'historique de Home Assistant ou la base locale ne peut pas être relu, l'import se fait quand même, avec le statut
