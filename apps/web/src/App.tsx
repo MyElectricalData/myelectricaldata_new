@@ -24,6 +24,7 @@ import AdminContributions from './pages/Admin/Contributions'
 import AdminTempo from './pages/Admin/Tempo'
 import AdminEcoWatt from './pages/Admin/EcoWatt'
 import AdminRTE from './pages/Admin/RTE'
+import AdminAnnouncements from './pages/Admin/Announcements'
 import AdminLogs from './pages/Admin/Logs'
 import AdminAddPDL from './pages/Admin/AddPDL'
 import ForgotPassword from './pages/ForgotPassword'
@@ -572,6 +573,18 @@ function App() {
             <PermissionRoute resource="roles">
               <Layout>
                 <AdminRoles />
+              </Layout>
+            </PermissionRoute>
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/admin/announcements"
+        element={
+          <ProtectedRoute>
+            <PermissionRoute resource="announcements">
+              <Layout>
+                <AdminAnnouncements />
               </Layout>
             </PermissionRoute>
           </ProtectedRoute>

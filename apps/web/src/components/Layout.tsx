@@ -7,6 +7,7 @@ import { useThemeStore } from '@/stores/themeStore'
 import { useState, useEffect } from 'react'
 import { toast } from '@/stores/notificationStore'
 import AdminTabs from './AdminTabs'
+import AnnouncementBanner from './AnnouncementBanner'
 import HelpTabs from './HelpTabs'
 import ConsumptionTabs from './ConsumptionTabs'
 import ContributeTabs from './ContributeTabs'
@@ -127,7 +128,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   ]
 
   // Admin submenu items
-  const adminSubItems = [
+  const adminSubItems: Array<{ to: string; label: string; badgeCount?: number }> = [
     { to: '/admin', label: 'Tableau de bord' },
     { to: '/admin/stats', label: 'Statistiques' },
     { to: '/admin/users', label: 'Utilisateurs' },
@@ -137,6 +138,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     { to: '/admin/contributions', label: 'Contributions', badgeCount: pendingContributionsCount },
     { to: '/admin/offers', label: 'Offres' },
     { to: '/admin/roles', label: 'Rôles' },
+    // Aucun rôle ne porte cette permission : administrateurs seulement
+    ...(hasPermission('announcements') ? [{ to: '/admin/announcements', label: 'Messages' }] : []),
     { to: '/admin/logs', label: 'Logs' },
   ]
 
@@ -997,6 +1000,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
 
       {/* Main Content Area */}
       <div className={`flex-1 flex flex-col min-w-0 transition-all duration-300 ${sidebarCollapsed ? 'md:ml-16' : 'md:ml-56'}`}>
+        {/* Sans compte en mode serveur (pages d'aide), l'API répondrait 401 et renverrait vers /login */}
+        {(isClientMode || user) && <AnnouncementBanner />}
+
         {/* Header sticky : PageHeader + Tabs (si présents) */}
         <div className="sticky top-0 z-20 flex-shrink-0">
           <PageHeader />
