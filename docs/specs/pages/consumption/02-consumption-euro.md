@@ -15,7 +15,7 @@ tab: <logo euro> Euro
 
 ## Description
 
-Page permettant aux utilisateurs de **visualiser leur consommation électrique convertie en euros** selon les tarifs de leur fournisseur d'énergie. Supporte les options tarifaires BASE, HC/HP, TEMPO et EJP.
+Page permettant aux utilisateurs de **visualiser leur consommation électrique convertie en euros** selon les tarifs de leur fournisseur d'énergie. Supporte les options tarifaires BASE, HC/HP, TEMPO, EJP, saisonnières et à tarif de week-end.
 
 ## État d'implémentation
 
@@ -81,6 +81,11 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Affichage du nom du fournisseur et de l'offre
 - Logo du fournisseur (via Clearbit API)
 - Détail des prix par tranche (BASE, HP, HC, TEMPO)
+- Offre saisonnière (MED-304) : prix d'hiver, d'été et de jour de pointe, avec ce qui fixe les heures creuses
+  (compteur ou Enercoop) et la mention des jours de pointe estimés
+- Offre à tarif de week-end (MED-306) : prix de semaine et de week-end, jours concernés et ce qui fixe les heures
+  creuses ; OHM : heures creuses par défaut ; Zen Week-End Plus : jour choisi
+  compté seulement s'il est coché entièrement creux sur le compteur (`HC_WEEKEND`), jamais en `BASE_WEEKEND`
 - Puissance souscrite
 - **Comparaison d'offres** : Possibilité de comparer avec une autre offre compatible
 - Tarif réglementé (MED-284) : la carte montre la grille en vigueur aujourd'hui et précise que les coûts suivent le prix de chaque jour
@@ -122,7 +127,7 @@ apps/web/src/pages/ConsumptionEuro/
 │   └── InfoBlock.tsx                  # Bloc informatif
 ├── hooks/
 │   ├── useConsumptionDetailCache.ts   # Relevés détaillés du cache, suivis par abonnement (MED-181) ; s'appuie sur hooks/useDetailCache.ts, partagé avec la page Production (MED-185)
-│   ├── useConsumptionEuroCalcs.ts     # Calculs des coûts (HC/HP, TEMPO, BASE)
+│   ├── useConsumptionEuroCalcs.ts     # Calculs des coûts (HC/HP, TEMPO, BASE, saisonnières, week-end)
 │   └── useEuroOffers.ts               # Offres, fournisseurs, offre du PDL (même close), comparateur
 └── types/
     └── euro.types.ts                  # Types TypeScript (YearlyCost, etc.)
@@ -171,7 +176,7 @@ apps/web/src/pages/ConsumptionEuro/
   (`unknownGridDays`)
 - `selected_offer_id` n'est jamais modifié. Un PDL resté sur une ancienne grille n'affiche plus « Offre close » si une
   grille est en vigueur, et le comparateur ne propose pas les autres grilles de la même offre
-- L'offre de comparaison suit la même règle si elle est réglementée ; offres de marché et saisies : prix unique
+- L'offre de comparaison suit la même règle si elle est réglementée ; offres de marché et saisies : grille unique
 - Le simulateur ne change pas : il classe les offres à leurs prix actuels
 
 4. **Configuration PDL**
@@ -226,8 +231,45 @@ sur les seuls jours chiffrés). `YearlyCost.tempoUncoloredDays` (avec `tempoUnco
 en donne le nombre et la plage, en précisant que ces jours sont aussi absents des kWh de la page (écart avec la
 page Consommation kWh). Tant que les couleurs ne sont pas arrivées, rien n'est calculé (état « Calcul des coûts
 en cours… », jamais de chiffres faux). Une période dont aucun jour n'est chiffré garde ses lignes à 0 et masque
-les comparaisons (cartes, variation annuelle, graphique annuel), sans division par zéro. Les offres non Tempo
-n'attendent pas `tempo/days` (requête inactive).
+les comparaisons (cartes, variation annuelle, graphique annuel), sans division par zéro. Les offres sans
+couleur Tempo ni prix de jour de pointe n'attendent pas `tempo/days` (requête inactive).
+
+### Offres saisonnières (MED-304)
+
+Type `SEASONAL` hors Zen Flex. La règle est celle du simulateur (`utils/simulatorSeasonal.ts`, MED-303), appelée par
+les deux pages : sur les mêmes relevés, elles donnent le même coût de l'énergie.
+
+- **Saison** : au jour civil de Paris de chaque relevé, hiver du 1er novembre au 31 mars, été du 1er avril au
+  31 octobre (`seasonOf`). Un prix d'été absent prend celui de l'hiver. Avant MED-304, le prix d'hiver s'appliquait
+  toute l'année
+- **Heures creuses** : celles du compteur (saisons du PDL comprises), sauf les offres « 2 saisons » d'Enercoop
+  (`isEnercoopTwoSeasonsOffer`) qui ont les leurs (`enercoopOffpeakRanges`) : 0h-7h et 13h-16h l'hiver, 11h-17h l'été,
+  week-ends et jours fériés nationaux entiers
+- **Jours de pointe** (`peak_day_price` renseigné, option Pointe Mobile) : estimés par les jours rouges Tempo, au jour
+  civil. Enercoop : les 15 premiers de chaque saison, heures pleines seules, comptés sur tout le calendrier chargé
+  depuis le 1er novembre (`seasonColorsFetchStart`), jours sans relevé compris. Les kWh de pointe restent comptés en HP
+- **Jour sans couleur** : de novembre à mars, exclu et signalé par `TempoUncoloredNotice`, comme en Tempo ; l'été, il
+  est chiffré normalement
+- Écarts connus avec le simulateur : plage creuse à la demi-heure (prorata ici, heure entière au simulateur), jours du
+  compteur cochés entièrement creux (ignorés au simulateur), heure répétée d'octobre (comptée une fois ici, deux au
+  simulateur), abonnement (prorata des jours couverts ici), prix d'été absent (compté zéro au simulateur, aucune offre
+  du catalogue concernée), relevés datés avec un décalage horaire comme ceux du compte de démonstration (ramenés à
+  l'heure de Paris ici, lus tels quels au simulateur)
+- Limite commune aux deux pages : un jour rouge absent du calendrier Tempo avant le premier relevé n'entre pas dans le
+  quota d'Enercoop, et un 16e jour rouge peut alors être chiffré au prix de pointe sans signalement
+
+### Offres à tarif de week-end (MED-306)
+
+Types `BASE_WEEKEND`, `HC_WEEKEND`, `HC_NUIT_WEEKEND` (et l'ancien `WEEKEND`). La règle est celle du simulateur
+(`utils/simulatorWeekend.ts`), appelée par les deux pages ; tableau par fournisseur et sources dans
+[la spécification du simulateur](../05-simulator.md#offres-à-tarif-de-week-end-med-306). Avant MED-306, le prix de semaine
+s'appliquait tous les jours, avec les heures creuses du compteur.
+
+- **Jours au prix réduit** : samedi et dimanche entiers, plus les fériés nationaux chez EDF, Engie et Enercoop, au jour
+  civil de Paris. Ils comptent entièrement en HC, sauf en `BASE_WEEKEND` où la répartition HC/HP reste celle du compteur
+- **Prix relevé par relevé**, comme en Tempo : les totaux du mois gardent le prix de chaque jour
+- Écarts connus avec le simulateur : les mêmes que pour les offres saisonnières (demi-heure, jours cochés, heure répétée
+  d'octobre, abonnement)
 
 ### Taxes incluses
 

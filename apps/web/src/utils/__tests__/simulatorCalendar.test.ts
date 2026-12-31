@@ -4,6 +4,7 @@ import {
   aggregateTempoConsumption,
   ejpSeasonOf,
   findUncoloredDays,
+  seasonColorsFetchStart,
   selectEjpPeakDays,
   tempoColorsFetchStart,
   tempoDayOf,
@@ -116,6 +117,15 @@ describe('Début de la recherche des couleurs Tempo', () => {
     ['2025-10-27', '2025-10-26'],
   ])('pour une période débutant le %s, demande les couleurs dès le %s', (start, previous) => {
     expect(tempoColorsFetchStart(start)).toBe(previous)
+  })
+})
+
+describe('Couleurs demandées depuis le début de la saison (MED-303)', () => {
+  it.each([
+    ['2026-03-01', '2025-11-01'], ['2025-12-30', '2025-11-01'], ['2025-11-02', '2025-11-01'],
+    ['2025-11-01', '2025-10-31'], ['2026-04-01', '2026-03-31'], ['2026-07-15', '2026-07-14'],
+  ])('pour une période débutant le %s, demande les couleurs dès le %s', (start, expected) => {
+    expect(seasonColorsFetchStart(start)).toBe(expected)
   })
 })
 

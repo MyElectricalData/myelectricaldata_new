@@ -10,7 +10,7 @@ except ImportError:
     from fastapi.openapi.models import OAuthFlowClientCredentials  # type: ignore[assignment, attr-defined]
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from ..models import User
+from ..models import Role, User
 from ..models.database import get_db
 from ..services import client_versions
 from ..services import auth_cache_stats
@@ -270,6 +270,18 @@ async def require_not_demo(current_user: User = Depends(get_current_user)) -> Us
     return current_user
 
 
+async def get_role_name(user: User, db: AsyncSession) -> str | None:
+    """Nom du rôle du compte, None sans requête s'il n'en a pas.
+
+    L'authentification ne charge pas la relation User.role : la lire ici lèverait MissingGreenlet
+    (MED-307). role_id, lui, est toujours présent, copies du cache d'authentification comprises.
+    """
+    if not user.role_id:
+        return None
+    name: str | None = await db.scalar(select(Role.name).where(Role.id == user.role_id))
+    return name
+
+
 async def get_impersonation_context(
     request: Request,
     current_user: User = Depends(get_current_user),
@@ -296,10 +308,11 @@ async def get_impersonation_context(
     # Check if current user is admin. ADMIN_EMAILS compte aussi (MED-112) : c'est lui qui ouvre
     # /admin/shared-pdls, sans quoi la liste serait lisible mais chaque appel au nom d'un
     # propriétaire retomberait silencieusement sur le compte de l'admin.
+    # Le rôle vient en dernier : c'est le seul contrôle qui interroge la base.
     is_admin = (
         current_user.is_admin
-        or (current_user.role and current_user.role.name == "admin")
         or settings.is_admin(current_user.email)
+        or await get_role_name(current_user, db) == "admin"
     )
     if not is_admin:
         logger.warning(f"[IMPERSONATION] Non-admin user {current_user.email} tried to impersonate {impersonate_user_id}")

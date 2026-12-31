@@ -87,6 +87,18 @@ export function tempoColorsFetchStart(startDate: string): string {
   return previousDay(startDate.slice(0, 10))
 }
 
+/**
+ * Premier jour de couleurs à charger pour une période qui commence le startDate : la veille, ou le 1er novembre
+ * si la période s'ouvre en cours de saison. Un quota de jours de pointe par saison se compte depuis ce jour-là.
+ */
+export function seasonColorsFetchStart(startDate: string): string {
+  const eve = tempoColorsFetchStart(startDate)
+  const season = ejpSeasonOf(startDate)
+  if (season === null) return eve
+  const opening = `${season}-11-01`
+  return opening < eve ? opening : eve
+}
+
 /** Consommation Tempo (kWh) par couleur et plage, et jours Tempo sans couleur (triés). */
 export interface TempoAggregate {
   blueHcKwh: number

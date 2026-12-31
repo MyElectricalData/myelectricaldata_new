@@ -1,5 +1,46 @@
 # Changelog
 
+## [2.71.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.0...2.71.1) (2026-12-30)
+
+### Bug Fixes
+
+* **web:** MED-303 / FlexiWatt 2 saisons d'Enercoop chiffrée avec ses propres heures creuses ([aa1382f](https://github.com/MyElectricalData/myelectricaldata_new/commit/aa1382ffc955713947ca4501d4798263d06e026c))
+* **web:** MED-303 / quota de pointe d'Enercoop compté depuis le début de la saison ([1a9fc5f](https://github.com/MyElectricalData/myelectricaldata_new/commit/1a9fc5ffce80fa48ce844578ea45efc1c179e2c6))
+* **web:** MED-303 / simulateur, heures creuses et jours de pointe d'Enercoop expliqués à l'écran et dans le PDF ([7696ed3](https://github.com/MyElectricalData/myelectricaldata_new/commit/7696ed3fd827570a6fe41619cd678c7f22998f5c))
+* **web:** MED-304 / carte de l'offre saisonnière avec ses prix d'hiver, d'été et de pointe ([d0cbbb8](https://github.com/MyElectricalData/myelectricaldata_new/commit/d0cbbb87632c5ba44749ba5743b6dafd6fdae465))
+* **web:** MED-304 / page Euro, offres saisonnières au prix de la saison, comme au simulateur ([2865b13](https://github.com/MyElectricalData/myelectricaldata_new/commit/2865b13eb728f371217075a4bf4bea391623ab4a))
+* **web:** MED-306 / carte de l'offre de week-end et libellés du simulateur avec les jours fériés ([d858e82](https://github.com/MyElectricalData/myelectricaldata_new/commit/d858e82ecab80c280edf544d0d440763c8e901a8))
+* **web:** MED-306 / carte de l'offre sur mobile, badge et bouton à la ligne quand ils débordent ([2cb4ed7](https://github.com/MyElectricalData/myelectricaldata_new/commit/2cb4ed7b9654567e675da1195a78d35a3df97c0c))
+* **web:** MED-306 / page Euro, offres de week-end au prix du jour, comme au simulateur ([341b316](https://github.com/MyElectricalData/myelectricaldata_new/commit/341b31694ba77da47cb106077a964f798f0c329a))
+* **web:** MED-306 / règle de week-end d'OHM reconnue sous « Ohm Énergie » (import, contributions) ([f2e8098](https://github.com/MyElectricalData/myelectricaldata_new/commit/f2e809871cd0e656a38635f00c899f5fa9a9e119))
+* **web:** MED-306 / simulateur, jours fériés et heures creuses des offres de week-end ([587b13a](https://github.com/MyElectricalData/myelectricaldata_new/commit/587b13ae7aa4b2e7aa910e950768e9838701e966))
+* **web:** MED-306 / Zen Week-End Plus, jour choisi compté s'il est coché entièrement creux ([9c10ab9](https://github.com/MyElectricalData/myelectricaldata_new/commit/9c10ab93a380137438dc363c7cb1fe75cc25746f))
+
+### Refactoring
+
+* **web:** MED-303 / calcul saisonnier du simulateur extrait, tests des règles Enercoop (RED) ([1487be0](https://github.com/MyElectricalData/myelectricaldata_new/commit/1487be03aca2b668483929673e49bbff78d8a191))
+* **web:** MED-304 / règle des offres saisonnières exportée du module du simulateur ([1171d5b](https://github.com/MyElectricalData/myelectricaldata_new/commit/1171d5b13f24abba7d7823668e4a818e477354f7))
+* **web:** MED-306 / règle de week-end du simulateur dans un module partagé ([f9e4b3d](https://github.com/MyElectricalData/myelectricaldata_new/commit/f9e4b3d11208714f9d440c4585e56cb7dac97484))
+
+## [2.71.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.70.0...2.71.0) (2026-12-30)
+
+### Features
+
+* **api:** MED-298 / conventions tarifaires annoncées par l'API des offres ([#295](https://github.com/MyElectricalData/myelectricaldata_new/issues/295)) ([a9dad2f](https://github.com/MyElectricalData/myelectricaldata_new/commit/a9dad2f1a21c992695d9dce86b7bbbaa2238dfd1))
+
+### Bug Fixes
+
+* **api:** MED-307 / application directe refusée avant la lecture des offres ([2abbae8](https://github.com/MyElectricalData/myelectricaldata_new/commit/2abbae8ec7d61499309a3c3dbb6cf14530942b9a))
+* **api:** MED-307 / contributions et emprunt d'identité pour un compte à rôle sans is_admin ([068ddfe](https://github.com/MyElectricalData/myelectricaldata_new/commit/068ddfebaa1f215e986021a2ec4a7532d1d759a2))
+* **api:** MED-307 / fiche des prix absente ou nulle acceptée d'un compte privilégié ([352fd43](https://github.com/MyElectricalData/myelectricaldata_new/commit/352fd433dce9d82412fd39dd10a263bde95e5d9d))
+* **api:** MED-307 / fiche des prix nulle dans un lot de contributions ([ab7597d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab7597dd575ca5db6cee1963b18b2e65ca350ea4))
+* **api:** MED-307 / nom ou date nuls dans un lot de contributions ([34f1d3c](https://github.com/MyElectricalData/myelectricaldata_new/commit/34f1d3c447417d1f0797562d3276d8ac201d3783))
+* **api:** MED-312 / un lot relit le statut après le verrou, délai du serveur reconnu ([5a85c81](https://github.com/MyElectricalData/myelectricaldata_new/commit/5a85c81fe3c37313c977d11c1d8c9cbfcc015ca0))
+* **api:** MED-312 / une contribution n'est appliquée qu'une fois au catalogue ([82d29b2](https://github.com/MyElectricalData/myelectricaldata_new/commit/82d29b277c215c4663d90d7b2df13fc0aa131f80))
+* **web:** MED-312 / un refus de l'API ne s'affiche plus comme une réussite ([4b3bb0c](https://github.com/MyElectricalData/myelectricaldata_new/commit/4b3bb0cb0d9092cb46c0b81708917b3a5e195791))
+* **web:** MED-312 / une demande d'information refusée relit la liste ([ac6f8db](https://github.com/MyElectricalData/myelectricaldata_new/commit/ac6f8db38928a1bcc19d1bbe3d1e8a1c77a2c88f))
+* **web:** MED-312 / une suppression refusée affiche la raison donnée par l'API ([fd5378b](https://github.com/MyElectricalData/myelectricaldata_new/commit/fd5378b2cb5bbfefd61ec18f557579da70e9434d))
+
 ## [2.70.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.69.0...2.70.0) (2026-12-29)
 
 ### Features

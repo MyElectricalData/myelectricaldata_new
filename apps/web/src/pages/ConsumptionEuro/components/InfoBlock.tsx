@@ -56,7 +56,9 @@ export function InfoBlock({ isExpanded, onToggle }: InfoBlockProps) {
               </p>
               <ul className="list-disc list-inside space-y-1 ml-2">
                 <li>Les coûts sont calculés à partir de vos données de consommation <strong>HC/HP</strong> et des tarifs de l'offre sélectionnée</li>
-                <li>Au <strong>tarif réglementé</strong> (Tarif Bleu, Tempo d'EDF), chaque jour est calculé au prix en vigueur ce jour-là, abonnement compris ; les autres offres gardent le même prix sur toute la période</li>
+                <li>Au <strong>tarif réglementé</strong> (Tarif Bleu, Tempo d'EDF), chaque jour est calculé au prix en vigueur ce jour-là, abonnement compris ; les autres offres gardent la même grille sur toute la période</li>
+                <li>Avec une offre <strong>saisonnière</strong>, chaque jour est calculé au prix de sa saison : hiver de novembre à mars, été d'avril à octobre</li>
+                <li>Avec une offre à <strong>tarif de week-end</strong>, les samedis et dimanches sont calculés au prix de week-end, comme les jours fériés nationaux chez EDF, Engie et Enercoop</li>
                 <li>L'abonnement est calculé au <strong>prorata du nombre de jours</strong> de chaque mois</li>
                 <li>Les calculs suivent la <strong>période d'analyse</strong> choisie dans les réglages (année Tempo, glissante, calendaire ou date personnalisée) : période en cours et période précédente</li>
                 <li>Les prix affichés sont <strong>TTC</strong> (toutes taxes comprises)</li>
@@ -74,7 +76,7 @@ export function InfoBlock({ isExpanded, onToggle }: InfoBlockProps) {
               <ul className="list-disc list-inside space-y-1 ml-2">
                 <li>Vous pouvez changer l'offre tarifaire depuis les <strong>paramètres du PDL</strong></li>
                 <li>L'offre sélectionnée est utilisée pour calculer les coûts sur cette page</li>
-                <li>Les offres disponibles incluent : <strong>Base, HC/HP, Tempo, EJP</strong></li>
+                <li>Les offres disponibles incluent : <strong>Base, HC/HP, Tempo, EJP, saisonnières, week-end</strong></li>
               </ul>
             </div>
           </div>
