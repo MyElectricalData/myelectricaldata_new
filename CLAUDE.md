@@ -238,6 +238,8 @@ User → Frontend (React) → Backend (FastAPI) → Adapter → Enedis API
 - TTL: 24 hours
 - Rate limiting: 50 req/day uncached, 1000 req/day cached per user
 
+**Offer list cache** (gateway): `GET /energy/offers` without `provider_id` is cached gzip-encoded in Valkey (300 s). Any new code that writes to `energy_offers` must call `invalidate_offers_cache()` right after its `commit()`, never before (`docs/server-mode/offers/README.md`).
+
 ### Database Models
 
 Key relationships:
