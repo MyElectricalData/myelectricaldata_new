@@ -1,7 +1,8 @@
 /**
  * Classement du simulateur (MED-264, issue #286) : une offre Tempo dont un jour n'a pas de
- * couleur, ou EJP dont un jour manque au calendrier d'EDF (issue #299), n'a pas de prix fiable. Elle sort du classement (liste à part), pour
- * ne jamais devenir la meilleure offre de l'écran ou de la synthèse PDF.
+ * couleur, ou EJP dont un jour manque au calendrier d'EDF (issue #299), n'a pas de prix fiable.
+ * Elle sort du classement (liste à part), pour ne jamais devenir la meilleure offre de l'écran ou
+ * de la synthèse PDF.
  */
 
 /** Coût simulé d'une offre et nombre éventuel de jours sans couleur. */
