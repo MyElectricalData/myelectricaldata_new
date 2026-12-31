@@ -168,9 +168,10 @@ async def signup(
 
     # Send verification email
     verification_url = f"{settings.FRONTEND_URL}/verify-email?token={verification_token}"
-    await email_service.send_verification_email(user.email, verification_url)
-
-    logger.info(f"[SIGNUP] User {user.email} created. Verification email sent.")
+    if await email_service.send_verification_email(user.email, verification_url):
+        logger.info(f"[SIGNUP] User {user.id} created. Verification email sent.")
+    else:
+        logger.warning(f"[SIGNUP] User {user.id} created, but the verification email failed")
 
     # Return credentials with message about email verification
     credentials = ClientCredentials(client_id=client_id, client_secret=client_secret)
@@ -460,7 +461,7 @@ async def verify_email(
     await db.commit()
     await invalidate_user_auth(user_obj.id)
 
-    logger.info(f"[EMAIL_VERIFICATION] Email verified for user {user_obj.email}")
+    logger.info(f"[EMAIL_VERIFICATION] Email verified for user {user_obj.id}")
 
     return APIResponse(success=True, data={"message": "Email verified successfully! You can now log in."})
 
@@ -513,9 +514,10 @@ async def resend_verification(
 
     # Send verification email
     verification_url = f"{settings.FRONTEND_URL}/verify-email?token={verification_token}"
-    await email_service.send_verification_email(user.email, verification_url)
-
-    logger.info(f"[RESEND_VERIFICATION] Verification email resent to {user.email}")
+    if await email_service.send_verification_email(user.email, verification_url):
+        logger.info(f"[RESEND_VERIFICATION] Verification email resent to user {user.id}")
+    else:
+        logger.warning(f"[RESEND_VERIFICATION] Verification email failed for user {user.id}")
 
     return APIResponse(success=True, data={"message": "Verification email sent!"})
 
@@ -531,7 +533,6 @@ async def regenerate_secret(
     new_client_secret = generate_client_secret()
     current_user.client_secret = new_client_secret
     client_id = current_user.client_id
-    email = current_user.email
 
     result = await db.execute(select(PDL).where(PDL.user_id == current_user.id))
     cache_patterns = [f"{pdl.usage_point_id}:*" for pdl in result.scalars().all()]
@@ -546,7 +547,7 @@ async def regenerate_secret(
     background_tasks.add_task(cache_service.delete_patterns, cache_patterns)
 
     logger.info(
-        f"[REGENERATE_SECRET] Client secret regenerated for user {email}, "
+        f"[REGENERATE_SECRET] Client secret regenerated for user {current_user.id}, "
         f"cache purge scheduled ({len(cache_patterns)} PDL)"
     )
 
@@ -579,15 +580,13 @@ async def forgot_password(request: Request, db: AsyncSession = Depends(get_db, s
             data={"message": "If the email exists, a password reset link has been sent."}
         )
 
-    logger.debug(f"[FORGOT_PASSWORD] Request for email: {email}")
-
     # Find user
     result = await db.execute(select(User).where(User.email == email))
     user = result.scalar_one_or_none()
 
     # Always return success to avoid email enumeration
     if not user:
-        logger.error(f"[FORGOT_PASSWORD] User not found: {email}")
+        logger.info("[FORGOT_PASSWORD] No account for the requested address")
         return APIResponse(
             success=True,
             data={"message": "If the email exists, a password reset link has been sent."}
@@ -615,10 +614,12 @@ async def forgot_password(request: Request, db: AsyncSession = Depends(get_db, s
     reset_url = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
 
     try:
-        await email_service.send_password_reset_email(user.email, reset_url)
-        logger.info(f"[FORGOT_PASSWORD] Reset email sent to: {user.email}")
+        if await email_service.send_password_reset_email(user.email, reset_url):
+            logger.info(f"[FORGOT_PASSWORD] Reset email sent to user {user.id}")
+        else:
+            logger.warning(f"[FORGOT_PASSWORD] Reset email failed for user {user.id}")
     except Exception as e:
-        logger.error(f"[FORGOT_PASSWORD] Error sending email: {str(e)}")
+        logger.error(f"[FORGOT_PASSWORD] Reset email failed for user {user.id}: {str(e)}")
         # Don't reveal email sending errors to avoid enumeration
 
     return APIResponse(
@@ -690,7 +691,7 @@ async def reset_password(request: Request, db: AsyncSession = Depends(get_db, sc
     await db.delete(reset_token)
     await db.commit()
 
-    logger.info(f"[RESET_PASSWORD] Password reset successfully for user: {user_obj.email}")
+    logger.info(f"[RESET_PASSWORD] Password reset successfully for user: {user_obj.id}")
 
     return APIResponse(success=True, data={"message": "Password reset successfully!"})
 
@@ -716,7 +717,7 @@ async def toggle_admin_data_sharing(
     await invalidate_user_auth(current_user.id)
 
     action = "enabled" if current_user.admin_data_sharing else "disabled"
-    logger.info(f"[ADMIN_SHARING] User {current_user.email} {action} admin data sharing")
+    logger.info(f"[ADMIN_SHARING] User {current_user.id} {action} admin data sharing")
 
     return APIResponse(
         success=True,
@@ -748,7 +749,7 @@ async def update_password(
 
     # Verify old password
     if not verify_password(old_password, current_user.hashed_password):
-        logger.warning(f"[UPDATE_PASSWORD] Failed attempt for user {current_user.email} - invalid old password")
+        logger.warning(f"[UPDATE_PASSWORD] Failed attempt for user {current_user.id} - invalid old password")
         return APIResponse(
             success=False,
             error=ErrorDetail(code="INVALID_PASSWORD", message="Current password is incorrect")
@@ -761,6 +762,6 @@ async def update_password(
     current_user.hashed_password = get_password_hash(new_password)
     await db.commit()
 
-    logger.info(f"[UPDATE_PASSWORD] Password updated successfully for user: {current_user.email}")
+    logger.info(f"[UPDATE_PASSWORD] Password updated successfully for user: {current_user.id}")
 
     return APIResponse(success=True, data={"message": "Password updated successfully!"})

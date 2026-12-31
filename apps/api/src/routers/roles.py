@@ -105,7 +105,7 @@ async def create_role(
         )
         role = result.scalar_one()
 
-        logger.info(f"[ROLE CREATED] {role.name} by {current_user.email}")
+        logger.info(f"[ROLE CREATED] {role.name} by {current_user.id}")
 
         return APIResponse(
             success=True,
@@ -301,7 +301,7 @@ async def update_role(
         )
         role = result.scalar_one()
 
-        logger.info(f"[ROLE UPDATED] {role.name} by {current_user.email}")
+        logger.info(f"[ROLE UPDATED] {role.name} by {current_user.id}")
 
         return APIResponse(
             success=True,
@@ -364,7 +364,7 @@ async def delete_role(
         await db.delete(role)
         await db.commit()
 
-        logger.info(f"[ROLE DELETED] {role_name} by {current_user.email}")
+        logger.info(f"[ROLE DELETED] {role_name} by {current_user.id}")
 
         return APIResponse(
             success=True,

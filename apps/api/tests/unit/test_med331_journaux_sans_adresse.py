@@ -4,6 +4,7 @@ Depuis apps/api : python -m pytest tests/unit/test_med331_journaux_sans_adresse.
 """
 
 import re
+from datetime import UTC, datetime
 from urllib.parse import parse_qs
 
 import email_validator
@@ -14,9 +15,9 @@ from sqlalchemy import select
 
 from src.config import settings
 from src.middleware.auth import get_impersonation_context
-from src.models import EmailVerificationToken, PasswordResetToken, Role, User
+from src.models import EmailVerificationToken, OfferContribution, PasswordResetToken, Role, User
 from src.models.seed import sync_admin_users
-from src.routers import accounts
+from src.routers import accounts, energy_offers
 from src.services import email
 
 from .test_med288_journaux_sans_secret import (  # noqa: F401
@@ -142,6 +143,51 @@ async def test_échec_mailgun(api, compte, journal, route, monkeypatch):  # noqa
     assert not any(re.search(r"\b(?:re)?sent\b", ligne, re.I) for ligne in lignes), lignes
     alertes = [ligne for ligne in lignes if re.search(r"(WARNING|ERROR)\s+- src\.routers\.accounts - ", ligne)]
     ligne_utile("\n".join(alertes), destinataire.id)
+
+
+NOTIFICATIONS = {
+    "nouvelle": lambda c, u: energy_offers.send_contribution_notification(c, u, None),
+    "lot": lambda c, u: energy_offers.send_batch_contribution_notification([c], u, None),
+    "rejet": lambda c, u: energy_offers.send_rejection_notification(c, u, "motif"),
+    "lot-rejeté": lambda c, u: energy_offers.send_batch_rejection_notification([c], u, "motif"),
+    "lot-approuvé": lambda c, u: energy_offers.send_batch_approval_notification([c], u),
+    "question": lambda c, u: energy_offers.send_info_request_notification(c, u, "précision ?"),
+}
+
+
+@pytest.mark.parametrize("statut", [200, 500])
+@pytest.mark.parametrize("cas", NOTIFICATIONS)
+async def test_notification_contribution(journal, monkeypatch, cas, statut):
+    """Un refus de Mailgun ne lève rien : une exception changerait `email_errors` dans la réponse des lots."""
+    destinataires = []
+
+    def répondre(requête):
+        destinataires.extend(parse_qs(requête.content.decode())["to"])
+        return httpx.Response(statut)
+
+    simuler_http(monkeypatch, email, répondre)
+    monkeypatch.setattr(energy_offers, "email_service", email.EmailService())
+    monkeypatch.setattr(settings, "ADMIN_EMAILS", f"{ADRESSE}, {INCONNUE}")
+    auteur = User(id="5d0c1c52-6a0e-4c39-9d5e-0b7f3f0a9a11", email=CIBLE)
+    contribution = OfferContribution(
+        id="contribution-331",
+        contribution_type="NEW_OFFER",
+        offer_name="Offre fictive",
+        offer_type="BASE",
+        price_sheet_url="https://fiche.test/prix.pdf",
+        created_at=datetime.now(UTC),
+    )
+    await NOTIFICATIONS[cas](contribution, auteur)
+    vers_admins = cas in ("nouvelle", "lot")
+    assert destinataires == ([ADRESSE, INCONNUE] if vers_admins else [CIBLE])
+    texte = journal.tout()
+    sans_adresse(texte)
+    lignes = [ligne for ligne in texte.splitlines() if "src.routers.energy_offers" in ligne]
+    niveau = "INFO" if statut == 200 else "WARNING"
+    for repère in ("1/2", "2/2") if vers_admins else (auteur.id,):
+        ligne_utile("\n".join(lignes), niveau, "[CONTRIBUTION]", repère)
+    if statut == 500:
+        assert not any(re.search(r"\bsent\b|envoyée", ligne) for ligne in lignes), lignes
 
 
 async def test_vérification_adresse(api, compte, journal):  # noqa: F811

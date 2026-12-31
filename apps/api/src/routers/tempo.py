@@ -215,7 +215,7 @@ async def refresh_tempo_cache(
     Required permission: admin.tempo.refresh
     """
     try:
-        logger.info(f"[TEMPO] Refreshing cache (user: {current_user.email}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
+        logger.info(f"[TEMPO] Refreshing cache (user: {current_user.id}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
 
         if settings.CLIENT_MODE:
             # Client mode: sync from gateway
@@ -264,7 +264,7 @@ async def clear_all_tempo_data(
     This will delete all TEMPO records and force a full refresh from RTE
     """
     try:
-        logger.info(f"[TEMPO] Clearing ALL cache data (admin: {current_user.email})")
+        logger.info(f"[TEMPO] Clearing ALL cache data (admin: {current_user.id})")
 
         # Import here to avoid circular dependency
         from sqlalchemy import delete
@@ -541,7 +541,7 @@ async def clear_old_tempo_data(
     days_to_keep = max(days_to_keep, 7)
 
     try:
-        logger.info(f"[TEMPO] Clearing data older than {days_to_keep} days (admin: {current_user.email})")
+        logger.info(f"[TEMPO] Clearing data older than {days_to_keep} days (admin: {current_user.id})")
         deleted_count = await rte_service.clear_old_data(db, days_to_keep)
 
         return APIResponse(

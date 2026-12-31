@@ -119,7 +119,7 @@ async def get_adapter_for_user(user: User) -> tuple:
     """
     is_demo = await demo_adapter.is_demo_user(user.email)
     if is_demo:
-        logger.info(f"[DEMO MODE] Using demo adapter for user {user.email}")
+        logger.info(f"[DEMO MODE] Using demo adapter for user {user.id}")
         return demo_adapter, True
     return enedis_adapter, False
 
@@ -169,7 +169,7 @@ async def get_pdl_with_owner(
         )
         pdl = result.scalar_one_or_none()
         if pdl:
-            logger.info(f"[IMPERSONATION] Admin {current_user.email} accessing PDL {usage_point_id} of user {impersonated_user.email}")
+            logger.info(f"[IMPERSONATION] Admin {current_user.id} accessing PDL {usage_point_id} of user {impersonated_user.id}")
             return pdl, impersonated_user
 
     return None, None
@@ -855,7 +855,7 @@ async def _resolve_valid_token(usage_point_id: str, user: User, db: AsyncSession
     """Vérifier le PDL puis lire, ou renouveler, le jeton client credentials global."""
     # Skip token validation for demo users
     if await demo_adapter.is_demo_user(user.email):
-        logger.info(f"[DEMO MODE] Skipping token validation for demo user {user.email}")
+        logger.info(f"[DEMO MODE] Skipping token validation for demo user {user.id}")
         # Still verify PDL ownership
         if not await verify_pdl_ownership(usage_point_id, user, db):
             return TokenError(TokenError.PDL_NOT_FOUND)

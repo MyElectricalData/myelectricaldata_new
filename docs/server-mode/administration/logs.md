@@ -80,6 +80,14 @@ Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un jour
 
 Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une valeur sensible revient, ou si un appel de journalisation cite une variable au nom sensible. Pour la console du navigateur : `apps/web/src/pages/__tests__/console-sans-secret.test.tsx`.
 
+### Adresses mail jamais écrites (MED-331)
+
+Une adresse mail est une donnée personnelle : aucune ligne de journal de la passerelle n'en cite. Un compte y est désigné par son identifiant interne (`user.id`), une adresse de `ADMIN_EMAILS` par son rang dans la liste (`1/2`). Les traces d'administration (`[ADMIN_ACCESS]`, `[ADMIN_FETCH]`, `[IMPERSONATION]`) portent l'identifiant de l'administrateur et celui du compte consulté.
+
+- **Pas de masque automatique** : le formateur n'efface pas les adresses, la règle est de ne pas les écrire. Le test de MED-288 cité plus haut échoue si un appel de journalisation cite une variable `email`, `emails`, `*_email` ou `*_emails` ; `test_med331_journaux_sans_adresse.py` le vérifie sur les routes de compte, l'impersonation et les notifications.
+- **« Mot de passe oublié » sur un compte inconnu** : une ligne INFO sans adresse, donc sur la sortie standard seulement. Une faute de frappe n'est pas une erreur du service.
+- **Mail non parti** : `[EMAIL]` donne le motif en ERROR, puis une ligne WARNING de la route appelante nomme le compte (`[SIGNUP]`, `[RESEND_VERIFICATION]`, `[FORGOT_PASSWORD]`, `[CONTRIBUTION]`).
+
 Restent hors de portée de ces protections les journaux d'un ingress ou d'un proxy placé devant l'application, à configurer de son côté.
 
 ---
@@ -90,22 +98,18 @@ Restent hors de portée de ces protections les journaux d'un ingress ou d'un pro
 
 | Filtre | Options |
 |--------|---------|
-| **Période** | Dernière heure / Aujourd'hui / 7 jours / 30 jours / Personnalisé |
-| **Niveau** | Debug / Info / Warning / Error / Critical |
-| **Type** | User / API / System / Error |
-| **Utilisateur** | Sélection par email |
-| **Action** | Recherche textuelle |
+| **Niveau** | Un ou plusieurs niveaux |
+| **Module** | Un ou plusieurs modules Python (`src.routers.accounts`…) |
+| **Recherche** | Texte du message, par exemple l'identifiant d'un compte. Une adresse mail ne donne rien |
 
 ### Colonnes affichées
 
 | Colonne | Description |
 |---------|-------------|
-| Date | Horodatage précis |
-| Niveau | Niveau de log (icône colorée) |
-| Action | Type d'événement |
-| Utilisateur | Email (si applicable) |
-| IP | Adresse IP source |
-| Détails | Informations supplémentaires |
+| Timestamp | Horodatage précis |
+| Niveau | Niveau de log |
+| Module | Module Python qui a écrit la ligne |
+| Message | Texte de la ligne ; un compte y figure par son identifiant interne |
 
 ---
 

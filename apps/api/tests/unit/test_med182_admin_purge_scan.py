@@ -118,8 +118,8 @@ def contexte(monkeypatch: pytest.MonkeyPatch) -> tuple[FakeValkey, FakeDb, Any]:
         values[log_list_key(level)] = "liste"
     fake = FakeValkey(values)
     monkeypatch.setattr(admin.cache_service, "redis_client", fake)
-    user = SimpleNamespace(email="cible@example.test", admin_data_sharing=True)
-    return fake, FakeDb(user), SimpleNamespace(email="admin@example.test")
+    user = SimpleNamespace(id="cible", email="cible@example.test", admin_data_sharing=True)
+    return fake, FakeDb(user), SimpleNamespace(id="admin", email="admin@example.test")
 
 
 ROUTES = ["user-cache", "blacklist", "consumption", "production", "all", "stats", "cache-stats", "logs"]

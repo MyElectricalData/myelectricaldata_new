@@ -29,7 +29,7 @@ async def test_refresh_client_compte_les_jours_crees_et_modifies(monkeypatch, co
     monkeypatch.setattr(sync, "SyncService", FauxSyncService)
     monkeypatch.setattr(tempo.days_cache, "ainvalidate", invalidation)
 
-    resultat = await tempo.refresh_tempo_cache(current_user=SimpleNamespace(email="x@y"), db=object())
+    resultat = await tempo.refresh_tempo_cache(current_user=SimpleNamespace(id="admin", email="x@y"), db=object())
 
     assert resultat.success is True
     assert resultat.data["updated_count"] == attendu

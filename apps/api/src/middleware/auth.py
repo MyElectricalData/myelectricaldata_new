@@ -131,7 +131,7 @@ async def get_current_user(
     if settings.CLIENT_MODE:
         from ..services.client_auth import get_or_create_local_user
         local_user = await get_or_create_local_user(db)
-        logger.debug(f"[AUTH] Client mode: auto-authenticated as {local_user.email}")
+        logger.debug(f"[AUTH] Client mode: auto-authenticated as {local_user.id}")
         return local_user
 
     # 1. Try httpOnly cookie first (most secure for browser clients)
@@ -167,7 +167,7 @@ async def get_current_user(
             user = result.scalar_one_or_none()
             await _release_auth_transaction(db, owned)
             if user:
-                logger.debug(f"[AUTH] User found: {user.email}, is_active: {user.is_active}, email_verified: {user.email_verified}")
+                logger.debug(f"[AUTH] User found: {user.id}, is_active: {user.is_active}, email_verified: {user.email_verified}")
                 if user.is_active:
                     if settings.REQUIRE_EMAIL_VERIFICATION and not user.email_verified:
                         logger.debug("[AUTH] Email verification required but not verified")
@@ -315,7 +315,7 @@ async def get_impersonation_context(
         or await get_role_name(current_user, db) == "admin"
     )
     if not is_admin:
-        logger.warning(f"[IMPERSONATION] Non-admin user {current_user.email} tried to impersonate {impersonate_user_id}")
+        logger.warning(f"[IMPERSONATION] Non-admin user {current_user.id} tried to impersonate {impersonate_user_id}")
         return None
 
     # Get the target user
@@ -323,15 +323,15 @@ async def get_impersonation_context(
     target_user = result.scalar_one_or_none()
 
     if not target_user:
-        logger.warning(f"[IMPERSONATION] Admin {current_user.email} tried to impersonate non-existent user {impersonate_user_id}")
+        logger.warning(f"[IMPERSONATION] Admin {current_user.id} tried to impersonate non-existent user {impersonate_user_id}")
         return None
 
     # Check if target user has enabled data sharing
     if not target_user.admin_data_sharing:
-        logger.warning(f"[IMPERSONATION] Admin {current_user.email} tried to impersonate user {target_user.email} who has not enabled data sharing")
+        logger.warning(f"[IMPERSONATION] Admin {current_user.id} tried to impersonate user {target_user.id} who has not enabled data sharing")
         return None
 
-    logger.info(f"[IMPERSONATION] Admin {current_user.email} impersonating user {target_user.email}")
+    logger.info(f"[IMPERSONATION] Admin {current_user.id} impersonating user {target_user.id}")
     return target_user
 
 

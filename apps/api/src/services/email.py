@@ -39,7 +39,7 @@ class EmailService:
                 response.raise_for_status()
                 return True
         except Exception as e:
-            logger.error(f"[EMAIL] Failed to send email to {to_email}: {str(e)}")
+            logger.error(f"[EMAIL] Failed to send email: {str(e)}")
             return False
 
     async def send_verification_email(self, to_email: str, verification_url: str) -> bool:

@@ -164,7 +164,7 @@ async def oauth_callback(
             return RedirectResponse(url=f"{settings.FRONTEND_URL}/login?redirect={quote(return_url, safe='')}")
 
         user_id = user.id
-        logger.info(f"[OAUTH CALLBACK] Utilisateur authentifie: {user.email} (ID: {user_id})")
+        logger.info(f"[OAUTH CALLBACK] Utilisateur authentifie (ID: {user_id})")
 
         # Just create PDL - token will be managed globally via Client Credentials
         logger.debug("[OAUTH CALLBACK] ===== TRAITEMENT DU PDL =====")
