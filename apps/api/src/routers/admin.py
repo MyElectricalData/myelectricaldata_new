@@ -17,6 +17,7 @@ from ..services.auth_cache import invalidate_user_auth
 from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import INTERNAL_ERROR, PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
+from ..services.offer_list_cache import invalidate_offers_cache
 from ..config import settings
 from ..config.version import APP_VERSION
 from ..services.client_version_history import RETENTION_DAYS as CLIENT_HISTORY_DAYS, history as client_versions_history
@@ -1336,6 +1337,7 @@ async def purge_provider_offers(
             await db.delete(offer)
 
         await db.commit()
+        await invalidate_offers_cache()
 
         logger.info(f"[ADMIN] User {current_user.email} purged {offers_count} offers from provider {provider}")
 

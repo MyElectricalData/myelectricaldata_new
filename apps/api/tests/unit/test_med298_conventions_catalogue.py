@@ -72,6 +72,8 @@ async def client(app, sessions, monkeypatch):
             yield db
 
     monkeypatch.setitem(app.dependency_overrides, get_db, connexion_db)
+    # Sans filtre, la liste ouvre sa propre session (MED-74)
+    monkeypatch.setattr(energy_offers, "async_session_maker", sessions)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client_http:
         yield client_http
 

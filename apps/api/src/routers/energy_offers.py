@@ -4,16 +4,18 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body
+from fastapi import APIRouter, Depends, HTTPException, status, Query, Path, Body, Request
+from fastapi.responses import Response
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, func, text, update
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession
 from datetime import date, datetime, timedelta, UTC
 from ..models import PDL, User, EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
-from ..models.database import get_db
+from ..models.database import async_session_maker, get_db
 from ..schemas import APIResponse, EnergyOffersResponse, ErrorDetail
 from ..middleware import get_current_user, get_role_name, require_permission, require_action, require_not_demo
+from ..services import offer_list_cache
 from ..services.email import email_service
 from ..services.slack import slack_service
 from ..services.offers import get_all_offer_types
@@ -836,19 +838,8 @@ def _offer_to_dict(o: EnergyOffer) -> dict:
     }
 
 
-@router.get("/offers", response_model=EnergyOffersResponse)
-async def list_offers(
-    provider_id: str | None = Query(None, description="Filter by provider ID", openapi_examples={"provider_uuid": {"summary": "Provider UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
-    include_history: bool = Query(False, description="Include historical offers", openapi_examples={"with_history": {"summary": "Include history", "value": True}, "current_only": {"summary": "Current offers only", "value": False}}),
-    db: AsyncSession = Depends(get_db, scope="function")
-) -> EnergyOffersResponse:
-    """List energy offers, optionally filtered by provider
-
-    By default, returns only active offers valid for the current period (valid_to IS NULL or valid_to >= NOW)
-    Set include_history=true to get all offers including inactive/expired ones
-
-    `conventions` states what every price relies on: currency, taxes, periods, time zone and Tempo hours
-    """
+async def read_offers(db: AsyncSession, provider_id: str | None, include_history: bool) -> EnergyOffersResponse:
+    """Offres du catalogue, de la plus récente à la plus ancienne"""
     query = select(EnergyOffer)
 
     if not include_history:
@@ -869,6 +860,37 @@ async def list_offers(
     offers = result.scalars().all()
 
     return EnergyOffersResponse(success=True, data=[_offer_to_dict(o) for o in offers])
+
+
+@router.get("/offers", response_model=EnergyOffersResponse)
+async def list_offers(
+    request: Request,
+    provider_id: str | None = Query(None, description="Filter by provider ID", openapi_examples={"provider_uuid": {"summary": "Provider UUID", "value": "550e8400-e29b-41d4-a716-446655440000"}}),
+    include_history: bool = Query(False, description="Include historical offers", openapi_examples={"with_history": {"summary": "Include history", "value": True}, "current_only": {"summary": "Current offers only", "value": False}}),
+    db: AsyncSession = Depends(get_db, scope="function")
+) -> EnergyOffersResponse | Response:
+    """List energy offers, optionally filtered by provider
+
+    By default, returns only active offers valid for the current period (valid_to IS NULL or valid_to >= NOW)
+    Set include_history=true to get all offers including inactive/expired ones
+
+    `conventions` states what every price relies on: currency, taxes, periods, time zone and Tempo hours
+
+    Without `provider_id`, the list is cached and sent gzip-encoded to clients that accept it. Any change made
+    through the API shows on the next call; `timestamp` is when the list was read from the catalog
+    """
+    # Filtre : texte libre d'une route publique, il créerait autant de clés que de valeurs dans Valkey. Mode client :
+    # le nginx de son image compresse déjà, et ses écritures (synchro, prix saisis) n'invalident rien (MED-74).
+    if provider_id or settings.CLIENT_MODE:
+        return await read_offers(db, provider_id, include_history)
+
+    async def compute() -> str:
+        # Session propre au calcul : il peut survivre à la requête qui l'a lancé
+        async with async_session_maker() as own_db:
+            return (await read_offers(own_db, None, include_history)).model_dump_json()
+
+    cache = offer_list_cache.offers_cache
+    return await cache.respond(request, cache.key("history" if include_history else "current"), compute)
 
 
 # Offres aux prix saisis à la main (mode client)
@@ -1789,6 +1811,7 @@ async def approve_contribution(
     try:
         await apply_contribution_changes(contribution, db, current_user.id)
         await db.commit()
+        await offer_list_cache.invalidate_offers_cache()
 
         return APIResponse(success=True, data={"message": "Contribution approved successfully"})
 
@@ -1880,6 +1903,7 @@ async def bulk_approve_contributions(
     try:
         outcome = await decide_batch(db, contribution_ids, locked_ids, approve, "[BULK APPROVE]")
         await db.commit()
+        await offer_list_cache.invalidate_offers_cache()
     except Exception as e:
         await db.rollback()
         logger.error(f"[BULK APPROVE] Commit failed: {str(e)}")
@@ -2123,6 +2147,7 @@ async def update_offer(
             offer.price_updated_at = datetime.now(UTC)
 
         await db.commit()
+        await offer_list_cache.invalidate_offers_cache()
         await db.refresh(offer)
 
         return APIResponse(success=True, data={"message": "Offer updated successfully", "offer_id": offer.id})
@@ -2154,6 +2179,7 @@ async def delete_offer(
     try:
         await db.delete(offer)
         await db.commit()
+        await offer_list_cache.invalidate_offers_cache()
 
         return APIResponse(success=True, data={"message": "Offer deleted successfully"})
 
@@ -2293,6 +2319,7 @@ async def delete_provider(
         # Then delete the provider
         await db.delete(provider)
         await db.commit()
+        await offer_list_cache.invalidate_offers_cache()
 
         return APIResponse(
             success=True,
