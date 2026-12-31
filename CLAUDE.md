@@ -360,9 +360,9 @@ VITE_API_BASE_URL=/api  # In Docker, or http://localhost:8081 for local
 
 ```bash
 # Server mode only (demo accounts are for the gateway)
-docker compose -f docker-compose.server.yml exec backend python scripts/create_demo_account.py
-# Creates: demo@myelectricaldata.fr / DemoPassword123!
-# With 2 PDLs and 365 days of mock consumption/production data
+docker compose -f docker-compose.server.yml exec backend python scripts/generate_demo_account.py
+# Creates: demo@myelectricaldata.fr / demo, with 3 PDLs
+# Measures are generated on the fly by src/adapters/demo_adapter.py (Wh, W, VA)
 ```
 
 See `docs/server-mode/demo/` for detailed implementation guide.
