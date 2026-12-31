@@ -341,3 +341,42 @@ async def test_pdl_partage_retire_pendant_la_lecture(sessions, monkeypatch, cas,
         assert lignes == []
     else:
         verifier_lignes(lignes, cas, debut, 5, {passerelle.valeur})
+
+
+@pytest.mark.parametrize("avec_cache", [True, False], ids=["avec-cache", "sans-cache"])
+async def test_une_ecriture_ratee_n_empeche_pas_les_suivantes(sessions, monkeypatch, caplog, avec_cache):
+    """Le rollback expire l'utilisateur, chargé par la session de la route : les blocs suivants s'écrivent quand même."""
+    controle = enedis_client.verify_pdl_ownership
+    passerelle = fausse_passerelle(monkeypatch, CONSO_COURBE)
+    monkeypatch.setattr(enedis_client, "verify_pdl_ownership", controle)
+    async with sessions.begin() as session:
+        session.add(User(id="local", email="local@example.org", client_id="cli_essai", hashed_password="x", client_secret="x"))
+    async with sessions.begin() as session:
+        session.add(Pdl(user_id="local", usage_point_id=PDL, is_active=True))
+
+    ecrire = enedis_client.upsert_energy
+    essais = []
+
+    async def echouer_une_fois(*args, **kwargs):
+        essais.append(1)
+        if len(essais) == 1:
+            raise RuntimeError("database is locked")
+        return await ecrire(*args, **kwargs)
+
+    monkeypatch.setattr(enedis_client, "upsert_energy", echouer_une_fois)
+    debut = AUJOURDHUI - 21 * JOUR
+    async with sessions() as session:
+        reponse = await enedis_client.get_consumption_detail_batch(
+            usage_point_id=PDL,
+            start=debut.isoformat(),
+            end=AUJOURDHUI.isoformat(),
+            use_cache=avec_cache,
+            current_user=await session.get_one(User, "local"),
+            db=session,
+        )
+    assert reponse.success, reponse.error
+    assert len(reponse.data["grandeur"][0]["points"]) == 21 * 48
+    # Le premier bloc de 7 jours est perdu, les deux autres sont en base
+    assert len(erreurs_ecriture(caplog)) == 1, erreurs_ecriture(caplog)
+    lignes = await relire(sessions, ConsumptionData)
+    verifier_lignes(lignes, CONSO_COURBE, debut + 7 * JOUR, 14, {passerelle.valeur})

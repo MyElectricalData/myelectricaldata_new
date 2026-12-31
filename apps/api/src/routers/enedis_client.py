@@ -78,6 +78,13 @@ async def _persist_energy(
     except Exception as e:
         await db.rollback()
         logger.warning(f"[{usage_point_id}] Points lus à la passerelle non écrits en base: {e}")
+        # Le rollback expire l'utilisateur, chargé par cette même session : sans relecture, le contrôle du bloc
+        # suivant échouerait (MissingGreenlet) et plus rien ne serait écrit jusqu'à la fin de la requête
+        if user in db:
+            try:
+                await db.refresh(user)
+            except Exception as refresh_error:
+                logger.warning(f"[{usage_point_id}] Utilisateur non relu après l'échec d'écriture: {refresh_error}")
 
 
 def _backoff_chunk(key: str, chunk_end: date) -> None:
