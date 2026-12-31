@@ -279,6 +279,61 @@ async def test_retrait_pendant_attente_du_reessai(sessions, passerelle, partage,
     await verifier_interruption(sessions, passerelle, "get_consumption_daily")
 
 
+@pytest.mark.parametrize("appel", APPELS)
+@pytest.mark.parametrize("erreur", ["quota", "timeout", "refus_403"])
+async def test_retrait_pendant_un_appel_qui_echoue(sessions, passerelle, partage, appel, erreur):
+    """L'erreur ne doit ni cacher le retrait, ni relire un statut purgé."""
+
+    async def retirer_puis_echouer():
+        await retirer(sessions)
+        if erreur == "quota":
+            raise RateLimitExceededError(reason="hourly_limit", retry_at=datetime.now(UTC) + timedelta(minutes=30))
+        if erreur == "timeout":
+            raise httpx.ReadTimeout("")
+        requete = httpx.Request("GET", "https://passerelle.invalid")
+        httpx.Response(403, request=requete).raise_for_status()
+
+    passerelle.pendant[TIERS, appel] = retirer_puis_echouer
+    bilan = await synchroniser(sessions)
+    appels = passerelle.appels[TIERS]
+    await verifier_purge(sessions, appels[appels.index(appel) + 1 :])
+    if erreur == "quota" and appel in ("get_contract", "get_address"):
+        # Un vrai quota vaut pour les PDL suivants : il reste au bilan
+        assert bilan[APPELS[appel]].startswith("rate_limited:"), bilan
+    else:
+        verifier_sans_erreur(bilan)
+        assert bilan[APPELS[appel]] == RETIRE, bilan
+    assert bilan["production_detail"] == RETIRE, bilan
+
+
+async def test_retire_puis_choisi_de_nouveau(sessions, passerelle, partage):
+    """L'ancien passage s'arrête : le nouveau choix a sa propre ligne et sa propre synchro."""
+
+    async def rechoisir():
+        await retirer(sessions)
+        async with sessions() as db:
+            await sync.SyncService(db).select_shared_pdl(TIERS, partage.id)
+
+    passerelle.pendant[TIERS, "get_consumption_detail"] = rechoisir
+    bilan = await synchroniser(sessions)
+    verifier_sans_erreur(bilan)
+    assert bilan["consumption_detail"] == bilan["production_detail"] == RETIRE, bilan
+    lignes = await compter(sessions, TIERS)
+    assert lignes.pop("PDL") == 1 and not any(lignes.values()), lignes
+    passerelle.appels[TIERS].clear()
+    verifier_sans_erreur(await synchroniser(sessions))
+    assert passerelle.appels[TIERS] == list(APPELS)
+
+
+async def test_retrait_avant_le_passage_manuel(sessions, passerelle, partage):
+    taches = BackgroundTasks()
+    async with sessions() as db:
+        await routes_sync.trigger_sync_pdl(TIERS, taches, db)
+    await retirer(sessions)
+    await taches()
+    await verifier_purge(sessions, passerelle.appels[TIERS])
+
+
 @pytest.mark.parametrize("route", [enedis_client.get_contract, enedis_client.get_address, enedis_client.get_max_power])
 async def test_retrait_pendant_une_lecture_de_page(sessions, passerelle, partage, route):
     appel = route.__name__
@@ -434,3 +489,32 @@ async def test_export_avec_retrait_avant_l_envoi(sessions, partage, monkeypatch,
         assert bilan["consumption"] == 1, bilan
     else:
         assert TIERS in cites and [s for s in series if s.startswith(TIERS)], series
+
+
+@pytest.mark.parametrize("retire", [True, False], ids=["retire", "garde"])
+async def test_reprise_d_historique_avec_retrait_avant_l_envoi(sessions, partage, monkeypatch, retire):
+    async with sessions.begin() as db:
+        for pdl in (TIERS, COMPTE):
+            db.add(ConsumptionData(
+                usage_point_id=pdl, date=date.today() - timedelta(days=1), granularity=DataGranularity.DAILY, value=7200
+            ))
+    envoyees = []
+
+    async def envoyer(self, lignes):
+        envoyees.extend(lignes)
+
+    lire_tarif = VictoriaMetricsExporter._hchp_tariff
+
+    async def retirer_puis_lire(self, *args):
+        monkeypatch.setattr(VictoriaMetricsExporter, "_hchp_tariff", lire_tarif)
+        if retire:
+            await retirer(sessions)
+        return await lire_tarif(self, *args)
+
+    monkeypatch.setattr(VictoriaMetricsExporter, "_send_lines", envoyer)
+    monkeypatch.setattr(VictoriaMetricsExporter, "_hchp_tariff", retirer_puis_lire)
+    async with sessions() as db:
+        bilan = await VictoriaMetricsExporter({"url": "http://faux.invalid"}).run_backfill(db, [TIERS, COMPTE])
+    assert bilan["errors"] == []
+    assert {identifiant(ligne) for ligne in envoyees} == ({COMPTE} if retire else {TIERS, COMPTE})
+    assert bilan["consumption"] == (1 if retire else 2), bilan

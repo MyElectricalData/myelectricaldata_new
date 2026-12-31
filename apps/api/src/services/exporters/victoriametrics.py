@@ -24,6 +24,7 @@ import hashlib
 import json
 import logging
 import math
+from collections import Counter
 from collections.abc import AsyncIterator
 from itertools import groupby
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -453,20 +454,25 @@ class VictoriaMetricsExporter(BaseExporter):
         # PDL production seule : ni consommation brute, ni stats ni Tempo de consommation (#234, MED-173)
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
+        # Lines, counts and series kept per PDL until the sending
+        shared = await self._shared_pdls(db, usage_point_ids)
+        blocks: dict[str, tuple[list[str], Counter[str], list[str]]] = {}
+
         # Per-PDL exports
         for pdl in usage_point_ids:
+            pdl_lines, counts, pdl_series = blocks[pdl] = ([], Counter(), [])
             with_consumption = pdl not in no_consumption
 
             # Raw data: an error here holds the cursor back (its records would be skipped for good)
             for series in self._raw_series(pdl, with_consumption_data and with_consumption,
                                            with_production_data, with_detailed):
-                enabled_series.append(series)
+                pdl_series.append(series)
                 _, direction, granularity = series.split(":")
                 since = cursor if series in known_series else None
                 try:
                     async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, since=since):
-                        lines.extend(chunk)
-                        results[direction] += len(chunk)
+                        pdl_lines.extend(chunk)
+                        counts[direction] += len(chunk)
                 except Exception as e:
                     raw_ok = False
                     logger.error(f"[VM] Raw {series} export failed: {e}")
@@ -478,12 +484,12 @@ class VictoriaMetricsExporter(BaseExporter):
                     tariff = await self._hchp_tariff(db, pdl)
                     if tariff:
                         key = f"{pdl}:hchp:{hchp_fingerprint(*tariff)}"
-                        enabled_series.append(key)
+                        pdl_series.append(key)
                         known = key in known_series or known_before_offer_rules(export_state, known_series, pdl, tariff[1])
                         since = cursor if known else None
                         async for chunk in self._iter_hchp_lines(db, pdl, *tariff, since=since):
-                            lines.extend(chunk)
-                            results["hchp"] += len(chunk)
+                            pdl_lines.extend(chunk)
+                            counts["hchp"] += len(chunk)
                 except Exception as e:
                     raw_ok = False
                     logger.error(f"[VM] HC/HP export failed for {pdl}: {e}")
@@ -502,20 +508,36 @@ class VictoriaMetricsExporter(BaseExporter):
                     stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions, year_window)
                     if with_consumption:
                         stats_lines += await self._build_hchp_stats_lines(db, pdl, now_ns)
-                    lines.extend(stats_lines)
-                    results["stats"] += len(stats_lines)
+                    pdl_lines.extend(stats_lines)
+                    counts["stats"] += len(stats_lines)
 
                 # Tempo consumption by color
                 if self.export_tempo_enabled and with_consumption:
                     tempo_consumption_lines = await self._build_tempo_consumption_lines(
                         stats, pdl, now_ns, year_window
                     )
-                    lines.extend(tempo_consumption_lines)
-                    results["tempo"] += len(tempo_consumption_lines)
+                    pdl_lines.extend(tempo_consumption_lines)
+                    counts["tempo"] += len(tempo_consumption_lines)
 
             except Exception as e:
                 logger.error(f"[VM] Export failed for PDL {pdl}: {e}")
                 results["errors"].append(f"{pdl}: {str(e)}")
+
+        # Everything leaves at the end of the pass: nothing of a shared PDL removed (and purged) meanwhile (MED-330)
+        try:
+            removed = await self._removed_shares(db, shared)
+        except Exception as e:
+            removed, raw_ok = shared, False
+            logger.error(f"[VM] Shared PDLs not checked before sending, left out of this pass: {e}")
+            results["errors"].append(f"shared: {str(e)}")
+        for pdl, (pdl_lines, counts, pdl_series) in blocks.items():
+            if pdl in removed:
+                logger.info(f"[VM] {pdl}: shared PDL removed during the export, {len(pdl_lines)} metrics not sent")
+                continue
+            lines.extend(pdl_lines)
+            enabled_series.extend(pdl_series)
+            for key, count in counts.items():
+                results[key] += count
 
         # Send everything through one HTTP client, in batches of BATCH_SIZE lines
         if lines:
@@ -566,7 +588,11 @@ class VictoriaMetricsExporter(BaseExporter):
         lines: list[str] = []
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
+        shared = await self._shared_pdls(db, usage_point_ids)
+        blocks: dict[str, tuple[list[str], Counter[str]]] = {}
+
         for pdl in usage_point_ids:
+            pdl_lines, counts = blocks[pdl] = ([], Counter())
             raw_series = [] if hchp_only else self._raw_series(
                 pdl, export_consumption and pdl not in no_consumption, export_production, export_detailed
             )
@@ -574,8 +600,8 @@ class VictoriaMetricsExporter(BaseExporter):
                 _, direction, granularity = series.split(":")
                 try:
                     async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, start=start, end=end):
-                        lines.extend(chunk)
-                        results[direction] += len(chunk)
+                        pdl_lines.extend(chunk)
+                        counts[direction] += len(chunk)
                 except Exception as e:
                     logger.error(f"[VM] Backfill {series} failed: {e}")
                     results["errors"].append(f"{series}: {str(e)}")
@@ -586,11 +612,26 @@ class VictoriaMetricsExporter(BaseExporter):
                     tariff = await self._hchp_tariff(db, pdl)
                     if tariff:
                         async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end):
-                            lines.extend(chunk)
-                            results["hchp"] += len(chunk)
+                            pdl_lines.extend(chunk)
+                            counts["hchp"] += len(chunk)
                 except Exception as e:
                     logger.error(f"[VM] Backfill HC/HP failed for {pdl}: {e}")
                     results["errors"].append(f"{pdl}:hchp: {str(e)}")
+
+        # Same rule as run_full_export: nothing of a shared PDL removed meanwhile (MED-330)
+        try:
+            removed = await self._removed_shares(db, shared)
+        except Exception as e:
+            removed = shared
+            logger.error(f"[VM] Shared PDLs not checked before sending, left out of this backfill: {e}")
+            results["errors"].append(f"shared: {str(e)}")
+        for pdl, (pdl_lines, counts) in blocks.items():
+            if pdl in removed:
+                logger.info(f"[VM] {pdl}: shared PDL removed during the backfill, {len(pdl_lines)} metrics not sent")
+                continue
+            lines.extend(pdl_lines)
+            for key, count in counts.items():
+                results[key] += count
 
         if lines:
             try:
