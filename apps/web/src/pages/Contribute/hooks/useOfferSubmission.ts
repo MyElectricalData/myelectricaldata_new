@@ -1,7 +1,7 @@
 // Hook pour la soumission batch des modifications d'offres
 // Extrait de AllOffers.tsx lignes 1828-2264
 
-import { energyApi, type ContributionData } from '@/api/energy'
+import { energyApi, type BulkDecisionResult, type ContributionData } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
 import { getCleanOfferName, formatPower } from '../utils/offerPricing'
 import type { AllOffersState } from './useAllOffersState'
@@ -299,8 +299,19 @@ export function useOfferSubmission(state: AllOffersState) {
           try {
             const approveResponse = await energyApi.bulkApproveContributions(contributionIds)
             if (approveResponse.success) {
-              const approveData = approveResponse.data as { processed: number }
-              toast.success(`${approveData.processed || contributionIds.length} modification(s) appliquée(s) directement !`)
+              // Le nombre réellement écrit, même nul. Un échec reste en attente ; une ignorée a pu être décidée entre-temps
+              const { processed, skipped, errors: failures } = approveResponse.data as BulkDecisionResult
+              const failed = failures?.length ?? 0
+              const ignored = skipped - failed
+              if (processed > 0) {
+                toast.success(`${processed} modification(s) appliquée(s) directement !`)
+              }
+              if (failed > 0) {
+                toast.error(`${failed} modification(s) non appliquée(s), toujours en attente dans l'administration des contributions`)
+              }
+              if (ignored > 0) {
+                toast.warning(`${ignored} modification(s) ignorée(s) : déjà traitée(s) ou invalide(s)`)
+              }
             } else {
               toast.error('Erreur lors de l\'application directe des contributions')
             }
