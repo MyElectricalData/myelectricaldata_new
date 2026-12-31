@@ -9,6 +9,7 @@ import { energyApi } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 import { PROVIDER_ONLY_MARKER } from '../../utils/contribute.utils'
+import DataLicenceNotice from './DataLicenceNotice'
 
 const FORBIDDEN_MESSAGE =
   "Vous n'avez pas le droit de créer un fournisseur directement (permission de modification des offres). " +
@@ -189,6 +190,8 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
           </div>
         )}
       </div>
+
+      <DataLicenceNotice className="mt-4" />
 
       <div className="flex gap-3 mt-4">
         <button

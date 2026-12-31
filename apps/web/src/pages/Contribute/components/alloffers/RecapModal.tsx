@@ -7,6 +7,7 @@ import type { EnergyOffer } from '@/api/energy'
 import { getFieldKeysForOfferType, getLabelColor, getCleanOfferName, isGroupPowerInDb } from '../../utils/offerPricing'
 import { FIELD_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
+import DataLicenceNotice from './DataLicenceNotice'
 
 interface RecapModalProps {
   state: AllOffersState
@@ -203,6 +204,7 @@ export default function RecapModal({ state, submitAllModifications, submittingOf
         <div className="sticky bottom-0 bg-gray-50 dark:bg-gray-900 border-t border-gray-200 dark:border-gray-700 p-4 space-y-3">
           {totalModificationsCount > 0 ? (
             <>
+              <DataLicenceNotice />
               <div className="flex gap-3">
                 <button
                   onClick={() => setShowRecapModal(false)}
