@@ -792,6 +792,29 @@ def test_reponse_http_sans_relance(statut):
         assert reponse.body == b"grille" and reponse.modified == DEPOT
 
 
+def test_reponse_tronquee_vaut_panne():
+    # Une coupure en route rend un corps partiel sans erreur : ce n'est pas un document illisible
+    class Serveur(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "100")
+            self.end_headers()
+            self.wfile.write(b"%PDF-1")
+
+        def log_message(self, *_):
+            pass
+
+    with HTTPServer(("127.0.0.1", 0), Serveur) as serveur:
+        fil = Thread(target=serveur.serve_forever, args=(0.01,), daemon=True)
+        fil.start()
+        try:
+            reponse = cw.http_fetch(f"http://127.0.0.1:{serveur.server_port}/grille", timeout=2)
+        finally:
+            serveur.shutdown()
+            fil.join()
+    assert reponse == cw.Response(None)
+
+
 def test_port_ferme():
     with HTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler) as serveur:
         port = serveur.server_port
