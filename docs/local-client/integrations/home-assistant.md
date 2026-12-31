@@ -612,9 +612,39 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
 - des plages d'heures creuses modifiées ne valent que pour les nouvelles heures : une heure déjà comptée en heures
   pleines n'est pas ajoutée aux heures creuses, ni l'inverse ;
 - un jour absent au moment d'un import, avec des jours plus récents déjà importés, n'est pas repris par le
-  Différentiel, même quand ses relevés arrivent ensuite en base : seul un import Complet comble ce trou ;
+  Différentiel, même quand ses relevés arrivent ensuite en base : seul un import Complet comble ce trou, et
+  l'import le signale (cf. [Jours manquants](#jours-manquants)) ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale
   depuis sa dernière heure à chaque import, ce qui ralentit l'import sans fausser les sommes.
+
+#### Jours manquants
+
+Après chaque import, le client compare la base locale et Home Assistant, du premier jour en base (3 ans au plus)
+jusqu'à hier, pour chaque PDL, consommation et production séparément. La page **Home Assistant** affiche le dernier
+constat, même après un export planifié : un encadré s'il y a des jours à traiter, une ligne à déplier s'il n'y a que des
+jours expliqués. Il n'a pas de bouton Fermer : l'import suivant le met à jour, ou le retire s'il n'y a plus rien à signaler.
+
+| Message | Ce qui se passe | Que faire | Statut |
+| --- | --- | --- | --- |
+| Il manque des jours | Absents de la base locale et de Home Assistant | Laisser la synchronisation les récupérer | Incomplet |
+| En base mais absents de Home Assistant | Arrivés après l'import de jours plus récents | Lancer un import **Complet** | Incomplet |
+| En base mais pas enregistrés par Home Assistant | Home Assistant a refusé une partie de l'import | Relancer un import, puis lire les journaux du client si le message revient | Incomplet |
+| En attente chez Enedis | Trois derniers jours, pas encore publiés | Rien | Succès |
+| Sans mesure chez Enedis | Enedis a confirmé qu'il n'a rien pour ce jour | Rien | Succès |
+| Faute de calendrier | Jour en base, couleur Tempo ou type Zen Flex encore inconnu | Rien, repris ensuite | Succès |
+
+L'import **Complet** n'est jamais lancé automatiquement : il efface toutes les séries du préfixe, puis les reconstruit
+depuis la base locale. Quand Home Assistant a des jours que la base ne peut pas reconstruire, le message dit combien
+seraient perdus. S'il manque encore des jours en base, attendez la synchronisation pour n'en lancer qu'un seul.
+
+À savoir :
+
+- un jour compte comme présent dès qu'une heure se trouve dans une série du PDL, même d'un ancien découpage : un jour
+  importé en partie n'est pas signalé, les coûts manquants non plus ;
+- la production n'est contrôlée que pour un PDL qui en a, la consommation que pour un PDL qui n'est pas en production
+  seule ;
+- si l'historique de Home Assistant ou la base locale ne peut pas être relu, l'import se fait quand même, avec le statut
+  Incomplet et un message : l'import suivant refait la vérification.
 
 ---
 

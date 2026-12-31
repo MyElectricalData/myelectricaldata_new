@@ -470,7 +470,7 @@ class SyncScheduler:
             MQTTExporter,
             VictoriaMetricsExporter,
         )
-        from .services.exporters.home_assistant import store_series_changes
+        from .services.exporters.home_assistant import has_missing_days, store_day_report, store_series_changes
         from .services.exporters.victoriametrics import store_export_state
 
         logger.info(f"[SCHEDULER] Running export: {config.name} ({config.export_type.value}) [mqtt={run_mqtt}, energy={run_energy}]")
@@ -499,6 +499,7 @@ class SyncScheduler:
                 # Statistiques importées dans l'Energy Dashboard (sinon « 0 records » même en cas de succès)
                 energy_results = ha_results.get("energy_dashboard") or {}
                 await store_series_changes(db, config, energy_results.get("series_changes"))
+                await store_day_report(db, config, energy_results)
                 total_exported += (
                     energy_results.get("consumption", 0)
                     + energy_results.get("cost", 0)
@@ -558,7 +559,8 @@ class SyncScheduler:
 
         # Update config status
         config.last_export_at = datetime.now(UTC)
-        config.last_export_status = "success" if not errors else "partial"
+        incomplete = config.export_type == ExportType.HOME_ASSISTANT and has_missing_days(config.config)
+        config.last_export_status = "partial" if errors or incomplete else "success"
         config.last_export_error = "; ".join(errors[:3]) if errors else None  # Limit to first 3 errors
         config.export_count += 1
         await db.commit()

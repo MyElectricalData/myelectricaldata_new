@@ -190,6 +190,7 @@ async def test_import_statistics_injects_both_external_and_entity_cost_stats() -
         patch.object(exporter, "_get_production_statistics", AsyncMock(return_value=[])),
         patch.object(exporter, "_import_stats_in_chunks", side_effect=fake_import_chunks),
         patch.object(exporter, "clear_statistics", AsyncMock(return_value={"success": True})),
+        patch.object(exporter, "_read_exported_days", AsyncMock(return_value={})),
     ):
         result = await exporter.import_statistics(MagicMock(), ["12345678901234"], clear_first=False)
 

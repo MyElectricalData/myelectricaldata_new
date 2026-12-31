@@ -46,6 +46,8 @@ export interface HomeAssistantConfig {
   energy_interval_minutes?: number | null
   // Écrit par le serveur, par PDL : séries du panneau Énergie changées, jusqu'à la fermeture dans la page (MED-293)
   series_changes?: Record<string, string>
+  // Écrit par le serveur : jours signalés par le dernier import Énergie, remplacé à chaque import (MED-328)
+  day_report?: HADayReport & { at?: string }
 }
 
 export interface MQTTConfig {
@@ -218,14 +220,29 @@ export interface HAStatisticsClearResponse {
   statistic_ids?: string[]
 }
 
-export interface HAStatisticsImportResponse {
+/** Jours qui manquent dans le panneau Énergie : à traiter (warnings) ou expliqués (notices) */
+export interface HADayReport {
+  warnings: string[]
+  notices: string[]
+}
+
+/** Constat des jours d'un import Énergie, absent si l'import a échoué */
+export interface HAImportDays {
+  // Vrai s'il manque des jours ou s'il faut un import Complet
+  incomplete?: boolean
+  notices?: string[]
+  // Ses warnings sont aussi dans ceux de l'import
+  day_report?: HADayReport
+}
+
+export interface HAStatisticsImportResponse extends HAImportDays {
   success: boolean
   message: string
   consumption: number
   cost: number
   production: number
   errors: string[]
-  // Jours manquants des calendriers Tempo / Zen Flex
+  // Calendriers Tempo / Zen Flex incomplets, jours manquants
   warnings?: string[]
   // Aussi dans warnings : gardés par le serveur jusqu'à leur fermeture
   series_changes?: Record<string, string>
@@ -274,7 +291,7 @@ export interface ExportRunCompleteEvent {
   tempo: number
   ecowatt: number
   linky_card: number
-  energy_dashboard?: {
+  energy_dashboard?: HAImportDays & {
     success: boolean
     consumption: number
     cost: number

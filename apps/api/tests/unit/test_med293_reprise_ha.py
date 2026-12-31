@@ -11,6 +11,7 @@ import pytest
 from src.services.exporters.home_assistant import HomeAssistantExporter
 
 from .med293_support import DAYS, PARIS, PRM, Client, client_local as client_local, releves, tarif_horaire
+from .med328_support import hors_jours
 from .test_med285_zen_flex_types_de_jour_reprise import FakeRecorder
 
 Resultat = dict[str, Any]
@@ -112,8 +113,8 @@ async def test_avertissement_et_second_differentiel(bascule: Bascule, importer: 
     assert (second["consumption"], second["cost"]) == (0, 0)
     assert bascule.recorder.points_importes == points
     assert bascule.recorder.rows == precedent
-    assert bascule.premier["warnings"] == second["warnings"] == []
-    messages = bascule.reprise["warnings"]
+    assert hors_jours(bascule.premier) == hors_jours(second) == []
+    messages = hors_jours(bascule.reprise)
     if bascule.offre == "saisie":
         assert messages == []
     else:

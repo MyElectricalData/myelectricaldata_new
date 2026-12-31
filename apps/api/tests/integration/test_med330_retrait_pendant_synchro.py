@@ -589,11 +589,13 @@ class FauxHomeAssistant:
 
     def __init__(self, sessions):
         self.sessions = sessions
-        self.reponses = [{"type": "auth_required"}]
+        self.reponses = []
         self.envois = []  # (après la purge, statistic_id)
         self.retire = False
 
     async def __aenter__(self):
+        # Chaque connexion commence par la demande d'authentification (l'import en ouvre plusieurs, MED-328)
+        self.reponses = [{"type": "auth_required"}]
         return self
 
     async def __aexit__(self, *_):
@@ -648,3 +650,40 @@ async def test_import_home_assistant_arrete_au_retrait(sessions, partage, monkey
     apres = [serie for purge, serie in faux.envois if purge]
     assert faux.retire and not [s for s in apres if TIERS in s], f"Lots du tiers envoyés après la purge : {apres}"
     assert [s for s in apres if COMPTE in s], "Le PDL du compte doit rester importé"
+
+
+@pytest.mark.parametrize("avec_progression", [False, True], ids=["planifie", "avec-progression"])
+async def test_partage_retire_pendant_l_import_pas_annonce_en_jours_manquants(
+    sessions, partage, monkeypatch, avec_progression
+):
+    """Croisement avec MED-328 : les lots arrêtés ne sont pas des jours que Home Assistant aurait refusés"""
+    jours = [date.today() - timedelta(days=n) for n in range(5, 0, -1)]
+    async with sessions.begin() as db:
+        db.add_all(
+            ConsumptionData(
+                usage_point_id=pdl, date=jour, granularity=DataGranularity.DETAILED,
+                interval_start="00:00", value=300, raw_data={"p": "PT30M"},
+            )
+            for pdl in (TIERS, COMPTE)
+            for jour in jours
+        )
+    faux = FauxHomeAssistant(sessions)
+    monkeypatch.setattr(HomeAssistantExporter, "_ws_connect", lambda self: faux)
+    exporteur = HomeAssistantExporter({"ha_url": "http://faux.invalid", "ha_token": "t"})
+    options = {"clear_first": False, "sync_delay_ms": 0, "chunk_size": 1}
+
+    async with sessions() as db:
+        if avec_progression:
+            async def progression(_evenement):
+                return None
+
+            bilan = await exporteur.import_statistics_with_progress(
+                db, [TIERS, COMPTE], progress_callback=progression, **options
+            )
+        else:
+            bilan = await exporteur.import_statistics(db, [TIERS, COMPTE], **options)
+
+    assert faux.retire and bilan["success"], bilan
+    assert not [m for m in bilan["warnings"] if TIERS in m], bilan["warnings"]
+    assert TIERS not in bilan["missing_days"] and COMPTE in bilan["missing_days"], bilan["missing_days"]
+    assert bilan["day_report"]["warnings"] == [] and bilan["incomplete"] is False, bilan["day_report"]
