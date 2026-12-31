@@ -1,5 +1,36 @@
 # Changelog
 
+## [2.71.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.1...2.71.2) (2026-12-31)
+
+### Bug Fixes
+
+* **api:** MED-314 / un lot de contributions annonce ce qui est réellement écrit ([497754a](https://github.com/MyElectricalData/myelectricaldata_new/commit/497754a69e79be468afd2f298e363a0b9e9672e1))
+* **api:** MED-314 / un type d'offre illisible n'emporte plus tout le lot proposé ([2c71a73](https://github.com/MyElectricalData/myelectricaldata_new/commit/2c71a7390684f0b5791bcb81213145274bfafdd4))
+* **api:** MED-314 / une contribution mal formée est refusée clairement ([01ee6f8](https://github.com/MyElectricalData/myelectricaldata_new/commit/01ee6f80fcceab8cac725ab9e76090d7337124d1))
+* **api:** MED-314 / une erreur qui emporte tout le lot n'annonce plus rien de traité ([60e5583](https://github.com/MyElectricalData/myelectricaldata_new/commit/60e5583963fe3976229682fa42615482628f2785))
+* **web:** MED-308 / date impossible écartée, moitiés d'un même mois distinguées ([c493ff0](https://github.com/MyElectricalData/myelectricaldata_new/commit/c493ff0b836bcf0778ebe08363cb67477749e536))
+* **web:** MED-308 / l'infobulle d'un mois double tient sur un écran de mobile ([194eb8a](https://github.com/MyElectricalData/myelectricaldata_new/commit/194eb8a454902e07cb1948ceb670faf0bd7d45b4))
+* **web:** MED-308 / la page Euro compte l'heure répétée du passage à l'heure d'hiver ([3cff045](https://github.com/MyElectricalData/myelectricaldata_new/commit/3cff045cc3257b8d42471ad31e43a5bc4ca3cf2f))
+* **web:** MED-308 / la répartition HC/HP en kWh compte l'heure répétée d'octobre ([cc5bfd3](https://github.com/MyElectricalData/myelectricaldata_new/commit/cc5bfd3975e7f26f8007568da1b5537ea3d87621))
+* **web:** MED-308 / un mois coupé en deux a deux points nommés sur la page Euro ([1d95d4f](https://github.com/MyElectricalData/myelectricaldata_new/commit/1d95d4f633ccf5eb00d80e992055431716d19b70))
+* **web:** MED-310 / la phrase sur les prix dit le cas de l'offre actuelle close ([b782c4a](https://github.com/MyElectricalData/myelectricaldata_new/commit/b782c4a750f00b6577cb64b7e61809dfa5a6a748))
+* **web:** MED-310 / le simulateur attend le compteur et garde le pas de la mesure ([a7a7ef7](https://github.com/MyElectricalData/myelectricaldata_new/commit/a7a7ef705215b0829b2ffe5f8e6d288ec0e7cc1f))
+* **web:** MED-310 / le simulateur compte les heures creuses à la demi-heure et toutes les plages ([a1860c9](https://github.com/MyElectricalData/myelectricaldata_new/commit/a1860c9a59424b1fb35d7673af7f24207ac708c8))
+* **web:** MED-310 / le simulateur compte les jours cochés entièrement en heures creuses ([c66acdc](https://github.com/MyElectricalData/myelectricaldata_new/commit/c66acdc519a29446b763b2e7fe234a59197b2cb8))
+* **web:** MED-310 / le simulateur dit que les offres sont calculées aux prix d'aujourd'hui ([76ec0fd](https://github.com/MyElectricalData/myelectricaldata_new/commit/76ec0fd0a9ac1b4fd16e5fe4c10e9ec5ad1da654))
+* **web:** MED-310 / retire les émojis illisibles des titres du PDF d'une offre ([29ed4f9](https://github.com/MyElectricalData/myelectricaldata_new/commit/29ed4f96058323a89c399a2a6e68427509ccf05f))
+* **web:** MED-314 / le bilan d'un lot distingue les échecs et tient sur mobile ([960a945](https://github.com/MyElectricalData/myelectricaldata_new/commit/960a945645d73d009f344ad1fc793dccb913725f))
+* **web:** MED-314 / nom des contributions lisible aussi sur tablette ([5d310a6](https://github.com/MyElectricalData/myelectricaldata_new/commit/5d310a66b7a95a1f18323d77e70168139dd9d425))
+* **web:** MED-314 / une modification déjà approuvée ailleurs n'est plus dite « non appliquée » ([bd356f0](https://github.com/MyElectricalData/myelectricaldata_new/commit/bd356f0ea92470f4b6f702a3211f2dad66e2fb34))
+
+### Performance
+
+* **api:** MED-314 / un lot ne relit plus un contributeur déjà connu ([775b35c](https://github.com/MyElectricalData/myelectricaldata_new/commit/775b35c21ce41b810c5fceb235d760d2833cf7ca))
+
+### Refactoring
+
+* **web:** MED-310 / sort le calcul heures creuses du simulateur dans un module pur ([34d87e8](https://github.com/MyElectricalData/myelectricaldata_new/commit/34d87e811a6ec18e7516db5da809d6bb7bb1a4e9))
+
 ## [2.71.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.0...2.71.1) (2026-12-30)
 
 ### Bug Fixes
