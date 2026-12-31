@@ -95,6 +95,8 @@ const routes = isServerMode ? serverRoutes : clientRoutes;
 | `sync.py`                |   ❌    |      ✅      | Sync depuis API       |
 | `export.py`              |   ❌    |      ✅      | Configuration exports |
 | `accounts_client.py`     |   ❌    |      ✅      | Période d'analyse, partage admin (relais passerelle) |
+| `announcements.py`       |   ✅    |      ❌      | Bandeau d'information : diffusion et administration (MED-317) |
+| `announcements_client.py` |   ❌    |      ✅      | `GET /announcements`, relais de la passerelle, panne = liste vide |
 | `debug.py`               |   ❌    |      ✅      | `GET /debug/report` : rapport masqué pour une issue GitHub (MED-251) |
 
 ### Services spécifiques au mode client

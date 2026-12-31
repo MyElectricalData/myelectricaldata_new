@@ -101,6 +101,33 @@ export function zenFlexClock(value: string): { hour: number; minute: number } {
   return { hour: get('hour'), minute: get('minute') }
 }
 
+/** Dernier dimanche du mois à 01:00 UTC : les deux changements d'heure européens ont lieu à cet instant */
+const lastSundayOneUtc = (year: number, month0: number): number => {
+  const lastDay = new Date(Date.UTC(year, month0 + 1, 0, 1))
+  return lastDay.getTime() - lastDay.getUTCDay() * 86_400_000
+}
+
+const isParisSummer = (instant: number): boolean => {
+  const year = new Date(instant).getUTCFullYear()
+  return instant >= lastSundayOneUtc(year, 2) && instant < lastSundayOneUtc(year, 9)
+}
+
+/**
+ * Instant réel d'un relevé, avec la même règle que zenFlexClock : une chaîne sans fuseau est à l'heure de Paris,
+ * pas à celle du navigateur (MED-319). `pass` : rang du relevé parmi ceux du même horodatage. Le jour du passage à
+ * l'heure d'hiver, 02:xx est vécue deux fois : 0 = heure d'été, 1 = heure d'hiver ; sans effet les autres heures.
+ * Heure d'été calculée sans Intl, trop lent pour un appel par relevé sur deux ans de courbe (MED-269).
+ */
+export function parisInstant(value: string, pass = 0): Date {
+  const normalized = value.trim().replace(' ', 'T')
+  if (/T.*(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) return new Date(normalized)
+  const wallClock = Date.parse(`${normalized.includes('T') ? normalized : `${normalized}T00:00:00`}Z`)
+  const summer = wallClock - 2 * 3_600_000
+  const winter = wallClock - 3_600_000
+  const isRepeated = isParisSummer(summer) && !isParisSummer(winter)
+  return new Date(isParisSummer(summer) && !(isRepeated && pass > 0) ? summer : winter)
+}
+
 /** Carte date -> type de jour ; les types inconnus sont ignorés (le jour reste inconnu) */
 export function buildZenFlexCalendar(days: ReadonlyArray<{ date: string; day_type: ZenFlexDayType | string }> | null | undefined): Map<string, ZenFlexDayType> {
   const map = new Map<string, ZenFlexDayType>()

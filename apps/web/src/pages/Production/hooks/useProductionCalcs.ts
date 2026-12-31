@@ -1,7 +1,8 @@
 import { useMemo } from 'react'
 import type { ProductionAPIResponse, DetailAPIResponse } from '../types/production.types'
-import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
-import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
+import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours, sortDayPoints } from '@/utils/enedisMeasure'
+import { analysisPeriodBlocks, isDayInRange, monthLabelOf } from '@/utils/historyRange'
+import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 
 interface UseProductionCalcsProps {
@@ -126,7 +127,7 @@ export function useProductionCalcs({
     const byMonth = Object.entries(monthlyData)
       .map(([month, value]) => ({
         month,
-        monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' }),
+        monthLabel: monthLabelOf(month, { year: 'numeric', month: 'short' }),
         production: Math.round(value),
       }))
       .sort((a, b) => a.month.localeCompare(b.month))
@@ -153,7 +154,7 @@ export function useProductionCalcs({
       const byMonth = Object.entries(periodMonths)
         .map(([month, value]) => ({
           month,
-          monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' }),
+          monthLabel: monthLabelOf(month, { year: 'numeric', month: 'short' }),
           production: Math.round(value),
         }))
         .sort((a, b) => a.month.localeCompare(b.month))
@@ -186,30 +187,21 @@ export function useProductionCalcs({
     const intervalLength = getIntervalLength(detailData) || 'PT30M'
 
     const dayMap: Record<string, any[]> = {}
+    // Rang de chaque horodatage dans l'ordre d'arrivée : l'heure répétée d'octobre donne deux instants (MED-319)
+    const passes = new Map<string, number>()
 
     readings.forEach((reading) => {
       if (!reading.date) return
 
       // Le backend horodate déjà chaque point au DÉBUT de son intervalle (shift_points_to_interval_start) :
       // ne pas le reculer une seconde fois, qui plus est du pas du premier point (MED-24)
-      let measurementDateTime: Date
+      const pass = passes.get(reading.date) ?? 0
+      passes.set(reading.date, pass + 1)
 
-      if (reading.date.includes('T')) {
-        measurementDateTime = new Date(reading.date)
-      } else if (reading.date.includes(' ')) {
-        measurementDateTime = new Date(reading.date.replace(' ', 'T'))
-      } else {
-        measurementDateTime = new Date(reading.date + 'T00:00:00')
-      }
-
-      const year = measurementDateTime.getFullYear()
-      const month = String(measurementDateTime.getMonth() + 1).padStart(2, '0')
-      const day = String(measurementDateTime.getDate()).padStart(2, '0')
-      const hours = String(measurementDateTime.getHours()).padStart(2, '0')
-      const minutes = String(measurementDateTime.getMinutes()).padStart(2, '0')
-
-      const dateStr = `${year}-${month}-${day}`
-      const time = `${hours}:${minutes}`
+      // Jour et heure de Paris, quel que soit le fuseau du navigateur, comme la page kWh (MED-319)
+      const dateStr = zenFlexDateKey(reading.date)
+      const { hour, minute } = zenFlexClock(reading.date.length === 10 ? `${reading.date}T00:00:00` : reading.date)
+      const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 
       if (!dayMap[dateStr]) {
         dayMap[dateStr] = []
@@ -227,7 +219,7 @@ export function useProductionCalcs({
         energyWh,
         energyKwh,
         rawValue,
-        datetime: measurementDateTime.toISOString(),
+        datetime: parisInstant(reading.date, pass).toISOString(),
         apiDatetime: reading.date
       })
     })
@@ -235,7 +227,7 @@ export function useProductionCalcs({
     const days = Object.entries(dayMap)
       .map(([date, data]) => ({
         date,
-        data: data.sort((a, b) => a.time.localeCompare(b.time)),
+        data: sortDayPoints(data),
         totalEnergyKwh: data.reduce((sum, d) => sum + d.energyKwh, 0)
       }))
       .filter(day => day.data.length >= 40)

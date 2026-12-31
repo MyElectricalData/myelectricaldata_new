@@ -201,6 +201,29 @@ Les contributions sont **automatiquement triées par `valid_from`** avant créat
 | SEASONAL        | `hc_price_winter`, `hp_price_winter`, `hc_price_summer`, `hp_price_summer`           |
 | BASE_WEEKEND    | `base_price`, `base_price_weekend`                                                    |
 
+### 5. Source des prix (facultatif)
+
+Chaque contribution peut dire quel document a été lu, et quand :
+
+```json
+{
+  "price_sheet_url": "https://fournisseur.fr/grille-tarifaire.pdf",
+  "source_read_on": "2026-12-30",
+  "source_sha256": "a0c131fc33d0af392c444a308f2c4cbbe87b6ab5d40f8ddc57ecc1f073679d6c",
+  "offer_url": "https://fournisseur.fr/offre"
+}
+```
+
+| Champ | Règle |
+| ----- | ----- |
+| `source_read_on` | `AAAA-MM-JJ`, jamais dans le futur, avec une `price_sheet_url` en http(s) |
+| `source_sha256` | 64 caractères hexadécimaux, jamais sans `source_read_on` |
+| `offer_url` | page de l'offre en http(s), si elle n'est pas la fiche des prix |
+
+La date et l'empreinte sont celles du fichier réellement lu : ne pas les inventer, les omettre si elles sont
+inconnues. Une valeur invalide écarte l'offre concernée. Effet sur l'offre :
+[Source de chaque prix](../../../server-mode/offers/README.md#source-de-chaque-prix).
+
 ## Exemples par type d'offre
 
 ### Offre BASE

@@ -53,6 +53,8 @@ def test_upgrade_downgrade_upgrade(tmp_path):
     assert TABLE in avant
     commande(url, "downgrade", rev.down_revision)
     apres = tables(path)
-    assert TABLE not in apres and avant - {TABLE} <= apres
+    # Le downgrade défait aussi les migrations postérieures, dont les tables partent légitimement (MED-317)
+    posterieures = {"announcements"}
+    assert TABLE not in apres and avant - {TABLE} - posterieures <= apres
     commande(url, "upgrade", "head")
     assert TABLE in tables(path)

@@ -5,9 +5,11 @@ import { toast } from '@/stores/notificationStore'
 import { useQueryClient } from '@tanstack/react-query'
 import { logger } from '@/utils/logger'
 import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
-import { getIntervalLength, getReadings, getUnit, hasReadings, resamplePowerKw } from '@/utils/enedisMeasure'
-import { detailCalendarStart } from '@/utils/historyRange'
-import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons } from '@/utils/offpeakHours'
+import { getIntervalLength, getReadings, getUnit, resamplePowerKw } from '@/utils/enedisMeasure'
+import { comparedDays, detailCalendarStart } from '@/utils/historyRange'
+import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons, type OffpeakRange } from '@/utils/offpeakHours'
+import { zenFlexDateKey } from '@/utils/zenFlex'
+import type { MeasureReading } from '@/types/api'
 
 /**
  * Composant de bouton moderne réutilisable
@@ -88,6 +90,11 @@ export interface DetailedCurveProps {
   detailWeekOffset: number
   /** Plages HC du contrat (ex. ['22:00-06:00']) : absentes (BASE, production) = ni zone ombrée ni répartition HC/HP */
   offpeakHours?: string[] | Record<string, string> | Record<string, any>
+  /**
+   * Plages imposées par l'offre selon le jour (MED-313), null les jours où celles du compteur (offpeakHours)
+   * s'appliquent. Référence stable attendue. Absente : offpeakHours seul.
+   */
+  offerOffpeakRangesAt?: (day: string) => OffpeakRange[] | null
   /** Offre Tempo : heures creuses fixes, les plages saisonnières (clé « seasons ») ne s'appliquent pas */
   ignoreSeasons?: boolean
 }
@@ -107,6 +114,11 @@ function pointMinutes(points: CurvePoint[], index: number): number {
   return 30
 }
 
+/** Lot du cache qui porte un jour, et ses relevés de ce jour (chaque lot a son unité et son pas) */
+type CachedDay = { data: unknown; readings: MeasureReading[] }
+
+const frenchDay = (day: string) => day.split('-').reverse().join('/')
+
 /**
  * Composant partagé pour afficher une courbe de charge détaillée
  * Utilisé par les pages Consumption et Production
@@ -122,6 +134,7 @@ export function DetailedCurve({
   onWeekOffsetChange,
   detailWeekOffset,
   offpeakHours,
+  offerOffpeakRangesAt,
   ignoreSeasons = false
 }: DetailedCurveProps) {
   const queryClient = useQueryClient()
@@ -134,18 +147,21 @@ export function DetailedCurve({
   )
   const hasOffpeak = useMemo(
     () =>
+      !!offerOffpeakRangesAt ||
       parseOffpeakHours(offpeakHours).length > 0 ||
       (!ignoreSeasons && (parseOffpeakSeasons(offpeakHours) !== null || parseFullOffpeakDays(offpeakHours).length > 0)),
-    [offpeakHours, ignoreSeasons]
+    [offpeakHours, offerOffpeakRangesAt, ignoreSeasons]
   )
 
   /**
    * Part HC de chaque point (au prorata des minutes, comme le graphe mensuel et l'export HA), avec les
-   * plages du jour du point : jour de l'API (jour de Paris) s'il est connu, sinon celui de la journée.
+   * plages du jour du point : jour de Paris du relevé s'il est connu, sinon celui de la journée.
    */
   const hcShares = (points: CurvePoint[], day: string) => points.map((point, index) => {
-    const ranges = offpeakRangesAt(point.apiDatetime ?? day)
-    if (ranges.length === 0) return 0
+    const parisDay = point.apiDatetime ? zenFlexDateKey(point.apiDatetime) : day
+    const ranges = offerOffpeakRangesAt?.(parisDay) ?? offpeakRangesAt(parisDay)
+    // Offre à règle et compteur sans plage : liste vide laissée à offpeakFraction, soit 22h-6h comme dans les blocs HC/HP
+    if (ranges.length === 0 && !offerOffpeakRangesAt) return 0
     const [hour, minute] = point.time.split(':').map(Number)
     return offpeakFraction(hour, minute, pointMinutes(points, index), ranges)
   })
@@ -182,8 +198,6 @@ export function DetailedCurve({
   const [selectedDetailDay, setSelectedDetailDay] = useState(0)
   const [showDetailWeekComparison, setShowDetailWeekComparison] = useState(false)
   const [showDetailYearComparison, setShowDetailYearComparison] = useState(false)
-  const [weekComparisonAvailable, setWeekComparisonAvailable] = useState(false)
-  const [yearComparisonAvailable, setYearComparisonAvailable] = useState(false)
   const [showDatePicker, setShowDatePicker] = useState(false)
   const [viewMonth, setViewMonth] = useState(new Date())
   const [hasAutoSelected, setHasAutoSelected] = useState(false)
@@ -262,90 +276,52 @@ export function DetailedCurve({
     }
   }, [pendingDateSelection, detailByDayData])
 
-  // Check availability of comparison data when selected day changes
-  useEffect(() => {
-    if (!selectedPDL || !detailByDayData[selectedDetailDay]) {
-      setWeekComparisonAvailable(false)
-      setYearComparisonAvailable(false)
-      return
-    }
+  // Relevés du cache par jour de Paris, le premier lot qui porte un jour gagne. Une seule passe par changement de
+  // données, pour le calendrier et les comparaisons
+  const cachedDays = useMemo(() => {
+    const days = new Map<string, CachedDay>()
+    if (!selectedPDL) return days
 
-    // Calculate current selected date
-    const currentDateStr = detailByDayData[selectedDetailDay].date
-    const [year, month, day] = currentDateStr.split('-').map(Number)
-    const currentDateUTC = new Date(Date.UTC(year, month - 1, day, 0, 0, 0, 0))
-
-    // Check week-1 availability
-    const weekAgoDateUTC = new Date(Date.UTC(
-      currentDateUTC.getUTCFullYear(),
-      currentDateUTC.getUTCMonth(),
-      currentDateUTC.getUTCDate() - 7,
-      0, 0, 0, 0
-    ))
-    const weekAgoDateStr = weekAgoDateUTC.getUTCFullYear() + '-' +
-                          String(weekAgoDateUTC.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                          String(weekAgoDateUTC.getUTCDate()).padStart(2, '0')
-
-    // Search in cache for week-1 data
-    const queryCache = queryClient.getQueryCache()
-    const allDetailQueries = queryCache.findAll({
+    const allDetailQueries = queryClient.getQueryCache().findAll({
       queryKey: [cacheKeyPrefix, selectedPDL],
       exact: false,
     })
-
-    let weekAvailable = false
-    let yearAvailable = false
-
     for (const query of allDetailQueries) {
-      const responseData = query.state.data as any
-      if (!hasReadings(responseData?.data)) continue
-
-      const readings = getReadings(responseData.data)
-
-      // Check for week-1
-      if (!weekAvailable) {
-        const hasWeekData = readings.some((reading: any) => {
-          if (!reading.date) return false
-          const readingDate = reading.date.split(' ')[0].split('T')[0]
-          return readingDate === weekAgoDateStr
-        })
-        if (hasWeekData) weekAvailable = true
+      const data = (query.state.data as any)?.data
+      for (const reading of getReadings(data)) {
+        if (!reading.date) continue
+        const day = zenFlexDateKey(reading.date)
+        const cached = days.get(day)
+        if (!cached) days.set(day, { data, readings: [reading] })
+        else if (cached.data === data) cached.readings.push(reading)
       }
-
-      // Check for year-1
-      const yearAgoDateUTC = new Date(Date.UTC(
-        currentDateUTC.getUTCFullYear() - 1,
-        currentDateUTC.getUTCMonth(),
-        currentDateUTC.getUTCDate(),
-        0, 0, 0, 0
-      ))
-      const yearAgoDateStr = yearAgoDateUTC.getUTCFullYear() + '-' +
-                            String(yearAgoDateUTC.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                            String(yearAgoDateUTC.getUTCDate()).padStart(2, '0')
-
-      if (!yearAvailable) {
-        const hasYearData = readings.some((reading: any) => {
-          if (!reading.date) return false
-          const readingDate = reading.date.split(' ')[0].split('T')[0]
-          return readingDate === yearAgoDateStr
-        })
-        if (hasYearData) yearAvailable = true
-      }
-
-      if (weekAvailable && yearAvailable) break
     }
+    return days
+  // detailByDayData: recompute when the parent loads data (memoized on the query cache content)
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPDL, cacheKeyPrefix, queryClient, detailByDayData])
 
-    setWeekComparisonAvailable(weekAvailable)
-    setYearComparisonAvailable(yearAvailable)
+  // Jours comparés au jour affiché, et ce que le cache en a : la même source pour les boutons, la courbe et l'avis
+  const displayedDay = detailByDayData[selectedDetailDay]?.date
+  const compared = displayedDay ? comparedDays(displayedDay) : null
+  const weekAgo = compared ? cachedDays.get(compared.week) : undefined
+  const yearAgo = compared?.yearExists ? cachedDays.get(compared.year) : undefined
+  const weekComparisonAvailable = weekAgo !== undefined
+  const yearComparisonAvailable = yearAgo !== undefined
+  const weekNotice = compared && !weekAgo ? `Semaine -1 : aucune courbe pour le ${frenchDay(compared.week)}` : ''
+  const yearNotice = !compared || yearAgo
+    ? ''
+    : compared.yearExists
+      ? `Année -1 : aucune courbe pour le ${frenchDay(compared.year)}`
+      : `Année -1 : le ${frenchDay(compared.year)} n'existe pas`
 
-    // Disable comparison if data not available
-    if (!weekAvailable && showDetailWeekComparison) {
-      setShowDetailWeekComparison(false)
-    }
-    if (!yearAvailable && showDetailYearComparison) {
-      setShowDetailYearComparison(false)
-    }
-  }, [selectedDetailDay, detailByDayData, selectedPDL, cacheKeyPrefix, queryClient, showDetailWeekComparison, showDetailYearComparison])
+  // Une comparaison impossible pour le jour affiché est coupée : elle ne revient pas seule sur un autre jour.
+  // Sans jour affiché (données en cours de rechargement), le choix est gardé
+  useEffect(() => {
+    if (!displayedDay) return
+    if (!weekComparisonAvailable) setShowDetailWeekComparison(false)
+    if (!yearComparisonAvailable) setShowDetailYearComparison(false)
+  }, [displayedDay, weekComparisonAvailable, yearComparisonAvailable])
 
   const handleExport = () => {
     if (!detailByDayData[selectedDetailDay]) return
@@ -359,167 +335,25 @@ export function DetailedCurve({
   }
 
   const getComparisonData = () => {
-    if (!detailByDayData[selectedDetailDay]) return []
+    const points = detailByDayData[selectedDetailDay]?.data ?? []
+    const times = points.map((point) => point.time)
+    // Puissance moyenne (kW) comme la courbe principale, ramenée sur les créneaux du jour affiché :
+    // le pas peut différer d'un jour à l'autre (MED-24)
+    const powerOf = (cached: CachedDay | undefined) => cached && resamplePowerKw(
+      cached.readings,
+      times,
+      getUnit(cached.data) || 'W',
+      getIntervalLength(cached.data) || 'PT30M',
+    )
+    const weekPower = showDetailWeekComparison ? powerOf(weekAgo) : undefined
+    const yearPower = showDetailYearComparison ? powerOf(yearAgo) : undefined
 
-    const currentData = detailByDayData[selectedDetailDay].data
-    interface MergedDataPoint {
-      time: string
-      power: number
-      energyKwh: number
-      powerWeekAgo?: number | null
-      powerYearAgo?: number | null
-    }
-
-    let mergedData: MergedDataPoint[] = currentData.map((d: { time: string; power: number; energyKwh: number }) => ({ ...d }))
-
-    // Calculate current date in UTC
-    const todayUTC = new Date()
-    const yesterdayUTC = new Date(Date.UTC(
-      todayUTC.getUTCFullYear(),
-      todayUTC.getUTCMonth(),
-      todayUTC.getUTCDate() - 1,
-      0, 0, 0, 0
-    ))
-    const currentDateUTC = new Date(Date.UTC(
-      yesterdayUTC.getUTCFullYear(),
-      yesterdayUTC.getUTCMonth(),
-      yesterdayUTC.getUTCDate() - (detailWeekOffset * 7) - selectedDetailDay,
-      0, 0, 0, 0
-    ))
-
-    // Add week -1 comparison
-    if (showDetailWeekComparison && selectedPDL) {
-      const weekAgoDateUTC = new Date(Date.UTC(
-        currentDateUTC.getUTCFullYear(),
-        currentDateUTC.getUTCMonth(),
-        currentDateUTC.getUTCDate() - 7,
-        0, 0, 0, 0
-      ))
-
-      const weekAgoDateStr = weekAgoDateUTC.getUTCFullYear() + '-' +
-                            String(weekAgoDateUTC.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                            String(weekAgoDateUTC.getUTCDate()).padStart(2, '0')
-
-      // Search through all cached queries to find data for this date
-      const queryCache = queryClient.getQueryCache()
-      const allDetailQueries = queryCache.findAll({
-        queryKey: [cacheKeyPrefix, selectedPDL],
-        exact: false,
-      })
-
-      let weekAgoReadings: any = null
-      let weekAgoMeterData: any = null
-
-      for (const query of allDetailQueries) {
-        const responseData = query.state.data as any
-        if (!hasReadings(responseData?.data)) continue
-
-        const allReadings = getReadings(responseData.data)
-        const filteredReadings = allReadings.filter((reading: any) =>
-          reading.date && reading.date.startsWith(weekAgoDateStr)
-        )
-
-        if (filteredReadings.length > 0) {
-          weekAgoReadings = filteredReadings
-          weekAgoMeterData = responseData.data
-          break
-        }
-      }
-
-      if (weekAgoReadings && weekAgoMeterData) {
-        // Puissance moyenne (kW) comme la courbe principale, ramenée sur les créneaux du jour affiché :
-        // le pas peut différer d'un jour à l'autre (MED-24)
-        const comparison = resamplePowerKw(
-          weekAgoReadings,
-          mergedData.map((point) => point.time),
-          getUnit(weekAgoMeterData) || 'W',
-          getIntervalLength(weekAgoMeterData) || 'PT30M',
-        )
-
-        mergedData = mergedData.map((current, idx) => ({
-          ...current,
-          powerWeekAgo: comparison[idx]
-        }))
-      }
-    }
-
-    // Add year -1 comparison
-    if (showDetailYearComparison && selectedPDL) {
-      const yearAgoDateUTC = new Date(Date.UTC(
-        currentDateUTC.getUTCFullYear() - 1,
-        currentDateUTC.getUTCMonth(),
-        currentDateUTC.getUTCDate(),
-        0, 0, 0, 0
-      ))
-
-      const yearAgoDateStr = yearAgoDateUTC.getUTCFullYear() + '-' +
-                            String(yearAgoDateUTC.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                            String(yearAgoDateUTC.getUTCDate()).padStart(2, '0')
-
-      const queryCache2 = queryClient.getQueryCache()
-      const allDetailQueries2 = queryCache2.findAll({
-        queryKey: [cacheKeyPrefix, selectedPDL],
-        exact: false,
-      })
-
-      let yearAgoReadings: any = null
-      let yearAgoMeterData: any = null
-
-      for (const query of allDetailQueries2) {
-        const responseData = query.state.data as any
-        if (!hasReadings(responseData?.data)) continue
-
-        const allReadings = getReadings(responseData.data)
-        const filteredReadings = allReadings.filter((reading: any) =>
-          reading.date && reading.date.startsWith(yearAgoDateStr)
-        )
-
-        if (filteredReadings.length > 0) {
-          yearAgoReadings = filteredReadings
-          yearAgoMeterData = responseData.data
-          break
-        }
-      }
-
-      if (yearAgoReadings && yearAgoMeterData) {
-        // Puissance moyenne (kW) comme la courbe principale, ramenée sur les créneaux du jour affiché :
-        // le pas peut différer d'un jour à l'autre (MED-24)
-        const comparison = resamplePowerKw(
-          yearAgoReadings,
-          mergedData.map((point) => point.time),
-          getUnit(yearAgoMeterData) || 'W',
-          getIntervalLength(yearAgoMeterData) || 'PT30M',
-        )
-
-        mergedData = mergedData.map((current, idx) => ({
-          ...current,
-          powerYearAgo: comparison[idx]
-        }))
-      }
-    }
-
-    return mergedData
+    return points.map((point, index) => ({
+      ...point,
+      ...(weekPower ? { powerWeekAgo: weekPower[index] } : {}),
+      ...(yearPower ? { powerYearAgo: yearPower[index] } : {}),
+    }))
   }
-
-  // Dates having cached detailed data, computed once per data change instead of once per calendar cell
-  const availableDatesSet = useMemo(() => {
-    const dates = new Set<string>()
-    if (!selectedPDL) return dates
-
-    const allDetailQueries = queryClient.getQueryCache().findAll({
-      queryKey: [cacheKeyPrefix, selectedPDL],
-      exact: false,
-    })
-    for (const query of allDetailQueries) {
-      const responseData = query.state.data as any
-      for (const reading of getReadings(responseData?.data)) {
-        if (reading.date) dates.add(reading.date.split(' ')[0].split('T')[0])
-      }
-    }
-    return dates
-  // detailByDayData: recompute when the parent loads data (memoized on the query cache content)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPDL, cacheKeyPrefix, queryClient, detailByDayData])
 
   const renderCalendar = () => {
     const todayUTC = new Date()
@@ -545,7 +379,7 @@ export function DetailedCurve({
       yesterdayUTC.getUTCDate(),
       0, 0, 0, 0
     ))
-    const calendarStartUTC = detailCalendarStart(twoYearsAgoUTC, availableDatesSet)
+    const calendarStartUTC = detailCalendarStart(twoYearsAgoUTC, cachedDays.keys())
 
     const calendarDays = []
     const totalCells = Math.ceil((startingDayOfWeek + daysInMonth) / 7) * 7
@@ -557,31 +391,17 @@ export function DetailedCurve({
 
       const isInRange = dayDate && dayDate <= yesterdayUTC && dayDate >= calendarStartUTC
 
-      // Check if data exists for this day
-      let hasData = false
-      if (isInRange && dayDate) {
-        const dateStr = dayDate.getFullYear() + '-' +
-                       String(dayDate.getMonth() + 1).padStart(2, '0') + '-' +
-                       String(dayDate.getDate()).padStart(2, '0')
-        hasData = availableDatesSet.has(dateStr)
-      }
-
-      // Calculate currently selected date in UTC
-      const currentSelectedDateUTC = new Date(Date.UTC(
-        yesterdayUTC.getUTCFullYear(),
-        yesterdayUTC.getUTCMonth(),
-        yesterdayUTC.getUTCDate() - (detailWeekOffset * 7) - selectedDetailDay,
-        0, 0, 0, 0
-      ))
-      const isSelected = dayDate &&
-        dayDate.getUTCDate() === currentSelectedDateUTC.getUTCDate() &&
-        dayDate.getUTCMonth() === currentSelectedDateUTC.getUTCMonth() &&
-        dayDate.getUTCFullYear() === currentSelectedDateUTC.getUTCFullYear()
+      // La case est construite à minuit UTC : relue dans le fuseau du navigateur, elle désignerait la veille
+      // à l'ouest de Greenwich
+      const day = dayDate?.toISOString().slice(0, 10) ?? ''
+      const hasData = Boolean(isInRange) && cachedDays.has(day)
+      const isSelected = day !== '' && day === displayedDay
 
       calendarDays.push({
         dayNumber,
         isValidDay,
         isInRange,
+        day,
         hasData,
         isSelected,
         date: dayDate
@@ -636,24 +456,20 @@ export function DetailedCurve({
               disabled={!day.isValidDay || !day.hasData}
               onClick={() => {
                 if (day.date && day.hasData) {
-                  const clickedDateStr = day.date.getUTCFullYear() + '-' +
-                                        String(day.date.getUTCMonth() + 1).padStart(2, '0') + '-' +
-                                        String(day.date.getUTCDate()).padStart(2, '0')
-
                   const daysDiff = Math.floor((yesterdayUTC.getTime() - day.date.getTime()) / (1000 * 60 * 60 * 24))
                   const newWeekOffset = Math.floor(daysDiff / 7)
 
-                  const currentDataIndex = detailByDayData.findIndex(d => d.date === clickedDateStr)
+                  const currentDataIndex = detailByDayData.findIndex(d => d.date === day.day)
 
                   if (currentDataIndex !== -1) {
                     setSelectedDetailDay(currentDataIndex)
                     setShowDatePicker(false)
-                    toast.success(`Date sélectionnée : ${day.date.toLocaleDateString('fr-FR')}`)
+                    toast.success(`Date sélectionnée : ${frenchDay(day.day)}`)
                   } else {
-                    setPendingDateSelection(clickedDateStr)
+                    setPendingDateSelection(day.day)
                     onWeekOffsetChange(newWeekOffset)
                     setShowDatePicker(false)
-                    toast.success(`Chargement de ${day.date.toLocaleDateString('fr-FR')}...`)
+                    toast.success(`Chargement de ${frenchDay(day.day)}...`)
                   }
                 }
               }}
@@ -825,7 +641,9 @@ export function DetailedCurve({
                 const dayLabel = date.toLocaleDateString('fr-FR', {
                   weekday: 'short',
                   day: '2-digit',
-                  month: 'short'
+                  month: 'short',
+                  // AAAA-MM-JJ = minuit UTC : à l'ouest de Greenwich, l'onglet afficherait la veille
+                  timeZone: 'UTC'
                 })
 
                 return (
@@ -898,16 +716,16 @@ export function DetailedCurve({
         <div className="bg-gray-50 dark:bg-gray-700/50 rounded-lg p-4 border border-gray-200 dark:border-gray-600 min-h-[500px]">
           {detailByDayData.length > 0 && detailByDayData[selectedDetailDay] ? (
             <>
-              <div className="mb-2 flex items-center justify-between">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm text-gray-600 dark:text-gray-400">
                   {detailByDayData[selectedDetailDay].data.length} points de mesure pour cette journée
                 </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-gray-500 dark:text-gray-400">Comparer :</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="w-full sm:w-auto text-xs text-gray-500 dark:text-gray-400">Comparer :</span>
                   <button
                     onClick={() => yearComparisonAvailable && setShowDetailYearComparison(!showDetailYearComparison)}
                     disabled={!yearComparisonAvailable}
-                    title={!yearComparisonAvailable ? 'Données non disponibles pour cette période' : ''}
+                    title={yearNotice}
                     className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-all duration-200 border-2 ${
                       !yearComparisonAvailable
                         ? 'text-gray-400 dark:text-gray-600 border-gray-200 dark:border-gray-700 cursor-not-allowed opacity-50'
@@ -917,12 +735,12 @@ export function DetailedCurve({
                     }`}
                   >
                     <CalendarRange size={12} className="flex-shrink-0" />
-                    <span>Année -1</span>
+                    <span className="whitespace-nowrap">Année -1</span>
                   </button>
                   <button
                     onClick={() => weekComparisonAvailable && setShowDetailWeekComparison(!showDetailWeekComparison)}
                     disabled={!weekComparisonAvailable}
-                    title={!weekComparisonAvailable ? 'Données non disponibles pour cette période' : ''}
+                    title={weekNotice}
                     className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-md transition-all duration-200 border-2 ${
                       !weekComparisonAvailable
                         ? 'text-gray-400 dark:text-gray-600 border-gray-200 dark:border-gray-700 cursor-not-allowed opacity-50'
@@ -932,10 +750,17 @@ export function DetailedCurve({
                     }`}
                   >
                     <CalendarDays size={12} className="flex-shrink-0" />
-                    <span>Semaine -1</span>
+                    <span className="whitespace-nowrap">Semaine -1</span>
                   </button>
                 </div>
               </div>
+              {/* Jour comparé absent : le dire, un bouton grisé ne dit pas pourquoi (invisible au toucher) */}
+              {(weekNotice || yearNotice) && (
+                <div className="mb-2 text-xs text-gray-500 dark:text-gray-400 sm:text-right">
+                  {yearNotice && <p>{yearNotice}</p>}
+                  {weekNotice && <p>{weekNotice}</p>}
+                </div>
+              )}
               {/* Warning message if viewing yesterday (J-1) and incomplete data */}
               {(() => {
                 const todayUTC = new Date()
@@ -1052,7 +877,7 @@ export function DetailedCurve({
               </ResponsiveContainer>
               {hasOffpeak && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">
-                  Zones ombrées : heures creuses de votre contrat
+                  Zones ombrées : heures creuses de votre {offerOffpeakRangesAt ? 'offre' : 'contrat'}
                 </p>
               )}
             </>

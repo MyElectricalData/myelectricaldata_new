@@ -2446,6 +2446,7 @@ class SyncService:
             "hc_price_winter", "hp_price_winter", "hc_price_summer", "hp_price_summer",
             "peak_day_price",
         ]
+        prices_changed = False
         for field in price_fields:
             remote_value = remote_data.get(field)
             current_value = getattr(offer, field)
@@ -2453,10 +2454,10 @@ class SyncService:
             if remote_value is not None:
                 if current_value is None or float(current_value) != float(remote_value):
                     setattr(offer, field, remote_value)
-                    changed = True
+                    changed = prices_changed = True
             elif current_value is not None:
                 setattr(offer, field, None)
-                changed = True
+                changed = prices_changed = True
 
         # Integer fields
         if offer.power_kva != remote_data.get("power_kva"):
@@ -2498,7 +2499,29 @@ class SyncService:
                 setattr(offer, field, remote_date)
                 changed = True
 
+        # Source des prix (MED-300) : une passerelle plus ancienne ne l'envoie pas, la valeur locale reste tant
+        # que les prix ne changent pas ; un prix changé ne garde rien de l'ancienne lecture
+        source = self._remote_source(remote_data)
+        if prices_changed:
+            source = dict.fromkeys(("source_url", "source_read_on", "source_sha256")) | source
+        for field, value in source.items():
+            if getattr(offer, field) != value:
+                setattr(offer, field, value)
+                changed = True
+
         return changed
+
+    @staticmethod
+    def _remote_source(remote_data: dict[str, Any]) -> dict[str, Any]:
+        """Champs de source présents et lisibles dans l'offre reçue ; null = source effacée"""
+        source = {field: remote_data[field] for field in ("source_url", "source_sha256") if field in remote_data}
+        if "source_read_on" in remote_data:
+            read_on = remote_data["source_read_on"]
+            try:
+                source["source_read_on"] = date.fromisoformat(read_on) if read_on else None
+            except (ValueError, TypeError):
+                pass
+        return source
 
     def _create_offer_from_remote(
         self, remote_data: dict[str, Any], local_provider_id: str | None = None
@@ -2573,6 +2596,7 @@ class SyncService:
             valid_to=valid_to,
             offer_url=remote_data.get("offer_url"),
             is_active=remote_data.get("is_active", True),
+            **self._remote_source(remote_data),
         )
 
     # =========================================================================

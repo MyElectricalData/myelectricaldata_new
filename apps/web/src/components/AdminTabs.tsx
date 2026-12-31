@@ -19,6 +19,7 @@ const tabs: Tab[] = [
   { name: 'Gestion des contributions', path: '/admin/contributions', permission: 'contributions' },
   { name: 'Gestion des offres', path: '/admin/offers', permission: 'offers' },
   { name: 'Gestion des rôles', path: '/admin/roles', permission: 'roles' },
+  { name: 'Messages', path: '/admin/announcements', permission: 'announcements' },
   { name: 'Ajouter PDL', path: '/admin/add-pdl', permission: 'users' },
   { name: 'Logs', path: '/admin/logs', permission: 'admin_dashboard' },
 ]

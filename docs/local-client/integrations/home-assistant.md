@@ -248,8 +248,8 @@ d'analyse : `this_month` est toujours le mois civil entier (depuis le 1er du moi
 d'analyse commence en cours de mois.
 
 Les offres suivantes sont ventilées en heures pleines / heures creuses : `HC_HP`, `HC_WEEKEND`,
-`HC_NUIT_WEEKEND`, `WEEKEND`, `EJP`, `SEASONAL`, `ZEN_FLEX`. `HC_NUIT_WEEKEND` compte le samedi et le
-dimanche entièrement en heures creuses. `TEMPO` garde ses 6 séries (couleur x période) et `BASE` une
+`HC_NUIT_WEEKEND`, `WEEKEND`, `EJP`, `SEASONAL`, `ZEN_FLEX`. Certaines ont des jours entiers en heures creuses ou
+leurs propres horaires, cf. [Règles propres à une offre](#règles-propres-à-une-offre). `TEMPO` garde ses 6 séries (couleur x période) et `BASE` une
 seule série. Les plages d'heures creuses sont celles que vous avez saisies sur la carte du PDL
 (cf. [interface](../interface.md)), sinon celles du contrat Enedis. À défaut, le panneau Énergie
 utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
@@ -307,6 +307,41 @@ de chaque relevé. Un relevé sans pas déclaré prend le pas déduit des seuls 
 Exception : avec l'offre EDF Zen Flex sélectionnée sur le PDL, les heures creuses suivent la grille
 du fournisseur, 17 h par jour, tous les jours (13h-18h et 20h-8h), et non les plages du contrat
 Enedis. Si l'offre définit ses propres plages (`hc_schedules`), ce sont elles qui s'appliquent.
+
+#### Règles propres à une offre
+
+Quand l'offre est **sélectionnée** sur le PDL, les exports (Home Assistant, MQTT, VictoriaMetrics et InfluxDB)
+appliquent les règles de son fournisseur, comme la page Consommation (€) et le simulateur :
+
+| Offre | Jours entièrement au prix réduit | Heures creuses des autres jours |
+|-------|----------------------------------|---------------------------------|
+| EDF Zen Week-End et Zen Week-End Plus | samedi, dimanche et jours fériés | celles du PDL (offre HC/HP) |
+| Engie Happy Week-end | samedi, dimanche et jours fériés | sans objet (prix unique) |
+| Enercoop FlexiWatt Nuit & Week-end | samedi, dimanche et jours fériés | 23h-6h |
+| Enercoop FlexiWatt 2 saisons, avec ou sans Pointe Mobile | samedi, dimanche et jours fériés | 0h-7h et 13h-16h de novembre à mars, 11h-17h d'avril à octobre |
+| OHM Week-end | samedi et dimanche | celles du PDL |
+| Autre fournisseur, `HC_WEEKEND` | samedi et dimanche | celles du PDL |
+| Autre fournisseur, `HC_NUIT_WEEKEND` ou `WEEKEND` | samedi et dimanche | 23h-6h |
+
+- Un jour entièrement au prix réduit compte en heures creuses de 0h à 24h pour une offre à heures creuses.
+- Les jours fériés sont les 11 jours nationaux, sans les deux jours propres à l'Alsace-Moselle.
+- Quand l'offre fixe ses horaires, les plages du PDL et les jours entièrement HC cochés ne comptent pas.
+- **Pointe Mobile** : le prix de pointe s'applique aux heures pleines des jours de pointe. Enercoop ne publie pas
+  ces jours : ils sont **estimés** d'après les jours rouges Tempo, les 15 premiers de chaque hiver (novembre à
+  mars). Le coût peut donc différer de votre facture.
+- Sans offre sélectionnée, le fournisseur n'est pas connu : l'option du PDL et ses plages s'appliquent.
+
+> **Mise à jour : ce qui change.** Avant la version qui apporte ces règles, les exports ignoraient les jours fériés, les
+> horaires d'Enercoop et le prix de pointe. Le coût exporté sur un an s'écartait d'environ 0,5 % pour EDF et Engie, et de **7 à
+> 8 % en trop** pour FlexiWatt 2 saisons (courbe d'essai, 9 kVA). À la mise à jour :
+>
+> - les capteurs et la carte linky suivent tout de suite les nouvelles règles, sur toute leur période ;
+> - dans le panneau Énergie, seules les **nouvelles heures** sont corrigées. Le passé garde l'ancien calcul, et
+>   aucune heure n'est comptée deux fois. Les capteurs du mois ou de l'année et le panneau Énergie peuvent donc
+>   différer tant que la période contient des jours d'avant la mise à jour ;
+> - pour recalculer aussi le passé, lancer un import **Complet** : il efface les statistiques puis les réécrit depuis
+>   la base locale. Ce qui est dans Home Assistant et plus dans la base locale est perdu ;
+> - la carte linky affiche désormais un coût pour toutes les offres saisonnières (Octopus, LLUM, Enercoop).
 
 > **Mise à jour depuis une version antérieure.** Un contrat à heures creuses était auparavant exporté
 > en une seule série (`<prefix>:consumption_<pdl>_base`). Il l'est désormais en deux séries
@@ -409,12 +444,11 @@ bord > Énergie :
 
 Le coût utilise l'offre sélectionnée sur le PDL :
 
-- `SEASONAL` : prix d'hiver de novembre à mars, prix d'été d'avril à octobre ;
-- `HC_WEEKEND`, `WEEKEND`, `BASE_WEEKEND` : prix week-end le samedi et le dimanche (prix de semaine
-  s'il n'est pas renseigné) ;
-- offres à tarif de week-end, `HC_NUIT_WEEKEND` compris : les exports ne comptent pas les jours fériés, et les heures
-  creuses de semaine restent celles du PDL, même chez Enercoop (23h-6h au contrat). Le simulateur et la page
-  Consommation (€) appliquent ces règles du fournisseur, leur coût peut donc différer ;
+- `SEASONAL` : prix d'hiver de novembre à mars, prix d'été d'avril à octobre, et prix de pointe de l'option Pointe
+  Mobile d'Enercoop aux heures pleines des jours de pointe ;
+- offres à tarif de week-end (`BASE_WEEKEND`, `HC_WEEKEND`, `HC_NUIT_WEEKEND`, `WEEKEND`) : prix de week-end le samedi,
+  le dimanche et, selon le fournisseur, les jours fériés. Sans prix de week-end, c'est le prix unique ou le prix des
+  heures creuses (cf. [Règles propres à une offre](#règles-propres-à-une-offre)) ;
 - `TEMPO` : prix de la couleur et de la période, ceux de l'offre sélectionnée ou, sans offre complète,
   ceux de l'offre EDF Tempo du catalogue en vigueur le jour du coût (midi, heure de Paris) ;
 - EDF Zen Flex (`ZEN_FLEX`, ou offre nommée « Option Flex ») : prix Sobriété les jours Sobriété, prix
@@ -450,6 +484,11 @@ Par défaut, un PDL à l'offre EDF Zen Flex est exporté en deux séries, `hc` e
 `energy_zen_flex_day_types`, il l'est en six séries de consommation et six de coût, comme Tempo :
 `eco_hc`, `eco_hp`, `sobriete_hc`, `sobriete_hp`, `bonus_hc`, `bonus_hp`. Le type vaut pour le jour civil
 entier (0 h à 24 h), comme le prix. L'option est sans effet sur les PDL à une autre offre.
+
+La case « EDF Zen Flex : une série par type de jour » n'apparaît dans la page **Home Assistant** que si elle peut
+servir : l'offre choisie d'au moins un PDL, même inactif, est Zen Flex, ou l'option est déjà enregistrée. Elle reste
+aussi visible quand les PDL ou leurs offres n'ont pas pu être lus. Vous ne la voyez pas ? Choisissez d'abord l'offre
+Zen Flex sur le PDL. Masquer la case ne change pas la valeur enregistrée.
 
 - Les jours antérieurs au lancement de l'offre (novembre 2023) sont rangés en Éco, sans coût.
 - L'export de la consommation et du coût s'arrête avant un jour absent du calendrier synchronisé, avec un
@@ -518,6 +557,11 @@ pour la consommation Zen Flex exportée par type de jour, tout jour absent du ca
 de l'offre. Un jour Tempo manquant au milieu du calendrier est compté en bleu, avec un avertissement
 dans le résultat de l'import ; les jours antérieurs au calendrier sont aussi comptés en bleu.
 
+Avec l'option **Pointe Mobile**, seul le coût dépend du calendrier Tempo : il s'arrête au premier jour d'hiver
+postérieur au dernier jour connu (ou au premier jour d'hiver si le calendrier est vide), et l'import différentiel
+suivant le rattrape. La consommation n'est jamais retenue. Un jour d'hiver manquant au milieu du calendrier est
+compté sans pointe, avec un avertissement.
+
 **Calendrier Tempo vide.** Juste après l'installation, le passage d'un PDL en Tempo ou une panne de la
 passerelle, le client peut ne connaître encore aucune couleur. Ni la consommation ni le coût du PDL Tempo ne
 sont alors importés, avec un avertissement dans le résultat de l'import (et dans les logs pour un export
@@ -565,6 +609,8 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
 - un jour exporté depuis le relevé quotidien (courbe pas encore disponible) n'est pas réécrit quand
   sa courbe arrive plus tard : le cumul reste juste, seul le découpage HC/HP ou Tempo de ce jour reste
   approché ;
+- des plages d'heures creuses modifiées ne valent que pour les nouvelles heures : une heure déjà comptée en heures
+  pleines n'est pas ajoutée aux heures creuses, ni l'inverse ;
 - un jour absent au moment d'un import, avec des jours plus récents déjà importés, n'est pas repris par le
   Différentiel, même quand ses relevés arrivent ensuite en base : seul un import Complet comble ce trou ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale

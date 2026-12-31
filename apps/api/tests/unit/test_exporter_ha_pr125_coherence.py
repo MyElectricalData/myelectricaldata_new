@@ -329,7 +329,7 @@ async def test_pmax_sans_historique_ne_publie_rien_et_n_interroge_pas_le_repli_s
 def offer_for(offer_type: str, **fields: Any) -> Any:
     from types import SimpleNamespace
 
-    return SimpleNamespace(id="o1", name="Offre test", offer_type=offer_type, **fields)
+    return SimpleNamespace(id="o1", provider_id="p", name="Offre test", offer_type=offer_type, **fields)
 
 
 async def prices_for(offer: Any, family: str, day: date, zen_flex_days: dict[date, Any] | None = None) -> dict[str, float]:
@@ -340,7 +340,9 @@ async def prices_for(offer: Any, family: str, day: date, zen_flex_days: dict[dat
     offer_result = MagicMock(scalar_one_or_none=MagicMock(return_value=offer))
     pdl_result = MagicMock(scalar_one_or_none=MagicMock(return_value=pdl))
     db = MagicMock()
-    db.execute = AsyncMock(side_effect=[pdl_result, offer_result])
+    # Nom du fournisseur, inconnu ici : lu pour les seules offres de week-end et saisonnières (MED-311)
+    provider_result = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+    db.execute = AsyncMock(side_effect=[pdl_result, offer_result, provider_result])
     with (
         patch.object(exp, "_get_pdl_contract_info", AsyncMock(return_value=(TariffProfile(family), [], 6))),
         patch.object(exp, "_get_zen_flex_days", AsyncMock(return_value=zen_flex_days or {})),

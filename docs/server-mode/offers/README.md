@@ -32,7 +32,10 @@ Structure de donnees pour une offre:
 | `hc_price` | float | Prix kWh Heures Creuses TTC |
 | `power_kva` | int | Puissance souscrite : 3, 6, 9, 12, 15, 18, 24, 30, 36 kVA, et toutes de 3 à 36 chez TotalEnergies et ALPIQ |
 | `valid_from` | datetime | Date de debut de validite |
-| `offer_url` | str | URL source des donnees |
+| `offer_url` | str | Adresse du document lu, reportée sur l'offre comme page de l'offre |
+| `source_url` | str | Adresse demandée du document lu, même si elle redirige |
+| `source_read_on` | date | Jour de lecture, heure de Paris |
+| `source_sha256` | str | Empreinte SHA-256 des octets téléchargés |
 
 ### Types d'offres supportes
 
@@ -56,7 +59,9 @@ couple fournisseur et type (jours fériés, heures creuses de semaine), décrite
 
 Le type d'une offre ne change pas que le catalogue : choisir une offre recopie son type dans
 `pdls.pricing_option`. Les exports du client (Home Assistant, MQTT, VictoriaMetrics) lisent d'abord l'offre
-choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293). Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche en heures creuses.
+choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293). Les exports appliquent la même règle par couple
+fournisseur et type que la page Euro (`apps/api/src/services/exporters/offer_rules.py`, MED-311) : ajouter un
+fournisseur se fait des deux côtés, la table `apps/api/tests/fixtures/offer_rules_web.json` échoue sinon.
 
 - `PUT /energy/offers/{id}` et une contribution `UPDATE_OFFER` qui changent `offer_type` recalent aussi
   les PDL qui ont choisi l'offre ET portent encore l'ancien type. Un PDL passe a la main sur une autre
@@ -67,8 +72,8 @@ choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293).
   `HC_WEEKEND`, `BASE_WEEKEND`, `WEEKEND`) et qu'elle n'en est pas une : la cloture d'une grille filtre
   sur le type, une grille en `HC_HP` ouvrirait une seconde grille courante sans jamais clore l'autre.
   `BASE` et `HC_HP` d'un meme nom restent permis.
-- Les prix week-end d'une offre `HC_NUIT_WEEKEND` n'influencent pas l'export (le week-end passe par le
-  prix HC) ; on les aligne sur `hc_price` pour la coherence du catalogue et du simulateur.
+- Le prix HC de week-end d'une offre `HC_NUIT_WEEKEND` est lu par l'export, le simulateur et la page Euro (a defaut, le
+  prix HC) ; le prix HP de week-end ne l'est jamais. On les aligne sur `hc_price` quand l'offre n'en a pas d'autre.
 
 ## Conventions de l'API des offres
 
@@ -106,6 +111,40 @@ Les heures creuses des autres offres n'y sont pas. Ce sont celles du compteur, s
 donc pas dire que l'offre suit le compteur.
 
 Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
+
+## Source de chaque prix
+
+Chaque offre de `data` porte trois champs, toujours présents, `null` quand la valeur est inconnue (MED-300, issue #295) :
+
+| Champ | Type | Sens |
+|-------|------|------|
+| `source_url` | texte ou `null` | Adresse du document où le prix a été lu |
+| `source_read_on` | `AAAA-MM-JJ` ou `null` | Jour de lecture, heure de Paris. L'heure n'est pas gardée |
+| `source_sha256` | 64 caractères hexadécimaux minuscules ou `null` | Empreinte du fichier lu : une même adresse peut servir une autre édition plus tard |
+
+Les trois décrivent une seule lecture : pas d'empreinte sans date, pas de date sans adresse. La source prouve un prix,
+elle ne survit donc jamais à un prix qui change :
+
+| Geste | Source |
+|-------|--------|
+| Synchronisation d'un fournisseur : création, correction, remplacement | celle de la lecture, jamais reprise de l'ancienne grille |
+| Synchronisation d'un fournisseur : prix inchangés | rien n'est écrit |
+| Contribution : nouvelle grille ou prix corrigé | la fiche des prix, avec la date et l'empreinte si le contributeur les déclare |
+| Contribution identique du même jour | complète une source entièrement vide, sinon la garde |
+| Mise à jour (`UPDATE_OFFER`, `PUT /energy/offers/{id}`) | remplacée si un prix change ou si une lecture est fournie ; vidée si le prix change sans elle |
+| `PUT` qui renvoie la source déjà enregistrée | pas une nouvelle lecture : gardée à prix égal, vidée si un prix change |
+| Clôture sans changement de prix, renommage, réactivation | gardée |
+| Prix saisis dans le client | `null` |
+
+- La date et l'empreinte d'une contribution sont **déclarées** par son auteur : le serveur n'ouvre pas le document.
+- `offer_url` est définie comme la page de l'offre, mais beaucoup d'offres y portent encore l'adresse d'un PDF : ne pas
+  la supposer toujours page de vente.
+- Les grilles d'avant MED-300 restent à `null` jusqu'à leur prochain changement de prix, sauf Tarif Bleu et Tempo
+  (voir [EDF](./edf.md#source-des-grilles-réglementées)).
+- Un client suit la passerelle : un champ `null` s'efface chez lui, un champ absent (passerelle plus ancienne) garde la
+  valeur locale tant que les prix ne changent pas, et la vide avec eux.
+- Une mise à jour par contribution (`UPDATE_OFFER`) se déclare par `pricing_data` : avec `power_variants`,
+  l'approbation est refusée, la grille n'est pas touchée.
 
 ## Fournisseurs lus
 

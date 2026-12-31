@@ -34,7 +34,8 @@ Ce document définit l'ordre d'affichage des éléments dans le menu de navigati
 | 10.7 | `/admin/contributions` | → Contributions   | Badge avec compteur |
 | 10.8 | `/admin/offers`        | → Offres          |                     |
 | 10.9 | `/admin/roles`         | → Rôles           |                     |
-| 10.10 | `/admin/logs`          | → Logs            |                     |
+| 10.10 | `/admin/announcements` | → Messages        | Administrateurs seulement |
+| 10.11 | `/admin/logs`          | → Logs            |                     |
 | 11   | -                      | Vider le cache    | `Trash2` (rouge)    |
 
 ### Section Exports (Mode Client uniquement)

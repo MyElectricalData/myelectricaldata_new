@@ -11,6 +11,7 @@ from .roles import router as roles_router
 from .logs import router as logs_router
 from .consumption_france import router as consumption_france_router
 from .generation_forecast import router as generation_forecast_router
+from .announcements import router as announcements_router
 
 __all__ = [
     "accounts_router",
@@ -26,4 +27,5 @@ __all__ = [
     "logs_router",
     "consumption_france_router",
     "generation_forecast_router",
+    "announcements_router",
 ]

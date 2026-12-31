@@ -3,8 +3,8 @@ import {
   historyStartDate,
   oldestLocalDate,
   formatHistoryDepth,
-  rollingYearPeriods,
   splitYearlyChunks,
+  comparedDays,
   detailCalendarStart,
 } from '../historyRange'
 
@@ -68,38 +68,6 @@ describe('formatHistoryDepth', () => {
   })
 })
 
-describe('rollingYearPeriods', () => {
-  it('autant de périodes que l historique en contient, de la plus récente à la plus ancienne', () => {
-    const periods = rollingYearPeriods(new Date('2026-10-14'), new Date('2020-10-16'))
-
-    expect(periods.map((p) => p.end.getFullYear())).toEqual([2026, 2025, 2024, 2023, 2022, 2021])
-  })
-
-  it('une seule période quand l historique tient dans l année', () => {
-    expect(rollingYearPeriods(new Date('2026-10-14'), new Date('2026-03-01'))).toHaveLength(1)
-  })
-
-  it('bornes disjointes et contiguës : aucun jour compté deux fois', () => {
-    const periods = rollingYearPeriods(new Date('2026-10-14'), new Date('2022-01-01'))
-
-    periods.slice(1).forEach((p, i) => expect(periods[i].start.getTime() - p.end.getTime()).toBe(1))
-  })
-
-  it('fin au 31 décembre après une année bissextile : années de fin toutes distinctes', () => {
-    const years = rollingYearPeriods(new Date(2026, 11, 31), new Date(2019, 0, 1)).map((p) => p.end.getFullYear())
-
-    expect(new Set(years).size).toBe(years.length)
-  })
-
-  it('bornes à minuit UTC quel que soit l état de l heure d été (dates journalières)', () => {
-    const DAY_MS = 24 * 60 * 60 * 1000
-    const periods = rollingYearPeriods(new Date('2026-10-26'), new Date('2020-01-01'))
-
-    periods.forEach((p) => expect(p.end.getTime() % DAY_MS).toBe(0))
-    expect(periods[1].end.toISOString()).toBe('2025-10-26T00:00:00.000Z')
-  })
-})
-
 // MED-64 : fin incluse côté interface (toExclusiveEnd ajoute un jour à l'appel) : les morceaux se suivent sans se chevaucher
 describe('splitYearlyChunks', () => {
   const days = (start: string, end: string) => {
@@ -150,5 +118,16 @@ describe('detailCalendarStart', () => {
 
   it('ignore une date illisible', () => {
     expect(detailCalendarStart(twoYearsAgo, new Set(['n/a', '']))).toEqual(twoYearsAgo)
+  })
+})
+
+describe('comparedDays', () => {
+  it('7 jours et un an avant le jour affiché, changement d année et année bissextile compris', () => {
+    expect(comparedDays('2026-01-03')).toEqual({ week: '2025-12-27', year: '2025-01-03', yearExists: true })
+    expect(comparedDays('2028-03-05')).toEqual({ week: '2028-02-27', year: '2027-03-05', yearExists: true })
+  })
+
+  it('29 février : la même date n existe pas un an avant', () => {
+    expect(comparedDays('2028-02-29')).toEqual({ week: '2028-02-22', year: '2027-02-29', yearExists: false })
   })
 })

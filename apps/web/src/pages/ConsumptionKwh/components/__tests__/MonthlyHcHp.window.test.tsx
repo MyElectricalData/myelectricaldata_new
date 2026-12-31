@@ -41,7 +41,7 @@ const label = (year: number, monthIndex: number) =>
 /**
  * Fenêtre glissante d'un an qui finit le 4 d'un mois de novembre : elle contient DEUX novembre
  * (celui de l'année d'avant, presque entier, et celui de l'année de fin, partiel : 4 jours).
- * C'est la forme réelle de rollingYearPeriods, libellée par l'année de fin (« 2026 »).
+ * C'est la forme réelle de analysisPeriodBlocks('rolling'), libellée par l'année de fin (« 2026 »).
  */
 function rollingWindow(endYear: number, bigNovember: number, partialNovember: number, base: number) {
   const months = []

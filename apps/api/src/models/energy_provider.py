@@ -1,6 +1,6 @@
-from sqlalchemy import String, Boolean, Text, JSON, ForeignKey, Numeric
+from sqlalchemy import String, Boolean, Date, Text, JSON, ForeignKey, Numeric
 from sqlalchemy.orm import Mapped, mapped_column
-from datetime import datetime, UTC
+from datetime import date, datetime, UTC
 from decimal import Decimal
 import uuid
 from .base import Base, TZDateTime
@@ -89,6 +89,12 @@ class EnergyOffer(Base):
     # Link to offer page
     offer_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)  # URL to the offer page on provider's website
 
+    # Lecture qui prouve ces prix (MED-300) : document, jour de Paris et empreinte du fichier. Un prix qui change la
+    # remplace ou la vide, jamais il n'en hérite ; NULL = inconnue
+    source_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    source_read_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(TZDateTime(), default=lambda: datetime.now(UTC), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -136,6 +142,10 @@ class OfferContribution(Base):
     # Documentation (REQUIRED)
     price_sheet_url: Mapped[str] = mapped_column(String(1024), nullable=False)  # Lien vers la fiche des prix
     screenshot_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)  # Screenshot de la fiche des prix (optionnel)
+    # Lecture de la fiche, déclarée par le contributeur et jamais vérifiée par le serveur (MED-300)
+    source_read_on: Mapped[date | None] = mapped_column(Date, nullable=True)
+    source_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    offer_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)  # Page de l'offre, si elle n'est pas la fiche
 
     # Offer validity date (date de mise en service de l'offre)
     valid_from: Mapped[datetime | None] = mapped_column(TZDateTime(), nullable=True)  # Date from which this tariff is valid

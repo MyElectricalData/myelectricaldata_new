@@ -48,6 +48,9 @@ offres sont tenues à jour par les contributions. Raisons, sources et règles de
 - Recalcule le même plan et refuse s'il ne correspond plus à l'empreinte de l'aperçu
 - Applique les mises à jour annoncées, crée et ferme les seules offres choisies
 - Une transaction par fournisseur : tout ou rien
+- Écrit la source de chaque grille créée, corrigée ou remplacée : adresse demandée, jour de lecture et empreinte SHA-256,
+  pris au téléchargement et gardés avec la lecture de l'aperçu. Des prix inchangés n'écrivent rien
+  ([Source de chaque prix](../offers/README.md#source-de-chaque-prix))
 
 ### Gestion des URLs dynamiques
 

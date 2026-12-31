@@ -98,6 +98,7 @@ const routes = [
   { path: '/admin/tempo', component: AdminTempo },
   { path: '/admin/ecowatt', component: AdminEcowatt },
   { path: '/admin/contributions', component: AdminContributions },
+  { path: '/admin/announcements', component: AdminAnnouncements },
   { path: '/admin/logs', component: AdminLogs },
 ];
 ```
