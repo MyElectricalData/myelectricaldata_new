@@ -642,6 +642,13 @@ class SharedPdlAlreadyOwnedError(ValueError):
     """Le PDL est déjà un PDL du compte : il ne doit jamais devenir purgeable."""
 
 
+class PdlRemovedError(RuntimeError):
+    """Le PDL partagé a été retiré (et purgé) pendant son passage : plus rien à lire ni à écrire (MED-330)."""
+
+
+PDL_REMOVED_RESULT = "skipped (PDL retiré)"
+
+
 def _recent_first_chunks(ranges: list[tuple[date, date]], chunk_days: int) -> list[tuple[date, date]]:
     """Blocs [début, fin[ d'au plus `chunk_days` jours, du plus récent au plus ancien (MED-190).
 
@@ -694,10 +701,56 @@ class SyncService:
     _morning_now: datetime | None = None
     # Réessais après refus bref du passage en cours (MED-232) : None hors passage, liste vide = budget intact
     _short_retry_pass: list[dict[str, Any]] | None = None
+    # PDL.id du PDL partagé en cours de synchro (MED-330) : None = aucune garde (PDL du compte, avec ou sans ligne)
+    _shared_pdl_id: str | None = None
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.adapter = get_med_adapter()
+        # PDL partagés au lancement du passage : absents de la base à leur tour, ils ont été retirés entre-temps.
+        # Un PDL du compte peut, lui, n'avoir aucune ligne locale et reste synchronisé (#234)
+        self.expected_shared: set[str] = set()
+
+    async def _lock_shared_pdl(self) -> None:
+        """Verrouille le PDL partagé en cours jusqu'au commit, avant toute écriture à son numéro (MED-330).
+
+        Même verrou que `purge_pdl`, qui le prend aussi en premier : la purge attend et efface ce qui est écrit, ou elle
+        est passée et PdlRemovedError arrête le passage. À prendre APRÈS la réponse de la passerelle, jamais tenu
+        pendant un appel (SQLite n'a qu'un écrivain, MED-194), et AVANT de modifier un objet de la session : écrire
+        `sync_status` avant le PDL serait l'ordre inverse de la purge, donc un interblocage.
+        """
+        if self._shared_pdl_id is None:
+            return
+        with self.db.no_autoflush:
+            touched = await self.db.execute(
+                update(PDL)
+                .where(PDL.id == self._shared_pdl_id)
+                .values(updated_at=PDL.updated_at)
+                .returning(PDL.id)
+                .execution_options(synchronize_session=False)
+            )
+        if touched.scalar_one_or_none() is None:
+            await self.db.rollback()
+            raise PdlRemovedError("PDL partagé retiré pendant sa synchro")
+
+    async def _check_shared_pdl(self) -> None:
+        """Lève PdlRemovedError si le PDL partagé en cours a été retiré ; sans verrou, avant un appel (MED-330).
+
+        Par id : un PDL retiré puis choisi de nouveau est une autre ligne, dont la synchro est déjà relancée.
+        """
+        if self._shared_pdl_id is None:
+            return
+        found = await self.db.scalar(select(PDL.id).where(PDL.id == self._shared_pdl_id))
+        # commit et non rollback : ferme la lecture avant l'appel sans expirer les objets du passage
+        await self.db.commit()
+        if found is None:
+            raise PdlRemovedError("PDL partagé retiré pendant sa synchro")
+
+    async def _raise_if_removed(self) -> None:
+        """Après une erreur : PdlRemovedError si elle vient du retrait du PDL partagé (refus, ligne disparue)."""
+        if self._shared_pdl_id is not None:
+            await self.db.rollback()
+            await self._check_shared_pdl()
 
     async def _apply_remote_fields(self, pdl: PDL, remote: dict[str, Any]) -> None:
         """Recopie sur un PDL local les champs servis par la passerelle (PDL du compte ou partagé)."""
@@ -1072,6 +1125,7 @@ class SyncService:
             await self.db.rollback()
             shared = {"synced": list((await self.refresh_shared_owners()).keys()), "purged": []}
         results["shared_purged"] = shared["purged"]
+        self.expected_shared = set(shared["synced"])
         for usage_point_id in shared["synced"]:
             await self._sync_one(usage_point_id, results)
             if results.get("auth_refused"):
@@ -1211,6 +1265,7 @@ class SyncService:
         passage). Le rollback précède l'attente : aucune transaction d'écriture SQLite n'est tenue pendant le sommeil
         (BUSY_TIMEOUT_MS de 30 s, MED-194).
         """
+        await self._check_shared_pdl()
         try:
             return await fetch_func(usage_point_id, *args)
         except RateLimitExceededError as e:
@@ -1233,7 +1288,11 @@ class SyncService:
             )
         await _short_refusal_sleep(delay)
         try:
+            await self._check_shared_pdl()
             response = await fetch_func(usage_point_id, *args)
+        except PdlRemovedError:
+            entry["outcome"] = "skipped"
+            raise
         except RateLimitExceededError as e:
             entry["outcome"] = "refused"
             logger.info(f"[SYNC] Réessai unique refusé pour {usage_point_id} {measure} ({e.reason or e})")
@@ -1262,6 +1321,10 @@ class SyncService:
         )
         pdl_check_result = pdl_check.scalar_one_or_none()
 
+        if pdl_check_result is None and usage_point_id in self.expected_shared:
+            logger.info(f"[SYNC] PDL partagé {usage_point_id} retiré avant son tour, passage sauté")
+            return {"usage_point_id": usage_point_id, **dict.fromkeys(RESULT_KEYS, PDL_REMOVED_RESULT)}
+
         if pdl_check_result and not pdl_check_result.is_active:
             logger.info(f"[SYNC] Skipping PDL {usage_point_id} (is_active=False)")
             return {
@@ -1286,6 +1349,25 @@ class SyncService:
             "address": None,
         }
 
+        # Consommation (#234) : un PDL absent de la base garde le défaut du modèle (consommation active), comme
+        # pdl.has_consumption à la création. Lu ici : un rollback en cours de passage expire l'objet
+        has_consumption = pdl_check_result is None or pdl_check_result.has_consumption
+        if pdl_check_result is not None and pdl_check_result.shared_owner_id is not None:
+            self._shared_pdl_id = pdl_check_result.id
+        try:
+            await self._sync_pdl_data(usage_point_id, has_consumption, result)
+        except PdlRemovedError:
+            # Ni erreur ni quota : le bilan garde ce qui était fait, les PDL suivants continuent (MED-330)
+            logger.info(f"[SYNC] PDL partagé {usage_point_id} retiré pendant sa synchro, passage arrêté")
+            for key in RESULT_KEYS:
+                if result[key] is None:
+                    result[key] = PDL_REMOVED_RESULT
+        finally:
+            self._shared_pdl_id = None
+        return result
+
+    async def _sync_pdl_data(self, usage_point_id: str, has_consumption: bool, result: dict[str, Any]) -> None:
+        """Appels et écritures d'un PDL, du contrat à la courbe de production ; remplit `result`."""
         rate_limited = False
         rate_limit_retry_at: datetime | None = None
         # Identifiants refusés par la passerelle (401) : tous les appels suivants le seraient aussi (MED-200)
@@ -1310,6 +1392,7 @@ class SyncService:
                 logger.warning(f"[SYNC] Quota atteint lors de la synchro du contrat pour {usage_point_id}: {e}")
                 result["contract"] = f"rate_limited: {e}"
         except Exception as e:
+            await self._raise_if_removed()
             auth_refused = auth_refused or _is_gateway_auth_refused(e)
             logger.warning(f"[SYNC] Failed to sync contract for {usage_point_id}: {e}")
             result["contract"] = f"error: {e}"
@@ -1333,13 +1416,12 @@ class SyncService:
                     logger.warning(f"[SYNC] Quota atteint lors de la synchro de l'adresse pour {usage_point_id}: {e}")
                     result["address"] = f"rate_limited: {e}"
             except Exception as e:
+                await self._raise_if_removed()
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync address for {usage_point_id}: {e}")
                 result["address"] = f"error: {e}"
 
-        # Sync consumption data only if PDL has consumption (#234) : un PDL absent de la base garde le défaut du
-        # modèle (consommation active), comme pdl.has_consumption à la création
-        has_consumption = pdl_check_result is None or pdl_check_result.has_consumption
+        # Sync consumption data only if PDL has consumption (#234)
         if not has_consumption:
             logger.debug(f"[SYNC] Skipping consumption sync for {usage_point_id} (has_consumption=False)")
             for key in ("consumption_daily", "consumption_detail", "max_power"):
@@ -1358,6 +1440,7 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["consumption_daily"] = f"rate_limited: {e}"
             except Exception as e:
+                await self._raise_if_removed()
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption daily for {usage_point_id}: {e}")
                 result["consumption_daily"] = f"error: {e}"
@@ -1376,6 +1459,7 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["consumption_detail"] = f"rate_limited: {e}"
             except Exception as e:
+                await self._raise_if_removed()
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync consumption detail for {usage_point_id}: {e}")
                 result["consumption_detail"] = f"error: {e}"
@@ -1393,6 +1477,7 @@ class SyncService:
                     rate_limit_retry_at = e.retry_at
                     result["max_power"] = f"rate_limited: {e}"
             except Exception as e:
+                await self._raise_if_removed()
                 auth_refused = auth_refused or _is_gateway_auth_refused(e)
                 logger.warning(f"[SYNC] Failed to sync max power for {usage_point_id}: {e}")
                 result["max_power"] = f"error: {e}"
@@ -1402,6 +1487,8 @@ class SyncService:
             select(PDL).where(PDL.usage_point_id == usage_point_id)
         )
         pdl = pdl_result.scalar_one_or_none()
+        if pdl is None:
+            await self._check_shared_pdl()
 
         if pdl and pdl.has_production:
             if not (rate_limited or auth_refused):
@@ -1417,6 +1504,7 @@ class SyncService:
                         rate_limit_retry_at = e.retry_at
                         result["production_daily"] = f"rate_limited: {e}"
                 except Exception as e:
+                    await self._raise_if_removed()
                     auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production daily for {usage_point_id}: {e}")
                     result["production_daily"] = f"error: {e}"
@@ -1435,6 +1523,7 @@ class SyncService:
                         rate_limit_retry_at = e.retry_at
                         result["production_detail"] = f"rate_limited: {e}"
                 except Exception as e:
+                    await self._raise_if_removed()
                     auth_refused = auth_refused or _is_gateway_auth_refused(e)
                     logger.warning(f"[SYNC] Failed to sync production detail for {usage_point_id}: {e}")
                     result["production_detail"] = f"error: {e}"
@@ -1463,8 +1552,6 @@ class SyncService:
             if rate_limit_retry_at is not None:
                 # Lu par _sync_one : suspendre jusqu'à cette heure et non jusqu'à minuit UTC (MED-131)
                 result["retry_at"] = rate_limit_retry_at.isoformat()
-
-        return result
 
     async def _should_refresh_metadata(
         self, model_class: type[ContractData | AddressData], usage_point_id: str
@@ -1499,6 +1586,7 @@ class SyncService:
 
     async def _sync_contract(self, usage_point_id: str) -> None:
         """Sync contract data for a PDL"""
+        await self._check_shared_pdl()
         response = await self.adapter.get_contract(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; contrat Data Connect 2026 (ou v5 converti)
         contract = _strip_nul(contract_v5_to_2026(_unwrap(response)))
@@ -1507,6 +1595,7 @@ class SyncService:
             return
         parsed = parse_contract(contract)
 
+        await self._lock_shared_pdl()
         # Check if contract already exists
         result = await self.db.execute(
             select(ContractData).where(ContractData.usage_point_id == usage_point_id)
@@ -1544,6 +1633,7 @@ class SyncService:
 
     async def _sync_address(self, usage_point_id: str) -> None:
         """Sync address data for a PDL"""
+        await self._check_shared_pdl()
         response = await self.adapter.get_address(usage_point_id)
         # Enveloppe {success, data} de la passerelle ; adresse donnees_generales_auto (ou v5 convertie)
         address_data = _strip_nul(address_v5_to_2026(_unwrap(response)))
@@ -1552,6 +1642,7 @@ class SyncService:
             return
         fields = parse_address(address_data)
 
+        await self._lock_shared_pdl()
         # Check if address already exists
         result = await self.db.execute(
             select(AddressData).where(AddressData.usage_point_id == usage_point_id)
@@ -1670,6 +1761,7 @@ class SyncService:
         if start >= last:
             return
         days = [start + timedelta(days=n) for n in range((last - start).days)]
+        await self._lock_shared_pdl()
         await self.db.execute(
             delete(ConfirmedEmptyDay).where(
                 ConfirmedEmptyDay.usage_point_id == usage_point_id,
@@ -1759,12 +1851,14 @@ class SyncService:
 
         if not missing_ranges:
             logger.debug(f"[SYNC] max_power pour {usage_point_id}: aucune donnée manquante")
+            await self._lock_shared_pdl()
             sync_status.status = SyncStatusType.SUCCESS
             sync_status.error_message = None
             sync_status.next_sync_at = self._next_planned_sync_at()
             await self.db.commit()
             return 0
 
+        await self._lock_shared_pdl()
         sync_status.status = SyncStatusType.RUNNING
         sync_status.last_sync_at = datetime.now(UTC)
         await self.db.commit()
@@ -1788,12 +1882,14 @@ class SyncService:
                 )
                 records = parse_max_power_points(response, usage_point_id)
                 if records:
+                    await self._lock_shared_pdl()
                     await LocalDataService(self.db).save_max_power(records)
                     total_synced += len(records)
                 elif _confirmed_empty(response):
                     await self._remember_empty_days(usage_point_id, "max_power", current_start, current_end)
             except RateLimitExceededError as e:
                 await self.db.rollback()
+                await self._check_shared_pdl()
                 await self.db.refresh(sync_status)
                 if _is_deferred_history(e, current_end, end_date):
                     deferred_error = e
@@ -1809,6 +1905,7 @@ class SyncService:
                 break
             except Exception as e:
                 await self.db.rollback()
+                await self._check_shared_pdl()
                 await self.db.refresh(sync_status)
                 logger.warning(
                     f"[SYNC] Erreur fetch max_power pour {usage_point_id} "
@@ -1820,6 +1917,7 @@ class SyncService:
                     gateway_error = e
                     break
 
+        await self._lock_shared_pdl()
         if rate_limit_error:
             sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
             sync_status.error_message = str(rate_limit_error)
@@ -1913,6 +2011,7 @@ class SyncService:
                 f"[SYNC] {data_type}/{granularity.value} complet pour {usage_point_id}, "
                 f"aucune donnée manquante"
             )
+            await self._lock_shared_pdl()
             sync_status.status = SyncStatusType.SUCCESS
             if not no_service_before:
                 # La mémoire ADAM-ERR0191 (NO_SERVICE_MARKER) vit dans ce message : la garder (MED-122)
@@ -1927,6 +2026,7 @@ class SyncService:
         )
 
         # Update sync status to running
+        await self._lock_shared_pdl()
         sync_status.status = SyncStatusType.RUNNING
         sync_status.last_sync_at = datetime.now(UTC)
         await self.db.commit()
@@ -1980,6 +2080,7 @@ class SyncService:
                         response, usage_point_id, granularity
                     )
                     if records:
+                        await self._lock_shared_pdl()
                         await self._upsert_energy_records(records, model_class)
                         total_synced += len(records)
                     elif granularity == DataGranularity.DAILY and _confirmed_empty(response):
@@ -1987,6 +2088,7 @@ class SyncService:
 
                 except RateLimitExceededError as e:
                     await self.db.rollback()
+                    await self._check_shared_pdl()
                     # Le rollback expire sync_status : le relire avant d'en lire error_count (MissingGreenlet sinon)
                     await self.db.refresh(sync_status)
                     if _is_deferred_history(e, current_end, end_date):
@@ -2005,6 +2107,7 @@ class SyncService:
                     break
                 except Exception as e:
                     await self.db.rollback()
+                    await self._check_shared_pdl()
                     await self.db.refresh(sync_status)
                     logger.warning(
                         f"[SYNC] Erreur fetch {data_type}/{granularity.value} "
@@ -2018,6 +2121,7 @@ class SyncService:
                         break
 
             # Update sync status
+            await self._lock_shared_pdl()
             if rate_limit_error:
                 sync_status.status = SyncStatusType.FAILED if total_synced == 0 else SyncStatusType.PARTIAL
                 sync_status.error_message = str(rate_limit_error)
@@ -2069,6 +2173,7 @@ class SyncService:
 
         except Exception as e:
             await self.db.rollback()
+            await self._lock_shared_pdl()
             await self.db.refresh(sync_status)
             sync_status.status = SyncStatusType.FAILED
             sync_status.error_message = _error_text(e)
@@ -2121,6 +2226,7 @@ class SyncService:
         sync_status = result.scalar_one_or_none()
 
         if not sync_status:
+            await self._lock_shared_pdl()
             sync_status = SyncStatus(
                 usage_point_id=usage_point_id,
                 data_type=data_type,
