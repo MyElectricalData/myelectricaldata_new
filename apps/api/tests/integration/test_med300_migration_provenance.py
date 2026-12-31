@@ -15,7 +15,7 @@ from tests.unit.test_med284_tarifs_reglementes_source import KWH, source
 
 from .test_med284_migration_tarifs_reglementes import a_paris, alembic, scripts, url_base as url_base
 
-PARENT = "c5e8a2d7f1b4"
+PARENT = "d9f3b6a1e8c4"
 EMPREINTE_EDF = "a0c131fc33d0af392c444a308f2c4cbbe87b6ab5d40f8ddc57ecc1f073679d6c"
 EMPREINTES_ARCHIVES = {"2023-08-01": "e040c67a9e7d1140d4dd6cf4863141402ad09a399c6dd2f1ce6930971ee1bcef", "2024-02-01": "9b8d088bb8960e61a610eebf26344c09adcfbee1a178bc2aee376ceb1f91b419", "2024-11-01": "bfbc323748c8ad53cdf074dd2377c508f9ee5bdd62dfca1a59bcd83107c7805d", "2025-02-01": "dd6bc13f02f00c8eee6f9ff5c6cb3089abb4c7b80abb4b0aa99e80a0dbfe43dd", "2025-08-01": "93286590cba9e9301281cd2629319f451a26590266b6101ecfff6bccff9a6106", "2026-02-01": "14041285e302d4ac806eedc522b0aeca83f65bd1a785e45a29a8fbc497217613"}
 

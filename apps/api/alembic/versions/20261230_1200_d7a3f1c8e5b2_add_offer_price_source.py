@@ -1,7 +1,7 @@
 """Source des prix d'une offre : adresse du document, jour de lecture, empreinte SHA-256 (MED-300)
 
 Revision ID: d7a3f1c8e5b2
-Revises: c5e8a2d7f1b4
+Revises: d9f3b6a1e8c4
 Create Date: 2026-12-30 12:00:00
 
 - `energy_offers` : source_url, source_read_on, source_sha256 ; les trois décrivent une seule lecture.
@@ -31,7 +31,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d7a3f1c8e5b2"
-down_revision: Union[str, None] = "c5e8a2d7f1b4"
+down_revision: Union[str, None] = "d9f3b6a1e8c4"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
