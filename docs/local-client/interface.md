@@ -35,6 +35,20 @@ Le mode client propose une navigation simplifiée par rapport au mode serveur.
 
 ---
 
+## Bandeau d'information
+
+Un message de MyElectricalData peut s'afficher en haut de toutes les pages, par exemple pour annoncer la fin de support de votre version. Rien n'est envoyé à votre client : il lit les messages auprès de la passerelle quand vous ouvrez l'interface, en indiquant seulement sa version, sans vos identifiants.
+
+| Couleur | Sens           | Fermeture                              |
+|---------|----------------|----------------------------------------|
+| Bleu    | Information    | Définitive                             |
+| Jaune   | Avertissement  | Revient après 7 jours                  |
+| Rouge   | Fin de support | Impossible, disparaît à la mise à jour |
+
+La fermeture est mémorisée dans le navigateur. Un message dont le texte change s'affiche de nouveau. Passerelle injoignable : aucun bandeau, le reste de l'interface n'est pas touché. Pour mettre à jour : [Mettre à jour son client](./mise-a-jour.md).
+
+---
+
 ## Différences par page
 
 ### Tableau de bord

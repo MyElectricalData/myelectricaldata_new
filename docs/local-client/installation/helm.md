@@ -232,7 +232,7 @@ helm status myelectricaldata
 # Valeurs actuelles
 helm get values myelectricaldata
 
-# Mise à jour
+# Mise à jour (fixer d'abord la version des images, voir « Mettre à jour son client »)
 helm upgrade myelectricaldata ./myelectricaldata-client -f my-values.yaml
 
 # Désinstaller

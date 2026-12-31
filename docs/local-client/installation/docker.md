@@ -141,7 +141,7 @@ docker compose -f docker-compose.client.yml pull
 docker compose -f docker-compose.client.yml up -d
 ```
 
-L'API applique les migrations de la base au démarrage.
+L'API applique les migrations de la base au démarrage. Autres installations, vérification et bandeau de mise à jour : [Mettre à jour son client](../mise-a-jour.md).
 
 ---
 
