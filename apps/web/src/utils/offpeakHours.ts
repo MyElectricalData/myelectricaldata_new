@@ -149,7 +149,7 @@ const HC_HP_OFFER_TYPES: ReadonlySet<string> = new Set([
 ])
 
 /** Offre choisie à plusieurs périodes (Tempo, HC/HP, Zen Flex), par opposition à un prix unique */
-function hasPeriods(offer?: OffpeakOffer | null): boolean {
+export function hasPeriods(offer?: OffpeakOffer | null): boolean {
   if (!offer) return false
   return isTempoOption(offer.offer_type) || isZenFlexOffer(offer) || HC_HP_OFFER_TYPES.has((offer.offer_type || '').trim().toUpperCase())
 }

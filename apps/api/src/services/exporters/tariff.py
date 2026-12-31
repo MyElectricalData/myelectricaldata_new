@@ -74,6 +74,10 @@ class DayRanges(list[tuple[int, int]]):
     def for_day(self, day: date) -> list[tuple[int, int]]:
         raise NotImplementedError
 
+    def is_unknown(self, day: date) -> bool:
+        """Jour dont la répartition n'est pas encore connue (calendrier EJP) : à écarter, jamais à deviner"""
+        return False
+
 
 class SeasonalRanges(DayRanges):
     """Plages HC habituelles (contenu de la liste) et plages par saison à partir d'une date"""
@@ -101,6 +105,11 @@ class SeasonalRanges(DayRanges):
 def ranges_for_day(ranges: list[tuple[int, int]], day: date) -> list[tuple[int, int]]:
     """Plages HC applicables au jour donné : saison du compteur ou règle de l'offre, sinon les plages données"""
     return ranges.for_day(day) if isinstance(ranges, DayRanges) else ranges
+
+
+def is_unknown_day(ranges: list[tuple[int, int]], day: date) -> bool:
+    """La répartition de ce jour dépend-elle d'un calendrier qui ne le connaît pas ?"""
+    return isinstance(ranges, DayRanges) and ranges.is_unknown(day)
 
 
 def parse_seasons(raw: Any) -> dict[str, Any] | None:
@@ -446,8 +455,9 @@ def offpeak_slot_fraction(
     minutes: int = _DEFAULT_INTERVAL_MINUTES,
     full_days: frozenset[int] = frozenset(),
 ) -> float | None:
-    """offpeak_fraction pour un créneau détaillé "HH:MM" ; None si l'heure est absente ou illisible"""
-    if not interval_start:
+    """offpeak_fraction pour un créneau détaillé "HH:MM" ; None si l'heure est absente ou illisible, ou si la
+    répartition de ce jour n'est pas connue (is_unknown_day)"""
+    if not interval_start or is_unknown_day(ranges, day):
         return None
     parts = interval_start.split(":")
     try:
