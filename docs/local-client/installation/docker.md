@@ -202,6 +202,14 @@ docker compose -f docker-compose.client.yml cp client:/app/data/backup.db ./back
 docker compose -f docker-compose.client.yml exec client rm /app/data/backup.db
 ```
 
+Avec deux conteneurs (`docker-compose.sqlite.yml`), le service qui détient la base s'appelle `backend` :
+
+```bash
+docker compose -f docker-compose.sqlite.yml exec backend python -c "import sqlite3; sqlite3.connect('/app/data/myelectricaldata.db', timeout=30).backup(sqlite3.connect('/app/data/backup.db'))"
+docker compose -f docker-compose.sqlite.yml cp backend:/app/data/backup.db ./backup.db
+docker compose -f docker-compose.sqlite.yml exec backend rm /app/data/backup.db
+```
+
 Restauration, conteneur démarré (SQLite réécrit la base en place, puis le redémarrage repart d'un état propre) :
 
 ```bash
