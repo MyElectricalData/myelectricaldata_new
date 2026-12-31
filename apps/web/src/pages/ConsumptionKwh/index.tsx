@@ -166,8 +166,9 @@ export default function ConsumptionKwh() {
     return allActivePdls.filter(pdl => pdl.has_consumption === true)
   }, [allActivePdls])
 
-  // Heures creuses de la page : offre Zen Flex choisie (grille EDF, MED-237), repli Tempo, plages du PDL
-  const { selectedOffer, offpeakHours, curveOffpeakHours, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
+  // Heures creuses de la page : offre Zen Flex choisie (grille EDF, MED-237), règle de l'offre (MED-313),
+  // repli Tempo, plages du PDL
+  const { selectedOffer, offpeakHours, curveOffpeakHours, offerOffpeakRangesAt, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
 
   const {
     chartData,
@@ -738,16 +739,19 @@ export default function ConsumptionKwh() {
                 onWeekOffsetChange={setDetailWeekOffset}
                 detailWeekOffset={detailWeekOffset}
                 offpeakHours={curveOffpeakHours}
+                offerOffpeakRangesAt={offerOffpeakRangesAt}
                 ignoreSeasons={ignoreSeasons}
               />
 
-              {/* Monthly HC/HP */}
-              <MonthlyHcHp
-                monthlyHcHpByYear={monthlyHcHpByYear}
-                selectedPDLDetails={selectedPDLDetails}
-                selectedOffer={selectedOffer}
-                isDarkMode={isDarkMode}
-              />
+              {/* Monthly HC/HP : monté avec ses données (offre arrivée tard), l'année par défaut est choisie au montage */}
+              {monthlyHcHpByYear.length > 0 && (
+                <MonthlyHcHp
+                  monthlyHcHpByYear={monthlyHcHpByYear}
+                  selectedPDLDetails={selectedPDLDetails}
+                  selectedOffer={selectedOffer}
+                  isDarkMode={isDarkMode}
+                />
+              )}
 
               {/* Info note */}
               {detailByDayData.length > 0 && (

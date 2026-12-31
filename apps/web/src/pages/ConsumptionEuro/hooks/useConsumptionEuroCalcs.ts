@@ -7,15 +7,16 @@ import { ZEN_FLEX_OFFPEAK_RANGES, buildZenFlexCalendar, getZenFlexDayPrices, isZ
 import type { EnergyOffer } from '@/api/energy'
 import type { YearlyCost, MonthlyCost, SelectedOfferWithProvider } from '../types/euro.types'
 import type { MeasureReading, PDL } from '@/types/api'
-import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { dedupeLots, getIntervalLength, getReadings, getUnit, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
 import { analysisPeriodBlocks, isDayInRange } from '@/utils/historyRange'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { useConsumptionDetailCache } from './useConsumptionDetailCache'
 import { ejpSeasonOf, seasonColorsFetchStart, tempoColorsFetchStart, tempoDayOf } from '@/utils/simulatorCalendar'
 import {
-  enercoopOffpeakRanges, hasPeakDayPrice, isEnercoopTwoSeasonsOffer, seasonalDayPrices, seasonalPeakDays, type SeasonalOffer,
+  hasPeakDayPrice, isEnercoopTwoSeasonsOffer, seasonalDayPrices, seasonalPeakDays, type SeasonalOffer,
 } from '@/utils/simulatorSeasonal'
-import { weekendDayPrices, weekendOffpeakRanges, weekendRuleOf } from '@/utils/simulatorWeekend'
+import { weekendDayPrices, weekendRuleOf } from '@/utils/simulatorWeekend'
+import { offerOffpeakRule } from '@/utils/offerOffpeak'
 import { gridForDay } from '@/utils/regulatedTariff'
 
 interface UseConsumptionEuroCalcsProps {
@@ -177,6 +178,7 @@ export function useConsumptionEuroCalcs({
     () => (selectedOffer ? weekendRuleOf(selectedOffer, selectedOffer.providerName) : null),
     [selectedOffer]
   )
+  const offpeakRule = useMemo(() => offerOffpeakRule(selectedOffer), [selectedOffer])
 
   // Relevés dédoublonnés et périodes analysées, hors du calcul des coûts (MED-273) : la fenêtre des couleurs Tempo
   // en dépend, et le calcul reprend exactement les mêmes périodes
@@ -186,18 +188,16 @@ export function useConsumptionEuroCalcs({
     // Zen Flex : grille HC fixée par EDF (13h-18h, 20h-8h), pas celle du contrat Enedis ni ses saisons.
     // Tempo : heures creuses fixes (22h-6h), ni les plages du PDL ni ses saisons ne s'appliquent (MED-293).
     // Enercoop 2 saisons : heures creuses de l'offre, selon la saison, les week-ends et les jours fériés (MED-304)
-    // Tarif de week-end : jours réduits entièrement en heures creuses, 23h-6h si le fournisseur les fixe (MED-306)
+    // Tarif de week-end : jours réduits entièrement en heures creuses, 23h-6h si le fournisseur les fixe (MED-306).
+    // Ces deux règles sont celles de la page kWh (offerOffpeakRule, MED-313)
     const meterRangesAt = offpeakRangesResolver(isTempo ? TEMPO_DEFAULT_OFFPEAK : selectedPDLDetails?.offpeak_hours, { ignoreSeasons: isTempo })
     const offpeakRangesAt = isZenFlex
       ? () => ZEN_FLEX_OFFPEAK_RANGES
-      : isEnercoop
-        ? enercoopOffpeakRanges
-        : weekendRule
-          ? (day: string) => weekendOffpeakRanges(weekendRule, day) ?? meterRangesAt(day)
-          : meterRangesAt
+      : offpeakRule
+        ? (day: string) => offpeakRule.rangesAt(day) ?? meterRangesAt(day)
+        : meterRangesAt
 
-    const allReadings: Array<{
-      date: Date
+    const uniqueReadings: Array<{
       dateKey: string // jour Tempo du relevé (YYYY-MM-DD, journée de 6 h à 6 h heure de Paris, MED-269) pour la couleur
       // jour civil de Paris du relevé (YYYY-MM-DD, début de créneau) : bornes des périodes (MED-38), mois et jours du
       // détail mensuel, plages creuses du jour (MED-269). Égal au jour de l'API pour un horodatage naïf de la passerelle
@@ -207,23 +207,14 @@ export function useConsumptionEuroCalcs({
       hcShare: number // part du relevé en heures creuses (0 à 1, au prorata des minutes)
     }> = []
 
-    detailResponses.forEach((response) => {
+    // Doublons retirés entre les lots du cache, l'heure répétée d'octobre gardée deux fois (MED-308)
+    const lots = dedupeLots(detailResponses.map(response => getReadings(response?.data)))
+    detailResponses.forEach((response, i) => {
       const data = response?.data
-
-      if (!hasReadings(data)) return
-
-      const readings = getReadings(data)
       const unit = getUnit(data) || 'W'
       const intervalLength = getIntervalLength(data) || 'PT30M'
 
-      readings.forEach((reading: MeasureReading) => {
-        if (!reading.date || Number.isNaN(reading.value)) return
-
-        const dateTimeStr = reading.date.includes('T')
-          ? reading.date
-          : reading.date.replace(' ', 'T')
-        const apiDateTime = new Date(dateTimeStr)
-
+      lots[i].forEach((reading: MeasureReading) => {
         // Énergie du relevé, au pas qui lui est propre (MED-24)
         const energyWh = readingEnergyWh(reading, unit, intervalLength)
         const energyKwh = energyWh / 1000
@@ -236,8 +227,7 @@ export function useConsumptionEuroCalcs({
         const dateKey = tempoDayOf(`${parisDay}T${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}:00`)
         const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(parisDay))
 
-        allReadings.push({
-          date: apiDateTime,
+        uniqueReadings.push({
           dateKey,
           day: parisDay,
           ...(isZenFlex ? { zenFlexDay: parisDay } : {}),
@@ -247,18 +237,8 @@ export function useConsumptionEuroCalcs({
       })
     })
 
-    if (allReadings.length === 0) return null
+    if (uniqueReadings.length === 0) return null
 
-    // Remove duplicates
-    const uniqueReadingsMap = new Map<string, (typeof allReadings)[number]>()
-    allReadings.forEach(reading => {
-      const key = reading.date.toISOString()
-      if (!uniqueReadingsMap.has(key)) {
-        uniqueReadingsMap.set(key, reading)
-      }
-    })
-
-    const uniqueReadings = Array.from(uniqueReadingsMap.values())
     // Bornes au JOUR des relevés (minuit UTC), reduce et non Math.max(...) : six ans de courbe dépassent la
     // limite d'arguments de Safari (MED-64)
     const mostRecentDay = uniqueReadings.reduce((max, r) => r.day > max ? r.day : max, uniqueReadings[0].day)
@@ -279,7 +259,7 @@ export function useConsumptionEuroCalcs({
 
     if (periods.length === 0) return null
     return { periods }
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, isEnercoop, weekendRule, detailResponses, preset, customDate])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedOffer, isTempo, isZenFlex, offpeakRule, detailResponses, preset, customDate])
 
   // Couleurs Tempo depuis la veille du début de la plus ancienne période analysée (MED-273, MED-269 : les relevés
   // de 0 h à 6 h de ce premier jour appartiennent au jour Tempo précédent) jusqu'à aujourd'hui. Une fenêtre fixe de

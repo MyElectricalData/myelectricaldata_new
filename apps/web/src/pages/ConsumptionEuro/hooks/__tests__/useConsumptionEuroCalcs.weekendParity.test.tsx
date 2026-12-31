@@ -6,7 +6,7 @@ import { apiClient } from '@/api/client'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import type { PDL } from '@/types/api'
 import { buildMeasure } from '@/utils/enedisMeasure'
-import { offpeakConfigResolver } from '@/utils/offpeakHours'
+import { meterOffpeakShare } from '@/utils/simulatorOffpeak'
 import { consumptionPointsFromMeasures } from '@/utils/simulatorReadings'
 import { computeWeekendCost } from '@/utils/simulatorWeekend'
 import type { SelectedOfferWithProvider } from '../../types/euro.types'
@@ -73,7 +73,7 @@ it.each([
   const [periode] = result.current.yearlyCosts
 
   const simulateur = computeWeekendCost(consumptionPointsFromMeasures([mesure]), offre, {
-    providerName, offpeakConfigAt: offpeakConfigResolver(compteur),
+    providerName, offpeakShareOf: meterOffpeakShare(compteur),
   })
   const creux = simulateur.hcKwh + simulateur.hcWeekendKwh
   expect(periode.days).toBe(365)

@@ -1,5 +1,64 @@
 # Changelog
 
+## [2.71.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.2...2.71.3) (2026-12-31)
+
+### Bug Fixes
+
+* **api:** MED-311 / exports au tarif du fournisseur, week-end, jours fériés, FlexiWatt et Pointe Mobile ([5929904](https://github.com/MyElectricalData/myelectricaldata_new/commit/59299043d9acec94944f8a3845e7fa4a8ea8c74c))
+* **api:** MED-311 / reprise après relevé quotidien ou vieille de 30 jours, jours cochés sans plage, jour réduit au capteur ([f7c42e8](https://github.com/MyElectricalData/myelectricaldata_new/commit/f7c42e8629b72db7b1fb8d8f0de227b98ed5927d))
+* **web:** MED-313 / la courbe détaillée ombre les heures creuses de l'offre ([ab1425d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab1425d1582d96d9012290401246cdeedf52aedc))
+* **web:** MED-313 / la page kWh dit la règle d'heures creuses appliquée ([9ea5689](https://github.com/MyElectricalData/myelectricaldata_new/commit/9ea56893a09174c818c6c64a0018ec57363246e6))
+* **web:** MED-313 / mention de la règle plus lisible, écart connu des exports documenté ([7d1410f](https://github.com/MyElectricalData/myelectricaldata_new/commit/7d1410f55b32d78b8caf1b06d8054159a875a94d))
+* **web:** MED-313 / page kWh, corrections de la revue ([7ae813d](https://github.com/MyElectricalData/myelectricaldata_new/commit/7ae813d5f044116ed8dd72831f7e3c0975e21b05))
+* **web:** MED-313 / page kWh, répartition HC/HP selon l'offre et à l'heure de Paris ([168352d](https://github.com/MyElectricalData/myelectricaldata_new/commit/168352dedb93c3c70c9fe600325ebbf99e1c738c))
+* **web:** MED-319 / boutons de comparaison dans le cadre en petite largeur ([645dbc0](https://github.com/MyElectricalData/myelectricaldata_new/commit/645dbc0b059d25b394b01a00902a8099869549c0))
+* **web:** MED-319 / calendrier de la courbe juste à l'ouest de Greenwich ([143cc60](https://github.com/MyElectricalData/myelectricaldata_new/commit/143cc60d9f8e5bf272e75836f0d314ca37a15c8b))
+* **web:** MED-319 / comparaison « Semaine -1 » et « Année -1 » du jour affiché ([850ec95](https://github.com/MyElectricalData/myelectricaldata_new/commit/850ec9517cadb7f3c1ceed5481c1711220109148))
+* **web:** MED-319 / courbe et comparaisons justes les jours de changement d'heure ([48dd1c1](https://github.com/MyElectricalData/myelectricaldata_new/commit/48dd1c1fbf647fd38f3df43b174e1de91404f800))
+* **web:** MED-319 / datetime de l'export et page Production à l'heure de Paris ([7bf4f38](https://github.com/MyElectricalData/myelectricaldata_new/commit/7bf4f384652a3298abb3d80c2de6114b162d372d))
+* **web:** MED-319 / l'export d'une carte annuelle contient les relevés de son total ([335025b](https://github.com/MyElectricalData/myelectricaldata_new/commit/335025b6e69cb1ebc319a865b926e16f5c07405f))
+* **web:** MED-319 / la comparaison choisie survit à un rechargement de la courbe ([66cfd0a](https://github.com/MyElectricalData/myelectricaldata_new/commit/66cfd0afea55d0371807d77ba227cbe006be7106))
+* **web:** MED-319 / mois des courbes annuelles sans le fuseau du navigateur ([e612e05](https://github.com/MyElectricalData/myelectricaldata_new/commit/e612e0517206c5bab7d93928d22632e33d39b99a))
+* **web:** MED-320 / la case Zen Flex décochée reste visible jusqu'à l'enregistrement ([e088a8d](https://github.com/MyElectricalData/myelectricaldata_new/commit/e088a8d5e5d83511396b8a92807e3f557cf92506))
+* **web:** MED-320 / la case Zen Flex par type de jour n'apparaît que si elle sert ([8fa683e](https://github.com/MyElectricalData/myelectricaldata_new/commit/8fa683e379cd84c19359c3e2dfaf4a8b8a24ad30))
+* **web:** MED-320 / la case Zen Flex reste visible après une relecture en échec ou un décochage en cours d'envoi ([bebe80b](https://github.com/MyElectricalData/myelectricaldata_new/commit/bebe80b38d7f95c2fda9ba41fa3cbe407a7dec64))
+
+### Refactoring
+
+* **api:** MED-311 / jours fériés nationaux partagés entre la prévision Tempo et les règles des offres ([98e062c](https://github.com/MyElectricalData/myelectricaldata_new/commit/98e062c6f295f375d36b6a6cd0fa0dd83ec49f3c))
+* **web:** MED-313 / règle d'heures creuses de l'offre partagée entre les pages ([b159ecf](https://github.com/MyElectricalData/myelectricaldata_new/commit/b159ecf7691986a946ccf0b3bb45ec15c71a9445))
+
+## [2.71.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.1...2.71.2) (2026-12-31)
+
+### Bug Fixes
+
+* **api:** MED-314 / un lot de contributions annonce ce qui est réellement écrit ([497754a](https://github.com/MyElectricalData/myelectricaldata_new/commit/497754a69e79be468afd2f298e363a0b9e9672e1))
+* **api:** MED-314 / un type d'offre illisible n'emporte plus tout le lot proposé ([2c71a73](https://github.com/MyElectricalData/myelectricaldata_new/commit/2c71a7390684f0b5791bcb81213145274bfafdd4))
+* **api:** MED-314 / une contribution mal formée est refusée clairement ([01ee6f8](https://github.com/MyElectricalData/myelectricaldata_new/commit/01ee6f80fcceab8cac725ab9e76090d7337124d1))
+* **api:** MED-314 / une erreur qui emporte tout le lot n'annonce plus rien de traité ([60e5583](https://github.com/MyElectricalData/myelectricaldata_new/commit/60e5583963fe3976229682fa42615482628f2785))
+* **web:** MED-308 / date impossible écartée, moitiés d'un même mois distinguées ([c493ff0](https://github.com/MyElectricalData/myelectricaldata_new/commit/c493ff0b836bcf0778ebe08363cb67477749e536))
+* **web:** MED-308 / l'infobulle d'un mois double tient sur un écran de mobile ([194eb8a](https://github.com/MyElectricalData/myelectricaldata_new/commit/194eb8a454902e07cb1948ceb670faf0bd7d45b4))
+* **web:** MED-308 / la page Euro compte l'heure répétée du passage à l'heure d'hiver ([3cff045](https://github.com/MyElectricalData/myelectricaldata_new/commit/3cff045cc3257b8d42471ad31e43a5bc4ca3cf2f))
+* **web:** MED-308 / la répartition HC/HP en kWh compte l'heure répétée d'octobre ([cc5bfd3](https://github.com/MyElectricalData/myelectricaldata_new/commit/cc5bfd3975e7f26f8007568da1b5537ea3d87621))
+* **web:** MED-308 / un mois coupé en deux a deux points nommés sur la page Euro ([1d95d4f](https://github.com/MyElectricalData/myelectricaldata_new/commit/1d95d4f633ccf5eb00d80e992055431716d19b70))
+* **web:** MED-310 / la phrase sur les prix dit le cas de l'offre actuelle close ([b782c4a](https://github.com/MyElectricalData/myelectricaldata_new/commit/b782c4a750f00b6577cb64b7e61809dfa5a6a748))
+* **web:** MED-310 / le simulateur attend le compteur et garde le pas de la mesure ([a7a7ef7](https://github.com/MyElectricalData/myelectricaldata_new/commit/a7a7ef705215b0829b2ffe5f8e6d288ec0e7cc1f))
+* **web:** MED-310 / le simulateur compte les heures creuses à la demi-heure et toutes les plages ([a1860c9](https://github.com/MyElectricalData/myelectricaldata_new/commit/a1860c9a59424b1fb35d7673af7f24207ac708c8))
+* **web:** MED-310 / le simulateur compte les jours cochés entièrement en heures creuses ([c66acdc](https://github.com/MyElectricalData/myelectricaldata_new/commit/c66acdc519a29446b763b2e7fe234a59197b2cb8))
+* **web:** MED-310 / le simulateur dit que les offres sont calculées aux prix d'aujourd'hui ([76ec0fd](https://github.com/MyElectricalData/myelectricaldata_new/commit/76ec0fd0a9ac1b4fd16e5fe4c10e9ec5ad1da654))
+* **web:** MED-310 / retire les émojis illisibles des titres du PDF d'une offre ([29ed4f9](https://github.com/MyElectricalData/myelectricaldata_new/commit/29ed4f96058323a89c399a2a6e68427509ccf05f))
+* **web:** MED-314 / le bilan d'un lot distingue les échecs et tient sur mobile ([960a945](https://github.com/MyElectricalData/myelectricaldata_new/commit/960a945645d73d009f344ad1fc793dccb913725f))
+* **web:** MED-314 / nom des contributions lisible aussi sur tablette ([5d310a6](https://github.com/MyElectricalData/myelectricaldata_new/commit/5d310a66b7a95a1f18323d77e70168139dd9d425))
+* **web:** MED-314 / une modification déjà approuvée ailleurs n'est plus dite « non appliquée » ([bd356f0](https://github.com/MyElectricalData/myelectricaldata_new/commit/bd356f0ea92470f4b6f702a3211f2dad66e2fb34))
+
+### Performance
+
+* **api:** MED-314 / un lot ne relit plus un contributeur déjà connu ([775b35c](https://github.com/MyElectricalData/myelectricaldata_new/commit/775b35c21ce41b810c5fceb235d760d2833cf7ca))
+
+### Refactoring
+
+* **web:** MED-310 / sort le calcul heures creuses du simulateur dans un module pur ([34d87e8](https://github.com/MyElectricalData/myelectricaldata_new/commit/34d87e811a6ec18e7516db5da809d6bb7bb1a4e9))
+
 ## [2.71.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.0...2.71.1) (2026-12-30)
 
 ### Bug Fixes

@@ -159,6 +159,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 - Afficher la consommation annuelle avec graphiques
 - Proposer une comparaison mensuelle sur plusieurs années
 - Fournir un bouton d'export en JSON
+- ✅ **L'export d'une carte contient les relevés de son total** (MED-319) : total et export partagent les bornes de `analysisPeriodBlocks` et le filtre `isDayInRange`, dans tous les réglages de période (glissante, calendaire, Tempo, personnalisée). La somme des `value_wh` exportés égale `consommation_wh`, et aucun jour n'est dans deux cartes. Les dates des cartes (`formatPeriodDay`) ne dépendent pas du fuseau du navigateur
 
 #### 2.2 Répartition HC/HP par année ✅
 
@@ -167,6 +168,7 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 - ✅ **Libellé des onglets = libellé des cartes annuelles** (MED-184, `periodLabel` de `hcHpByYear`, issu de `analysisPeriodBlocks`) : `2026-2027` pour une période à cheval sur deux années (date personnalisée, Tempo), `2026` en année calendaire, année de fin en année glissante. Avec moins de 3 périodes, le titre porte ce libellé et la plage de dates passe en sous-titre. `year` reste la plage de dates (clé React, export JSON, qui gagne `periodLabel`)
 - ✅ **Tempo sans plage HC remontée : repli sur 22 h-6 h** (MED-236, suite de #274) : les heures creuses Tempo étant fixées au niveau national, un PDL en option Tempo dont Enedis ne remonte aucune plage habituelle lisible (`offpeak_hours` à `null`, `{"ranges": []}` ou chaîne de contrat illisible ; les saisons et jours entièrement HC sont ignorés en Tempo) garde le bloc, calculé sur 22 h-6 h et précédé de la mention « Répartition sur 22 h-6 h, les heures creuses Tempo par défaut : aucune plage d'heures creuses n'a été remontée par Enedis pour ce PDL » (`TempoDefaultOffpeakNotice`). Le repli est **calculé, jamais écrit** dans `pdl.offpeak_hours` : une saisie de l'utilisateur ou une plage Enedis passe toujours devant, sans mention, et un changement d'offre ne laisse aucune plage fantôme. Helper unique `effectiveOffpeakHours(config, option)` et `isTempoOffpeakFallback` (`utils/offpeakHours.ts`), appliqué par le hook `useConsumptionCalcs`, les deux blocs HC/HP, le déclencheur de `index.tsx` et la courbe de charge. HC/HP et Base sans plage restent masqués
 - ✅ **Offre Zen Flex : grille EDF 13h-18h et 20h-8h** (MED-237) : quand l'offre choisie pour le PDL (`selected_offer_id`, jamais l'offre de comparaison) est EDF Zen Week-End Option Flex (`isZenFlexOffer` : type `ZEN_FLEX` ou nom contenant « Option Flex », les offres de prod étant `SEASONAL`), la répartition suit les heures creuses fixées par EDF, comme la page Euro et les exports (`exporters/base.py`) : les `hc_schedules` de l'offre s'ils portent au moins une plage lisible, sinon `ZEN_FLEX_DEFAULT_OFFPEAK` (13h-18h et 20h-8h), tous les jours, samedi et dimanche compris. Les plages Enedis, les saisons et les jours cochés entièrement HC du PDL sont ignorés (`ignoresPdlSeasons`), et le bloc s'affiche même pour un PDL en option Base ou sans plage. Mention « Répartition sur 13h-18h et 20h-8h, les heures creuses fixées par EDF pour l'Option Flex… » (`ZenFlexOffpeakNotice`), à la place des mentions Base et Tempo ; elle cite les plages réellement appliquées (`formatOffpeakRanges`), donc celles des `hc_schedules` lisibles de l'offre le cas échéant. Une chaîne qui porte plusieurs plages (« 13:00-18:00, 20:00-08:00 », « HC (2H30-6H30;13H00-15H00) ») est lue en entier par `parseOffpeakHours`, comme les exports (`finditer` de `tariff.py`) ; avant la revue de MED-237, seule la première plage était lue, sur toutes les pages. **Priorité** de `effectiveOffpeakHours(config, option, offer)` : offre Zen Flex, puis repli Tempo 22 h-6 h, puis plages du PDL. L'offre est lue dans le catalogue **avec historique** (`useSelectedOffer`, `offersWithHistoryQueryOptions`, cache partagé avec la page Euro) : une grille close reste reconnue (MED-67). `useKwhOffpeak` est la source unique du déclencheur de `index.tsx`, des blocs et de la courbe ; le catalogue pouvant arriver après les relevés, l'offre fait partie des dépendances des calculs (`useConsumptionCalcs`, prop `selectedOffer`)
+- ✅ **Offres qui imposent leurs heures creuses : FlexiWatt 2 saisons et offres de week-end** (MED-313) : voir [la règle](#heures-creuses-imposées-par-loffre-med-313). Le bloc s'affiche même sans plage remontée par Enedis, avec la règle pour seule mention (`OfferOffpeakNotice`, ni Base ni Tempo)
 - ✅ Affichage des **totaux HC/HP** et pourcentages
 - ✅ **Blocs recalculés à l'arrivée de la courbe** (MED-239) : « Récupérer » sur un navigateur vierge écrit la courbe détaillée dans le cache après le premier rendu, hors de la fenêtre de sondage de l'auto-chargement (10 x 500 ms) ; `hcHpByYear` et `monthlyHcHpByYear` (`useConsumptionCalcs`) lisent ce cache par `findAll` et ont donc `detailData` dans leurs dépendances, sans quoi les blocs annuel et mensuel restaient absents jusqu'au rechargement
 - ✅ Message d'information complet :
@@ -189,20 +191,23 @@ Page permettant aux utilisateurs de **visualiser et analyser leur consommation �
 - ✅ **Calendrier** respectant le CSS du site et empêchant la navigation en dehors des plages présentes en cache
   - Alignement des jours corrigé pour calendrier français (lundi en première colonne)
   - Sélection de date intelligente : navigation vers la bonne semaine puis sélection automatique du jour
+  - Les jours sélectionnables et la date annoncée au clic sont ceux des relevés (heure de Paris), quel que soit le fuseau du navigateur (MED-319)
 - ✅ **Trois raccourcis** au même niveau que le calendrier pour naviguer rapidement :
   - Aujourd'hui
   - Semaine dernière
   - Il y a un an
 - ✅ Comparer avec l'année et la semaine précédentes lorsqu'elles sont disponibles
   - Chargement automatique depuis le cache React Query (batch data)
-  - Extraction intelligente des données de comparaison par filtrage de date
-- ✅ **Heures creuses du contrat** (MED-136, #216) : pour un contrat HC/HP, les plages HC sont ombrées sur la courbe (une zone par suite de créneaux HC, la zone va jusqu'à la fin du dernier créneau : 00:00 à 06:00 et non 05:30) et les kWh HC / HP du jour s'affichent sous chaque onglet de jour (répartition au prorata des minutes passées en HC). Sans plages HC (BASE, HC/HP sans plage, production) : ni zone ni répartition. Un PDL Tempo sans plage remontée reçoit les zones 22 h-6 h (deux zones : 00:00 à 06:00 et 22:00 à 24:00, MED-236). Une offre Zen Flex reçoit les zones de la grille EDF, week-end compris, même en option Base (00:00 à 08:00, 13:00 à 18:00 et 20:00 à 24:00, MED-237)
+  - Jours comparés calculés depuis le **jour affiché** (`comparedDays` de `utils/historyRange.ts`, MED-319), jamais depuis le rang de l'onglet : un jour manquant ne décale plus la comparaison
+  - Jour comparé absent du cache : bouton grisé et ligne « Semaine -1 : aucune courbe pour le 22/12/2026 ». Un 29 février n'a pas d'« Année -1 » : « le 29/02/2027 n'existe pas », sans repli sur un jour voisin
+- ✅ **Export JSON de la courbe** (MED-319) : `time` et `date` à l'heure de Paris, `datetime` = instant réel en UTC (`parisInstant` de `utils/zenFlex.ts`), quel que soit le fuseau du navigateur ; le jour du passage à l'heure d'hiver, les deux relevés de 02:00 ont deux `datetime` distincts. `apiDatetime` reste la date reçue
+- ✅ **Heures creuses du contrat** (MED-136, #216) : pour un contrat HC/HP, les plages HC sont ombrées sur la courbe (une zone par suite de créneaux HC, la zone va jusqu'à la fin du dernier créneau : 00:00 à 06:00 et non 05:30) et les kWh HC / HP du jour s'affichent sous chaque onglet de jour (répartition au prorata des minutes passées en HC). Sans plages HC (BASE, HC/HP sans plage, production) : ni zone ni répartition. Un PDL Tempo sans plage remontée reçoit les zones 22 h-6 h (deux zones : 00:00 à 06:00 et 22:00 à 24:00, MED-236). Une offre Zen Flex reçoit les zones de la grille EDF, week-end compris, même en option Base (00:00 à 08:00, 13:00 à 18:00 et 20:00 à 24:00, MED-237). Une offre qui impose ses heures creuses reçoit ses propres zones, jour par jour (prop `offerOffpeakRangesAt`), et la légende dit « heures creuses de votre offre » (MED-313)
 - ✅ Export JSON disponible
 
 #### 4.2 Consommation HC/HP par mois ✅
 
 - ✅ **Graphique en barres** présentant les HC/HP par mois et par année
-- ✅ **Visible en option Base avec plages HC** (MED-231, #274) : même règle et même mention d'estimation que la répartition par année (2.2) ; un PDL Tempo sans plage remontée est calculé sur 22 h-6 h avec la mention de repli (MED-236) ; une offre Zen Flex sur la grille EDF avec sa mention (MED-237)
+- ✅ **Visible en option Base avec plages HC** (MED-231, #274) : même règle et même mention d'estimation que la répartition par année (2.2) ; un PDL Tempo sans plage remontée est calculé sur 22 h-6 h avec la mention de repli (MED-236) ; une offre Zen Flex sur la grille EDF avec sa mention (MED-237) ; une offre qui impose ses heures creuses sur sa règle, avec la même mention que la répartition par année (MED-313)
 - ✅ **Fenêtre glissante** (MED-136, #216) : chaque onglet est une fenêtre de 12 mois qui peut être à cheval sur deux années civiles (ex. 4 nov. 2025 → 4 nov. 2026) ; l'axe est chronologique, libellé avec l'année (« nov. 2025 », « nov. 2026 »), et les deux mois de novembre restent deux barres distinctes. La comparaison aligne les fenêtres par rang de mois (clé `monthKey` YYYY-MM) et l'infobulle indique le vrai mois de chaque fenêtre comparée
 - ✅ **Onglets** dédiés pour chaque période d'analyse (MED-38) ; la période en cours d'un preset à date de début est gardée (sa plage de dates, entamée, le signale), l'onglet sélectionné par défaut est la dernière fenêtre complète
 - ✅ **Libellé des onglets = libellé des cartes annuelles** (MED-207, `year` de `monthlyHcHpByYear`, issu de `analysisPeriodBlocks`) : `2026-2027` pour une période à cheval sur deux années, `2026` en année calendaire, année de fin en année glissante. Avec moins de 3 périodes, le titre porte ce libellé et la plage de dates (UTC) passe en sous-titre ; plus de « 12 mois » ni de « En cours » dans le titre, la fin de la plage dit si la période est entamée
@@ -321,7 +326,7 @@ Les conteneurs de graphiques utilisent des gradients subtils :
 - **API** : `apps/web/src/api/enedis.ts`, `apps/web/src/api/pdl.ts`
 - **Types** : `apps/web/src/types/api.ts`
 - **Backend** : `apps/api/src/routers/enedis.py`, `apps/api/src/routers/pdl.py`
-- **Utils** : `apps/web/src/utils/offpeakHours.ts` (parsing plages HC/HP)
+- **Utils** : `apps/web/src/utils/offpeakHours.ts` (parsing plages HC/HP), `apps/web/src/utils/offerOffpeak.ts` (heures creuses imposées par l'offre)
 
 ## Notes techniques importantes
 
@@ -338,6 +343,44 @@ Les conteneurs de graphiques utilisent des gradients subtils :
   helper `analysisPeriodBlocks` (voir `../22-settings.md`)
 - Exemple glissant : dernière donnée au 23/10/2025, la période 2025 couvre du 24/10/2024 au 23/10/2025
 - La plage de dates est affichée dans l'UI
+
+### Heures creuses imposées par l'offre (MED-313)
+
+`offerOffpeakRule(offer)` (`utils/offerOffpeak.ts`) est appelée par cette page et par la page Euro : mêmes kWh HC et HP
+sur les deux, et dans les exports du client.
+
+| Offre | Week-end | Jours fériés | Semaine |
+| --- | --- | --- | --- |
+| Enercoop FlexiWatt 2 saisons | creux | creux | 0h-7h et 13h-16h de novembre à mars, 11h-17h d'avril à octobre |
+| Enercoop FlexiWatt Nuit & Week-end | creux | creux | 23h-6h |
+| EDF Zen Week-End HC/HP (`HC_WEEKEND`) | creux | creux | heures creuses du compteur |
+| OHM Week-end | creux | comme la semaine | heures creuses du compteur |
+
+- La règle des offres de week-end dépend du **nom du fournisseur** (`useSelectedOffer` ajoute `providerName`). Tant que les
+  fournisseurs ne sont pas chargés, la règle générale du type d'offre s'applique (sans jour férié), puis la répartition est
+  refaite à leur arrivée. S'ils restent introuvables (`providerName` à `null`), la mention dit que la règle est la générale.
+- FlexiWatt 2 saisons est reconnue par son seul nom, jours fériés compris, sans attendre les fournisseurs. Une autre offre
+  `SEASONAL` d'Enercoop suit le compteur jusqu'à leur arrivée.
+- **Semaine au compteur** : la saisie du compteur est lue telle quelle (`meterOffpeakHours`), saisons et jours cochés
+  compris. Sans aucune plage ni jour coché, 22h-6h est supposé, et la mention le dit. De même pour une seule partie de
+  l'année : saison laissée vide, ou jours d'avant la date de début, quand aucune plage habituelle ne prend le relais.
+- **Sans règle** : Zen Flex et Tempo gardent leur grille. Une offre au prix unique du jour (`BASE_WEEKEND`) n'a ni heures
+  creuses ni heures pleines : sa répartition suit le compteur.
+- **Écart connu, option Pointe Mobile** : la page Euro écarte les jours d'hiver dont la couleur Tempo est inconnue, qu'elle
+  ne peut pas chiffrer. Cette page les garde. Les kWh sont les mêmes dès que le calendrier Tempo est complet.
+- **Écart connu, exports avec OHM Week-end et un compteur sans aucune plage** : MQTT et VictoriaMetrics comptent la semaine
+  entière en HP, au lieu du 22h-6h supposé ici. Avec des jours cochés seulement, Home Assistant suppose 22h-6h les autres
+  jours, au lieu de HP ici.
+
+### Jour et heure de Paris (MED-313)
+
+Répartitions HC/HP, courbe détaillée et ses comparaisons (celles de la page Production aussi, MED-319) lisent le jour et l'heure de Paris (`zenFlexDateKey`, `zenFlexClock`), jamais ceux
+du navigateur : `getHours` et `getMonth` classaient mal des relevés depuis un autre fuseau. Les libellés de mois et le rang
+des mois sont calculés en UTC à partir de `YYYY-MM`. Le jour du passage à l'heure d'hiver, le second passage à 2 h suit le
+premier sur la courbe et dans son export, et un créneau comparé (S-1, A-1) garde sa durée quand l'heure affichée saute
+ou recule (`resamplePowerKw`, MED-319). Les pics de puissance, les raccourcis « Semaine dernière » et « Il y a un an »
+et les autres sélecteurs de dates suivent encore le fuseau du navigateur ; les jours proposés par le calendrier de la
+courbe détaillée, non (MED-319).
 
 ### Gestion des intervalles Enedis ✅
 
@@ -381,6 +424,7 @@ apps/web/src/pages/ConsumptionKwh/
 │   ├── LoadingProgress.tsx            # Indicateurs de progression
 │   ├── ModernButton.tsx               # Bouton moderne
 │   ├── MonthlyHcHp.tsx                # HC/HP mensuel (barres)
+│   ├── OfferOffpeakNotice.tsx         # Mention de la règle d'heures creuses de l'offre (week-end, 2 saisons)
 │   ├── PDLSelector.tsx                # Selecteur PDL
 │   ├── PowerPeaks.tsx                 # Pics de puissance avec sélecteurs colorés
 │   ├── TempoDefaultOffpeakNotice.tsx  # Mention du repli 22 h-6 h pour un PDL Tempo sans plage HC
@@ -391,8 +435,8 @@ apps/web/src/pages/ConsumptionKwh/
 │   ├── useConsumptionCalcs.ts         # Calculs consommation
 │   ├── useConsumptionData.ts          # Gestion donnees
 │   ├── useConsumptionFetch.ts         # Fetch API
-│   ├── useKwhOffpeak.ts               # Heures creuses de la page (Zen Flex, Tempo, plages du PDL)
-│   └── useSelectedOffer.ts            # Offre choisie du PDL (catalogue avec historique)
+│   ├── useKwhOffpeak.ts               # Heures creuses de la page (Zen Flex, Tempo, règle de l'offre, plages du PDL)
+│   └── useSelectedOffer.ts            # Offre choisie du PDL et son fournisseur (catalogue avec historique)
 └── types/
     └── consumption.types.ts           # Types TypeScript
 ```
