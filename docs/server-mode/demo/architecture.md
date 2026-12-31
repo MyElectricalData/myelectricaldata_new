@@ -375,7 +375,6 @@ rate_limit:{user_id}:no_cache:{YYYY-MM-DD}
 ```
 seed_edf_offers.py - Seeds EDF energy offers and providers
 seed_edf_full_offers.py - Extended EDF offers
-import_github_offers.py - Import offers from GitHub
 add_refresh_permissions.py - Add refresh permissions to roles
 clean_tempo_permissions.py - Cleanup Tempo permissions
 clean_ecowatt_permissions.py - Cleanup Ecowatt permissions
