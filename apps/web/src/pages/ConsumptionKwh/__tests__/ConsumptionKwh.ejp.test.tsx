@@ -119,7 +119,23 @@ describe('page kWh d’un PDL en EJP (issue #299)', () => {
     const monthly = render(<MonthlyHcHp monthlyHcHpByYear={result.current.monthlyHcHpByYear} selectedPDLDetails={sansPlage} selectedOffer={null} isDarkMode={false} />)
     expect(monthly.container.textContent).toContain('Consommation heures normales / pointe par mois')
     expect(monthly.container.textContent).toContain('sont absents du calendrier EJP')
+    expect(monthly.container.textContent).not.toMatch(/Creuses|Pleines|HC|HP/)
     vi.unstubAllGlobals()
+  })
+
+  it.each([
+    ['compteur EJP, offre Base', sansPlage, { offer_type: 'BASE', name: 'Base' }],
+    ['compteur Tempo sans plage, offre EJP', { pricing_option: 'TEMPO', offpeak_hours: null }, { offer_type: 'EJP', name: 'EJP' }],
+  ])('n’affiche que la mention EJP : %s', (_label, details, offer) => {
+    const start = new Date('2026-01-01T00:00:00Z')
+    const row = { year: '2026', periodLabel: '2026', startDate: start, endDate: start, hcKwh: 78, hpKwh: 18, totalKwh: 96 }
+    const month = { month: 'Jan', hcKwh: 78, hpKwh: 18 }
+    const { container } = render(<>
+      <HcHpDistribution hcHpByYear={[row]} selectedPDLDetails={details as never} selectedOffer={offer as never} />
+      <MonthlyHcHp monthlyHcHpByYear={[{ ...row, months: [month] }] as never} selectedPDLDetails={details as never} selectedOffer={offer as never} isDarkMode={false} />
+    </>)
+    expect(container.textContent!.match(/Option EJP/g)).toHaveLength(2)
+    expect(container.textContent).not.toMatch(/Tempo|estimation|option Base/i)
   })
 
   it('étiquette les jours de la courbe, et dit celui qui est inconnu', () => {

@@ -46,10 +46,9 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
   const isTempoOffer = isTempoOption(selectedOffer?.offer_type)
   // Tempo sans plage remontée par Enedis ni saisie : 22h-6h, signalé par une mention (MED-236, #274)
   const offpeakHours = meterOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
-  const isTempoFallback = !offerRule && !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
-
   // EJP : heures normales et de pointe du calendrier d'EDF, affichées même sans plage du compteur (issue #299)
   const isEjp = isEjpTariff(selectedPDLDetails?.pricing_option, selectedOffer)
+  const isTempoFallback = !offerRule && !isEjp && !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
   if (hcHpByYear.length === 0 || (!offerRule && !isEjp && (!offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))))) {
     return null

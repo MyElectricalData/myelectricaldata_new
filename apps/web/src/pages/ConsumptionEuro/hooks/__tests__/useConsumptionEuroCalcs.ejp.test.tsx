@@ -6,6 +6,7 @@ import { apiClient } from '@/api/client'
 import type { EnergyOffer } from '@/api/energy'
 import type { PDL } from '@/types/api'
 import { buildMeasure } from '@/utils/enedisMeasure'
+import { EuroMonthlyBreakdown } from '../../components/EuroMonthlyBreakdown'
 import { EuroCostCards } from '../../components/EuroCostCards'
 import { useConsumptionEuroCalcs } from '../useConsumptionEuroCalcs'
 
@@ -67,6 +68,9 @@ describe('useConsumptionEuroCalcs : offre EJP (issue #299)', () => {
     expect(container.textContent).toContain('75% normales')
     expect(container.textContent).toContain('Heures de pointe')
     expect(container.textContent).not.toMatch(/Creuses|Pleines|HC/)
+    const monthly = render(<EuroMonthlyBreakdown yearlyCosts={result.current.yearlyCosts} selectedOffer={ejp} isDarkMode={false} />)
+    expect(monthly.container.textContent).toContain('Pointe kWh')
+    expect(monthly.container.textContent).not.toMatch(/Creuses|Pleines|HC|HP/)
   })
 
   it('ne calcule rien avant l’arrivée du calendrier', () => {
