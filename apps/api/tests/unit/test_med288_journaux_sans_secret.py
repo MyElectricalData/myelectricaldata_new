@@ -715,8 +715,10 @@ def sensible(nom):
             "webhook_url",
             "api_key",
             "cookie",
+            "email",
+            "emails",
         }
-        or nom.endswith("_token")
+        or nom.endswith(("_token", "_email", "_emails"))
         or "secret" in nom
         or "password" in nom
     )
@@ -788,6 +790,11 @@ def test_détecteur_sur_extraits():
         "logger.debug(msg=requête.state)": "state",
         "print(secret.encode())": "secret",
         'self.logger.warning(f"{token[:4]}")': "token",
+        'logger.info(f"{current_user.email}")': "email",
+        'logger.warning("%s", admin_email)': "admin_email",
+        'logger.debug(d["email"])': "email",
+        "print(settings.ADMIN_EMAILS)": "ADMIN_EMAILS",
+        "logger.error(emails)": "emails",
     }
     for source, nom in fautifs.items():
         assert violations(source, "essai") == [f"essai:1 {nom}"]
@@ -796,6 +803,7 @@ def test_détecteur_sur_extraits():
         "print(code == state, password is None)",
         'log.info("%s %s %s", bool(token), len(secret), type(cookie).__name__)',
         "print(not token, réponse.status_code, demande.state.identifiant)",
+        "logger.info(user.email_verified, len(admin_emails), settings.REQUIRE_EMAIL_VERIFICATION, user.id)",
     ]
     for source in permis:
         assert not violations(source, "essai"), source

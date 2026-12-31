@@ -1,0 +1,235 @@
+"""MED-331 : identifier les comptes dans les journaux sans écrire leurs adresses.
+
+Depuis apps/api : python -m pytest tests/unit/test_med331_journaux_sans_adresse.py -q
+"""
+
+import re
+from urllib.parse import parse_qs
+
+import email_validator
+import httpx
+import pytest
+from fastapi import Request
+from sqlalchemy import select
+
+from src.config import settings
+from src.middleware.auth import get_impersonation_context
+from src.models import EmailVerificationToken, PasswordResetToken, Role, User
+from src.models.seed import sync_admin_users
+from src.routers import accounts
+from src.services import email
+
+from .test_med288_journaux_sans_secret import (  # noqa: F401
+    MOT_DE_PASSE,
+    api,
+    journalisation,
+    ligne_utile,
+    moteur,
+    sans_fuite,
+    simuler_http,
+    utilisateur,
+    échéance,
+)
+
+ADRESSE = "capucine@edelweiss.test"
+INCONNUE = "romarin@aubepine.test"
+INSCRIPTION = "jasmin@lavande.test"
+CIBLE = "gentiane@orchidee.test"
+NOUVEAU = "N8p5Vs-nouveau!"
+
+MESSAGES = {
+    "forgot-password": "If the email exists, a password reset link has been sent.",
+    "signup": "Account created! Please check your email to verify your account.",
+    "resend-verification": "Verification email sent!",
+}
+
+
+@pytest.fixture
+def journal(journalisation):  # noqa: F811
+    """Vérifie la collecte effective du DEBUG, même si les routes cessent d'en émettre."""
+    accounts.logger.debug("Témoin de collecte MED-331")
+    ligne_utile(journalisation.tout(), "DEBUG", "src.routers.accounts", "Témoin de collecte MED-331")
+    return journalisation
+
+
+@pytest.fixture
+async def compte(api, utilisateur, monkeypatch):  # noqa: F811
+    # Le client_id de MED-288 reprend la partie locale de son adresse initiale.
+    utilisateur.email = ADRESSE
+    await api.db.commit()
+    monkeypatch.setattr(settings, "ADMIN_EMAILS", "")
+    monkeypatch.setattr(settings, "REQUIRE_CAPTCHA", False)
+    monkeypatch.setattr(email_validator, "TEST_ENVIRONMENT", True)
+    api.mail.send_password_reset_email.return_value = True
+    api.mail.send_verification_email.return_value = True
+    return utilisateur
+
+
+def sans_adresse(texte):
+    """Détecte aussi une partie locale ou un domaine écrit isolément."""
+    adresses = (ADRESSE, INCONNUE, INSCRIPTION, CIBLE)
+    témoins = {partie: partie for adresse in adresses for partie in adresse.split("@")}
+    sans_fuite(texte.lower(), **témoins)
+
+
+def vérifier_route(journal, préfixe, compte):
+    texte = journal.tout()
+    sans_adresse(texte)
+    ligne_utile(texte, "src.routers.accounts", préfixe, compte.id)
+
+
+async def test_oubli_compte_inconnu(api, compte, journal):  # noqa: F811
+    async def demander(adresse):
+        réponse = await api.client.post("/accounts/forgot-password", json={"email": adresse})
+        corps = réponse.json()
+        assert réponse.status_code == 200 and corps["success"]
+        corps.pop("timestamp")
+        return corps
+
+    inconnu = await demander(INCONNUE)
+    api.mail.send_password_reset_email.assert_not_awaited()
+    # Isoler les lignes du premier appel pour que l'INFO du second ne puisse pas suffire.
+    texte = journal.tout()
+    assert inconnu == await demander(compte.email)
+    api.mail.send_password_reset_email.assert_awaited_once()
+    sans_adresse(texte)
+    assert not re.search(r"(WARNING|ERROR|CRITICAL)\s+- src\.routers\.accounts - ", texte)
+    ligne_utile(texte, "INFO", "src.routers.accounts", "[FORGOT_PASSWORD]")
+
+
+async def demander_envoi(api, compte, route):  # noqa: F811
+    """Contrôle la réponse publique, y compris si Mailgun refuse l'envoi."""
+    inscription = route == "signup"
+    données = {"email": INSCRIPTION, "password": MOT_DE_PASSE} if inscription else {"email": compte.email}
+    réponse = await api.client.post(f"/accounts/{route}", json=données)
+    assert réponse.status_code == (201 if inscription else 200)
+    corps = réponse.json()
+    assert corps["success"] and corps["error"] is None
+    attendu = {"message": MESSAGES[route]}
+    if inscription:
+        compte = (await api.db.scalars(select(User).where(User.email == INSCRIPTION))).one()
+        attendu.update(client_id=compte.client_id, client_secret=compte.client_secret)
+    assert corps["data"] == attendu
+    return compte, f"[{route.upper().replace('-', '_')}]"
+
+
+@pytest.mark.parametrize("route", MESSAGES)
+async def test_envoi_réussi(api, compte, journal, route):  # noqa: F811
+    destinataire, préfixe = await demander_envoi(api, compte, route)
+    envoi = api.mail.send_password_reset_email if route == "forgot-password" else api.mail.send_verification_email
+    envoi.assert_awaited_once()
+    assert envoi.await_args.args[0] == destinataire.email
+    vérifier_route(journal, préfixe, destinataire)
+
+
+@pytest.mark.parametrize("route", MESSAGES)
+async def test_échec_mailgun(api, compte, journal, route, monkeypatch):  # noqa: F811
+    destinataires = []
+
+    def répondre(requête):
+        destinataires.extend(parse_qs(requête.content.decode())["to"])
+        return httpx.Response(500)
+
+    simuler_http(monkeypatch, email, répondre)
+    monkeypatch.setattr(settings, "MAILGUN_DOMAIN", "expediteur.test")
+    monkeypatch.setattr(accounts, "email_service", email.EmailService())
+    destinataire, préfixe = await demander_envoi(api, compte, route)
+    assert destinataires == [destinataire.email]
+    texte = journal.tout()
+    ligne_utile(texte, "ERROR", "src.services.email", "[EMAIL]", "500")
+    sans_adresse(texte)
+    lignes = [ligne for ligne in texte.splitlines() if préfixe in ligne]
+    assert not any(re.search(r"\b(?:re)?sent\b", ligne, re.I) for ligne in lignes), lignes
+    alertes = [ligne for ligne in lignes if re.search(r"(WARNING|ERROR)\s+- src\.routers\.accounts - ", ligne)]
+    ligne_utile("\n".join(alertes), destinataire.id)
+
+
+async def test_vérification_adresse(api, compte, journal):  # noqa: F811
+    jeton = "M8v4Fw-verification"
+    api.db.add(EmailVerificationToken(user_id=compte.id, token=jeton, expires_at=échéance()))
+    await api.db.commit()
+    réponse = await api.client.get("/accounts/verify-email", params={"token": jeton})
+    assert réponse.status_code == 200 and réponse.json()["success"]
+    vérifier_route(journal, "[EMAIL_VERIFICATION]", compte)
+
+
+async def test_réinitialisation(api, compte, journal):  # noqa: F811
+    jeton = "V4r2Mk-reinitialisation"
+    api.db.add(PasswordResetToken(user_id=compte.id, token=jeton, expires_at=échéance()))
+    await api.db.commit()
+    réponse = await api.client.post("/accounts/reset-password", json={"token": jeton, "new_password": NOUVEAU})
+    assert réponse.status_code == 200 and réponse.json()["success"]
+    vérifier_route(journal, "[RESET_PASSWORD]", compte)
+
+
+@pytest.fixture
+async def connecté(api, compte):  # noqa: F811
+    compte.email_verified = True
+    await api.db.commit()
+    api.client.cookies.set("access_token", accounts.create_access_token(data={"sub": compte.id}))
+    return compte
+
+
+async def test_changement_mot_de_passe(api, connecté, journal):  # noqa: F811
+    async def changer(ancien):
+        réponse = await api.client.post(
+            "/accounts/update-password", json={"old_password": ancien, "new_password": NOUVEAU}
+        )
+        assert réponse.status_code == 200
+        return réponse.json()
+
+    refus = await changer("ancien-incorrect")
+    assert not refus["success"] and refus["error"]["code"] == "INVALID_PASSWORD"
+    assert (await changer(MOT_DE_PASSE))["success"]
+    texte = journal.tout()
+    sans_adresse(texte)
+    for niveau in ("WARNING", "INFO"):
+        ligne_utile(texte, niveau, "[UPDATE_PASSWORD]", connecté.id)
+
+
+async def test_partage_administrateur(api, connecté, journal):  # noqa: F811
+    réponse = await api.client.post("/accounts/toggle-admin-sharing")
+    assert réponse.status_code == 200 and réponse.json()["data"]["admin_data_sharing"] is True
+    vérifier_route(journal, "[ADMIN_SHARING]", connecté)
+
+
+@pytest.mark.parametrize("cas", ["non-admin", "cible-absente", "sans-partage", "succès"])
+async def test_impersonation(api, compte, journal, cas):  # noqa: F811
+    compte.is_admin = cas != "non-admin"
+    cible = User(
+        id="92a7ad21-33f2-4c72-83c0-57ac275cf311",
+        email=CIBLE,
+        client_id="proprietaire",
+        client_secret="secret-cible",
+        hashed_password=compte.hashed_password,
+        admin_data_sharing=cas != "sans-partage",
+    )
+    if cas != "cible-absente":
+        api.db.add(cible)
+    await api.db.commit()
+    requête = Request({"type": "http", "headers": [(b"x-impersonate-user-id", cible.id.encode())]})
+    résultat = await get_impersonation_context(requête, compte, api.db)
+    assert résultat is (cible if cas == "succès" else None)
+    texte = journal.tout()
+    sans_adresse(texte)
+    ligne_utile(texte, "[IMPERSONATION]", "INFO" if cas == "succès" else "WARNING", compte.id, cible.id)
+
+
+async def test_amorçage_administrateurs(api, compte, journal, monkeypatch):  # noqa: F811
+    rôle = Role(name="admin", display_name="Administrateur")
+    api.db.add(rôle)
+    await api.db.commit()
+    monkeypatch.setattr(settings, "ADMIN_EMAILS", f"{compte.email},{INCONNUE}")
+    await sync_admin_users(api.db)
+    await api.db.refresh(compte)
+    assert compte.is_admin and compte.role_id == rôle.id
+    texte = journal.tout()
+    sans_adresse(texte)
+    ligne_utile(texte, "[SEED]", "Admin role assigned", compte.id)
+
+
+def test_représentation_utilisateur():
+    compte = User(id="ac77244e-c185-4cde-883c-99318e606c72", email=ADRESSE)
+    texte = repr(compte)
+    sans_adresse(texte)
+    assert compte.id in texte
