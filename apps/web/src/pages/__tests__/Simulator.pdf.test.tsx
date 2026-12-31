@@ -22,7 +22,7 @@ vi.mock('jspdf', async importOriginal => {
 const details = [
   { offre: zen, titres: ['SEMAINE:', 'WEEK-END ET JOURS FÉRIÉS (tout en HC)'] },
   { offre: saisonniere, titres: ['HIVER', 'ÉTÉ'] },
-  { offre: ejp, titres: ['JOURS NORMAUX', 'JOURS DE POINTE MOBILE'] },
+  { offre: ejp, titres: ['HEURES NORMALES', 'HEURES DE POINTE (7h à 1h le lendemain'] },
   { offre: tempo, titres: ['JOURS BLEUS', 'JOURS BLANCS', 'JOURS ROUGES'] },
 ]
 const offres = details.map(({ offre }) => offre)
@@ -47,7 +47,7 @@ it('le PDF général détaille les quatre offres en WinAnsi', async () => {
   const textes = exporter(screen.getByRole('button', { name: 'Exporter en PDF' }))
   expect(textes).toEqual(expect.arrayContaining([
     'Semaine:', 'Week-end et jours fériés:', 'Hiver:', 'Été:',
-    'Jours Normaux:', expect.stringMatching(/^Jours de Pointe \(\d+j\):/),
+    'Heures normales:', expect.stringMatching(/^Heures de pointe \(\d+ jours? EJP\):/),
     'Jours Bleus:', 'Jours Blancs:', 'Jours Rouges:',
   ]))
   verifierPolice(textes)

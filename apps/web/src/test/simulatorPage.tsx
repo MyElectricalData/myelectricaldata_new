@@ -78,6 +78,8 @@ interface Options {
   pasGlobal?: boolean
   /** Compteur déjà choisi, dont la configuration arrive après les offres */
   compteurEnRetard?: boolean
+  /** Réponses à la place de celles par défaut, par chemin (calendrier vide ou troué) */
+  reponses?: Record<string, unknown>
 }
 
 function courbe(pas: 30 | 60, pasGlobal: boolean) {
@@ -115,7 +117,10 @@ export async function simuler(compteur: Compteur, offres: EnergyOffer[], pas: 30
     'energy/providers': fournisseurs,
     'energy/offers': offres,
     'tempo/days': dates.map((date, i) => ({ date, color: ['BLUE', 'WHITE', 'RED'][i % 3] })),
+    // Jours EJP : un sur trois ; les jours d'avril ne comptent pas
+    'ejp/days': dates.map((date, i) => ({ date, is_peak: i % 3 === 2 })),
     'zen-flex/days': dates.map((date, i) => ({ date, day_type: ['ECO', 'BONUS', 'SOBRIETE'][i % 3] })),
+    ...options.reponses,
   }
   vi.mocked(apiClient.get).mockImplementation(async path => {
     if (!(path in reponses)) throw new Error(`Chemin inattendu ${path}`)

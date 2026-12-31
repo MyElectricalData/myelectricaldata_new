@@ -1,6 +1,6 @@
 /**
- * Classement du simulateur (MED-264, issue #286) : une offre Tempo ou EJP dont un jour
- * n'a pas de couleur n'a pas de prix fiable. Elle sort du classement (liste à part), pour
+ * Classement du simulateur (MED-264, issue #286) : une offre Tempo dont un jour n'a pas de
+ * couleur, ou EJP dont un jour manque au calendrier d'EDF (issue #299), n'a pas de prix fiable. Elle sort du classement (liste à part), pour
  * ne jamais devenir la meilleure offre de l'écran ou de la synthèse PDF.
  */
 
@@ -38,7 +38,7 @@ export function rankingSummary<T extends RankableResult>(
   return { best, worst, savings: worst.totalCost - best.totalCost }
 }
 
-/** Champs d'une offre qui disent si son prix dépend des couleurs Tempo. */
+/** Champs d'une offre qui disent si son prix dépend des couleurs Tempo ou du calendrier EJP. */
 export interface ColorDependentOffer {
   /** Type effectif du simulateur (ZEN_FLEX pour les offres Option Flex) */
   offerType: string
@@ -50,14 +50,14 @@ export interface ColorDependentOffer {
 }
 
 /**
- * Jours sans couleur qui empêchent de chiffrer l'offre : tous pour Tempo ; les seuls jours
- * de saison (1er novembre au 31 mars) pour l'EJP et les offres saisonnières à prix de jour
- * de pointe, qui prennent les jours rouges Tempo comme proxy. 0 pour une offre qui ne lit
- * pas les couleurs.
+ * Jours inconnus qui empêchent de chiffrer l'offre : tous les jours sans couleur pour Tempo ; les
+ * seuls jours de saison (1er novembre au 31 mars) pour les offres saisonnières à prix de jour de
+ * pointe, qui prennent les jours rouges Tempo comme proxy ; les jours absents du calendrier d'EDF
+ * pour l'EJP. 0 pour une offre qui ne lit aucun calendrier.
  */
-export function offerUncoloredDays(offer: ColorDependentOffer, counts: { tempo: number; season: number }): number {
+export function offerUncoloredDays(offer: ColorDependentOffer, counts: { tempo: number; season: number; ejp: number }): number {
   if (offer.offerType === 'TEMPO') return counts.tempo
-  if (offer.offerType === 'EJP') return offer.ejp_normal && offer.ejp_peak ? counts.season : 0
+  if (offer.offerType === 'EJP') return offer.ejp_normal && offer.ejp_peak ? counts.ejp : 0
   if (offer.offerType === 'SEASONAL' && offer.hc_price_winter && offer.hp_price_winter && (offer.peak_day_price ?? 0) > 0) {
     return counts.season
   }

@@ -1,8 +1,9 @@
 /**
- * Calendrier Tempo et EJP du simulateur (MED-264, issue #286).
+ * Calendrier Tempo du simulateur (MED-264, issue #286).
  *
- * L'EJP n'a pas de calendrier publié : les jours rouges Tempo servent de proxy aux jours
- * de pointe, au plus 22 par saison (1er novembre au 31 mars), comme l'EJP d'EDF.
+ * Les jours rouges Tempo servent aussi de proxy aux jours de pointe d'une offre saisonnière (Pointe Mobile
+ * d'Enercoop), dont le fournisseur ne publie pas le calendrier : quota par saison, du 1er novembre au 31 mars.
+ * L'EJP d'EDF a son propre calendrier publié et n'utilise plus ce proxy (issue #299, utils/ejp.ts).
  */
 
 /** Couleur Tempo associée à un jour du calendrier. */

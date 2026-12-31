@@ -35,10 +35,11 @@ import { shouldSyncOfferCatalog } from '@/utils/simulatorCatalog'
 import {
   aggregateTempoConsumption,
   findUncoloredDays,
-  selectEjpPeakDays,
   seasonColorsFetchStart,
   tempoEnergyCost,
 } from '@/utils/simulatorCalendar'
+import { ejpApi } from '@/api/ejp'
+import { EJP_PEAK_HOURS, buildEjpCalendar, ejpDaysLabel, splitEjpConsumption, type EjpCalendar } from '@/utils/ejp'
 import { offerUncoloredDays, partitionSimulationResults } from '@/utils/simulatorRanking'
 import { usePdlStore } from '@/stores/pdlStore'
 import { useDatePreferencesStore, getDateRangeFromPreset, DATE_PRESET_LABELS } from '@/stores/datePreferencesStore'
@@ -223,7 +224,7 @@ export default function Simulator() {
   // Simulation state
   const [isSimulating, setIsSimulating] = useState(false)
   const [simulationResult, setSimulationResult] = useState<any>(null)
-  // Offres Tempo ou EJP non chiffrables (jours sans couleur) : hors classement, liste à part (MED-264, #286)
+  // Offres Tempo ou EJP non chiffrables (jours sans couleur ou absents du calendrier EJP) : hors classement, liste à part (MED-264, #286)
   const [unpriceableResults, setUnpriceableResults] = useState<any[]>([])
   // Couverture des données de la dernière simulation (MED-255, #279)
   const [simulationCoverage, setSimulationCoverage] = useState<SimulatorCoverage | null>(null)
@@ -712,9 +713,21 @@ export default function Simulator() {
         }
       }
 
+      // Calendrier EJP d'EDF (issue #299), entier : la nuit du premier jour dépend de la veille. En échec, il reste
+      // vide et les offres EJP sont non chiffrables dès qu'un jour d'hiver est dans la période
+      let ejpCalendar: EjpCalendar = new Map()
+      if (offersToSimulate.some((o) => o.offer_type === 'EJP')) {
+        try {
+          const ejpResponse = await ejpApi.getDays()
+          if (ejpResponse.success && Array.isArray(ejpResponse.data)) ejpCalendar = buildEjpCalendar(ejpResponse.data)
+        } catch (error) {
+          logger.warn('Could not fetch EJP calendar:', error)
+        }
+      }
+
       // Calculer les simulations pour chaque offre
       const computeStart = performance.now()
-      const result = calculateSimulationsForAllOffers(allData, offersToSimulate, providersData || [], tempoColors, pdl, zenFlexCalendar)
+      const result = calculateSimulationsForAllOffers(allData, offersToSimulate, providersData || [], tempoColors, pdl, zenFlexCalendar, ejpCalendar)
       // Temps de calcul (MED-264, #286), lisible avec le mode debug
       logger.log(`[Simulator] Calcul : ${Math.round(performance.now() - computeStart)} ms pour ${allPoints.length} relevés et ${offersToSimulate.length} offres (${startDate} -> ${endDate})`)
 
@@ -730,7 +743,7 @@ export default function Simulator() {
       setSimulationCoverage(coverage)
       if (ranked.length === 0) {
         setSimulationResult(null)
-        throw new Error('Aucune offre chiffrable : les couleurs Tempo de la période sont incomplètes')
+        throw new Error('Aucune offre chiffrable : les couleurs Tempo ou les jours EJP de la période sont incomplets')
       }
       setSimulationResult(ranked)
     } catch (error: any) {
@@ -742,7 +755,7 @@ export default function Simulator() {
     }
   }, [selectedPdl, pdlsData, offersData, allOffersIncludingExpired, providersData, cachedConsumptionData, simulationStartDate, simulationEndDate, periodLabel])
 
-  const calculateSimulationsForAllOffers = (consumptionData: EnedisMeasure[], offers: EnergyOffer[], providers: EnergyProvider[], tempoColors: TempoDay[], pdl?: PDL, zenFlexCalendar: Map<string, ZenFlexDayType> = new Map()) => {
+  const calculateSimulationsForAllOffers = (consumptionData: EnedisMeasure[], offers: EnergyOffer[], providers: EnergyProvider[], tempoColors: TempoDay[], pdl?: PDL, zenFlexCalendar: Map<string, ZenFlexDayType> = new Map(), ejpCalendar: EjpCalendar = new Map()) => {
     // Create a map of date -> TEMPO color for fast lookup
     const tempoColorMap = new Map<string, 'BLUE' | 'WHITE' | 'RED'>()
     if (Array.isArray(tempoColors)) {
@@ -784,17 +797,17 @@ export default function Simulator() {
     // offres dont le fournisseur fixe la grille (Tempo, Zen Flex, Enercoop) ne l'appellent pas.
     const offpeakShareOf = meterOffpeakShare(pdl?.offpeak_hours)
 
-    // Couleurs Tempo et jours EJP, calculés une fois pour toutes les offres (MED-264, #286) :
-    // un jour sans couleur rend l'offre Tempo (tout jour) ou EJP (jour de saison) non chiffrable,
-    // plus de repli en Bleu ; l'EJP prend 22 jours rouges par saison, et non 20 sur toute la plage.
+    // Couleurs Tempo, calculées une fois pour toutes les offres (MED-264, #286) : un jour sans couleur rend
+    // l'offre Tempo (tout jour) ou à prix de jour de pointe (jour de saison) non chiffrable, plus de repli en Bleu.
     // Les offres Tempo se chiffrent sur la journée Tempo 6 h-6 h (MED-267) : un relevé avant 06:00
-    // prend la couleur de la veille, et les jours sans couleur sont ces jours Tempo décalés. L'EJP et
-    // les offres saisonnières à jour de pointe restent au jour civil (uniqueDays).
+    // prend la couleur de la veille, et les jours sans couleur sont ces jours Tempo décalés. Les offres
+    // saisonnières à jour de pointe restent au jour civil (uniqueDays).
     const colorOf = (day: string) => tempoColorMap.get(day)
     const tempoAggregate = aggregateTempoConsumption(allConsumptionFinal, colorOf)
     const tempoUncoloredDays = tempoAggregate.uncoloredDays
-    const ejpUncoloredDays = findUncoloredDays(uniqueDays, colorOf, { seasonOnly: true })
-    const ejpPeakDays = selectEjpPeakDays(uniqueDays, colorOf)
+    const seasonUncoloredDays = findUncoloredDays(uniqueDays, colorOf, { seasonOnly: true })
+    // EJP (issue #299) : jours publiés par EDF, pointe de 7 h à 1 h ; un jour absent rend l'offre non chiffrable
+    const ejpSplit = splitEjpConsumption(allConsumptionFinal, ejpCalendar)
     if (tempoUncoloredDays.length > 0) {
       logger.warn(`[SIMULATOR] ${tempoUncoloredDays.length} jour(s) sans couleur Tempo : offres Tempo non chiffrables`, tempoUncoloredDays.slice(0, 5))
     }
@@ -825,7 +838,7 @@ export default function Simulator() {
       let zenFlexSobrietyHcKwh = 0, zenFlexSobrietyHpKwh = 0
       let zenFlexEcoPrices = { hcPrice: 0, hpPrice: 0 }, zenFlexSobrietyPrices = { hcPrice: 0, hpPrice: 0 }
       let zenFlexSobrietyDays = 0, zenFlexBonusDays = 0, zenFlexUnknownDays = 0
-      // EJP breakdown: Normal days (343j) vs Peak days (22j)
+      // EJP : heures normales et heures de pointe
       let ejpNormalKwh = 0, ejpPeakKwh = 0
       let ejpPeakDaysCount = 0
 
@@ -923,22 +936,11 @@ export default function Simulator() {
           energyCost: energyCost.toFixed(2)
         })
       } else if (offer.offer_type === 'EJP' && offer.ejp_normal && offer.ejp_peak) {
-        // EJP : 22 jours de pointe mobile par saison (1er novembre au 31 mars), approchés par
-        // les jours rouges Tempo (ejpPeakDays, calculé avant la boucle des offres)
+        // EJP : répartition calculée avant la boucle des offres (ejpSplit)
         logger.log(`[SIMULATOR] EJP calculation for ${offer.name}`)
-
-        ejpPeakDaysCount = ejpPeakDays.size
-        logger.log(`[EJP] ${ejpPeakDaysCount} jours de pointe (22 au plus par saison)`)
-        logger.log(`[EJP] Peak days:`, Array.from(ejpPeakDays).sort())
-
-        allConsumptionFinal.forEach((item) => {
-          const kwh = item.value / 1000
-          if (ejpPeakDays.has(item.dateOnly)) {
-            ejpPeakKwh += kwh
-          } else {
-            ejpNormalKwh += kwh
-          }
-        })
+        ejpNormalKwh = ejpSplit.normalKwh
+        ejpPeakKwh = ejpSplit.peakKwh
+        ejpPeakDaysCount = ejpSplit.peakDays
 
         energyCost = (ejpNormalKwh * offer.ejp_normal) + (ejpPeakKwh * offer.ejp_peak)
 
@@ -1024,9 +1026,9 @@ export default function Simulator() {
         breakdown = { ejpNormalKwh, ejpPeakKwh, ejpPeakDaysCount }
       }
 
-      // Jours sans couleur qui empêchent de chiffrer l'offre (MED-264, #286)
+      // Jours sans couleur, ou absents du calendrier EJP, qui empêchent de chiffrer l'offre (MED-264, #286, #299)
       // (Tempo, EJP, offres saisonnières à prix de jour de pointe)
-      const uncoloredDays = offerUncoloredDays({ ...offer, offerType }, { tempo: tempoUncoloredDays.length, season: ejpUncoloredDays.length })
+      const uncoloredDays = offerUncoloredDays({ ...offer, offerType }, { tempo: tempoUncoloredDays.length, season: seasonUncoloredDays.length, ejp: ejpSplit.unknownDays?.count ?? 0 })
 
       // Remove power (kVA) from offer name for cleaner display
       const offerNameWithoutPower = offer.name.replace(/\s*-?\s*\d+\s*kVA\s*/i, '').trim()
@@ -1572,7 +1574,7 @@ export default function Simulator() {
     infoY += 5
     if (unpriceableResults.length > 0) {
       // Offres non chiffrables (MED-264, #286) : signalées, jamais classées
-      pdf.text(`• Offres non chiffrables (jours sans couleur Tempo), hors classement: ${unpriceableResults.length}`, margin + 3, infoY)
+      pdf.text(`• Offres non chiffrables (jours sans couleur Tempo ou EJP inconnus), hors classement: ${unpriceableResults.length}`, margin + 3, infoY)
       infoY += 5
     }
     pdf.text(`• Meilleure offre: ${pdfText(`${bestOffer.providerName} - ${bestOffer.offerName}`)}`, margin + 3, infoY)
@@ -1862,13 +1864,13 @@ export default function Simulator() {
         detailY += 5
       } else if (result.offerType === 'EJP') {
         pdf.setFont('helvetica', 'bold')
-        pdf.text('Jours Normaux (343j/an):', margin + 3, detailY)
+        pdf.text('Heures normales:', margin + 3, detailY)
         pdf.setFont('helvetica', 'normal')
         detailY += 5
         pdf.text(`  ${formatPrice(result.offer?.ejp_normal, 5)} € / kWh`, margin + 3, detailY)
         detailY += 5
         pdf.setFont('helvetica', 'bold')
-        pdf.text('Jours de Pointe Mobile (22j/an):', margin + 3, detailY)
+        pdf.text(`Heures de pointe (${EJP_PEAK_HOURS}, 22 jours EJP au plus):`, margin + 3, detailY)
         pdf.setFont('helvetica', 'normal')
         detailY += 5
         pdf.text(`  ${formatPrice(result.offer?.ejp_peak, 5)} € / kWh`, margin + 3, detailY)
@@ -1992,13 +1994,13 @@ export default function Simulator() {
           }
         } else if (result.offerType === 'EJP') {
           pdf.setFont('helvetica', 'bold')
-          pdf.text(`Jours Normaux:`, margin + 3, detailY)
+          pdf.text(`Heures normales:`, margin + 3, detailY)
           pdf.setFont('helvetica', 'normal')
           detailY += 5
           pdf.text(`  ${result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_normal, 5)} € = ${calcPrice(result.breakdown.ejpNormalKwh, result.offer.ejp_normal)} €`, margin + 3, detailY)
           detailY += 5
           pdf.setFont('helvetica', 'bold')
-          pdf.text(`Jours de Pointe (${result.breakdown.ejpPeakDaysCount}j):`, margin + 3, detailY)
+          pdf.text(`Heures de pointe (${ejpDaysLabel(result.breakdown.ejpPeakDaysCount)}):`, margin + 3, detailY)
           pdf.setFont('helvetica', 'normal')
           detailY += 5
           pdf.text(`  ${result.breakdown.ejpPeakKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_peak, 5)} € = ${calcPrice(result.breakdown.ejpPeakKwh, result.offer.ejp_peak)} €`, margin + 3, detailY)
@@ -2294,13 +2296,13 @@ export default function Simulator() {
 
         currentPage = checkNewPage(30, currentPage)
 
-        pdf.text(`  JOURS NORMAUX (hors jours de pointe):`, margin + 3, y)
+        pdf.text(`  HEURES NORMALES:`, margin + 3, y)
         y += 5
         const ejpNormalCost = result.breakdown.ejpNormalKwh * result.offer.ejp_normal
         pdf.text(`    -> ${result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_normal, 5)} €/kWh = ${ejpNormalCost.toFixed(2)} €`, margin + 3, y)
         y += 6
 
-        pdf.text(`  JOURS DE POINTE MOBILE (${result.breakdown.ejpPeakDaysCount} jours détectés):`, margin + 3, y)
+        pdf.text(`  HEURES DE POINTE (${EJP_PEAK_HOURS}, ${ejpDaysLabel(result.breakdown.ejpPeakDaysCount)}):`, margin + 3, y)
         y += 5
         const ejpPeakCost = result.breakdown.ejpPeakKwh * result.offer.ejp_peak
         pdf.text(`    -> ${result.breakdown.ejpPeakKwh?.toFixed(0)} kWh × ${formatPrice(result.offer.ejp_peak, 5)} €/kWh = ${ejpPeakCost.toFixed(2)} €`, margin + 3, y)
@@ -2779,7 +2781,7 @@ export default function Simulator() {
                 {unpriceableResults.length} offre{unpriceableResults.length > 1 ? 's' : ''} non chiffrable{unpriceableResults.length > 1 ? 's' : ''}, hors classement
               </p>
               <p className="mt-1">
-                La couleur Tempo de certains jours de la période est inconnue : le coût de ces offres (Tempo, EJP, jours de pointe) ne peut pas être calculé.
+                La couleur Tempo de certains jours de la période est inconnue (Tempo, jours de pointe), ou ces jours sont absents du calendrier EJP : le coût de ces offres ne peut pas être calculé.
                 Elles ne sont ni classées, ni retenues comme meilleure offre, ni reprises dans le PDF.
                 {currentOfferUnpriceable && ` Votre offre actuelle (${currentOfferUnpriceable.offerName}) en fait partie.`}
               </p>
@@ -2788,7 +2790,7 @@ export default function Simulator() {
                   <li key={result.offerId} className="flex flex-wrap items-center gap-2">
                     <span>{result.providerName} - {result.offerName}</span>
                     <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-amber-200 dark:bg-amber-800 text-amber-900 dark:text-amber-100">
-                      non chiffrable ({result.uncoloredDays} jour{result.uncoloredDays > 1 ? 's' : ''} sans couleur)
+                      non chiffrable ({result.uncoloredDays} jour{result.uncoloredDays > 1 ? 's' : ''} {result.offerType === 'EJP' ? 'hors calendrier EJP' : 'sans couleur'})
                     </span>
                   </li>
                 ))}
@@ -3395,7 +3397,7 @@ export default function Simulator() {
                                       {/* Jours Normaux */}
                                       <div className="space-y-2">
                                         <div className="text-xs font-semibold text-green-600 dark:text-green-400 uppercase tracking-wide flex items-center gap-1">
-                                          <span className="w-3 h-3 rounded-full bg-green-500"></span> Jours Normaux (343j/an)
+                                          <span className="w-3 h-3 rounded-full bg-green-500"></span> Heures normales
                                         </div>
                                         <div className="p-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800">
                                           <div className="text-sm font-bold text-green-800 dark:text-green-200">{result.breakdown.ejpNormalKwh?.toFixed(0)} kWh</div>
@@ -3405,29 +3407,16 @@ export default function Simulator() {
                                       {/* Jours de Pointe Mobile */}
                                       <div className="space-y-2">
                                         <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide flex items-center gap-1">
-                                          <span className="w-3 h-3 rounded-full bg-red-500"></span> Jours de Pointe Mobile ({result.breakdown.ejpPeakDaysCount}j détectés)
+                                          <span className="w-3 h-3 rounded-full bg-red-500"></span> Heures de pointe ({ejpDaysLabel(result.breakdown.ejpPeakDaysCount)})
                                         </div>
                                         <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800">
                                           <div className="text-sm font-bold text-red-800 dark:text-red-200">{result.breakdown.ejpPeakKwh?.toFixed(0)} kWh</div>
                                           <div className="text-xs text-red-600 dark:text-red-400">{result.breakdown.ejpPeakKwh?.toFixed(0)} kWh x {formatPrice(result.offer.ejp_peak, 4)} €/kWh = {calcPrice(result.breakdown.ejpPeakKwh, result.offer.ejp_peak)} €</div>
                                         </div>
                                       </div>
-                                      {/* Warning about EJP peak days estimation */}
-                                      <div className="p-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 border-l-4 border-amber-400">
-                                        <div className="flex items-start gap-2 text-xs text-amber-700 dark:text-amber-300">
-                                          <span className="flex-shrink-0 text-base">⚠️</span>
-                                          <div>
-                                            <strong>Estimation des jours de pointe :</strong> Les 22 jours EJP de chaque saison (1er novembre au 31 mars) sont estimés à partir des 22 premiers jours Tempo Rouge de la saison.
-                                            {result.breakdown.ejpPeakDaysCount < 22 && (
-                                              <> Seulement <strong>{result.breakdown.ejpPeakDaysCount} jours détectés</strong> sur votre période (saison incomplète ou hors saison).</>
-                                            )}
-                                            {result.breakdown.ejpPeakDaysCount >= 22 && (
-                                              <> {result.breakdown.ejpPeakDaysCount} jours retenus sur la période (22 au plus par saison).</>
-                                            )}
-                                            {' '}Les jours EJP réels sont signalés par EDF et peuvent différer.
-                                          </div>
-                                        </div>
-                                      </div>
+                                      <p className="text-xs text-gray-600 dark:text-gray-400">
+                                        Jours EJP publiés par EDF, 22 au plus par saison (1er novembre au 31 mars). Pointe de {EJP_PEAK_HOURS}.
+                                      </p>
                                       <div className="flex justify-between pt-3 border-t border-gray-200 dark:border-gray-600">
                                         <span className="text-sm font-bold text-gray-700 dark:text-gray-300">Total énergie</span>
                                         <span className="text-lg font-bold text-orange-600 dark:text-orange-400">{result.energyCost.toFixed(2)} €</span>
@@ -3554,14 +3543,14 @@ export default function Simulator() {
                                       {result.offerType === 'EJP' && result.offer.ejp_normal && (
                                         <div className="space-y-2">
                                           <div className="text-xs font-semibold text-green-600 dark:text-green-400 uppercase tracking-wide flex items-center gap-1">
-                                            <span className="w-2 h-2 rounded-full bg-green-500"></span> Jours Normaux (343j/an)
+                                            <span className="w-2 h-2 rounded-full bg-green-500"></span> Heures normales
                                           </div>
                                           <div className="p-2 rounded-lg bg-green-50 dark:bg-green-900/20 border border-green-200 dark:border-green-800 text-center">
                                             <div className="text-xs text-green-600 dark:text-green-400">Prix du kWh</div>
                                             <div className="text-sm font-bold text-green-800 dark:text-green-200">{formatPrice(result.offer.ejp_normal, 5)} €</div>
                                           </div>
                                           <div className="text-xs font-semibold text-red-600 dark:text-red-400 uppercase tracking-wide flex items-center gap-1">
-                                            <span className="w-2 h-2 rounded-full bg-red-500"></span> Jours de Pointe Mobile (22j/an)
+                                            <span className="w-2 h-2 rounded-full bg-red-500"></span> Heures de pointe ({EJP_PEAK_HOURS})
                                           </div>
                                           <div className="p-2 rounded-lg bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 text-center">
                                             <div className="text-xs text-red-600 dark:text-red-400">Prix du kWh</div>
@@ -3832,17 +3821,14 @@ export default function Simulator() {
                                             {result.offerType === 'EJP' && (
                                               <div className="space-y-2">
                                                 <p className="text-xs text-gray-600 dark:text-gray-400 italic">
-                                                  L'option EJP applique un tarif de pointe mobile 22 jours par saison (1er novembre au 31 mars) et un tarif normal les autres jours. Les jours de pointe sont estimés à partir des 22 premiers jours Tempo Rouge de chaque saison.
-                                                  {result.breakdown.ejpPeakDaysCount < 22 && (
-                                                    <span className="text-amber-600 dark:text-amber-400 font-semibold"> ⚠️ Seulement {result.breakdown.ejpPeakDaysCount} jours détectés (période incomplète).</span>
-                                                  )}
+                                                  L'option EJP applique un tarif de pointe de {EJP_PEAK_HOURS} les jours EJP publiés par EDF, 22 au plus par saison (1er novembre au 31 mars), et un tarif normal le reste du temps.
                                                 </p>
                                                 <div className="p-2 bg-green-50 dark:bg-green-900/20 rounded border border-green-300 dark:border-green-700 font-mono text-xs">
-                                                  <div className="text-green-700 dark:text-green-300 font-semibold mb-1">🟢 Jours Normaux (~343j/an)</div>
+                                                  <div className="text-green-700 dark:text-green-300 font-semibold mb-1">🟢 Heures normales</div>
                                                   <div>{result.breakdown.ejpNormalKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.ejp_normal, 5)} € = {calcPrice(result.breakdown.ejpNormalKwh, result.offer?.ejp_normal)} €</div>
                                                 </div>
                                                 <div className="p-2 bg-red-50 dark:bg-red-900/20 rounded border border-red-300 dark:border-red-700 font-mono text-xs">
-                                                  <div className="text-red-700 dark:text-red-300 font-semibold mb-1">🔴 Jours de Pointe Mobile ({result.breakdown.ejpPeakDaysCount}j détectés)</div>
+                                                  <div className="text-red-700 dark:text-red-300 font-semibold mb-1">🔴 Heures de pointe ({ejpDaysLabel(result.breakdown.ejpPeakDaysCount)})</div>
                                                   <div>{result.breakdown.ejpPeakKwh?.toFixed(0)} kWh × {formatPrice(result.offer?.ejp_peak, 5)} € = {calcPrice(result.breakdown.ejpPeakKwh, result.offer?.ejp_peak)} €</div>
                                                 </div>
                                               </div>

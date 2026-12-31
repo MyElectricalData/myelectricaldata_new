@@ -49,14 +49,14 @@ describe('Synthèse du classement', () => {
 })
 
 describe('Jours sans couleur qui comptent pour une offre', () => {
-  const counts = { tempo: 7, season: 3 }
+  const counts = { tempo: 7, season: 3, ejp: 2 }
 
   it('compte tous les jours sans couleur pour une offre Tempo', () => {
     expect(offerUncoloredDays({ offerType: 'TEMPO' }, counts)).toBe(7)
   })
 
-  it('compte les seuls jours de saison pour une offre EJP chiffrée', () => {
-    expect(offerUncoloredDays({ offerType: 'EJP', ejp_normal: 0.15, ejp_peak: 0.9 }, counts)).toBe(3)
+  it('compte les jours absents du calendrier EJP, pas ceux sans couleur Tempo, pour une offre EJP chiffrée', () => {
+    expect(offerUncoloredDays({ offerType: 'EJP', ejp_normal: 0.15, ejp_peak: 0.9 }, counts)).toBe(2)
   })
 
   it('compte les jours de saison pour une offre saisonnière à prix de jour de pointe (proxy rouge Tempo)', () => {
