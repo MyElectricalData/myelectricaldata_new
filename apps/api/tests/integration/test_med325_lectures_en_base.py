@@ -18,7 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.adapters.enedis_format import build_measure
-from src.models import Base
+from src.models import PDL as Pdl
+from src.models import Base, User
 from src.models.client_mode import ConfirmedEmptyDay, ConsumptionData, DataGranularity, ProductionData, SyncStatus
 from src.models.database import make_engine
 from src.routers import enedis_client
@@ -284,3 +285,59 @@ async def test_seul_le_point_valide_du_jour_est_ecrit(sessions, monkeypatch):
     assert [(r.usage_point_id, r.date, r.granularity, r.interval_start, r.value) for r in lignes] == [
         (PDL, AUJOURDHUI, COURBE, "00:30", 300)
     ]
+
+
+LOTS = [
+    Lecture(enedis_client.get_consumption_detail_batch, ConsumptionData, COURBE, "CONS"),
+    Lecture(enedis_client.get_production_detail_batch, ProductionData, COURBE, "PROD"),
+]
+
+
+@pytest.mark.parametrize("avec_cache", [True, False], ids=["avec-cache", "sans-cache"])
+@pytest.mark.parametrize("retire", [True, False], ids=["retire", "garde"])
+@pytest.mark.parametrize(
+    "cas",
+    [CONSO_JOUR, PROD_JOUR, CONSO_COURBE, PROD_COURBE, *LOTS],
+    ids=["conso-jour", "prod-jour", "conso-courbe", "prod-courbe", "conso-lots", "prod-lots"],
+)
+async def test_pdl_partage_retire_pendant_la_lecture(sessions, monkeypatch, cas, retire, avec_cache):
+    """Partage retiré pendant l'attente de la passerelle : les relevés d'un tiers ne reviennent pas après la purge."""
+    controle = enedis_client.verify_pdl_ownership
+    nom = cas.route.__name__.removesuffix("_batch")
+    passerelle = fausse_passerelle(monkeypatch, cas._replace(route=getattr(enedis_client, nom)))
+    monkeypatch.setattr(enedis_client, "verify_pdl_ownership", controle)
+    utilisateur = User(id="local", email="local@example.org", client_id="cli_essai", hashed_password="x", client_secret="x")
+    async with sessions.begin() as session:
+        session.add(utilisateur)
+    async with sessions.begin() as session:
+        session.add(Pdl(user_id="local", usage_point_id=PDL, is_active=True, shared_owner_id="proprietaire"))
+
+    repondre = passerelle.appels.side_effect
+
+    async def retirer_puis_repondre(*args, **kwargs):
+        if retire:
+            async with sessions() as session:
+                service = sync.SyncService.__new__(sync.SyncService)
+                service.db = session
+                await service.purge_pdl(PDL)
+                await session.commit()
+        return await repondre(*args, **kwargs)
+
+    passerelle.appels.side_effect = retirer_puis_repondre
+    debut = AUJOURDHUI - 5 * JOUR
+    async with sessions() as session:
+        reponse = await cas.route(
+            usage_point_id=PDL,
+            start=debut.isoformat(),
+            end=AUJOURDHUI.isoformat(),
+            use_cache=avec_cache,
+            current_user=utilisateur,
+            db=session,
+        )
+    assert reponse.success, reponse.error
+    passerelle.appels.assert_awaited()
+    lignes = await relire(sessions, cas.modele)
+    if retire:
+        assert lignes == []
+    else:
+        verifier_lignes(lignes, cas, debut, 5, {passerelle.valeur})

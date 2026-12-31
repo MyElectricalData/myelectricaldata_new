@@ -53,6 +53,7 @@ def _chunk_in_backoff(key: str) -> bool:
 
 async def _persist_energy(
     db: AsyncSession,
+    user: User,
     model_class: type[ConsumptionData | ProductionData],
     usage_point_id: str,
     readings: list[dict],
@@ -63,10 +64,16 @@ async def _persist_energy(
     Sans cela, la page affichait des jours que la base locale n'avait pas, et l'import Energy Dashboard
     (qui lit la base) n'en voyait rien. La synchro planifiée reste la source principale : `SyncStatus`
     n'est pas touché. Une écriture ratée est journalisée et n'empêche pas de servir les points lus.
+
+    Le PDL est revérifié ici : un partage retiré pendant l'attente de la passerelle a purgé ses relevés,
+    et la synchro ne purge que les PDL encore présents, donc jamais des lignes réécrites après coup (MED-325).
     """
     if not readings:
         return
     try:
+        if not await verify_pdl_ownership(usage_point_id, user, db):
+            logger.info(f"[{usage_point_id}] PDL retiré pendant la lecture, points non écrits en base")
+            return
         await upsert_energy(db, model_class, readings, usage_point_id, granularity)
     except Exception as e:
         await db.rollback()
@@ -332,7 +339,9 @@ async def get_consumption_daily(
                     range_end.isoformat(),
                 )
                 gateway_readings = extract_readings_from_response(response)
-                await _persist_energy(db, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DAILY)
+                await _persist_energy(
+                    db, current_user, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DAILY
+                )
                 all_readings.extend(gateway_readings)
                 logger.info(
                     f"[{usage_point_id}] Fetched {len(gateway_readings)} records from gateway "
@@ -358,7 +367,12 @@ async def get_consumption_daily(
             response = await adapter.get_consumption_daily(usage_point_id, start, end, use_cache=False)
             data = v5_to_2026(extract_gateway_data(response), grandeur_metier="CONS", grandeur_physique="EA", pas="P1D")
             await _persist_energy(
-                db, ConsumptionData, usage_point_id, extract_readings_from_response(response), DataGranularity.DAILY
+                db,
+                current_user,
+                ConsumptionData,
+                usage_point_id,
+                extract_readings_from_response(response),
+                DataGranularity.DAILY,
             )
             logger.info(f"[{usage_point_id}] Daily consumption fetched from gateway (cache disabled)")
             return APIResponse(success=True, data=data)
@@ -438,7 +452,9 @@ async def get_consumption_detail(
                     range_end.isoformat(),
                 )
                 gateway_readings = extract_readings_from_response(response)
-                await _persist_energy(db, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DETAILED)
+                await _persist_energy(
+                    db, current_user, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DETAILED
+                )
                 all_readings.extend(gateway_readings)
                 logger.info(
                     f"[{usage_point_id}] Fetched {len(gateway_readings)} detail records from gateway "
@@ -464,7 +480,12 @@ async def get_consumption_detail(
             response = await adapter.get_consumption_detail(usage_point_id, start, end, use_cache=False)
             data = v5_to_2026(extract_gateway_data(response), grandeur_metier="CONS", grandeur_physique="PA")
             await _persist_energy(
-                db, ConsumptionData, usage_point_id, extract_readings_from_response(response), DataGranularity.DETAILED
+                db,
+                current_user,
+                ConsumptionData,
+                usage_point_id,
+                extract_readings_from_response(response),
+                DataGranularity.DETAILED,
             )
             logger.info(f"[{usage_point_id}] Detailed consumption fetched from gateway (cache disabled)")
             return APIResponse(success=True, data=data)
@@ -618,7 +639,9 @@ async def get_production_daily(
                     range_end.isoformat(),
                 )
                 gateway_readings = extract_readings_from_response(response)
-                await _persist_energy(db, ProductionData, usage_point_id, gateway_readings, DataGranularity.DAILY)
+                await _persist_energy(
+                    db, current_user, ProductionData, usage_point_id, gateway_readings, DataGranularity.DAILY
+                )
                 all_readings.extend(gateway_readings)
                 logger.info(
                     f"[{usage_point_id}] Fetched {len(gateway_readings)} production records from gateway "
@@ -644,7 +667,12 @@ async def get_production_daily(
             response = await adapter.get_production_daily(usage_point_id, start, end, use_cache=False)
             data = v5_to_2026(extract_gateway_data(response), grandeur_metier="PROD", grandeur_physique="EA", pas="P1D")
             await _persist_energy(
-                db, ProductionData, usage_point_id, extract_readings_from_response(response), DataGranularity.DAILY
+                db,
+                current_user,
+                ProductionData,
+                usage_point_id,
+                extract_readings_from_response(response),
+                DataGranularity.DAILY,
             )
             logger.info(f"[{usage_point_id}] Daily production fetched from gateway (cache disabled)")
             return APIResponse(success=True, data=data)
@@ -724,7 +752,9 @@ async def get_production_detail(
                     range_end.isoformat(),
                 )
                 gateway_readings = extract_readings_from_response(response)
-                await _persist_energy(db, ProductionData, usage_point_id, gateway_readings, DataGranularity.DETAILED)
+                await _persist_energy(
+                    db, current_user, ProductionData, usage_point_id, gateway_readings, DataGranularity.DETAILED
+                )
                 all_readings.extend(gateway_readings)
                 logger.info(
                     f"[{usage_point_id}] Fetched {len(gateway_readings)} production detail records "
@@ -750,7 +780,12 @@ async def get_production_detail(
             response = await adapter.get_production_detail(usage_point_id, start, end, use_cache=False)
             data = v5_to_2026(extract_gateway_data(response), grandeur_metier="PROD", grandeur_physique="PA")
             await _persist_energy(
-                db, ProductionData, usage_point_id, extract_readings_from_response(response), DataGranularity.DETAILED
+                db,
+                current_user,
+                ProductionData,
+                usage_point_id,
+                extract_readings_from_response(response),
+                DataGranularity.DETAILED,
             )
             logger.info(f"[{usage_point_id}] Detailed production fetched from gateway (cache disabled)")
             return APIResponse(success=True, data=data)
@@ -882,7 +917,9 @@ async def get_consumption_detail_batch(
                             chunk_end.isoformat(),
                         )
                         gateway_readings = extract_readings_from_response(response)
-                        await _persist_energy(db, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DETAILED)
+                        await _persist_energy(
+                            db, current_user, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DETAILED
+                        )
                         if not gateway_readings:
                             _backoff_chunk(backoff_key, chunk_end)
                         all_readings.extend(gateway_readings)
@@ -912,7 +949,9 @@ async def get_consumption_detail_batch(
                         use_cache=False,
                     )
                     gateway_readings = extract_readings_from_response(response)
-                    await _persist_energy(db, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DETAILED)
+                    await _persist_energy(
+                        db, current_user, ConsumptionData, usage_point_id, gateway_readings, DataGranularity.DETAILED
+                    )
                     all_readings.extend(gateway_readings)
                 except Exception as chunk_error:
                     logger.warning(
@@ -1009,7 +1048,9 @@ async def get_production_detail_batch(
                             chunk_end.isoformat(),
                         )
                         gateway_readings = extract_readings_from_response(response)
-                        await _persist_energy(db, ProductionData, usage_point_id, gateway_readings, DataGranularity.DETAILED)
+                        await _persist_energy(
+                            db, current_user, ProductionData, usage_point_id, gateway_readings, DataGranularity.DETAILED
+                        )
                         if not gateway_readings:
                             _backoff_chunk(backoff_key, chunk_end)
                         all_readings.extend(gateway_readings)
@@ -1039,7 +1080,9 @@ async def get_production_detail_batch(
                         use_cache=False,
                     )
                     gateway_readings = extract_readings_from_response(response)
-                    await _persist_energy(db, ProductionData, usage_point_id, gateway_readings, DataGranularity.DETAILED)
+                    await _persist_energy(
+                        db, current_user, ProductionData, usage_point_id, gateway_readings, DataGranularity.DETAILED
+                    )
                     all_readings.extend(gateway_readings)
                 except Exception as chunk_error:
                     logger.warning(
