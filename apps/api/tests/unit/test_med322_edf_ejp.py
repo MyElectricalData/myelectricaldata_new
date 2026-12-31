@@ -127,3 +127,14 @@ async def test_historique_complet(db: AsyncSession, aujourdhui: date, attendues:
     resultat = await edf.service().update_ejp_cache(db, today=aujourdhui)
     assert resultat["errors"] == []
     assert [bornes(r) for r in edf.requests] == attendues
+
+
+async def test_refus_repete_signale_une_seule_fois(db: AsyncSession, caplog: pytest.LogCaptureFixture) -> None:
+    """Un refus qui dure n'écrit pas un avertissement par heure ; une réussite réarme le signalement"""
+    edf = FakeEDF(refus=True)
+    service = edf.service()
+    with caplog.at_level(logging.WARNING):
+        for refus in (True, True, False, True):
+            edf.refus = refus
+            await service.update_ejp_cache(db, today=TODAY)
+    assert len([r for r in caplog.records if r.levelno == logging.WARNING]) == 2

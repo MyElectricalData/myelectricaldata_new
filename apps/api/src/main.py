@@ -33,6 +33,7 @@ from .routers import (
     roles_router,
     tempo_router,
     zen_flex_router,
+    ejp_router,
 )
 from .routers.admin_rte import router as admin_rte_router
 from .schemas import APIResponse, ErrorDetail, HealthCheckResponse
@@ -338,6 +339,7 @@ if settings.CLIENT_MODE:
     app.include_router(pdl_router)
     app.include_router(tempo_router)
     app.include_router(zen_flex_router)
+    app.include_router(ejp_router)
     app.include_router(ecowatt_router)
     app.include_router(energy_offers_router)
     app.include_router(consumption_france_router)  # France national data via gateway
@@ -354,6 +356,7 @@ else:
     app.include_router(energy_offers_router)
     app.include_router(tempo_router)
     app.include_router(zen_flex_router)
+    app.include_router(ejp_router)
     app.include_router(ecowatt_router)
     app.include_router(consumption_france_router)
     app.include_router(generation_forecast_router)

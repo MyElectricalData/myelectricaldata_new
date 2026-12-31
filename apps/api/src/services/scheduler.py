@@ -11,6 +11,7 @@ from ..config import settings
 from ..models.database import async_session_maker
 from ..models.refresh_tracker import RefreshTracker
 from .client_version_history import snapshot_day
+from .edf_ejp import edf_ejp_service
 from .edf_zen_flex import edf_zen_flex_service
 from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .rte import rte_service
@@ -241,6 +242,23 @@ async def refresh_zen_flex_cache_task() -> None:
         await asyncio.sleep(600)
 
 
+async def refresh_ejp_cache_task() -> None:
+    """Rafraîchit le calendrier EJP d'EDF, au plus une fois par heure (une requête pour la saison en cours)"""
+    while True:
+        try:
+            async with async_session_maker() as db:
+                if await should_refresh(db, 'ejp', 60):
+                    # Un refus d'EDF est signalé une seule fois par le service, et n'est redemandé qu'une heure plus tard
+                    result = await edf_ejp_service.update_ejp_cache(db)
+                    if result["created"] or result["updated"]:
+                        logger.info(f"[SCHEDULER] EJP : {result['created']} jours ajoutés, {result['updated']} corrigés")
+                    await update_refresh_time(db, 'ejp')
+        except Exception as e:
+            logger.error(f"[SCHEDULER ERROR] Failed to refresh EJP cache: {e}", exc_info=True)
+
+        await asyncio.sleep(600)
+
+
 async def snapshot_client_versions_task() -> None:
     """MED-249 : instantané du jour des versions de clients (toutes les 10 minutes, jour UTC courant seulement)"""
     while True:
@@ -265,9 +283,10 @@ def start_background_tasks() -> list["asyncio.Task[None]"]:
         asyncio.create_task(refresh_consumption_france_cache_task()),
         asyncio.create_task(refresh_generation_forecast_cache_task()),
         asyncio.create_task(refresh_zen_flex_cache_task()),
+        asyncio.create_task(refresh_ejp_cache_task()),
         asyncio.create_task(snapshot_client_versions_task()),
     ]
-    logger.info("[SCHEDULER] Background tasks started (Tempo, EcoWatt, Tempo Forecast, Consumption France, Generation Forecast, Zen Flex, versions des clients)")
+    logger.info("[SCHEDULER] Background tasks started (Tempo, EcoWatt, Tempo Forecast, Consumption France, Generation Forecast, Zen Flex, EJP, versions des clients)")
     return tasks
 
 

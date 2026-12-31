@@ -10,6 +10,7 @@ from .password_reset import PasswordResetToken
 from .energy_provider import EnergyProvider, EnergyOffer, OfferContribution, ContributionMessage
 from .tempo_day import TempoDay, TempoColor
 from .zen_flex_day import ZenFlexDay, ZenFlexDayType
+from .ejp_day import EjpDay
 from .ecowatt import EcoWatt
 from .role import Role, Permission, role_permissions
 from .refresh_tracker import RefreshTracker
@@ -49,6 +50,7 @@ __all__ = [
     "TempoForecastRecord",
     "ZenFlexDay",
     "ZenFlexDayType",
+    "EjpDay",
     "EcoWatt",
     "Role",
     "Permission",
