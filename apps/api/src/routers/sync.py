@@ -139,7 +139,7 @@ async def select_shared_pdl(
     async def run_sync() -> None:
         async with async_session_maker() as background_db:
             sync_service = SyncService(background_db)
-            sync_service.expected_shared = {usage_point_id}
+            sync_service.expected_shared = frozenset({usage_point_id})
             await sync_service.sync_pdl(usage_point_id)
 
     background_tasks.add_task(run_sync)
@@ -235,7 +235,7 @@ async def trigger_sync_pdl(
         async with async_session_maker() as background_db:
             sync_service = SyncService(background_db)
             if shared is not None:
-                sync_service.expected_shared = {usage_point_id}
+                sync_service.expected_shared = frozenset({usage_point_id})
             await sync_service.sync_pdl(usage_point_id)
 
     background_tasks.add_task(run_sync)

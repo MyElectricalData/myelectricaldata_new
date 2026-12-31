@@ -703,13 +703,13 @@ class SyncService:
     _short_retry_pass: list[dict[str, Any]] | None = None
     # PDL.id du PDL partagé en cours de synchro (MED-330) : None = aucune garde (PDL du compte, avec ou sans ligne)
     _shared_pdl_id: str | None = None
+    # PDL partagés au lancement du passage : absents de la base à leur tour, ils ont été retirés entre-temps.
+    # Un PDL du compte peut, lui, n'avoir aucune ligne locale et reste synchronisé (#234)
+    expected_shared: frozenset[str] = frozenset()
 
     def __init__(self, db: AsyncSession) -> None:
         self.db = db
         self.adapter = get_med_adapter()
-        # PDL partagés au lancement du passage : absents de la base à leur tour, ils ont été retirés entre-temps.
-        # Un PDL du compte peut, lui, n'avoir aucune ligne locale et reste synchronisé (#234)
-        self.expected_shared: set[str] = set()
 
     async def _lock_shared_pdl(self) -> None:
         """Verrouille le PDL partagé en cours jusqu'au commit, avant toute écriture à son numéro (MED-330).
@@ -1125,7 +1125,7 @@ class SyncService:
             await self.db.rollback()
             shared = {"synced": list((await self.refresh_shared_owners()).keys()), "purged": []}
         results["shared_purged"] = shared["purged"]
-        self.expected_shared = set(shared["synced"])
+        self.expected_shared = frozenset(shared["synced"])
         for usage_point_id in shared["synced"]:
             await self._sync_one(usage_point_id, results)
             if results.get("auth_refused"):
