@@ -93,12 +93,17 @@ describe('Licence des données du catalogue d’offres', () => {
     verifierLicenceAvant(pied, ...boutons)
   })
 
-  it('affiche la licence avant l’envoi de la proposition d’un nouveau fournisseur', async () => {
+  it.each([
+    { profil: 'un contributeur', moderateur: false, envoi: /Proposer le fournisseur/ },
+    { profil: 'un modérateur', moderateur: true, envoi: /Créer le fournisseur/ },
+  ])('affiche la licence avant l’envoi d’un nouveau fournisseur pour $profil', async ({ moderateur, envoi }) => {
+    droits.moderateur = moderateur
     const user = userEvent.setup()
     const { container } = renderWithProviders(<FormulaireFournisseur />)
     await user.type(await screen.findByPlaceholderText(/OHM Energie/), 'Plenitude')
-    await user.type(screen.getByLabelText(/grille|fiche des prix/i), GRILLE)
+    // La création directe d'un modérateur ne demande pas de grille tarifaire
+    if (!moderateur) await user.type(screen.getByLabelText(/grille|fiche des prix/i), GRILLE)
 
-    verifierLicenceAvant(container, screen.getByRole('button', { name: /Proposer/i }))
+    verifierLicenceAvant(container, screen.getByRole('button', { name: envoi }))
   })
 })
