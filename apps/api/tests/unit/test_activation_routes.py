@@ -89,7 +89,7 @@ async def test_puissance_max_ne_demande_rien_avant_la_mise_en_service(monkeypatc
     service.get_max_power = AsyncMock(side_effect=[([], MISSING), ([], [])])
     service.save_max_power = AsyncMock()
 
-    await enedis_client._max_power_data(MagicMock(), PRM, ANCIEN.isoformat(), TODAY.isoformat(), use_cache=True)
+    await enedis_client._max_power_data(MagicMock(), MagicMock(), PRM, ANCIEN.isoformat(), TODAY.isoformat(), use_cache=True)
 
     assert _starts(adapter.get_consumption_max_power) == [
         ACTIVATION.isoformat(),

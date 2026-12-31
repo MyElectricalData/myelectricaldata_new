@@ -12,7 +12,10 @@ the frontend can use the same API calls in both modes.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import date, datetime, timedelta
+from functools import partial
+from typing import Any
 
 from fastapi import APIRouter, Depends, Path, Query
 from sqlalchemy import select, update
@@ -51,6 +54,34 @@ def _chunk_in_backoff(key: str) -> bool:
     return until is not None
 
 
+async def _write_if_owned(
+    db: AsyncSession, user: User, usage_point_id: str, write: Callable[[], Awaitable[Any]]
+) -> None:
+    """Écrit en base ce qui vient d'être lu à la passerelle, si le PDL est toujours là (MED-325, MED-330).
+
+    Le PDL est revérifié ici, et verrouillé jusqu'au commit : un partage retiré pendant l'attente de la passerelle
+    a purgé ses données, et la synchro ne purge que les PDL encore présents, donc jamais des lignes réécrites
+    après coup. Une écriture ratée est journalisée et n'empêche pas de servir ce qui a été lu.
+    """
+    try:
+        if await verify_pdl_ownership(usage_point_id, user, db, lock=True):
+            await write()
+        else:
+            logger.info(f"[{usage_point_id}] PDL retiré pendant la lecture, rien n'est écrit en base")
+        # Même sans rien à écrire, le verrou ne doit pas tenir pendant l'appel suivant à la passerelle
+        await db.commit()
+    except Exception as e:
+        await db.rollback()
+        logger.warning(f"[{usage_point_id}] Données lues à la passerelle non écrites en base: {e}")
+        # Le rollback expire l'utilisateur, chargé par cette même session : sans relecture, le contrôle du bloc
+        # suivant échouerait (MissingGreenlet) et plus rien ne serait écrit jusqu'à la fin de la requête
+        if user in db:
+            try:
+                await db.refresh(user)
+            except Exception as refresh_error:
+                logger.warning(f"[{usage_point_id}] Utilisateur non relu après l'échec d'écriture: {refresh_error}")
+
+
 async def _persist_energy(
     db: AsyncSession,
     user: User,
@@ -63,31 +94,12 @@ async def _persist_energy(
 
     Sans cela, la page affichait des jours que la base locale n'avait pas, et l'import Energy Dashboard
     (qui lit la base) n'en voyait rien. La synchro planifiée reste la source principale : `SyncStatus`
-    n'est pas touché. Une écriture ratée est journalisée et n'empêche pas de servir les points lus.
-
-    Le PDL est revérifié ici, et verrouillé jusqu'au commit : un partage retiré pendant l'attente de la passerelle
-    a purgé ses relevés, et la synchro ne purge que les PDL encore présents, donc jamais des lignes réécrites
-    après coup (MED-325).
+    n'est pas touché.
     """
-    if not readings:
-        return
-    try:
-        if await verify_pdl_ownership(usage_point_id, user, db, lock=True):
-            await upsert_energy(db, model_class, readings, usage_point_id, granularity)
-        else:
-            logger.info(f"[{usage_point_id}] PDL retiré pendant la lecture, points non écrits en base")
-        # Même sans rien à écrire, le verrou ne doit pas tenir pendant l'appel suivant à la passerelle
-        await db.commit()
-    except Exception as e:
-        await db.rollback()
-        logger.warning(f"[{usage_point_id}] Points lus à la passerelle non écrits en base: {e}")
-        # Le rollback expire l'utilisateur, chargé par cette même session : sans relecture, le contrôle du bloc
-        # suivant échouerait (MissingGreenlet) et plus rien ne serait écrit jusqu'à la fin de la requête
-        if user in db:
-            try:
-                await db.refresh(user)
-            except Exception as refresh_error:
-                logger.warning(f"[{usage_point_id}] Utilisateur non relu après l'échec d'écriture: {refresh_error}")
+    if readings:
+        await _write_if_owned(
+            db, user, usage_point_id, lambda: upsert_energy(db, model_class, readings, usage_point_id, granularity)
+        )
 
 
 def _backoff_chunk(key: str, chunk_end: date) -> None:
@@ -225,8 +237,10 @@ async def get_contract(
         data = contract_v5_to_2026(extract_gateway_data(response))
 
         # Save to local cache
-        await local_service.save_contract(usage_point_id, data)
-        logger.info(f"[{usage_point_id}] Contract fetched from gateway and cached")
+        await _write_if_owned(
+            db, current_user, usage_point_id, lambda: local_service.save_contract(usage_point_id, data)
+        )
+        logger.info(f"[{usage_point_id}] Contract fetched from gateway")
 
         return APIResponse(success=True, data=data)
     except Exception as e:
@@ -276,8 +290,10 @@ async def get_address(
         data = address_v5_to_2026(extract_gateway_data(response))
 
         # Save to local cache
-        await local_service.save_address(usage_point_id, data)
-        logger.info(f"[{usage_point_id}] Address fetched from gateway and cached")
+        await _write_if_owned(
+            db, current_user, usage_point_id, lambda: local_service.save_address(usage_point_id, data)
+        )
+        logger.info(f"[{usage_point_id}] Address fetched from gateway")
 
         return APIResponse(success=True, data=data)
     except Exception as e:
@@ -520,7 +536,7 @@ async def get_consumption_detail(
 
 
 async def _max_power_data(
-    db: AsyncSession, usage_point_id: str, start: str, end: str, use_cache: bool
+    db: AsyncSession, user: User, usage_point_id: str, start: str, end: str, use_cache: bool
 ) -> dict:
     """Puissance max quotidienne : base locale d'abord, passerelle pour les seuls jours manquants."""
     adapter = get_med_adapter()
@@ -540,7 +556,9 @@ async def _max_power_data(
                 response = await adapter.get_consumption_max_power(
                     usage_point_id, range_start.isoformat(), range_end.isoformat()
                 )
-                await local_service.save_max_power(parse_max_power_points(response, usage_point_id))
+                records = parse_max_power_points(response, usage_point_id)
+                if records:
+                    await _write_if_owned(db, user, usage_point_id, partial(local_service.save_max_power, records))
             except Exception as e:
                 logger.warning(f"[{usage_point_id}] Max power {range_start} - {range_end} échoué: {e}")
         points, _ = await local_service.get_max_power(usage_point_id, start_date, end_date)
@@ -578,7 +596,7 @@ async def get_max_power(
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=str(e)))
 
     try:
-        data = await _max_power_data(db, usage_point_id, start, end, use_cache)
+        data = await _max_power_data(db, current_user, usage_point_id, start, end, use_cache)
         return APIResponse(success=True, data=data)
     except Exception as e:
         logger.error(f"[{usage_point_id}] Error fetching max power: {e}")
@@ -851,7 +869,7 @@ async def get_power(
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATE", message=str(e)))
 
     try:
-        data = await _max_power_data(db, usage_point_id, start, end, use_cache)
+        data = await _max_power_data(db, current_user, usage_point_id, start, end, use_cache)
         return APIResponse(success=True, data=data)
     except Exception as e:
         logger.error(f"[{usage_point_id}] Error fetching max power: {e}")
