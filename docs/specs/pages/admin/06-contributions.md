@@ -128,7 +128,7 @@ Composant partage `ChatWhatsApp` :
 ### Notification du résultat (FAIT, MED-312)
 
 - Refus de l'API (`success: false`) : notification rouge avec le message de l'API, liste relue, sélection d'un lot gardée pour réessayer
-- Lot : nombre de contributions traitées et ignorées d'après l'API (`processed`, `skipped`), pas d'après la sélection ; rouge si rien n'a été traité
+- Lot : nombre de contributions traitées, ignorées et en échec d'après l'API (`processed`, `skipped`, `errors`), pas d'après la sélection ; rouge si rien n'a été traité ou si une contribution est en échec
 
 ### Auto-refresh (FAIT)
 
@@ -168,7 +168,18 @@ Approuver, rejeter, modifier ou supprimer une contribution, seule ou en lot, la 
 - Un lot verrouille toutes ses contributions en une requête, dans l'ordre des ids, puis les traite dans l'ordre reçu. Un id illisible, inconnu ou répété est compté dans `skipped`.
 - L'attente est bornée à 5 s (`CONTRIBUTION_LOCK_WAIT_MS`), lot entier compris. Au-delà rien n'est écrit : `CONTRIBUTION_LOCKED` (approuver, rejeter, lots) ou 409 (modifier, supprimer), et la demande peut être renvoyée.
 - Les mails partent après l'écriture, verrou rendu.
-- En SQLite (client local), `FOR UPDATE` est sans effet.
+- En SQLite (client local), `FOR UPDATE` est sans effet. Un lot y ouvre sa transaction par `BEGIN IMMEDIATE`, avec la même attente de 5 s ; si la base reste occupée, il répond `CONTRIBUTION_LOCKED`.
+
+## Échec d'une contribution dans un lot (MED-314)
+
+`bulk-approve` et `bulk-reject` traitent chaque contribution sous son propre point de sauvegarde. La réponse correspond toujours à la base :
+
+- Une contribution en échec est annulée seule, sans offre créée, et reste en attente. Les autres sont écrites.
+- `processed` : contributions réellement écrites. `skipped` : toutes les autres, échecs compris.
+- `errors` : les échecs seulement (`contribution_id`, `error`), ou `null`. Le nombre de contributions ignorées (inconnues, déjà traitées, sans fournisseur) est donc `skipped` moins la taille d'`errors`.
+- Les mails ne citent que les contributions écrites et partent après le commit.
+- Un id répété n'est traité qu'une fois, même si sa première tentative échoue ; les suivantes sont ignorées.
+- Si le commit échoue, ou si une erreur emporte la transaction du lot (connexion perdue, disque plein), rien n'est écrit et aucun mail ne part : `DATABASE_ERROR`.
 
 ## Workflow moderation
 

@@ -4,8 +4,9 @@
  */
 import type { ConsumptionPoint } from './simulatorReadings'
 import { isFrenchHoliday } from './frenchHolidays'
-import { isOffpeakHourInConfig, isOffpeakTime, seasonOf, type OffpeakConfig, type OffpeakRange } from './offpeakHours'
+import { isOffpeakTime, seasonOf, type OffpeakRange } from './offpeakHours'
 import { selectEjpPeakDays, type TempoColor } from './simulatorCalendar'
+import type { OffpeakShareOf } from './simulatorOffpeak'
 import { isZenFlexOffer } from './zenFlex'
 
 /** Nombre maximal de jours de pointe par saison de l'option Pointe Mobile d'Enercoop (« jusqu'à 15 jours par an »). */
@@ -24,8 +25,8 @@ export interface SeasonalOffer {
 export interface SeasonalContext {
   /** Nom du fournisseur de l'offre, undefined si inconnu */
   providerName: string | null | undefined
-  /** Heures creuses du compteur au jour du relevé (offpeakConfigResolver) */
-  offpeakConfigAt: (day: string) => OffpeakConfig | undefined
+  /** Part de chaque relevé en heures creuses du compteur (meterOffpeakShare) */
+  offpeakShareOf: OffpeakShareOf
   colorOf: (day: string) => TempoColor | undefined
   /**
    * Jours du calendrier Tempo chargé, dès l'ouverture de la saison (seasonColorsFetchStart) : le quota de jours
@@ -172,30 +173,24 @@ export function computeSeasonalCost(
   const peakDays = seasonalPeakDays(offer, isEnercoop, [...(context.calendarDays ?? []), ...readingDays], context.colorOf)
 
   points.forEach((item) => {
-    const hour = item.hour || 0
     const kwh = item.value / 1000
-    const itemIsWinter = seasonOf(item.dateOnly) === 'winter'
-    const isOffpeak = isEnercoop
-      ? isOffpeakTime(hour, 0, enercoopOffpeakRanges(item.dateOnly))
-      : isOffpeakHourInConfig(hour, context.offpeakConfigAt(item.dateOnly))
-
-    if (isPeakPriced(isEnercoop, peakDays.has(item.dateOnly), isOffpeak)) {
+    const isPeakDay = peakDays.has(item.dateOnly)
+    // Jour de pointe au prix de pointe en entier (hors Enercoop) : aucun partage HC / HP
+    if (isPeakDay && !isEnercoop) {
       peakDayKwh += kwh
-    } else {
-      if (isOffpeak) {
-        if (itemIsWinter) {
-          hcWinterKwh += kwh
-        } else {
-          hcSummerKwh += kwh
-        }
-      } else {
-        if (itemIsWinter) {
-          hpWinterKwh += kwh
-        } else {
-          hpSummerKwh += kwh
-        }
-      }
+      return
     }
+    const offpeakShare = isEnercoop
+      ? Number(isOffpeakTime(item.hour || 0, 0, enercoopOffpeakRanges(item.dateOnly)))
+      : context.offpeakShareOf(item)
+    const hcKwh = kwh * offpeakShare
+    const hpKwh = kwh - hcKwh
+    const itemIsWinter = seasonOf(item.dateOnly) === 'winter'
+    if (itemIsWinter) hcWinterKwh += hcKwh
+    else hcSummerKwh += hcKwh
+    if (isPeakPriced(isEnercoop, isPeakDay, false)) peakDayKwh += hpKwh
+    else if (itemIsWinter) hpWinterKwh += hpKwh
+    else hpSummerKwh += hpKwh
   })
 
   const winterCost = (hcWinterKwh * (offer.hc_price_winter ?? 0)) + (hpWinterKwh * (offer.hp_price_winter ?? 0))
