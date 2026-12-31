@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .analysis_period import analysis_year_window, load_analysis_period
+from .ejp_rule import EjpRanges, is_ejp
 from .offer_rules import apply_offer_rule, offer_rule_of
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
@@ -21,6 +22,7 @@ from .tariff import (
     effective_option,
     hp_hc_window_start,
     is_tempo,
+    is_unknown_day,
     is_zen_flex_offer,
     parse_full_offpeak_days,
     parse_offpeak_ranges,
@@ -150,6 +152,8 @@ class BaseExporter(ABC):
         - Offre choisie avec une règle de fournisseur (week-end, jours fériés, heures creuses fixées par l'offre) :
           plages du jour de offer_rules.OfferRanges, comme la page Euro (MED-311). Sans offre choisie, aucun
           fournisseur n'est connu : l'option du PDL et ses plages.
+        - EJP (offre choisie ou option du PDL) : heures normales et de pointe du calendrier d'EDF (ejp_rule.EjpRanges),
+          jamais les heures creuses, saisons ou jours cochés du compteur (issue #299).
 
         Returns:
             Tuple (profil tarifaire, plages HC en minutes, subscribed_power_kva)
@@ -232,13 +236,19 @@ class BaseExporter(ABC):
             if offer:
                 rule = offer_rule_of(offer.offer_type, offer.name, getattr(offer, "provider_name", None))
                 profile, offpeak_ranges = apply_offer_rule(rule, profile, offpeak_ranges)
+            if is_ejp(pricing_option):
+                from ..edf_ejp import load_ejp_calendar
+
+                offpeak_ranges = EjpRanges(await load_ejp_calendar(db), offpeak_ranges, profile)
+                profile = tariff_profile(pricing_option)
         return profile, offpeak_ranges, subscribed_power
 
     async def _get_hp_hc_summary(self, db: AsyncSession, pdl: str, today: date) -> dict[str, float] | None:
         """Totaux HP/HC (kWh) d'hier, de la semaine, du mois et de l'année d'un PDL
 
         None pour un contrat BASE, sans plage HC (ni week-end creux, ni jour entièrement creux), ou sans donnée détaillée
-        (30 min) : la ventilation HP/HC n'est pas calculable à partir des seuls totaux journaliers.
+        (30 min) : la ventilation HP/HC n'est pas calculable à partir des seuls totaux journaliers. None aussi en EJP
+        tant qu'un jour de la période manque au calendrier : un total partiel passerait pour complet.
         """
         from ...models.client_mode import ConsumptionData, DataGranularity
 
@@ -264,6 +274,13 @@ class BaseExporter(ABC):
         )
         detailed = result.all()
         if not detailed:
+            return None
+        unknown = sorted({row.date for row in detailed if is_unknown_day(offpeak_ranges, row.date)})
+        if unknown:
+            logger.warning(
+                f"[EXPORT] PDL {pdl} : {len(unknown)} jours absents du calendrier EJP depuis le {unknown[0]}, "
+                "totaux heures normales et de pointe non publiés"
+            )
             return None
         return summarize_hp_hc_kwh(
             detailed,

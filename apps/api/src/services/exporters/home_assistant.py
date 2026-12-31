@@ -60,6 +60,7 @@ from ..regulated_tariff import (
 )
 from .analysis_period import analysis_previous_window, analysis_year_window, load_analysis_period
 from .base import BaseExporter
+from .ejp_rule import EjpRanges, is_ejp
 from .offer_rules import (
     OfferRanges,
     OfferRule,
@@ -76,6 +77,7 @@ from .tariff import (
     interval_minutes,
     interval_wh,
     is_offpeak,
+    is_unknown_day,
     is_zen_flex_offer,
     offpeak_fraction,
     offpeak_slot_fraction,
@@ -196,6 +198,7 @@ def _day_price(
       jour de pointe, prix des heures creuses pour tout un jour réduit (FlexiWatt 2 saisons)
     - offre de week-end : samedi, dimanche et, selon le fournisseur, jour férié au prix de week-end, ou à défaut au
       prix de base ou des heures creuses. Ce jour est entièrement creux : hp_price_weekend n'est jamais lu
+    - EJP : prix des heures normales pour la série hc, de la pointe pour la série hp
     - autres offres : prix unique de la série
     """
     option = (offer.offer_type or "").strip().upper()
@@ -213,6 +216,8 @@ def _day_price(
         price = getattr(offer, f"{tariff_tag}_price_{season_of(day)}", None)
         if peak and tariff_tag == "hp":
             price = offer.peak_day_price
+    elif is_ejp(option):
+        price = {"hc": offer.ejp_normal, "hp": offer.ejp_peak}.get(tariff_tag)
     else:
         rule = rule or offer_rule_of(option, offer.name, None)
         if rule and rule.is_reduced(day):
@@ -1896,6 +1901,8 @@ class HomeAssistantExporter(BaseExporter):
         daily_tempo_cost: dict[date, tuple[float, float]] = {}
 
         for day_date, intervals in detailed_by_day.items():
+            # Jour absent du calendrier EJP : ni heures normales ni pointe, donc ni ventilation ni coût
+            unknown_split = is_unknown_day(offpeak_ranges, day_date)
             hp_wh = 0
             hc_wh = 0
             # Pas déduit des horaires du jour, sur les seuls relevés qui ne déclarent pas le leur : repli
@@ -1942,8 +1949,9 @@ class HomeAssistantExporter(BaseExporter):
                     max_power_kw = power_kw
                     max_time = interval_start
 
-            daily_hp[day_date] = int(hp_wh)
-            daily_hc[day_date] = int(hc_wh)
+            if not unknown_split:
+                daily_hp[day_date] = int(hp_wh)
+                daily_hc[day_date] = int(hc_wh)
             if tempo_known:
                 daily_tempo_cost[day_date] = (cost_hc_eur, cost_hp_eur)
             # Repli sur la courbe : un jour avec PMA est écrasé juste après
@@ -2440,12 +2448,16 @@ class HomeAssistantExporter(BaseExporter):
         grille en vigueur ce jour-là (MED-284), à défaut l'offre choisie. Une offre à prix unique donne ce prix à
         toutes les séries du PDL (hc / hp, six couleurs) quand l'option garde sa ventilation (issue #294). {} si l'offre
         choisie (Zen Flex, Pointe Mobile) n'a pas de prix pour ce jour, calendrier absent : un prix de repli serait faux.
+        De même pour un PDL en EJP dont le jour est inconnu, ou sans offre EJP chiffrée ni prix saisis.
         """
         from ...models.energy_provider import EnergyOffer
         from ...models.pdl import PDL
 
         day = day or date.today() - timedelta(days=1)
-        profile, _, subscribed_power_kva = await self._get_pdl_contract_info(db, pdl)
+        profile, ranges, subscribed_power_kva = await self._get_pdl_contract_info(db, pdl)
+        if is_unknown_day(ranges, day):
+            # Heures normales ou pointe (2,4 fois plus chère) : pas de coût tant que le calendrier EJP manque
+            return {}
 
         # 1. Vérifier si le PDL a une offre sélectionnée
         pdl_result = await db.execute(
@@ -2513,7 +2525,9 @@ class HomeAssistantExporter(BaseExporter):
                     await db.execute(tarif_bleu_fallback_query(pricing_option, subscribed_power_kva))
                 ).scalars().first()
             if offer_row:
-                if profile.family == "HC_HP":
+                if isinstance(ranges, EjpRanges):
+                    prices = {tag: price for tag in ("hc", "hp") if (price := _day_price(offer_row, tag, day))}
+                elif profile.family == "HC_HP":
                     if getattr(offer_row, "hc_price", None):
                         prices["hc"] = float(offer_row.hc_price)
                     if getattr(offer_row, "hp_price", None):
@@ -2532,8 +2546,8 @@ class HomeAssistantExporter(BaseExporter):
             elif cfg_base > 0:
                 prices["base"] = cfg_base
 
-        # 5. Valeurs par défaut réglementées si toujours rien
-        if not prices:
+        # 5. Valeurs par défaut réglementées si toujours rien, sauf en EJP : celles des heures creuses seraient fausses
+        if not prices and not isinstance(ranges, EjpRanges):
             if profile.family == "TEMPO":
                 prices, _ = await self._get_catalogue_tempo_prices(db, subscribed_power_kva, tariff_at)
             elif profile.family == "HC_HP":
@@ -2720,7 +2734,7 @@ class HomeAssistantExporter(BaseExporter):
         d'hier, Tempo (capteur global seul) seulement avec la couleur et le détail horaire d'hier.
         """
         device = self._get_device_linky(pdl)
-        profile, _, _ = await self._get_pdl_contract_info(db, pdl)
+        profile, ranges, _ = await self._get_pdl_contract_info(db, pdl)
         today = date.today()
         yesterday = today - timedelta(days=1)
         prices = await self._get_pdl_prices(db, pdl, yesterday)
@@ -2753,6 +2767,11 @@ class HomeAssistantExporter(BaseExporter):
                 yesterday_cost_by_tariff["hp"] = round(yesterday_hp_kwh * prices.get("hp", 0.0), 2)
                 yesterday_cost_by_tariff["hc"] = round(yesterday_hc_kwh * prices.get("hc", 0.0), 2)
                 yesterday_cost = round(yesterday_cost_by_tariff["hp"] + yesterday_cost_by_tariff["hc"], 2)
+            elif isinstance(ranges, EjpRanges):
+                # Sans courbe : un jour sans aucune heure de pointe est tout entier au prix normal. Avec de la pointe,
+                # pas de coût : le total au prix de pointe serait faux de plus du double
+                if not ranges.has_peak(yesterday) and prices.get("hc"):
+                    yesterday_cost = round(yesterday_kwh * prices["hc"], 2)
             else:
                 # Sans ventilation HP/HC : total au prix HP, signalé comme estimé, sans capteurs par tarif
                 yesterday_cost = round(yesterday_kwh * prices.get("hp", prices.get("base", 0.0)), 2)
@@ -4934,7 +4953,9 @@ class HomeAssistantExporter(BaseExporter):
           arrêté avant le premier relevé n'est pas traité ici : l'effacement reste entier ;
         - Zen Flex par type de jour : jour du premier relevé absent du calendrier. Un relevé d'avant l'offre
           (compté en Éco) ou un trou plus tard n'en font pas partie : l'import écrit alors une partie des heures,
-          qui compteraient deux fois à côté d'un historique conservé.
+          qui compteraient deux fois à côté d'un historique conservé ;
+        - EJP : jour du premier relevé inconnu, ou calendrier vide et au moins un relevé d'hiver. L'import s'arrêterait
+          au premier hiver, après avoir effacé la suite.
         """
         from ...models.client_mode import ConsumptionData
         from ...models.tempo_day import TempoDay
@@ -4942,9 +4963,15 @@ class HomeAssistantExporter(BaseExporter):
         tempo_pdls: set[str] = set()
         waiting: set[str] = set()
         for pdl in usage_point_ids:
-            profile, _, _ = await self._get_pdl_contract_info(db, pdl)
+            profile, ranges, _ = await self._get_pdl_contract_info(db, pdl)
             if profile.family == "TEMPO":
                 tempo_pdls.add(pdl)
+            elif isinstance(ranges, EjpRanges):
+                days = (
+                    await db.execute(select(ConsumptionData.date).where(ConsumptionData.usage_point_id == pdl).distinct())
+                ).scalars().all()
+                if days and (ranges.is_pending(min(days)) or (not ranges.calendar and any(map(ranges.is_pending, days)))):
+                    waiting.add(pdl)
             elif self._zen_flex_by_day_type(profile):
                 first = (
                     await db.execute(select(func.min(ConsumptionData.date)).where(ConsumptionData.usage_point_id == pdl))
@@ -4973,8 +5000,8 @@ class HomeAssistantExporter(BaseExporter):
         """Efface les statistiques du préfixe avant un import complet, sauf la consommation et le coût des PDL
         de not_rewritten : l'import ne les réécrit pas, les effacer en détruirait l'historique
 
-        not_rewritten : PDL production seule (#234) et PDL sans calendrier Tempo ou Zen Flex (MED-286). Sans
-        aucun des deux, c'est l'effacement du préfixe entier.
+        not_rewritten : PDL production seule (#234) et PDL sans calendrier Tempo, Zen Flex ou EJP (MED-286).
+        Sans         aucun des deux, c'est l'effacement du préfixe entier.
         """
         if not not_rewritten:
             return await self.clear_statistics()
@@ -5764,6 +5791,11 @@ class HomeAssistantExporter(BaseExporter):
             None pour un jour absent du calendrier depuis : pas encore synchronisé, l'export s'y arrête"""
             return zen_flex_days.get(day) or (ZenFlexDayType.ECO if day < ZEN_FLEX_OFFER_START else None)
 
+        # 3 ter. EJP : jours dont la répartition n'est pas connue. D'avant le calendrier d'EDF, ils sont sautés ; ensuite,
+        # l'export s'y arrête, comme pour une couleur Tempo pas encore publiée
+        ejp_ranges = contract_ranges if isinstance(contract_ranges, EjpRanges) else None
+        ejp_lost: set[date] = set()
+
         # 4. Initialize stats buckets based on pricing option
         stats_by_tariff: dict[str, list[dict[str, Any]]] = {}
         cumulative_by_tariff: dict[str, float] = {}
@@ -5805,6 +5837,12 @@ class HomeAssistantExporter(BaseExporter):
 
         # Granularité propre à chaque relevé : courbe et quotidien se côtoient dans la même fenêtre (MED-277)
         for record, use_detailed, spread_hours, spread_wh in records:
+            if ejp_ranges is not None and ejp_ranges.is_unknown(record.date):
+                if not ejp_ranges.is_pending(record.date):
+                    ejp_lost.add(record.date)
+                elif unknown_color_from is None or (record.date, 0) < unknown_color_from:
+                    unknown_color_from = (record.date, 0)
+                continue
             if use_detailed:
                 value_wh = self._record_wh(record, True) if record.value else 0
             else:
@@ -5915,9 +5953,19 @@ class HomeAssistantExporter(BaseExporter):
                 f"{pdl} : {len(holes)} jours absents du calendrier Tempo ({', '.join(holes[:5])}"
                 f"{'…' if len(holes) > 5 else ''}), comptés en bleu"
             )
+        if ejp_lost:
+            self._warn(
+                f"{pdl} : {len(ejp_lost)} jours d'hiver d'avant novembre 2019 ({min(ejp_lost)} au {max(ejp_lost)}) non "
+                "exportés, EDF ne publie pas leurs jours EJP"
+            )
         if unknown_color_from is not None:
             sorted_keys = [k for k in sorted_keys if (k[1], k[2]) < unknown_color_from]
-            if zen_flex_by_day_type:
+            if ejp_ranges is not None:
+                self._warn(
+                    f"{pdl} : {unknown_color_from[0]} ou sa veille absent du calendrier EJP, export de la consommation et "
+                    "du coût arrêté avant ce jour (reprise au prochain import, une fois le calendrier synchronisé)"
+                )
+            elif zen_flex_by_day_type:
                 self._warn(
                     f"{pdl} : {unknown_color_from[0]} absent du calendrier Zen Flex, export de la consommation "
                     "arrêté avant ce jour (reprise au prochain import)"

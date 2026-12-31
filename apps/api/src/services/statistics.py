@@ -22,7 +22,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..models.client_mode import ConsumptionData, DataGranularity, MaxPowerData, ProductionData
 from ..models.tempo_day import TempoDay
-from .exporters.tariff import declared_interval_minutes, infer_interval_minutes, interval_minutes, offpeak_slot_fraction
+from .exporters.tariff import (
+    declared_interval_minutes,
+    infer_interval_minutes,
+    interval_minutes,
+    is_unknown_day,
+    offpeak_slot_fraction,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -372,6 +378,8 @@ class StatisticsService:
         total = 0.0
         hc_total = 0.0
         for row in rows:
+            if is_unknown_day(offpeak_ranges, row.date):
+                continue  # Ni creux ni plein : le ranger en HP le chiffrerait en pointe EJP
             minutes = interval_minutes(row.raw_data)
             fraction = offpeak_slot_fraction(row.date, row.interval_start, offpeak_ranges, weekend_offpeak, minutes, full_days) or 0.0
             total += row.value

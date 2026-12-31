@@ -24,7 +24,7 @@ import hashlib
 import json
 import logging
 import math
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Collection
 from itertools import groupby
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -34,11 +34,13 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .base import BaseExporter
+from .ejp_rule import EjpRanges
 from .offer_rules import OfferRanges
 from .tariff import (
     TariffProfile,
     declared_interval_minutes,
     infer_interval_minutes,
+    is_unknown_day,
     offpeak_slot_fraction,
     slot_wh,
 )
@@ -53,6 +55,9 @@ BATCH_PAUSE_SECONDS = 0.25
 CURSOR_MARGIN = timedelta(minutes=5)
 # Key of export_state set by every successful pass since the offer rules (MED-311), cf. known_before_offer_rules
 OFFER_RULES_KEY = "offer_rules"
+# Same for the EJP rule (issue #299), and days left out of electricity_hchp per PDL, missing from the EJP calendar
+EJP_RULE_KEY = "ejp_rule"
+EJP_PENDING_KEY = "ejp_pending"
 # Relecture VictoriaMetrics (MED-259) : fenêtre commune au listage (start) et aux
 # rollups PromQL. Sans elle, le listage ne rend que les noms vus depuis la veille
 # et la requête instantanée ne voit pas un point de plusieurs jours. 30 ans couvrent
@@ -115,7 +120,10 @@ def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> s
 
     An offer with its own rule (OfferRanges, MED-311) adds a key, and ONLY such an offer: a payload changed for
     everyone would send every history again. Hours fixed by the offer do not depend on the meter.
+    EJP: one constant key. A day added to its calendar must not send the whole history again (cf. EJP_PENDING_KEY).
     """
+    if isinstance(ranges, EjpRanges):
+        return hashlib.sha256(b"ejp").hexdigest()[:16]
     if isinstance(ranges, OfferRanges):
         rule = json.dumps(dataclasses.asdict(ranges.rule), sort_keys=True)
         meter = "" if ranges.rule.fixed_hours else hchp_fingerprint(profile, ranges.weekday)
@@ -139,17 +147,35 @@ def known_before_offer_rules(
     The user chose to correct what comes next only: on VictoriaMetrics every old point sent again is a duplicate.
     True when the state has the fingerprint this PDL had before its offer rule. Only for a state written before the
     update (no OFFER_RULES_KEY): later, the same fingerprint means a real change of offer, whose history is sent again.
+    Same choice for the EJP rule, with its own key.
     """
     return (
-        isinstance(ranges, OfferRanges)
+        isinstance(ranges, (OfferRanges, EjpRanges))
         and isinstance(export_state, dict)
-        and not export_state.get(OFFER_RULES_KEY)
+        and not export_state.get(EJP_RULE_KEY if isinstance(ranges, EjpRanges) else OFFER_RULES_KEY)
         and f"{pdl}:hchp:{hchp_fingerprint(ranges.meter_profile, ranges.meter)}" in known_series
     )
 
 
 class VictoriaMetricsWriteError(Exception):
     """The target answered but refused the test write"""
+
+
+def _pending_ejp_days(export_state: Any, pdl: str) -> set[date]:
+    """Days of EJP_PENDING_KEY for this PDL"""
+    pending = export_state.get(EJP_PENDING_KEY) if isinstance(export_state, dict) else None
+    return {date.fromisoformat(day) for day in (pending.get(pdl) or [])} if isinstance(pending, dict) else set()
+
+
+def _day_runs(days: Collection[date]) -> list[tuple[date, date]]:
+    """Consecutive days grouped into (first, last) periods"""
+    runs: list[tuple[date, date]] = []
+    for day in sorted(days):
+        if runs and day - runs[-1][1] == timedelta(days=1):
+            runs[-1] = (runs[-1][0], day)
+        else:
+            runs.append((day, day))
+    return runs
 
 
 def _month_bounds(day: date) -> tuple[date, date]:
@@ -430,6 +456,7 @@ class VictoriaMetricsExporter(BaseExporter):
         now_ns = int(datetime.now().timestamp() * 1e9)
         raw_ok = True
         enabled_series: list[str] = []
+        ejp_pending: dict[str, list[str]] = {}
 
         # Global exports (not PDL-specific)
         if self.export_ecowatt_enabled:
@@ -481,9 +508,24 @@ class VictoriaMetricsExporter(BaseExporter):
                         enabled_series.append(key)
                         known = key in known_series or known_before_offer_rules(export_state, known_series, pdl, tariff[1])
                         since = cursor if known else None
-                        async for chunk in self._iter_hchp_lines(db, pdl, *tariff, since=since):
+                        # Days missing from the EJP calendar at a previous pass: sent whole, once, when they are known
+                        pending = _pending_ejp_days(export_state, pdl) if since else set()
+                        for start, end in _day_runs({day for day in pending if not is_unknown_day(tariff[1], day)}):
+                            async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end):
+                                lines.extend(chunk)
+                                results["hchp"] += len(chunk)
+                        skipped = {day for day in pending if is_unknown_day(tariff[1], day)}
+                        async for chunk in self._iter_hchp_lines(
+                            db, pdl, *tariff, since=since, exclude=pending, skipped=skipped
+                        ):
                             lines.extend(chunk)
                             results["hchp"] += len(chunk)
+                        if skipped:
+                            ejp_pending[pdl] = sorted(day.isoformat() for day in skipped)
+                            logger.warning(
+                                f"[VM] {pdl}: {len(skipped)} days missing from the EJP calendar left out of electricity_hchp "
+                                f"({min(skipped)} -> {max(skipped)}), sent once they are known"
+                            )
                 except Exception as e:
                     raw_ok = False
                     logger.error(f"[VM] HC/HP export failed for {pdl}: {e}")
@@ -533,6 +575,8 @@ class VictoriaMetricsExporter(BaseExporter):
                 "cursor": (started_at - CURSOR_MARGIN).isoformat(),
                 "series": sorted(enabled_series),
                 OFFER_RULES_KEY: True,
+                EJP_RULE_KEY: True,
+                **({EJP_PENDING_KEY: ejp_pending} if ejp_pending else {}),
             }
 
         logger.info(
@@ -784,6 +828,8 @@ class VictoriaMetricsExporter(BaseExporter):
         since: datetime | None = None,
         start: date | None = None,
         end: date | None = None,
+        exclude: Collection[date] = (),
+        skipped: set[date] | None = None,
     ) -> AsyncIterator[list[str]]:
         """electricity_hchp lines: one point per curve slot, at the timestamp of the raw detailed point
 
@@ -797,6 +843,7 @@ class VictoriaMetricsExporter(BaseExporter):
 
         since: only the slots written since this instant, but the step is still inferred from every slot of
         their days (a lone slot of an hourly curve would otherwise fall back to 30 min).
+        exclude: days not sent. skipped: receives the days the EJP calendar can still bring, left out.
         """
         from ...models.client_mode import ConsumptionData
 
@@ -805,6 +852,10 @@ class VictoriaMetricsExporter(BaseExporter):
         ):
             chunk = []
             for day, interval_start, value, minutes in slots:
+                if day in exclude:
+                    continue
+                if skipped is not None and isinstance(ranges, EjpRanges) and ranges.is_pending(day):
+                    skipped.add(day)
                 fraction = offpeak_slot_fraction(
                     day, interval_start, ranges, profile.weekend_offpeak, minutes, profile.full_offpeak_days
                 )
