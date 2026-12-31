@@ -52,26 +52,31 @@ def test_jours_attendus() -> None:
 
 
 @pytest.mark.parametrize(
-    "option,offer_type,active,ha_export,expected",
+    "option,offer_type,active,export,expected",
     [
-        ("EJP", None, True, False, True),
-        ("BASE", "EJP", True, False, True),
-        ("EJP", "HC_HP", True, False, False),
-        ("HC_HP", None, True, True, False),
-        ("EJP", None, False, False, False),
-        # Inactif mais encore exporté vers Home Assistant : sans calendrier, son export resterait arrêté (MED-286)
-        ("EJP", None, False, True, True),
+        ("EJP", None, True, None, True),
+        ("BASE", "EJP", True, None, True),
+        ("EJP", "HC_HP", True, None, False),
+        ("HC_HP", None, True, ExportType.HOME_ASSISTANT, False),
+        ("EJP", None, False, None, False),
+        # Inactif mais encore exporté : sans calendrier, son export resterait arrêté (MED-286)
+        ("EJP", None, False, ExportType.HOME_ASSISTANT, True),
+        ("EJP", None, False, ExportType.MQTT, True),
+        ("EJP", None, False, ExportType.VICTORIAMETRICS, True),
+        ("HC_HP", None, False, ExportType.VICTORIAMETRICS, False),
     ],
 )
-async def test_besoin(sessions: Sessions, option: str, offer_type: str | None, active: bool, ha_export: bool, expected: bool) -> None:
+async def test_besoin(
+    sessions: Sessions, option: str, offer_type: str | None, active: bool, export: ExportType | None, expected: bool
+) -> None:
     async with sessions() as db:
         db.add(User(id="u", email="u@example.invalid", hashed_password="x", client_id="c", client_secret="s"))
         db.add(EnergyProvider(id="edf", name="EDF"))
         db.add(EnergyOffer(id="o", provider_id="edf", name="Offre", offer_type=offer_type or "BASE", subscription_price=1))
         db.add(PDL(usage_point_id="12345678901234", user_id="u", is_active=active, pricing_option=option,
                    selected_offer_id="o" if offer_type else None))
-        if ha_export:
-            db.add(ExportConfig(name="ha", export_type=ExportType.HOME_ASSISTANT, is_enabled=True,
+        if export:
+            db.add(ExportConfig(name="export", export_type=export, is_enabled=True,
                                 config={"export_zen_flex": False}, usage_point_ids=["12345678901234"]))
         await db.commit()
         assert await calendar_demand.ejp_needed(db) is expected

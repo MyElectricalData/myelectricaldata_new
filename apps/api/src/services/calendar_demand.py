@@ -89,8 +89,11 @@ async def _active_pdl_offers(db: AsyncSession) -> list[tuple[str | None, str | N
     ]
 
 
-async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: CalendarKind) -> bool:
-    """Un export Home Assistant activé lit-il un PDL en Tempo (en Zen Flex, en EJP), même inactif ? (MED-286)
+async def _calendar_pdl_exported(db: AsyncSession, kind: CalendarKind) -> bool:
+    """Un export activé lit-il un PDL en Tempo (en Zen Flex, en EJP), même inactif ? (MED-286)
+
+    Exports Home Assistant seuls pour Tempo et Zen Flex : les autres lecteurs sont traités par tempo_needed et
+    zen_flex_needed. Pour l'EJP, MQTT et VictoriaMetrics aussi : ils publient ses heures normales et de pointe.
 
     Sans couleur ni type de jour connu, l'export d'un tel PDL s'arrête : sans cette règle, un PDL inactif
     encore exporté resterait bloqué. Mêmes PDL que l'export planifié (ceux de la config, sinon ceux qui ont
@@ -99,13 +102,17 @@ async def _calendar_pdl_exported_to_home_assistant(db: AsyncSession, kind: Calen
     choisie seule.
     """
     rows = (await db.execute(
-        select(ExportConfig.config, ExportConfig.usage_point_ids)
-        .where(ExportConfig.is_enabled.is_(True), ExportConfig.export_type == ExportType.HOME_ASSISTANT)
+        select(ExportConfig.export_type, ExportConfig.config, ExportConfig.usage_point_ids)
+        .where(ExportConfig.is_enabled.is_(True))
     )).all()
     selections = [
         usage_point_ids
-        for config, usage_point_ids in rows
-        if (config or {}).get("mqtt_enabled", True) or (config or {}).get("energy_enabled", True)
+        for export_type, config, usage_point_ids in rows
+        if (
+            (config or {}).get("mqtt_enabled", True) or (config or {}).get("energy_enabled", True)
+            if export_type == ExportType.HOME_ASSISTANT
+            else kind == "ejp"
+        )
     ]
     if not selections:
         return False
@@ -163,7 +170,7 @@ async def tempo_needed(db: AsyncSession) -> bool:
         select(PDL.id).where(PDL.is_active.is_(True), PDL.selected_offer_id.in_(mobile_peak)).limit(1)
     )).first():
         return True
-    return await _calendar_pdl_exported_to_home_assistant(db, "tempo")
+    return await _calendar_pdl_exported(db, "tempo")
 
 
 async def zen_flex_needed(db: AsyncSession) -> bool:
@@ -177,14 +184,14 @@ async def zen_flex_needed(db: AsyncSession) -> bool:
     # Prix d'un PDL en Zen Flex : l'exporteur se fie à l'offre choisie, quelle que soit l'option
     if any(is_zen_flex_offer(offer_type, name) for _, offer_type, name in await _active_pdl_offers(db)):
         return True
-    return await _calendar_pdl_exported_to_home_assistant(db, "zen_flex")
+    return await _calendar_pdl_exported(db, "zen_flex")
 
 
 async def ejp_needed(db: AsyncSession) -> bool:
     """Un lecteur planifié lit-il le calendrier EJP ? Seuls les PDL en EJP s'en servent (répartition et coûts)"""
     if any(is_ejp(option) for option, _, _ in await _active_pdl_offers(db)):
         return True
-    return await _calendar_pdl_exported_to_home_assistant(db, "ejp")
+    return await _calendar_pdl_exported(db, "ejp")
 
 
 async def ejp_up_to_date(db: AsyncSession, today: date) -> bool:
