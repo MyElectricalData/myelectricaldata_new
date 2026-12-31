@@ -623,11 +623,14 @@ Après chaque import, le client compare la base locale et Home Assistant, du pre
 jusqu'à hier, pour chaque PDL, consommation et production séparément. La page **Home Assistant** affiche le dernier
 constat, même après un export planifié : un encadré s'il y a des jours à traiter, une ligne à déplier s'il n'y a que des
 jours expliqués. Il n'a pas de bouton Fermer : l'import suivant le met à jour, ou le retire s'il n'y a plus rien à signaler.
+Changer l'adresse de Home Assistant ou le préfixe des statistiques le retire aussi : il ne dit rien de la nouvelle
+destination, que le prochain import vérifiera. Export Énergie désactivé, seul s'affiche le constat d'un import lancé à la
+main, jusqu'au rechargement de la page, et le statut n'en tient pas compte.
 
 | Message | Ce qui se passe | Que faire | Statut |
 | --- | --- | --- | --- |
 | Il manque des jours | Absents de la base locale et de Home Assistant | Laisser la synchronisation les récupérer | Incomplet |
-| En base mais absents de Home Assistant | Arrivés après l'import de jours plus récents | Lancer un import **Complet** | Incomplet |
+| En base mais absents de Home Assistant | Arrivés après l'import de jours plus récents, ou production apparue après coup | Lancer un import **Complet** | Incomplet |
 | En base mais pas enregistrés par Home Assistant | Home Assistant a refusé une partie de l'import | Relancer un import, puis lire les journaux du client si le message revient | Incomplet |
 | En attente chez Enedis | Trois derniers jours, pas encore publiés | Rien | Succès |
 | Sans mesure chez Enedis | Enedis a confirmé qu'il n'a rien pour ce jour | Rien | Succès |
@@ -641,6 +644,8 @@ seraient perdus. S'il manque encore des jours en base, attendez la synchronisati
 
 - un jour compte comme présent dès qu'une heure se trouve dans une série du PDL, même d'un ancien découpage : un jour
   importé en partie n'est pas signalé, les coûts manquants non plus ;
+- tant qu'un jour ancien en base manque dans Home Assistant, chaque import relit toute la base locale pour ce
+  contrôle, ce qui le ralentit (quelques secondes par PDL avec 3 ans de courbe) ; un import Complet y met fin ;
 - la production n'est contrôlée que pour un PDL qui en a, la consommation que pour un PDL qui n'est pas en production
   seule ;
 - si l'historique de Home Assistant ou la base locale ne peut pas être relu, l'import se fait quand même, avec le statut

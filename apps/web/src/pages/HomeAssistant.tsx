@@ -560,6 +560,16 @@ export default function HomeAssistant() {
     }
   }
 
+  // Le serveur retire le constat quand l'adresse de Home Assistant ou le préfixe change (MED-328)
+  const reloadDayReport = async (id: string) => {
+    try {
+      const response = await exportApi.getConfig(id)
+      if (response.data) setDayReport((response.data.config as HomeAssistantConfig).day_report ?? null)
+    } catch {
+      // Relecture impossible : le constat affiché reste, le prochain chargement de la page tranchera
+    }
+  }
+
   // Mutations
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -624,6 +634,7 @@ export default function HomeAssistant() {
       setSavedZenFlexDayTypes(sent.zenFlexDayTypes)
       queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
+      if (existingConfig) reloadDayReport(existingConfig.id)
     },
     onError: (error: Error) => {
       toast.error(`Erreur: ${error.message}`)

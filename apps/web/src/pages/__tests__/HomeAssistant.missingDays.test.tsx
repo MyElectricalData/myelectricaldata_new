@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { exportApi } from '@/api/export'
 import type { ExportConfig, ExportRunCompleteEvent } from '@/api/export'
@@ -14,6 +14,7 @@ vi.mock('@/api/export', () => ({
     runExportWithProgress: vi.fn(),
     importHAStatisticsWithProgress: vi.fn(),
     dismissSeriesChange: vi.fn(),
+    updateConfig: vi.fn(),
   },
 }))
 vi.mock('@/api/pdl', () => ({ pdlApi: { list: vi.fn().mockResolvedValue({ success: true, data: [] }) } }))
@@ -152,6 +153,19 @@ describe('Jours manquants du panneau Énergie', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument()
     fireEvent.click(bouton)
     expect(screen.getByRole('status')).toHaveTextContent(nouveau.warnings[0])
+  })
+
+  it('relit le constat après un enregistrement : une autre destination n’a pas l’alerte de l’ancienne', async () => {
+    vi.mocked(exportApi.updateConfig).mockResolvedValue(
+      ok({ id: config.id, name: config.name, export_type: config.export_type, is_enabled: true, message: 'Enregistré' }),
+    )
+    afficherPage()
+    expect(await screen.findByRole('status')).toHaveTextContent(ancien.warnings[0])
+    // Le serveur a retiré le constat : l'adresse ou le préfixe a changé
+    vi.mocked(exportApi.getConfig).mockResolvedValue(ok(config))
+    fireEvent.click(screen.getByRole('button', { name: 'Configurer' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   })
 
   it('retire le constat précédent quand le nouvel import ne signale plus aucun jour', async () => {
