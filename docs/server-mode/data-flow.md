@@ -365,7 +365,6 @@ apps/api/
 │
 ├─ scripts/
 │  ├─ seed_edf_offers.py
-│  ├─ import_github_offers.py
 │  └─ generate_demo_account.py
 │
 ├─ migrations/           <- Alembic DB migrations

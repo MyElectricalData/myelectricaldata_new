@@ -1,5 +1,11 @@
 # Changelog
 
+## [2.74.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.73.1...2.74.0) (2026-12-31)
+
+### Features
+
+* **web:** MED-302 / licence des données affichée avant l'envoi d'une contribution ([01fe8bf](https://github.com/MyElectricalData/myelectricaldata_new/commit/01fe8bf2e58dee08eb12dc960489adf5e891f89a))
+
 ## [2.73.1](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.73.0...2.73.1) (2026-12-31)
 
 ### Bug Fixes

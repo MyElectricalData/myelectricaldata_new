@@ -722,6 +722,12 @@ const [deprecatedOffers, setDeprecatedOffers] = useState<Array<{
 7. Cliquer sur "Envoyer les contributions"
 8. Les contributions sont soumises en batch et apparaissent dans "Mes contributions"
 
+### Licence des donnees (MED-302)
+
+`DataLicenceNotice` affiche la clause CC BY 4.0, avec un lien vers `LICENSE-DATA.md`, juste avant les boutons d'envoi du
+recapitulatif et du formulaire de nouveau fournisseur, pour les contributeurs comme pour les moderateurs. Sans case a
+cocher. La reactivation d'une offre expiree n'envoie aucune donnee saisie : pas de clause.
+
 ## Soumission batch
 
 Les contributions sont envoyees en un seul appel API (`POST /energy/contribute/batch`) au lieu d'un appel par modification. Cela permet :
