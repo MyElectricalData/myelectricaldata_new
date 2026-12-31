@@ -4,7 +4,8 @@
  */
 import type { ConsumptionPoint } from './simulatorReadings'
 import { isFrenchHoliday } from './frenchHolidays'
-import { isOffpeakHourInConfig, isOffpeakTime, type OffpeakConfig, type OffpeakRange } from './offpeakHours'
+import { isOffpeakTime, type OffpeakRange } from './offpeakHours'
+import type { OffpeakShareOf } from './simulatorOffpeak'
 
 /** Prix en nombre ou en chaîne : l'API rend des chaînes. */
 type Price = number | string | null | undefined
@@ -34,8 +35,8 @@ export interface WeekendRule {
 export interface WeekendContext {
   /** Nom du fournisseur de l'offre, undefined si inconnu */
   providerName: string | null | undefined
-  /** Heures creuses du compteur au jour du relevé (offpeakConfigResolver) */
-  offpeakConfigAt: (day: string) => OffpeakConfig | undefined
+  /** Part de chaque relevé en heures creuses du compteur (meterOffpeakShare) */
+  offpeakShareOf: OffpeakShareOf
 }
 
 export interface WeekendCost {
@@ -135,8 +136,9 @@ export function computeWeekendCost(
   const days = new Map<string, { isReduced: boolean; ranges: OffpeakRange[] | null }>()
   const hasBaseWeekendPrice = toNumber(offer.base_price_weekend) > 0
 
-  for (const { dateOnly, hour, value } of points) {
-    const kwh = value / 1000
+  for (const point of points) {
+    const { dateOnly, hour } = point
+    const kwh = point.value / 1000
     let day = days.get(dateOnly)
     if (!day) {
       day = { isReduced: isReducedDay(rule, dateOnly), ranges: weekendOffpeakRanges(rule, dateOnly) }
@@ -147,10 +149,10 @@ export function computeWeekendCost(
       else cost.baseWeekdayKwh += kwh
     } else if (day.isReduced) {
       cost.hcWeekendKwh += kwh
-    } else if (day.ranges ? isOffpeakTime(hour || 0, 0, day.ranges) : isOffpeakHourInConfig(hour || 0, context.offpeakConfigAt(dateOnly))) {
-      cost.hcKwh += kwh
     } else {
-      cost.hpKwh += kwh
+      const hcKwh = kwh * (day.ranges ? Number(isOffpeakTime(hour || 0, 0, day.ranges)) : context.offpeakShareOf(point))
+      cost.hcKwh += hcKwh
+      cost.hpKwh += kwh - hcKwh
     }
   }
 

@@ -1,6 +1,7 @@
 import { Download, Zap, TrendingDown, TrendingUp, Calendar } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { getIntervalLength, getReadings, getUnit, readingEnergyWh } from '@/utils/enedisMeasure'
+import { formatPeriodDay, isDayInRange } from '@/utils/historyRange'
 
 interface YearlyStatCardsProps {
   chartData: {
@@ -37,21 +38,14 @@ export function YearlyStatCards({ chartData, consumptionData, title }: YearlySta
     // Mesure quotidienne : énergie en Wh, jamais multipliée par le pas (MED-24)
     const unit = getUnit(consumptionData) || 'Wh'
 
-    const startDateFormatted = yearData.startDate.toLocaleDateString('fr-FR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    })
-    const endDateFormatted = yearData.endDate.toLocaleDateString('fr-FR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric'
-    })
+    const startDateFormatted = formatPeriodDay(yearData.startDate)
+    const endDateFormatted = formatPeriodDay(yearData.endDate)
 
     // Relevés de l'année, chacun converti en Wh à son propre pas (MED-24)
     const yearReadings = getReadings(consumptionData).filter((reading) => {
       const date = reading.date?.split('T')[0] || reading.date
-      return date && date.startsWith(yearData.year)
+      // Relevés de la PÉRIODE de la carte, comme son total, pas de l'année civile du libellé (MED-319)
+      return date && isDayInRange(date, yearData.startDate, yearData.endDate)
     }).map((reading) => ({
       date: reading.date?.split('T')[0] || reading.date,
       value_raw: reading.value || 0,
@@ -106,16 +100,8 @@ export function YearlyStatCards({ chartData, consumptionData, title }: YearlySta
         }`}>
           {chartData.byYear.map((yearData, index) => {
             const colors = cardColors[index % cardColors.length]
-            const startDateFormatted = yearData.startDate.toLocaleDateString('fr-FR', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric'
-            })
-            const endDateFormatted = yearData.endDate.toLocaleDateString('fr-FR', {
-              day: '2-digit',
-              month: '2-digit',
-              year: 'numeric'
-            })
+            const startDateFormatted = formatPeriodDay(yearData.startDate)
+            const endDateFormatted = formatPeriodDay(yearData.endDate)
 
             // Calculate year-over-year comparison
             // Priorité : previousConsommation (preset avec comparaison exacte) > byYear[index+1] (glissant)

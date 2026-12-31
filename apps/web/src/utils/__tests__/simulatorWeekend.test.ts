@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { buildMeasure } from '../enedisMeasure'
-import { offpeakConfigResolver } from '../offpeakHours'
+import { meterOffpeakShare } from '../simulatorOffpeak'
 import { consumptionPointsFromMeasures } from '../simulatorReadings'
 import { computeWeekendCost } from '../simulatorWeekend'
 
@@ -47,7 +47,7 @@ type Offre = Parameters<typeof computeWeekendCost>[1] & { providerName: string |
 
 function calcul(offre: Offre, releves: ReturnType<typeof points>, config = compteur) {
   return computeWeekendCost(releves, offre, {
-    providerName: offre.providerName, offpeakConfigAt: offpeakConfigResolver(config),
+    providerName: offre.providerName, offpeakShareOf: meterOffpeakShare(config),
   })
 }
 

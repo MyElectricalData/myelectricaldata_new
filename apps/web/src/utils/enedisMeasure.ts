@@ -14,6 +14,7 @@ import type {
   EnedisSituationContrat,
   MeasureReading,
 } from '@/types/api'
+import { zenFlexClock } from './zenFlex'
 
 type AnyRecord = Record<string, any>
 
@@ -72,7 +73,8 @@ export function maxOccurrences(date: string): number {
 /**
  * Relevés dédoublonnés sur (date, rang d'occurrence), dans l'ordre d'arrivée, le premier gagne : une date
  * n'est gardée qu'une fois, sauf l'heure répétée du passage à l'heure d'hiver, gardée deux fois (50 demi-heures
- * ce jour-là). Ne s'applique qu'à UN lot : deux lots se fusionnent par `mergeMeasures`.
+ * ce jour-là). Ne s'applique qu'à UN lot : deux lots se fusionnent par `mergeMeasures`,
+ * ou se départagent par `dedupeLots`.
  */
 export function dedupeReadings<T extends { date: string }>(readings: T[]): T[] {
   const seen = new Map<string, number>()
@@ -82,6 +84,46 @@ export function dedupeReadings<T extends { date: string }>(readings: T[]): T[] {
     seen.set(reading.date, count + 1)
     return true
   })
+}
+
+// Clé d'un horodatage : heure murale normalisée (T, secondes) s'il est naïf, instant UTC s'il porte un décalage.
+// Jamais d'instant pour une heure naïve : le navigateur y confondrait les deux 02:00 d'octobre (MED-308)
+// Date impossible : null, elle deviendrait une borne de période illisible et le découpage bouclerait sans fin
+const readingKey = (date: string): string | null => {
+  const parsed = new Date(date?.replace(' ', 'T'))
+  if (Number.isNaN(parsed.getTime())) return null
+  if (NAIVE_DATE_TIME.test(date)) return `${date.slice(0, 10)}T${date.slice(11, 16)}:${date.slice(17, 19) || '00'}`
+  return date.length > 10 ? parsed.toISOString() : date
+}
+
+/**
+ * Relevés à compter dans chaque lot, quand plusieurs lots du cache se recouvrent : pour chaque horodatage, le lot
+ * qui en porte le plus d'occurrences gagne (le premier à égalité), jamais l'addition (MED-308). Les lots restent
+ * séparés, dans leur ordre, car chacun a son unité et son pas. Les relevés sans date ou valeur lisible sortent
+ * AVANT ce choix, pour ne pas évincer la bonne valeur d'un autre lot.
+ */
+export function dedupeLots(lots: MeasureReading[][]): MeasureReading[][] {
+  const keyed = lots.map((readings) =>
+    dedupeReadings(
+      readings
+        .filter((reading) => !Number.isNaN(reading.value))
+        .flatMap((reading) => {
+          const date = readingKey(reading.date)
+          return date === null ? [] : [{ date, reading }]
+        }),
+    ),
+  )
+  const winners = new Map<string, { lot: number; count: number }>()
+  keyed.forEach((readings, lot) => {
+    const counts = new Map<string, number>()
+    for (const { date } of readings) counts.set(date, (counts.get(date) ?? 0) + 1)
+    counts.forEach((count, date) => {
+      if (count > (winners.get(date)?.count ?? 0)) winners.set(date, { lot, count })
+    })
+  })
+  return keyed.map((readings, lot) =>
+    readings.filter(({ date }) => winners.get(date)?.lot === lot).map(({ reading }) => reading),
+  )
 }
 
 // Relevés d'un lot groupés par date, dans l'ordre d'arrivée
@@ -152,19 +194,35 @@ const minuteOfDay = (time: string): number | undefined => {
   return match ? parseInt(match[1], 10) * 60 + parseInt(match[2], 10) : undefined
 }
 
-// Minute de la journée d'un relevé, lue comme les hooks construisent l'heure du jour affiché (Date locale) :
-// une date suffixée d'un fuseau (+01:00, compte démo) tombe ainsi dans le même créneau des deux côtés
+// Minute de la journée d'un relevé à l'heure de Paris, comme les heures du jour affiché (MED-319)
 const readingMinuteOfDay = (date: string): number | undefined => {
-  if (!/\d{2}:\d{2}/.test(date ?? '')) return undefined
-  const parsed = new Date(date.replace(' ', 'T'))
-  return isNaN(parsed.getTime()) ? undefined : parsed.getHours() * 60 + parsed.getMinutes()
+  if (!/\d{2}:\d{2}/.test(date ?? '') || isNaN(Date.parse(date.replace(' ', 'T')))) return undefined
+  const { hour, minute } = zenFlexClock(date)
+  return hour * 60 + minute
+}
+
+/**
+ * Relevés d'une journée dans l'ordre du temps. Le jour du passage à l'heure d'hiver, 02:00 et 02:30 (Paris) reviennent
+ * deux fois : le second passage suit le premier, un tri sur l'heure seule les entremêlerait (MED-313).
+ */
+export function sortDayPoints<T extends { time: string }>(points: T[]): T[] {
+  const seen = new Map<string, number>()
+  return points
+    .map(point => {
+      const pass = seen.get(point.time) ?? 0
+      seen.set(point.time, pass + 1)
+      const hour = point.time.slice(0, 2)
+      return { point, rank: hour === '02' ? pass : hour < '02' ? -1 : Infinity }
+    })
+    .sort((a, b) => (a.rank === b.rank ? a.point.time.localeCompare(b.point.time) : a.rank < b.rank ? -1 : 1))
+    .map(({ point }) => point)
 }
 
 /**
  * Puissance moyenne (kW) d'une courbe de comparaison, ramenée sur les créneaux du jour affiché.
  *
- * `times` : heures de début « HH:MM » triées du jour affiché ; chaque créneau court jusqu'au suivant, le
- * dernier sur le même pas que l'avant-dernier. La valeur d'un créneau est la moyenne des puissances de la
+ * `times` : heures de début « HH:MM », à l'heure de Paris, du jour affiché, dans l'ordre du temps ; chaque créneau court
+ * jusqu'au suivant, le dernier sur le même pas que l'avant-dernier. La valeur d'un créneau est la moyenne des puissances de la
  * comparaison qui le recouvrent, pondérée par la durée de recouvrement : juste quand les deux jours n'ont
  * pas le même pas (un pic de 10 min reste dans le créneau de 30 min qui le contient), null si rien ne le
  * couvre (MED-24).
@@ -182,11 +240,15 @@ export function resamplePowerKw(
     return [{ start, end: start + hours * 60, kw: readingEnergyWh(reading, unit, defaultInterval) / hours / 1000 }]
   })
   const starts = times.map(minuteOfDay)
+  // Durée jusqu'au créneau suivant, au plus une heure ; sinon (changement d'heure : 01:30 puis 03:00, ou 02:30 puis
+  // 02:00 ; trou ; dernier créneau) la durée du créneau précédent (MED-319)
+  let duration: number | undefined
 
   return starts.map((start, i) => {
     if (start === undefined) return null
-    const previous = starts[i - 1]
-    const end = starts[i + 1] ?? (previous !== undefined ? start + (start - previous) : 24 * 60)
+    const gap = (starts[i + 1] ?? NaN) - start
+    if (gap > 0 && gap <= 60) duration = gap
+    const end = duration === undefined ? starts[i + 1] ?? 24 * 60 : start + duration
     let weighted = 0
     let covered = 0
     for (const interval of intervals) {

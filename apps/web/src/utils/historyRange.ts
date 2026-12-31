@@ -46,27 +46,6 @@ export function formatHistoryDepth(start: string, end: string): string {
   return `${Math.max(1, Math.round(days / 30.44))} mois`
 }
 
-/**
- * Années glissantes, de la plus récente à la plus ancienne, jusqu'à couvrir `oldest` : autant que
- * l'historique en contient, sans plafond. Pas d'un an calendaire (pas de 365 jours, qui dérivent
- * d'un jour par année bissextile et finissent par donner deux périodes de même année de fin).
- * Bornes incluses et disjointes : chaque période commence juste après la fin de la précédente.
- * Calcul en UTC : les dates journalières sont à minuit UTC, et un pas en heure locale décalerait la borne
- * d'une heure quand l'état de l'heure d'été diffère d'une année à l'autre (un jour changerait de période).
- */
-export function rollingYearPeriods(mostRecent: Date, oldest: Date): Array<{ start: Date; end: Date }> {
-  const yearsBack = (years: number) => {
-    const date = new Date(mostRecent)
-    date.setUTCFullYear(mostRecent.getUTCFullYear() - years)
-    return date
-  }
-  const periods: Array<{ start: Date; end: Date }> = []
-  for (let i = 0; i === 0 || yearsBack(i) >= oldest; i++) {
-    periods.push({ start: new Date(yearsBack(i + 1).getTime() + 1), end: yearsBack(i) })
-  }
-  return periods
-}
-
 const isoDay = (date: Date) => date.toISOString().slice(0, 10)
 
 /** Preset de la période d'analyse (miroir de DatePreset du store, sans en importer le state) */
@@ -167,6 +146,33 @@ export function isDayInRange(day: string, start: Date, end: Date): boolean {
   return day >= isoDay(start) && day <= isoDay(end)
 }
 
+/** Borne d'une période en JJ/MM/AAAA : à minuit UTC, le fuseau du navigateur la ferait changer de jour (MED-319) */
+export function formatPeriodDay(date: Date): string {
+  return date.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
+}
+
+/** Libellé d'un mois YYYY-MM, sans passer par le fuseau du navigateur (à l'ouest de Greenwich : le mois d'avant) */
+export const monthLabelOf = (month: string, options: Intl.DateTimeFormatOptions) =>
+  new Date(`${month}-01`).toLocaleDateString('fr-FR', { ...options, timeZone: 'UTC' })
+
+/** Jours comparés au jour affiché d'une courbe : 7 jours avant, et la même date un an avant */
+export interface ComparedDays {
+  week: string
+  year: string
+  /** Un 29 février n'a pas de même date un an avant : on le dit, sans se rabattre sur un jour voisin */
+  yearExists: boolean
+}
+
+/** Jours comparés (YYYY-MM-DD) à partir du jour AFFICHÉ, jamais du rang de l'onglet : un jour peut manquer (MED-319) */
+export function comparedDays(day: string): ComparedDays {
+  const [year, month, dayOfMonth] = day.split('-')
+  return {
+    week: isoDay(addUtcDays(utcDay(Number(year), Number(month) - 1, Number(dayOfMonth)), -7)),
+    year: `${Number(year) - 1}-${month}-${dayOfMonth}`,
+    yearExists: !day.endsWith('-02-29'),
+  }
+}
+
 /**
  * Fin de la période d'analyse : la dernière date disponible (comme la page Consommation), sinon hier
  * (calendrier local). Une date illisible ou à venir retombe sur hier. Minuit UTC.
@@ -231,7 +237,7 @@ export function overlayMonthsByNumber<M extends { month: string }>(
       let row = rows.get(monthNum)
       if (!row) {
         row = {
-          monthLabel: new Date(`2000-${monthNum}-01`).toLocaleDateString('fr-FR', { month: 'short' }),
+          monthLabel: monthLabelOf(monthData.month, { month: 'short' }),
           monthNum,
         }
         rows.set(monthNum, row)

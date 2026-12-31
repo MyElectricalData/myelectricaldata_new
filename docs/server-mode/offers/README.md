@@ -59,7 +59,9 @@ couple fournisseur et type (jours fériés, heures creuses de semaine), décrite
 
 Le type d'une offre ne change pas que le catalogue : choisir une offre recopie son type dans
 `pdls.pricing_option`. Les exports du client (Home Assistant, MQTT, VictoriaMetrics) lisent d'abord l'offre
-choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293). Seul `HC_NUIT_WEEKEND` compte le samedi et le dimanche en heures creuses.
+choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293). Les exports appliquent la même règle par couple
+fournisseur et type que la page Euro (`apps/api/src/services/exporters/offer_rules.py`, MED-311) : ajouter un
+fournisseur se fait des deux côtés, la table `apps/api/tests/fixtures/offer_rules_web.json` échoue sinon.
 
 - `PUT /energy/offers/{id}` et une contribution `UPDATE_OFFER` qui changent `offer_type` recalent aussi
   les PDL qui ont choisi l'offre ET portent encore l'ancien type. Un PDL passe a la main sur une autre
@@ -70,8 +72,8 @@ choisie dans le client, puis `pdl.pricing_option` (`effective_option`, MED-293).
   `HC_WEEKEND`, `BASE_WEEKEND`, `WEEKEND`) et qu'elle n'en est pas une : la cloture d'une grille filtre
   sur le type, une grille en `HC_HP` ouvrirait une seconde grille courante sans jamais clore l'autre.
   `BASE` et `HC_HP` d'un meme nom restent permis.
-- Les prix week-end d'une offre `HC_NUIT_WEEKEND` n'influencent pas l'export (le week-end passe par le
-  prix HC) ; on les aligne sur `hc_price` pour la coherence du catalogue et du simulateur.
+- Le prix HC de week-end d'une offre `HC_NUIT_WEEKEND` est lu par l'export, le simulateur et la page Euro (a defaut, le
+  prix HC) ; le prix HP de week-end ne l'est jamais. On les aligne sur `hc_price` quand l'offre n'en a pas d'autre.
 
 ## Conventions de l'API des offres
 
@@ -167,6 +169,20 @@ au catalogue avec leurs offres, tenues à jour par les contributions (relevé du
 | Ekwateur | aucun prix dans la page servie |
 | Engie | site officiel fermé aux robots ; l'ancienne source était un comparateur |
 | Octopus Energy | site officiel fermé aux robots ; l'ancienne source était un comparateur |
+
+## Contrôle hebdomadaire des grilles
+
+Un second outil surveille tout le catalogue, fournisseurs sans scraper compris, et **ne corrige rien** (MED-315).
+Chaque lundi, le workflow `catalogue-watch.yml` compare le catalogue public aux grilles publiées. Quand la variable de
+dépôt `CATALOGUE_WATCH_OUTPUT` vaut `issue`, il tient à jour une seule issue GitHub (label `catalogue-grilles`) et ne la
+commente que si la liste change.
+
+Il signale les offres retirées de la vente, les nouvelles éditions et les nouvelles grilles, et liste les pages à lire à
+la main. Chaque ligne se vérifie avant d'être corrigée : par un scraper pour les fournisseurs qui en ont un, sinon par
+une contribution ou l'administration.
+
+Règles, limites et lancement à la main :
+[scripts/catalogue_watch](https://github.com/MyElectricalData/myelectricaldata_new/tree/main/scripts/catalogue_watch).
 
 ## Mise a jour des tarifs
 

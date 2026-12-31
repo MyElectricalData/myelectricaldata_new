@@ -116,12 +116,24 @@ Les raccourcis restent disponibles pour changer de periode apres initialisation.
 - Page 1 : Résumé + Top 10
 - Pages suivantes : Détails complets (1 page/offre)
 - Footer avec pagination et branding
+- Police Helvetica : aucun émoji ni caractère hors Windows-1252 dans un `pdf.text` (testé sur chaque type d'offre) ; les textes libres (nom du compteur, offre, fournisseur) passent par `pdfText`
 
 ### Informations additionnelles (FAIT)
 
 - Consommation totale sur période
 - Économies potentielles
 - Bloc d'information toujours visible
+
+## Prix utilisés : ceux d'aujourd'hui (choix, MED-310)
+
+Le simulateur sert à choisir une offre maintenant : chacune est chiffrée avec sa grille actuelle, appliquée à toute la
+consommation passée, tarif réglementé compris. Seule exception : l'offre actuelle de l'utilisateur, ajoutée au
+classement même close, garde les prix de sa grille (marquée « Périmée »). La page Euro répond à une autre question, « qu'ai-je payé ? », et
+applique au tarif réglementé la grille en vigueur chaque jour (MED-284). Au tarif réglementé les deux montants
+diffèrent donc, et c'est voulu : appliquer des grilles passées à une partie des offres seulement fausserait la
+comparaison avec celles qui n'ont pas d'historique.
+
+La page et les deux PDF le disent à l'utilisateur (`utils/simulatorNotices.ts`).
 
 ## Calcul de l'abonnement (#279)
 
@@ -166,14 +178,24 @@ Le simulateur calcule sur les seuls jours présents en cache. `handleSimulation`
 
 1. **BASE** : Tarif unique
 2. **BASE_WEEKEND** : Prix de semaine et prix de week-end, voir [Offres à tarif de week-end](#offres-à-tarif-de-week-end-med-306)
-3. **HC_HP** : Selon config PDL
+3. **HC_HP** : Selon config PDL, voir [Heures creuses du compteur](#heures-creuses-du-compteur-med-310)
 4. **HC_NUIT_WEEKEND** : Week-end entier en heures creuses ; en semaine 23h-6h, ou heures du PDL chez OHM
 5. **HC_WEEKEND** : Week-end entier en heures creuses, heures PDL en semaine
-6. **SEASONAL** : Hiver (novembre à mars) / Été (avril à octobre), heures creuses du compteur, jours de pointe éventuels approchés par tous les jours rouges Tempo, au jour civil et en entier. Calcul pur dans `apps/web/src/utils/simulatorSeasonal.ts`, dont les règles d'un jour (saison lue sur le jour du relevé et non dans le fuseau du navigateur, heures creuses, pointe) servent aussi à la page Consommation (€) (MED-304). **Exception Enercoop « FlexiWatt 2 saisons »** (MED-303, `isEnercoopTwoSeasonsOffer` : fournisseur Enercoop, ou nom normalisé, car le libellé publié change ; l'offre fermée « 2 saisons HP/HC », distincte, garde les heures du compteur) :
+6. **SEASONAL** : Hiver (novembre à mars) / Été (avril à octobre), heures creuses du compteur, jours de pointe éventuels approchés par tous les jours rouges Tempo, au jour civil et en entier. Calcul pur dans `apps/web/src/utils/simulatorSeasonal.ts`, dont les règles d'un jour (saison lue sur le jour du relevé et non dans le fuseau du navigateur, heures creuses, pointe) servent aussi à la page Consommation (€) (MED-304). Les heures creuses de FlexiWatt 2 saisons et des offres de week-end sont aussi celles de la page Consommation (kWh), par `apps/web/src/utils/offerOffpeak.ts` (MED-313). **Exception Enercoop « FlexiWatt 2 saisons »** (MED-303, `isEnercoopTwoSeasonsOffer` : fournisseur Enercoop, ou nom normalisé, car le libellé publié change ; l'offre fermée « 2 saisons HP/HC », distincte, garde les heures du compteur) :
    - heures creuses de l'offre, pas du compteur : 0h-7h et 13h-16h en semaine l'hiver, 11h-17h en semaine l'été, week-ends et 11 jours fériés nationaux entiers (`frenchHolidays.ts`, Alsace-Moselle non modélisée) ;
    - option « Pointe Mobile » : prix de pointe sur les seules heures pleines des 15 premiers jours rouges Tempo de chaque saison, comptés depuis le 1er novembre même si la période s'ouvre plus tard (`seasonColorsFetchStart`). C'est une approximation, signalée à l'écran et dans la fiche PDF de l'offre (le PDF global ne donne que le libellé et le nombre de jours) : Enercoop ne publie pas ses jours. Son maximum de 3 jours consécutifs n'est pas modélisé
 7. **TEMPO** : 3 couleurs (Bleu/Blanc/Rouge), sur la **journee Tempo de 6 h a 6 h** (heure de Paris, comme l'export Home Assistant) : un releve avant 06:00 (heure de debut de l'intervalle) prend la couleur de la veille, heures creuses fixes 22 h-6 h. Les couleurs sont demandees au plus tard des la veille du premier jour de la plage (`seasonColorsFetchStart`), sinon la premiere nuit rendrait l'offre non chiffrable. Les bornes de `/api/tempo/days` (et `/api/tempo`, `/api/tempo/week`) sont **inclusives sur le jour civil** (`TempoDay.id`, `rte_service.get_tempo_days`) : avant MED-267, le portail, qui stocke `TempoDay.date` a minuit heure de Paris (la veille en UTC), excluait le premier jour demande et rendait toutes les offres Tempo non chiffrables (le mode client, a minuit UTC, n'etait pas touche). Calcul pur dans `apps/web/src/utils/simulatorCalendar.ts` (`tempoDayOf`, `aggregateTempoConsumption`, `tempoEnergyCost`), sur la chaine de l'horodatage, sans fuseau du navigateur (MED-267). L'EJP et les offres saisonnieres a jour de pointe restent au jour civil
 8. **EJP** : 22 jours de pointe **par saison** (1er novembre au 31 mars, rattachee a l'annee de debut), plafond par saison, estimes a partir des jours Tempo Rouge de la saison ; une saison coupee par la plage compte les jours rouges presents (une annee glissante a cheval sur 2 saisons peut donc atteindre 44 jours)
+
+### Heures creuses du compteur (MED-310)
+
+Les offres `HC_HP`, `SEASONAL` (hors FlexiWatt 2 saisons et Zen Flex) et, en semaine, `HC_WEEKEND` et OHM suivent les heures creuses du PDL avec la **règle de la page Consommation (€)** (`offpeakRangesResolver`, `offpeakFraction`) : saisons, jours cochés entièrement creux, toutes les plages d'une même chaîne, et relevé à cheval sur une plage réparti au prorata des minutes. Au pas de 60 min, une plage à la demi-heure est donc une estimation.
+
+- `meterOffpeakShare` (`apps/web/src/utils/simulatorOffpeak.ts`) calcule la part creuse de chaque relevé **une seule fois**, puis la sert à toutes les offres : ne pas appeler `offpeakFraction` dans la boucle des offres.
+- Sans plage lisible : 22h-6h. Sans plage mais avec des jours cochés : heures pleines hors de ces jours.
+- Tempo, Zen Flex, les offres FlexiWatt d'Enercoop, Base et EJP ne lisent jamais ces réglages. Un samedi ou un dimanche coché ne s'ajoute pas au prix de week-end.
+- Avant MED-310, les jours cochés étaient ignorés, les minutes aussi (22h30 lu 22h), et seule la première plage d'une chaîne comptait. Une seule plage à l'heure pile, sans jour coché, donne le même résultat qu'avant.
+- Parité vérifiée sur la page réelle par `pages/__tests__/Simulator.offpeakParity.test.tsx`.
 
 ### Offres à tarif de week-end (MED-306)
 
@@ -190,7 +212,7 @@ Calcul pur dans `apps/web/src/utils/simulatorWeekend.ts` (`weekendRuleOf`, `comp
 
 - Jour lu sur la chaîne du jour de Paris, jamais dans le fuseau du navigateur ; fériés nationaux de `frenchHolidays.ts` (Alsace-Moselle non modélisée).
 - Sans prix de week-end : prix de base, ou prix des heures creuses.
-- Limites : le jour de semaine choisi avec Zen Week-End Plus n'est pas compté, le coût est donc surestimé (les jours cochés entièrement creux du compteur sont ignorés ici ; la page Euro les applique en `HC_WEEKEND`) ; OHM peut fixer d'autres heures creuses que celles du compteur.
+- Limites : le jour de semaine choisi avec Zen Week-End Plus n'est compté qu'en `HC_WEEKEND`, et s'il est coché entièrement creux sur le compteur ; sinon le coût est surestimé ; OHM peut fixer d'autres heures creuses que celles du compteur.
 - Nouvelle offre de ce type : vérifier les fériés et les heures creuses dans les textes du fournisseur, puis ajouter une ligne à `PROVIDER_RULES`.
 
 ### Offres non chiffrables (jours sans couleur, MED-264, #286)

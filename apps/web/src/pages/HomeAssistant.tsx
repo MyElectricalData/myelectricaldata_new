@@ -21,6 +21,7 @@ import {
   ExportRunEDProgressEvent,
 } from '@/api/export'
 import { exportConfigsQueryKey, exportConfigsQueryOptions } from '@/api/exportQueries'
+import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { pdlApi } from '@/api/pdl'
 import {
   Home,
@@ -45,6 +46,7 @@ import {
   ChevronRight,
 } from 'lucide-react'
 import { getRuntimeDefaults } from '@/utils/runtimeDefaults'
+import { isZenFlexOffer } from '@/utils/zenFlex'
 
 /**
  * Définition des entités Home Assistant de base (templates)
@@ -341,6 +343,8 @@ export default function HomeAssistant() {
   const [energyIntervalMinutes, setEnergyIntervalMinutes] = useState<number | null>(null)
   // Offre EDF Zen Flex : 6 séries type de jour × HC/HP au lieu de hc / hp
   const [energyZenFlexDayTypes, setEnergyZenFlexDayTypes] = useState(false)
+  // Valeur enregistrée, gardée à part : la liste des configurations ne donne pas le champ `config`
+  const [savedZenFlexDayTypes, setSavedZenFlexDayTypes] = useState(false)
 
   // Séries du panneau Énergie changées, par PDL : gardées par le serveur jusqu'à leur fermeture (MED-293, #294)
   const [seriesChanges, setSeriesChanges] = useState<Record<string, string>>({})
@@ -389,7 +393,7 @@ export default function HomeAssistant() {
   const { data: configsResponse, isLoading } = useQuery(exportConfigsQueryOptions())
 
   // Query PDLs for entity list
-  const { data: pdlsResponse, isLoading: pdlsLoading } = useQuery({
+  const { data: pdlsResponse, isLoading: pdlsLoading, isError: pdlsError } = useQuery({
     queryKey: ['pdls'],
     queryFn: () => pdlApi.list(),
   })
@@ -409,12 +413,29 @@ export default function HomeAssistant() {
   // Priority: 1. PDLs actifs from API, 2. PDLs detected from metrics, 3. usage_point_ids from export config
   // En mode client, pdlsResponse est directement un tableau (pas enveloppé dans { data: [...] })
   // En mode serveur, c'est { success: true, data: [...] }
-  const pdls = Array.isArray(pdlsResponse)
-    ? pdlsResponse
-    : (pdlsResponse?.data || [])
+  const readPdls = Array.isArray(pdlsResponse) ? pdlsResponse : pdlsResponse?.data
+  const pdls = readPdls || []
   // Filtrer uniquement les PDLs actifs
   const activePdls = pdls.filter((pdl) => pdl.is_active)
   const apiPdlIds = activePdls.map((pdl) => pdl.usage_point_id)
+
+  // La case « une série par type de jour » n'agit que sur un PDL dont l'offre choisie est Zen Flex.
+  // Tous les PDL comptent, même inactifs : sans liste de PDL, l'export prend tous ceux qui ont des relevés.
+  const selectedOfferIds = pdls.flatMap((pdl) => pdl.selected_offer_id ?? [])
+  const { data: offers, isLoading: offersLoading, isError: offersError } = useQuery({
+    ...offersWithHistoryQueryOptions(),
+    staleTime: 5 * 60 * 1000,
+    enabled: selectedOfferIds.length > 0,
+  })
+  // Lecture en échec (même si d'anciennes données restent en cache) ou offre introuvable :
+  // dans le doute, la case reste visible
+  const mayHaveZenFlexPdl = !readPdls || pdlsError || selectedOfferIds.some((id) => {
+    const offer = offers?.find((o) => o.id === id)
+    return offersError || !offer || isZenFlexOffer(offer)
+  })
+  // Option enregistrée ou cochée : toujours visible, pour pouvoir la décocher
+  const showZenFlexDayTypes = savedZenFlexDayTypes || energyZenFlexDayTypes
+    || (!pdlsLoading && !offersLoading && mayHaveZenFlexPdl)
 
   // Toujours utiliser les PDLs de l'API s'ils sont disponibles (même si on a des detectedPdls)
   // Cela garantit que les PDLs s'affichent dès que la requête API est terminée
@@ -513,6 +534,7 @@ export default function HomeAssistant() {
         setIncrementalImport(cfg.incremental_import ?? true)
         setEnergyIntervalMinutes(cfg.energy_interval_minutes ?? null)
         setEnergyZenFlexDayTypes(cfg.energy_zen_flex_day_types ?? false)
+        setSavedZenFlexDayTypes(cfg.energy_zen_flex_day_types ?? false)
       }
     } catch {
       toast.error('Erreur lors du chargement de la configuration')
@@ -576,8 +598,11 @@ export default function HomeAssistant() {
         return exportApi.createConfig(createData)
       }
     },
-    onSuccess: () => {
+    // Valeur envoyée, figée au départ : la case reste cliquable pendant la requête
+    onMutate: () => ({ zenFlexDayTypes: energyZenFlexDayTypes }),
+    onSuccess: (_data, _variables, sent) => {
       toast.success('Configuration sauvegardée')
+      setSavedZenFlexDayTypes(sent.zenFlexDayTypes)
       queryClient.invalidateQueries({ queryKey: exportConfigsQueryKey })
       setIsEditing(false)
     },
@@ -1168,24 +1193,26 @@ export default function HomeAssistant() {
                         </p>
                       </div>
                     </div>
-                    <div className="flex items-start gap-2 mt-4">
-                      <input
-                        type="checkbox"
-                        id="energy-zen-flex-day-types"
-                        checked={energyZenFlexDayTypes}
-                        onChange={(e) => setEnergyZenFlexDayTypes(e.target.checked)}
-                        className="mt-0.5 rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
-                      />
-                      <label htmlFor="energy-zen-flex-day-types" className="text-sm text-gray-700 dark:text-gray-300">
-                        EDF Zen Flex : une série par type de jour
-                        <span className="block text-xs text-gray-500 dark:text-gray-400">
-                          Avec l'offre Zen Flex sélectionnée sur le PDL, six séries (Éco, Sobriété, Bonus × HC/HP)
-                          remplacent les séries HC et HP, qui ne sont plus alimentées. Choisissez ensuite les nouvelles
-                          séries dans le tableau Énergie. En mode Différentiel, elles démarrent après la dernière heure
-                          exportée en HC ou HP ; le mode Complet reconstruit leur historique, mais supprime d'abord toutes les statistiques du préfixe.
-                        </span>
-                      </label>
-                    </div>
+                    {showZenFlexDayTypes && (
+                      <div className="flex items-start gap-2 mt-4">
+                        <input
+                          type="checkbox"
+                          id="energy-zen-flex-day-types"
+                          checked={energyZenFlexDayTypes}
+                          onChange={(e) => setEnergyZenFlexDayTypes(e.target.checked)}
+                          className="mt-0.5 rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500"
+                        />
+                        <label htmlFor="energy-zen-flex-day-types" className="text-sm text-gray-700 dark:text-gray-300">
+                          EDF Zen Flex : une série par type de jour
+                          <span className="block text-xs text-gray-500 dark:text-gray-400">
+                            Avec l'offre Zen Flex sélectionnée sur le PDL, six séries (Éco, Sobriété, Bonus × HC/HP)
+                            remplacent les séries HC et HP, qui ne sont plus alimentées. Choisissez ensuite les nouvelles
+                            séries dans le tableau Énergie. En mode Différentiel, elles démarrent après la dernière heure
+                            exportée en HC ou HP ; le mode Complet reconstruit leur historique, mais supprime d'abord toutes les statistiques du préfixe.
+                          </span>
+                        </label>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>

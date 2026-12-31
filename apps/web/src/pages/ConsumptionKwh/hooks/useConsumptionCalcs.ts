@@ -1,10 +1,12 @@
 import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { effectiveOffpeakHours, ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction, type OffpeakOffer } from '@/utils/offpeakHours'
+import { ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
+import { meterOffpeakHours, offerOffpeakRule, type OfferWithProvider } from '@/utils/offerOffpeak'
+import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
-import { getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours } from '@/utils/enedisMeasure'
+import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours, sortDayPoints } from '@/utils/enedisMeasure'
 import type { MeasureReading } from '@/types/api'
-import { analysisPeriodBlocks, isDayInRange, rollingYearPeriods } from '@/utils/historyRange'
+import { analysisPeriodBlocks, isDayInRange, monthLabelOf } from '@/utils/historyRange'
 import type { ConsumptionAPIResponse, MaxPowerAPIResponse, DetailAPIResponse } from '../types/consumption.types'
 
 interface UseConsumptionCalcsProps {
@@ -13,8 +15,8 @@ interface UseConsumptionCalcsProps {
   detailData: DetailAPIResponse | null
   selectedPDL: string | null
   selectedPDLDetails: any
-  /** Offre choisie pour le PDL : une offre Zen Flex impose la grille EDF (MED-237) */
-  selectedOffer?: OffpeakOffer | null
+  /** Offre choisie pour le PDL : elle peut imposer ses heures creuses (Zen Flex MED-237, week-end et saisons MED-313) */
+  selectedOffer?: OfferWithProvider | null
   hcHpCalculationTrigger: number
   detailDateRange: { start: string; end: string } | null
 }
@@ -63,9 +65,10 @@ export function useConsumptionCalcs({
       }
     })
 
-    // Rolling one-year periods (sliding windows), as many as the history holds (MED-64)
-    const periods = rollingYearPeriods(mostRecentDate, oldestDate).map(({ start, end }) => ({
-      label: String(end.getFullYear()),
+    // Rolling one-year periods (sliding windows), as many as the history holds (MED-64), with the same day bounds
+    // as HC/HP and Production: the card total and its export count the same days (MED-319)
+    const periods = analysisPeriodBlocks('rolling', undefined, mostRecentDate, oldestDate).map(({ label, start, end }) => ({
+      label,
       startDate: start,
       endDate: end
     }))
@@ -81,14 +84,13 @@ export function useConsumptionCalcs({
       if (!dateStr || isNaN(rawValue)) return
 
       const value = toWh(reading)
-      const readingDate = new Date(dateStr)
       const year = dateStr.substring(0, 4)
       const month = dateStr.substring(0, 7)
       const monthOnly = dateStr.substring(5, 7)
 
       // Find which period this reading belongs to
       periods.forEach(period => {
-        if (readingDate >= period.startDate && readingDate <= period.endDate) {
+        if (isDayInRange(dateStr, period.startDate, period.endDate)) {
           if (!periodData[period.label]) {
             periodData[period.label] = {
               value: 0,
@@ -141,7 +143,7 @@ export function useConsumptionCalcs({
     const byMonth = Object.entries(monthlyData)
       .map(([month, value]) => ({
         month,
-        monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' }),
+        monthLabel: monthLabelOf(month, { year: 'numeric', month: 'short' }),
         consumption: Math.round(value),
         consommation: Math.round(value),
       }))
@@ -193,7 +195,7 @@ export function useConsumptionCalcs({
       const byMonth = Object.entries(monthlyMap)
         .map(([month, value]) => ({
           month,
-          monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { month: 'short' }),
+          monthLabel: monthLabelOf(month, { month: 'short' }),
           consumption: Math.round(value),
           consommation: Math.round(value),
         }))
@@ -263,7 +265,7 @@ export function useConsumptionCalcs({
       return Object.entries(monthlyMap)
         .map(([month, value]) => ({
           month,
-          monthLabel: new Date(month + '-01').toLocaleDateString('fr-FR', { month: 'short' }),
+          monthLabel: monthLabelOf(month, { month: 'short' }),
           consumption: Math.round(value),
           consommation: Math.round(value),
         }))
@@ -435,31 +437,20 @@ export function useConsumptionCalcs({
 
     // Group readings by day
     const dayMap: Record<string, any[]> = {}
+    // Rang de chaque horodatage dans l'ordre d'arrivée : l'heure répétée d'octobre donne deux instants (MED-319)
+    const passes = new Map<string, number>()
 
     readings.forEach((reading: any) => {
       if (!reading.date) return
 
-      // Parse the API datetime
       // NOTE: Backend already shifted timestamps to interval START (not END)
-      let measurementDateTime: Date
+      const pass = passes.get(reading.date) ?? 0
+      passes.set(reading.date, pass + 1)
 
-      if (reading.date.includes('T')) {
-        measurementDateTime = new Date(reading.date)
-      } else if (reading.date.includes(' ')) {
-        measurementDateTime = new Date(reading.date.replace(' ', 'T'))
-      } else {
-        measurementDateTime = new Date(reading.date + 'T00:00:00')
-      }
-
-      // Extract date and time from the measurement start time
-      const year = measurementDateTime.getFullYear()
-      const month = String(measurementDateTime.getMonth() + 1).padStart(2, '0')
-      const day = String(measurementDateTime.getDate()).padStart(2, '0')
-      const hours = String(measurementDateTime.getHours()).padStart(2, '0')
-      const minutes = String(measurementDateTime.getMinutes()).padStart(2, '0')
-
-      const dateStr = `${year}-${month}-${day}`
-      const time = `${hours}:${minutes}`
+      // Jour et heure de Paris, quel que soit le fuseau du navigateur (MED-313)
+      const dateStr = zenFlexDateKey(reading.date)
+      const { hour, minute } = zenFlexClock(reading.date.length === 10 ? `${reading.date}T00:00:00` : reading.date)
+      const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`
 
       if (!dayMap[dateStr]) {
         dayMap[dateStr] = []
@@ -479,7 +470,7 @@ export function useConsumptionCalcs({
         // Durée du relevé (pas variable, MED-126) : DetailedCurve en tire la part HC du créneau
         durationMinutes: readingHours(reading, intervalLength) * 60,
         rawValue,
-        datetime: measurementDateTime.toISOString(),
+        datetime: parisInstant(reading.date, pass).toISOString(),
         apiDatetime: reading.date
       })
     })
@@ -488,7 +479,7 @@ export function useConsumptionCalcs({
     const days = Object.entries(dayMap)
       .map(([date, data]) => ({
         date,
-        data: data.sort((a, b) => a.time.localeCompare(b.time)),
+        data: sortDayPoints(data),
         totalEnergyKwh: data.reduce((sum, d) => sum + d.energyKwh, 0)
       }))
       .filter(day => day.data.length >= 10) // Filter days with very few data points (keep days with at least 10 points = 5h of data)
@@ -497,77 +488,63 @@ export function useConsumptionCalcs({
     return days
   }, [detailData])
 
-  // Calculate HC/HP statistics by year from all cached detailed data
-  const hcHpByYear = useMemo(() => {
-    if (!selectedPDL) {
-      return []
-    }
+  // Relevés de toute la courbe en cache, au jour de Paris, avec leur part en heures creuses : une seule source pour
+  // les répartitions annuelle et mensuelle (MED-313)
+  const hcHpReadings = useMemo(() => {
+    if (!selectedPDL) return null
 
-    // Offre Zen Flex : grille EDF (MED-237) ; Tempo sans plage remontée : 22h-6h (MED-236, #274)
-    const offpeakRangesAt = offpeakRangesResolver(
-      effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer),
-      { ignoreSeasons: ignoresPdlSeasons(selectedPDLDetails?.pricing_option, selectedOffer) },
-    )
-    const queryCache = queryClient.getQueryCache()
-    const allDetailQueries = queryCache.findAll({
+    // Offre qui impose ses heures creuses (FlexiWatt 2 saisons, week-end) : sa règle, comme la page Euro (MED-313).
+    // Sinon Zen Flex : grille EDF (MED-237) ; Tempo sans plage remontée : 22h-6h (MED-236, #274) ; plages du compteur
+    const offerRule = offerOffpeakRule(selectedOffer)
+    const offpeakHours = meterOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
+    const meterRangesAt = offpeakRangesResolver(offpeakHours, {
+      ignoreSeasons: ignoresPdlSeasons(selectedPDLDetails?.pricing_option, selectedOffer),
+    })
+    const allDetailQueries = queryClient.getQueryCache().findAll({
       queryKey: ['consumptionDetail', selectedPDL],
       exact: false,
     })
 
-    const allReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
-
-    allDetailQueries.forEach((query) => {
-      const response = query.state.data as any
-      const data = response?.data
-
-      if (!hasReadings(data)) return
-
-      const readings = getReadings(data)
+    // Doublons retirés entre les lots du cache, l'heure répétée d'octobre gardée deux fois (MED-308)
+    const lots = dedupeLots(allDetailQueries.map((query) => getReadings((query.state.data as any)?.data)))
+    const readings = allDetailQueries.flatMap((query, i) => {
+      const data = (query.state.data as any)?.data
       const unit = getUnit(data) || 'W'
       const intervalLength = getIntervalLength(data) || 'PT30M'
 
-      readings.forEach((reading: any) => {
-        if (!reading.date || Number.isNaN(reading.value)) return
-
-        const dateTimeStr = reading.date.includes('T')
-          ? reading.date
-          : reading.date.replace(' ', 'T')
-        const apiDateTime = new Date(dateTimeStr)
-
-        const energyWh = readingEnergyWh(reading, unit, intervalLength)
-        const energyKwh = energyWh / 1000
-
-        const hour = apiDateTime.getHours()
-        const minute = apiDateTime.getMinutes()
-        // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
-
-        allReadings.push({
-          date: apiDateTime,
-          day: dateTimeStr.slice(0, 10),
-          energyKwh,
-          hcShare
-        })
+      return lots[i].map((reading) => {
+        // Heure et jour de Paris, comme la page Euro : ni ceux du navigateur, ni la date UTC d'un horodatage en Z
+        const day = zenFlexDateKey(reading.date)
+        const { hour, minute } = zenFlexClock(reading.date)
+        const ranges = offerRule?.rangesAt(day) ?? meterRangesAt(day)
+        return {
+          day,
+          energyKwh: readingEnergyWh(reading, unit, intervalLength) / 1000,
+          // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
+          hcShare: offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, ranges)
+        }
       })
     })
-
-    if (allReadings.length === 0) return []
-
-    // Remove duplicates by keeping only unique date/time combinations
-    const uniqueReadingsMap = new Map<string, { date: Date; day: string; energyKwh: number; hcShare: number }>()
-    allReadings.forEach(reading => {
-      const key = reading.date.toISOString()
-      if (!uniqueReadingsMap.has(key)) {
-        uniqueReadingsMap.set(key, reading)
-      }
-    })
-
-    const uniqueReadings = Array.from(uniqueReadingsMap.values())
+    if (readings.length === 0) return null
 
     // Bornes au JOUR des relevés (minuit UTC), comme les relevés journaliers (MED-38)
-    const days = uniqueReadings.map(r => r.day).sort()
-    const mostRecentDate = new Date(`${days[days.length - 1]}T00:00:00.000Z`)
-    const oldestDate = new Date(`${days[0]}T00:00:00.000Z`)
+    const days = readings.map(r => r.day).sort()
+    return {
+      readings,
+      mostRecentDate: new Date(`${days[days.length - 1]}T00:00:00.000Z`),
+      oldestDate: new Date(`${days[0]}T00:00:00.000Z`),
+      // Sans règle d'offre ni plage, le mensuel reste sans répartition
+      hasOffpeakSource: !!offerRule || !!offpeakHours,
+    }
+    // detailData : le cache est lu par findAll, mais la courbe arrivée après le premier rendu
+    // (« Récupérer » sur un navigateur vierge, MED-239) doit refaire le calcul
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, detailData, queryClient])
+
+  // Calculate HC/HP statistics by year from all cached detailed data
+  const hcHpByYear = useMemo(() => {
+    if (!hcHpReadings) return []
+    const { readings: uniqueReadings, mostRecentDate, oldestDate } = hcHpReadings
 
     // Périodes d'analyse sur toute la courbe en cache (preset des réglages, MED-38 ; année glissante par défaut, MED-64)
     const dayLabel = (date: Date) => date.toLocaleDateString('fr-FR', { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' })
@@ -598,77 +575,13 @@ export function useConsumptionCalcs({
     }).filter(p => p.totalKwh > 0)
 
     return result
-    // detailData : le cache est lu par findAll, mais la courbe arrivée après le premier rendu
-    // (« Récupérer » sur un navigateur vierge, MED-239) doit refaire le calcul
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, detailData, queryClient, preset, customDate])
+  }, [hcHpReadings, preset, customDate])
 
   // Calculate monthly HC/HP data for each analysis period
   const monthlyHcHpByYear = useMemo(() => {
-    // Offre Zen Flex : grille EDF (MED-237) ; Tempo sans plage remontée : 22h-6h (MED-236, #274) ;
-    // les autres options sans plage restent sans répartition
-    const offpeakHours = effectiveOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
-    if (!selectedPDL || !offpeakHours) {
-      return []
-    }
-
-    const offpeakRangesAt = offpeakRangesResolver(offpeakHours, {
-      ignoreSeasons: ignoresPdlSeasons(selectedPDLDetails?.pricing_option, selectedOffer),
-    })
-    const queryCache = queryClient.getQueryCache()
-    const allDetailQueries = queryCache.findAll({
-      queryKey: ['consumptionDetail', selectedPDL],
-      exact: false,
-    })
-
-    if (allDetailQueries.length === 0) return []
+    if (!hcHpReadings?.hasOffpeakSource) return []
+    const { readings: uniqueReadings, mostRecentDate, oldestDate } = hcHpReadings
     const isReferencePreset = preset === 'calendar' || preset === 'tempo' || (preset === 'custom' && !!customDate)
-
-
-    const allReadings: Array<{ date: Date; day: string; energyKwh: number; hcShare: number }> = []
-
-    allDetailQueries.forEach((query) => {
-      const response = query.state.data as any
-      const data = response?.data
-
-      if (!hasReadings(data)) return
-
-      const readings = getReadings(data)
-      const unit = getUnit(data) || 'W'
-      const intervalLength = getIntervalLength(data) || 'PT30M'
-
-      readings.forEach((reading: any) => {
-        if (!reading.date || Number.isNaN(reading.value)) return
-
-        const dateTimeStr = reading.date.includes('T') ? reading.date : reading.date.replace(' ', 'T')
-        const apiDateTime = new Date(dateTimeStr)
-        const energyWh = readingEnergyWh(reading, unit, intervalLength)
-        const energyKwh = energyWh / 1000
-        const hour = apiDateTime.getHours()
-        const minute = apiDateTime.getMinutes()
-        // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
-        const hcShare = offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, offpeakRangesAt(dateTimeStr))
-
-        allReadings.push({ date: apiDateTime, day: dateTimeStr.slice(0, 10), energyKwh, hcShare })
-      })
-    })
-
-    if (allReadings.length === 0) return []
-
-    // Remove duplicates by keeping only unique date/time combinations
-    const uniqueReadingsMap = new Map<string, { date: Date; day: string; energyKwh: number; hcShare: number }>()
-    allReadings.forEach(reading => {
-      const key = reading.date.toISOString()
-      if (!uniqueReadingsMap.has(key)) {
-        uniqueReadingsMap.set(key, reading)
-      }
-    })
-
-    const uniqueReadings = Array.from(uniqueReadingsMap.values())
-
-    // Bornes au JOUR des relevés (minuit UTC), comme les relevés journaliers (MED-38)
-    const days = uniqueReadings.map(r => r.day).sort()
-    const mostRecentDate = new Date(`${days[days.length - 1]}T00:00:00.000Z`)
-    const oldestDate = new Date(`${days[0]}T00:00:00.000Z`)
 
     // Périodes d'analyse sur toute la courbe en cache, libellées comme les cartes annuelles (MED-38, MED-64)
     const periods = analysisPeriodBlocks(preset, customDate, mostRecentDate, oldestDate).map(({ start, end, label }) => ({
@@ -681,19 +594,18 @@ export function useConsumptionCalcs({
       const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
 
       // Count available data days for this period
-      const uniqueDays = new Set(periodReadings.map(r => r.date.toDateString())).size
+      const uniqueDays = new Set(periodReadings.map(r => r.day)).size
 
       const monthlyData: Record<string, { hcKwh: number; hpKwh: number; month: string }> = {}
 
       periodReadings.forEach(reading => {
-        const monthKey = `${reading.date.getFullYear()}-${String(reading.date.getMonth() + 1).padStart(2, '0')}`
+        const monthKey = reading.day.slice(0, 7)
 
         if (!monthlyData[monthKey]) {
           monthlyData[monthKey] = {
             hcKwh: 0,
             hpKwh: 0,
-            month: new Date(reading.date.getFullYear(), reading.date.getMonth(), 1)
-              .toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' })
+            month: monthLabelOf(monthKey, { month: 'short', year: 'numeric' })
           }
         }
 
@@ -723,9 +635,7 @@ export function useConsumptionCalcs({
     }).filter((p, index) => p.months.length >= 12 || (index === 0 && p.months.length > 0 && isReferencePreset))
 
     return result
-    // detailData : le cache est lu par findAll, mais la courbe arrivée après le premier rendu
-    // (« Récupérer » sur un navigateur vierge, MED-239) doit refaire le calcul
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, detailData, queryClient, preset, customDate])
+  }, [hcHpReadings, preset, customDate])
 
   return {
     chartData,
