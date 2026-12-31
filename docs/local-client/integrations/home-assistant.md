@@ -611,6 +611,8 @@ Limites du mode différentiel (un import **Complet** les rattrape) :
   approché ;
 - des plages d'heures creuses modifiées ne valent que pour les nouvelles heures : une heure déjà comptée en heures
   pleines n'est pas ajoutée aux heures creuses, ni l'inverse ;
+- un jour absent au moment d'un import, avec des jours plus récents déjà importés, n'est pas repris par le
+  Différentiel, même quand ses relevés arrivent ensuite en base : seul un import Complet comble ce trou ;
 - une série qui n'est plus alimentée (offre retirée, production arrêtée) fait relire la base locale
   depuis sa dernière heure à chaque import, ce qui ralentit l'import sans fausser les sommes.
 

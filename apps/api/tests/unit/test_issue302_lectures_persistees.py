@@ -188,8 +188,15 @@ async def test_relecture_forcee_met_a_jour_sans_doublon(db, monkeypatch, route, 
     assert {r.value for r in rows} == {etat.valeur}
 
 
-async def test_cas_302_le_quotidien_lu_par_la_page_alimente_l_export_ha(db, monkeypatch):
-    """Le quotidien de décembre lu par `/consumption/daily`, sans courbe, doit alimenter l'export."""
+@pytest.mark.parametrize(
+    ("aujourdhui", "heures"),
+    [(date(2026, 6, 15), 120), (date(2026, 3, 31), 119), (date(2026, 10, 27), 121)],
+    ids=["ordinaire", "heure-d-ete", "heure-d-hiver"],
+)
+async def test_cas_302_le_quotidien_lu_par_la_page_alimente_l_export_ha(db, monkeypatch, aujourdhui, heures):
+    """Le quotidien lu par `/consumption/daily`, sans courbe, doit alimenter le panneau Énergie de Home Assistant."""
+    monkeypatch.setattr(f"{__name__}.TODAY", aujourdhui)
+    monkeypatch.setattr(enedis_client, "_within_gateway_window", lambda plages, _: plages)
     fake_adapter(monkeypatch, DataGranularity.DAILY, "CONS")
     reponse = await appeler(enedis_client.get_consumption_daily, db, j(5), j(0))
     assert reponse.success, reponse.error
@@ -200,5 +207,5 @@ async def test_cas_302_le_quotidien_lu_par_la_page_alimente_l_export_ha(db, monk
     stats = await exporter._get_consumption_statistics_by_tariff(db, PRM)
 
     serie = stats.get("base", [])
-    assert len(serie) == 5 * 24
-    assert sum(point["state"] for point in serie) == pytest.approx(5 * 7.2)
+    assert len(serie) == heures, "une statistique par heure de Paris"
+    assert sum(point["state"] for point in serie) == pytest.approx(5 * 7.2, abs=0.005)  # états arrondis au Wh

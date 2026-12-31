@@ -701,18 +701,22 @@ class SyncScheduler:
 | PDL sync | N/A | `sync_service.sync_all()` (gateway) |
 | Exports | N/A | `_run_scheduled_exports()` |
 
-### Courbe de charge lue par les pages (`/detail/batch`)
+### Relevés lus par les pages (quotidien et courbe de charge)
 
-Quand une page demande une plage de courbe de charge que la base locale ne couvre pas
-(`/consumption/detail/batch`, `/production/detail/batch`), le client la lit à la passerelle et **l'écrit aussi
-en base** (MED-192, issue #265) : un upsert par PDL, jour et début d'intervalle, donc jamais deux lignes pour un
-même créneau, même si la synchro passe ensuite. L'export Home Assistant, qui relit la base, voit ces jours sans
-attendre la synchro.
+Quand une page ou un appel à l'API locale lit à la passerelle des relevés que la base ne couvre pas (ou avec
+`use_cache=false`), le client **les écrit aussi en base** : un upsert par PDL, jour et début d'intervalle, donc
+jamais deux lignes pour un même créneau, même si la synchro passe ensuite. L'export Home Assistant, qui relit la
+base, voit ces jours sans attendre la synchro. Cela vaut en consommation comme en production, pour les routes
+`/daily` (MED-325, issue #302), `/detail` (MED-325) et `/detail/batch` (MED-192, issue #265).
 
 - La synchro planifiée reste la source principale. Ces écritures ne touchent pas son statut
   (`GET /sync/status/{pdl}`) : une panne de synchro reste visible, une page affichée ne la masque pas.
-- Une écriture ratée est journalisée (`Points de courbe lus à la passerelle non écrits en base`) et
-  n'empêche pas d'afficher les points lus.
+- Les longues plages s'écrivent par lots de 1 000 lignes (limite de paramètres SQL), avec un seul commit : une
+  plage lue d'un bloc est écrite en entier ou pas du tout.
+- Le PDL est revérifié et verrouillé juste avant l'écriture : un partage retiré pendant l'attente de la
+  passerelle a purgé ses relevés, rien n'est réécrit.
+- Une écriture ratée est journalisée (`Points lus à la passerelle non écrits en base`) et n'empêche ni
+  d'afficher les points lus, ni d'écrire les blocs suivants.
 - Limite assumée : un jour écrit en partie par une page compte comme présent pour la synchro et pour la lecture
   locale, qui jugent un jour sur l'existence d'au moins une ligne. Enedis livre la courbe d'un jour en bloc.
 
