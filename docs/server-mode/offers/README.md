@@ -126,8 +126,8 @@ Sans `provider_id`, la liste (avec ou sans `include_history`) est calculée une 
   même JSON, non compressé. Les navigateurs et la plupart des bibliothèques HTTP s'en chargent seuls ; avec curl, ajouter
   `--compressed`.
 - **Fraîcheur** : une offre créée, modifiée ou supprimée par l'API se voit à l'appel suivant, sur tous les serveurs.
-- **Délai de 300 s au plus** : une écriture faite hors de l'API (SQL, script, migration), une offre qui atteint son
-  `valid_to`, ou une écriture faite pendant que Valkey est injoignable.
+- **Délai de 300 s au plus** : une écriture faite hors de l'API (SQL, script, migration, offres EDF par défaut recréées
+  au démarrage), une offre qui atteint son `valid_to`, ou une écriture faite pendant que Valkey est injoignable.
 - **`timestamp`** : heure à laquelle la liste a été lue dans le catalogue, et non heure de l'appel.
 - **Sans cache ni compression** : la liste filtrée par `provider_id` et le mode client.
 

@@ -890,7 +890,8 @@ async def list_offers(
             return (await read_offers(own_db, None, include_history)).model_dump_json()
 
     cache = offer_list_cache.offers_cache
-    return await cache.respond(request, cache.key("history" if include_history else "current"), compute)
+    name = offer_list_cache.HISTORY if include_history else offer_list_cache.CURRENT
+    return await cache.respond(request, cache.key(name), compute)
 
 
 # Offres aux prix saisis à la main (mode client)

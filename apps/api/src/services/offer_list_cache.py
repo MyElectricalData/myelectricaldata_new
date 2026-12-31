@@ -10,6 +10,9 @@ Une offre écrite doit se voir à la lecture suivante, dans tous les process et 
 - c'est un marqueur aléatoire, pas un compteur : perdu par Valkey (redémarrage, éviction), un compteur repartirait
   à 1 et les process restés sur une époque plus grande serviraient encore l'ancienne liste.
 
+Marqueur illisible (Valkey en panne, pool saturé) : rien ne dit si une liste gardée est à jour. La requête la
+recalcule, sans lire ni écrire Valkey ; seules les requêtes simultanées d'un même process partagent ce calcul.
+
 Valkey injoignable pendant une écriture : l'écriture réussit et son process publie le marqueur dès sa prochaine
 lecture. D'ici là, les autres peuvent resservir l'ancienne liste, au plus ``ttl`` secondes.
 """
@@ -20,6 +23,13 @@ from redis.asyncio import Redis
 
 from .cache import cache_service
 from .response_cache import SharedResponseCache
+
+
+CURRENT = "current"
+HISTORY = "history"
+
+# Clé d'une liste calculée sans connaître le marqueur partagé : jamais lue ni écrite dans Valkey
+LOCAL = "local:"
 
 
 def _new_marker() -> int:
@@ -52,11 +62,15 @@ class OfferListCache(SharedResponseCache):
     async def _publish(self, client: Redis) -> None:
         """Marqueur NEUF à chaque envoi : une liste calculée sous l'époque locale peut ignorer l'écriture d'un autre."""
         local, marker = self._epoch, _new_marker()
-        await client.set(self._epoch_key, marker)
+        previous = await client.set(self._epoch_key, marker, get=True)
         # Époque changée pendant l'envoi : une autre écriture a pu suivre, elle reste à publier
         if self._epoch == local:
             self._adopt(marker)
             self._unpublished = False
+        # Listes que plus personne ne lira : 0,4 Mo rendus tout de suite. Un calcul encore en cours ailleurs peut
+        # en réécrire une, qui expire seule
+        if previous is not None:
+            await client.delete(*(f"{self.prefix}:e{int(previous)}:{name}" for name in (CURRENT, HISTORY)))
 
     async def _current_key(self, key: str) -> str:
         client = cache_service.redis_client
@@ -71,7 +85,15 @@ class OfferListCache(SharedResponseCache):
                         self._adopt(shared)
             except Exception as e:
                 cache_service.warn_valkey("lecture réponse", e, self._epoch_key)
+                return LOCAL + self._with_epoch(key)
         return self._with_epoch(key)
+
+    @staticmethod
+    async def _read(key: str) -> bytes | None:
+        return None if key.startswith(LOCAL) else await SharedResponseCache._read(key)
+
+    async def _write(self, key: str, compressed: bytes) -> bool:
+        return False if key.startswith(LOCAL) else await super()._write(key, compressed)
 
     async def _shared_marker(self, client: Redis) -> int:
         """Marqueur publié ; absent, un NEUF est posé : l'époque locale peut dater d'avant l'écriture d'un autre."""

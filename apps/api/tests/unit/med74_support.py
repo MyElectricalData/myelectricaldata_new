@@ -1,5 +1,6 @@
 """Banc HTTP et Valkey en mémoire pour la liste publique des offres."""
 
+import asyncio
 import re
 from unittest.mock import AsyncMock
 
@@ -33,6 +34,20 @@ class FauxValkey(ValkeyAvecExpiration):
 
     def verifier_absence(self):
         assert not [cle for cle in self.valeurs if cle.startswith("energy_offers:")]
+
+
+class ValkeySansMarqueur(FauxValkey):
+    """La lecture du marqueur échoue (pool saturé, délai dépassé), celle des listes réussit."""
+
+    def __init__(self, valkey):
+        super().__init__()
+        self.__dict__.update(valkey.__dict__)
+
+    async def get(self, cle):
+        await asyncio.sleep(0)
+        if cle == EPOQUE:
+            raise ConnectionError("délai dépassé")
+        return await super().get(cle)
 
 
 class ValkeyEnPanne:

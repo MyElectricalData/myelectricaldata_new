@@ -1,5 +1,6 @@
 """MED-74, visibilité immédiate des écritures entre deux processus partageant Valkey."""
 
+import asyncio
 import gzip
 import json
 from datetime import timedelta
@@ -12,7 +13,7 @@ from src.models import EnergyOffer, OfferContribution
 from src.services.cache import cache_service
 from src.services.price_update_service import PriceUpdateService
 
-from .med74_support import EPOQUE, URL, ValkeyEnPanne, lire, sans_horodatage, succes
+from .med74_support import EPOQUE, URL, ValkeyEnPanne, ValkeySansMarqueur, lire, sans_horodatage, succes
 from .med312_support import JANVIER, Pause, SessionRequete, taches
 from .med74_support import banc_offres  # noqa: F401
 from .postgres_reel import postgres_url  # noqa: F401
@@ -249,6 +250,34 @@ async def test_ecriture_manquee_par_valkey_publiee_a_la_lecture_suivante(banc, m
         verifier_listes(await processus.listes(auteur=True), MODIFIEE)
     verifier_listes(await processus.listes(auteur=True), MODIFIEE)
     verifier_listes(await processus.listes(), MODIFIEE)
+
+
+async def test_marqueur_illisible_ne_ressert_pas_l_ancienne_liste(banc, monkeypatch):
+    """L'ancienne entrée est encore dans Valkey, mais rien ne dit plus qu'elle est à jour."""
+    processus = await preparer(banc)
+    anciennes = banc.valkey.entrees()
+    succes(await processus.ecrire("PUT", OFFRE, json=PRIX))
+    banc.valkey.valeurs.update(anciennes)
+    with monkeypatch.context() as panne:
+        panne.setattr(cache_service, "redis_client", ValkeySansMarqueur(banc.valkey))
+        verifier_listes(await processus.listes(), MODIFIEE)
+        assert banc.valkey.entrees() == anciennes, "liste d'époque inconnue gardée dans Valkey"
+
+        banc.selects.clear()
+        reponses = await asyncio.gather(*(lire(banc) for _ in range(20)))
+        assert len(banc.selects) == 1
+        verifier_listes({False: succes(reponses[0])}, MODIFIEE)
+    verifier_listes(await processus.listes(), MODIFIEE)
+
+
+async def test_ecriture_supprime_les_listes_perimees(banc):
+    """Une série d'écritures ne doit pas empiler des listes mortes jusqu'à leur expiration."""
+    processus = await preparer(banc)
+    for prix in (11, 12, 13):
+        assert len(banc.valkey.entrees()) == 2
+        succes(await processus.ecrire("PUT", OFFRE, json={"subscription_price": prix}))
+        assert not banc.valkey.entrees()
+        verifier_listes(await processus.listes(), ("a", 6, prix))
 
 
 async def test_modification_refusee_sans_changement(banc):
