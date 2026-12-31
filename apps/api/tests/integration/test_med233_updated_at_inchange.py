@@ -11,8 +11,8 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select, update
 
-from src.models.client_mode import ConsumptionData, ProductionData
-from src.services.sync import upsert_detailed_energy
+from src.models.client_mode import ConsumptionData, DataGranularity, ProductionData
+from src.services.sync import upsert_energy
 from tests.integration import test_daily_duplicates as base
 from tests.integration.test_daily_duplicates import PDL, START, _energy, _sync_service
 
@@ -69,11 +69,11 @@ async def test_synchro_valeur_changee_avance_updated_at(session, monkeypatch, mo
 async def test_detail_batch_valeur_identique_garde_updated_at(session, model):
     """Même règle pour l'upsert des pages /detail/batch (MED-192), qui écrit la courbe hors synchro"""
     points = [{"v": str(200 + i), "d": f"{START.isoformat()} 0{i}:30:00", "p": "PT30M"} for i in range(3)]
-    assert await upsert_detailed_energy(session, model, points, PDL) == 3
+    assert await upsert_energy(session, model, points, PDL, DataGranularity.DETAILED) == 3
     await _age_rows(session, model)
 
     points[2]["v"] = "999"
-    await upsert_detailed_energy(session, model, points, PDL)
+    await upsert_energy(session, model, points, PDL, DataGranularity.DETAILED)
 
     stamps = await _updated_at(session, model)
     assert stamps[:2] == [OLD, OLD]
