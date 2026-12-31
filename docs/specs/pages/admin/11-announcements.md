@@ -66,9 +66,14 @@ La fermeture est memorisee dans le navigateur (`localStorage`), par message et r
 
 ### Limites
 
-- Une version anterieure a celle qui livre le bandeau ne l'affiche pas : seul le site touche ces comptes.
+- Un client anterieur a la 2.72.0 n'affiche pas le bandeau : seul le site touche ces comptes.
 - La passerelle garde une seule version par compte : deux clients sous le meme compte se remplacent (site et compte vises seulement, chaque client lit selon sa propre version).
-- Les images publiees avant le bandeau annoncent la version **precedente** (le job `docker` de `release.yml` construisait le commit d'avant `chore(release)`). Un seuil anterieur vise donc trop large sur le site : « avant 2.71.0 » touche aussi les comptes en 2.71.0. **Prendre pour seuil au moins la version qui apporte le bandeau.**
+- Les images anterieures a la 2.72.0 annoncent la version **precedente** (le job `docker` de `release.yml` construisait le commit d'avant `chore(release)`). Le seuil se compare a la version **annoncee** :
+
+| Images a viser     | Seuil a saisir                                                                                     |
+| ------------------ | -------------------------------------------------------------------------------------------------- |
+| avant X < 2.72.0   | la version publiee juste avant X (images avant 2.26.0 : saisir `2.25.0`, l'image 2.26.0 l'annonce) |
+| avant X >= 2.72.0  | X                                                                                                  |
 
 ## Permissions requises
 

@@ -10,7 +10,7 @@ Un bandeau de votre client ou du site vous annonce une nouvelle version ou la fi
 
 Ouvrez `http://<votre machine>:8100/api/` dans un navigateur : le champ `version` donne la version installée. La dernière version publiée est sur la [page des versions GitHub](https://github.com/MyElectricalData/myelectricaldata_new/releases).
 
-Les images publiées avant l'arrivée du bandeau d'information affichent le numéro de la version précédente : une image `2.71.1` répond `2.71.0`. Ce n'est pas le signe d'une mise à jour ratée.
+Les images publiées avant la 2.72.0 affichent le numéro de la version précédente : une image `2.71.1` répond `2.71.0`. Ce n'est pas le signe d'une mise à jour ratée.
 
 ## Avant de commencer
 
