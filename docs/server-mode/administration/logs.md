@@ -72,7 +72,7 @@ Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un jour
 | Où | Protection |
 |----|------------|
 | Lignes d'accès (`uvicorn.access`, et `uvicorn.error` pour les WebSocket) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key`, `password` et `email`, paramètres d'une URL passée en paramètre (`redirect=…`) et chemin du webhook Slack (`hooks.slack.com` ou l'hôte de `SLACK_WEBHOOK_URL`) remplacés par `***` |
-| Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`) et `DETAIL` d'une erreur PostgreSQL, qui cite la ligne refusée, remplacés par `***` |
+| Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`), `DETAIL` d'une erreur PostgreSQL, qui cite la ligne refusée, et valeur citée par `invalid input for query argument`, remplacés par `***` |
 | Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `uvicorn` les cookies d'une connexion WebSocket, `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
 | Erreurs SQL | La requête sans ses valeurs (`hide_parameters`). Avec `DEBUG_SQL=true`, elles sont aussi masquées |
 | nginx (front, image client) | Journal d'accès : chemin sans ses paramètres, Referer remplacé par `-`. Proxy `/api` : erreurs au niveau `crit` seulement, car nginx y cite l'URL et le Referer entiers. La cause d'un backend muet (502, 504) se lit à la fin de la ligne d'accès : `upstream_addr`, `upstream_status`, `upstream_connect_time`, `upstream_response_time` ([dépannage](../../local-client/installation/docker.md#dépannage)) |

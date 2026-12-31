@@ -631,6 +631,33 @@ async def test_détail_postgresql(postgres_url, journalisation, monkeypatch):  #
     sans_fuite(journal + "\n" + "\n".join(écrits), secret=secret)
 
 
+@pytest.mark.parametrize("en_lot", [False, True], ids=["unitaire", "executemany"])
+async def test_valeur_refusée_par_asyncpg(postgres_url, journalisation, monkeypatch, en_lot):  # noqa: F811
+    """asyncpg cite la valeur d'un autre type que prévu dans son message, que hide_parameters ne voit pas (MED-331)."""
+    témoin, écrits = "capucine@edelweiss.test", []
+    monkeypatch.setattr(logging_config, "store_log_entry", lambda client, niveau, entrée: écrits.append(entrée))
+    valkey = logging_config.RedisLogHandler(SimpleNamespace(redis_client=object()), "redis://valkey.test:6379/0")
+    logging.getLogger().addHandler(valkey)
+    valeurs = {"e": [témoin]}
+    moteur = make_engine(postgres_url)
+    try:
+        async with moteur.connect() as connexion:
+            await connexion.execute(text("CREATE TEMP TABLE compte (email text)"))
+            with pytest.raises(DBAPIError) as erreur:
+                await connexion.execute(text("INSERT INTO compte VALUES (:e)"), [valeurs, valeurs] if en_lot else valeurs)
+            assert témoin in str(erreur.value)
+            logging.getLogger("src").error(f"Refus : {erreur.value}", exc_info=erreur.value)
+            logging.getLogger("src").error(f"Refus répr : {erreur.value.orig!r}")
+    finally:
+        await moteur.dispose()
+        valkey.flush()
+    journal = journalisation.tout()
+    ligne_utile(journal, "Refus", "invalid input for query argument $1", "***")
+    ligne_utile(journal, "[SQL:", "INSERT INTO compte")
+    assert écrits
+    sans_fuite(journal + "\n" + "\n".join(écrits), adresse=témoin)
+
+
 async def test_requête_sqlite_réussie(moteur, journalisation):
     témoin = "L3b7Xt-paramètre"
     async with moteur.connect() as connexion:
