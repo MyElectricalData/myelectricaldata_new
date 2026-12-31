@@ -266,6 +266,8 @@ TEMPO_PRICE_NAMES = {
 TEMPO_TZ = ZoneInfo("Europe/Paris")
 TEMPO_DAY_START_HOUR = 6
 TEMPO_OFFPEAK_START_HOUR = 22
+# Derniers jours de relevés qu'un import complet peut laisser à la reprise, le temps que le calendrier EJP arrive
+EJP_TAIL_DAYS = 2
 # Un seul export Tempo à la fois (revue MED-195) : un export commencé juste avant 6 h ou 22 h publierait
 # sinon ses valeurs d'avant la bascule APRÈS celles du job de borne. `now` étant lu sous le verrou, le
 # dernier entré publie l'état le plus récent.
@@ -2104,7 +2106,9 @@ class HomeAssistantExporter(BaseExporter):
         # PEAK/OFFPEAK PERCENT (année courante)
         # =====================================================================
 
-        if has_detailed and has_offpeak:
+        # Un jour absent du calendrier EJP : part non disponible, un pourcentage partiel passerait pour complet
+        year_days = (first_of_year + timedelta(days=n) for n in range((yesterday - first_of_year).days + 1))
+        if has_detailed and has_offpeak and not any(is_unknown_day(offpeak_ranges, day) for day in year_days):
             hp_year_wh, hc_year_wh = await stats.get_hp_hc_year_total(
                 pdl, today.year, offpeak_ranges, direction, weekend_offpeak, full_days,
                 start_date=first_of_year, end_date=yesterday,
@@ -4954,8 +4958,8 @@ class HomeAssistantExporter(BaseExporter):
         - Zen Flex par type de jour : jour du premier relevé absent du calendrier. Un relevé d'avant l'offre
           (compté en Éco) ou un trou plus tard n'en font pas partie : l'import écrit alors une partie des heures,
           qui compteraient deux fois à côté d'un historique conservé ;
-        - EJP : jour du premier relevé inconnu, ou calendrier vide et au moins un relevé d'hiver. L'import s'arrêterait
-          au premier hiver, après avoir effacé la suite.
+        - EJP : jour du premier relevé inconnu, calendrier vide et au moins un relevé d'hiver, ou trou qui arrêterait
+          l'import plus de EJP_TAIL_DAYS avant le dernier relevé, après avoir effacé la suite.
         """
         from ...models.client_mode import ConsumptionData
         from ...models.tempo_day import TempoDay
@@ -4970,7 +4974,8 @@ class HomeAssistantExporter(BaseExporter):
                 days = (
                     await db.execute(select(ConsumptionData.date).where(ConsumptionData.usage_point_id == pdl).distinct())
                 ).scalars().all()
-                if days and (ranges.is_pending(min(days)) or (not ranges.calendar and any(map(ranges.is_pending, days)))):
+                stop = min(filter(ranges.is_pending, days), default=None)  # L'import s'arrêterait à ce jour
+                if stop and (stop == min(days) or not ranges.calendar or (max(days) - stop).days > EJP_TAIL_DAYS):
                     waiting.add(pdl)
             elif self._zen_flex_by_day_type(profile):
                 first = (
@@ -4985,14 +4990,14 @@ class HomeAssistantExporter(BaseExporter):
     def _without_preserved(self, pdl: str, hours: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
         """Heures à importer pour un PDL dont l'historique vient d'être épargné : aucune (MED-286)
 
-        Le calendrier peut se remplir entre l'effacement et la lecture (synchro en parallèle) : écrire ces heures à
-        côté de l'historique conservé en compterait deux fois.
+        Le calendrier peut se remplir entre l'effacement et la lecture (synchro en parallèle), ou n'avoir qu'un trou
+        (EJP) : écrire ces heures à côté de l'historique conservé en compterait deux fois.
         """
         if not any(hours.values()):
             return hours
         self._warn(
-            f"{pdl} : calendrier synchronisé pendant l'import, ni consommation ni coût importés. L'historique déjà "
-            "présent dans Home Assistant est conservé. Relancer un import Complet"
+            f"{pdl} : calendrier incomplet au début de l'import, ni consommation ni coût importés. L'historique déjà "
+            "présent dans Home Assistant est conservé. Relancer un import Complet une fois le calendrier synchronisé"
         )
         return {}
 
@@ -5001,7 +5006,7 @@ class HomeAssistantExporter(BaseExporter):
         de not_rewritten : l'import ne les réécrit pas, les effacer en détruirait l'historique
 
         not_rewritten : PDL production seule (#234) et PDL sans calendrier Tempo, Zen Flex ou EJP (MED-286).
-        Sans         aucun des deux, c'est l'effacement du préfixe entier.
+        Sans aucun des deux, c'est l'effacement du préfixe entier.
         """
         if not not_rewritten:
             return await self.clear_statistics()

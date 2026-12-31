@@ -55,7 +55,8 @@ BATCH_PAUSE_SECONDS = 0.25
 CURSOR_MARGIN = timedelta(minutes=5)
 # Key of export_state set by every successful pass since the offer rules (MED-311), cf. known_before_offer_rules
 OFFER_RULES_KEY = "offer_rules"
-# Same for the EJP rule (issue #299), and days left out of electricity_hchp per PDL, missing from the EJP calendar
+# Same for the EJP rule (issue #299), and days left out of electricity_hchp per PDL, missing from the EJP calendar:
+# day -> cursor of the pass that left it out first (its older slots were sent before), None when none was sent
 EJP_RULE_KEY = "ejp_rule"
 EJP_PENDING_KEY = "ejp_pending"
 # Relecture VictoriaMetrics (MED-259) : fenêtre commune au listage (start) et aux
@@ -161,20 +162,23 @@ class VictoriaMetricsWriteError(Exception):
     """The target answered but refused the test write"""
 
 
-def _pending_ejp_days(export_state: Any, pdl: str) -> set[date]:
-    """Days of EJP_PENDING_KEY for this PDL"""
+def _pending_ejp_days(export_state: Any, pdl: str) -> dict[date, datetime | None]:
+    """Days of EJP_PENDING_KEY for this PDL, with the instant since when their slots are unsent"""
     pending = export_state.get(EJP_PENDING_KEY) if isinstance(export_state, dict) else None
-    return {date.fromisoformat(day) for day in (pending.get(pdl) or [])} if isinstance(pending, dict) else set()
+    days = pending.get(pdl) if isinstance(pending, dict) else None
+    return {
+        date.fromisoformat(day): datetime.fromisoformat(since) if since else None for day, since in (days or {}).items()
+    }
 
 
-def _day_runs(days: Collection[date]) -> list[tuple[date, date]]:
-    """Consecutive days grouped into (first, last) periods"""
-    runs: list[tuple[date, date]] = []
-    for day in sorted(days):
-        if runs and day - runs[-1][1] == timedelta(days=1):
-            runs[-1] = (runs[-1][0], day)
+def _day_runs(days: dict[date, datetime | None]) -> list[tuple[date, date, datetime | None]]:
+    """Consecutive days of the same instant grouped into (first, last, since) periods"""
+    runs: list[tuple[date, date, datetime | None]] = []
+    for day, since in sorted(days.items(), key=lambda item: item[0]):
+        if runs and day - runs[-1][1] == timedelta(days=1) and since == runs[-1][2]:
+            runs[-1] = (runs[-1][0], day, since)
         else:
-            runs.append((day, day))
+            runs.append((day, day, since))
     return runs
 
 
@@ -456,7 +460,7 @@ class VictoriaMetricsExporter(BaseExporter):
         now_ns = int(datetime.now().timestamp() * 1e9)
         raw_ok = True
         enabled_series: list[str] = []
-        ejp_pending: dict[str, list[str]] = {}
+        ejp_pending: dict[str, dict[str, str | None]] = {}
 
         # Global exports (not PDL-specific)
         if self.export_ecowatt_enabled:
@@ -508,23 +512,29 @@ class VictoriaMetricsExporter(BaseExporter):
                         enabled_series.append(key)
                         known = key in known_series or known_before_offer_rules(export_state, known_series, pdl, tariff[1])
                         since = cursor if known else None
-                        # Days missing from the EJP calendar at a previous pass: sent whole, once, when they are known
-                        pending = _pending_ejp_days(export_state, pdl) if since else set()
-                        for start, end in _day_runs({day for day in pending if not is_unknown_day(tariff[1], day)}):
-                            async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end):
+                        # Days missing from the EJP calendar at a previous pass: every unsent slot, once they are known
+                        pending = _pending_ejp_days(export_state, pdl) if since else {}
+                        waiting = {day: unsent for day, unsent in pending.items() if is_unknown_day(tariff[1], day)}
+                        ready = {day: unsent for day, unsent in pending.items() if day not in waiting}
+                        for start, end, unsent in _day_runs(ready):
+                            async for chunk in self._iter_hchp_lines(db, pdl, *tariff, since=unsent, start=start, end=end):
                                 lines.extend(chunk)
                                 results["hchp"] += len(chunk)
-                        skipped = {day for day in pending if is_unknown_day(tariff[1], day)}
+                        skipped: set[date] = set()
                         async for chunk in self._iter_hchp_lines(
                             db, pdl, *tariff, since=since, exclude=pending, skipped=skipped
                         ):
                             lines.extend(chunk)
                             results["hchp"] += len(chunk)
-                        if skipped:
-                            ejp_pending[pdl] = sorted(day.isoformat() for day in skipped)
+                        waiting.update(dict.fromkeys(skipped, since))
+                        if waiting:
+                            ejp_pending[pdl] = {
+                                day.isoformat(): unsent.isoformat() if unsent else None
+                                for day, unsent in sorted(waiting.items(), key=lambda item: item[0])
+                            }
                             logger.warning(
-                                f"[VM] {pdl}: {len(skipped)} days missing from the EJP calendar left out of electricity_hchp "
-                                f"({min(skipped)} -> {max(skipped)}), sent once they are known"
+                                f"[VM] {pdl}: {len(waiting)} days missing from the EJP calendar left out of electricity_hchp "
+                                f"({min(waiting)} -> {max(waiting)}), sent once they are known"
                             )
                 except Exception as e:
                     raw_ok = False
@@ -605,6 +615,7 @@ class VictoriaMetricsExporter(BaseExporter):
         is neither read nor moved: the caller keeps export_state as it is.
         hchp_only: the HC/HP split only (MED-253), to rebuild electricity_hchp after deleting it on
         VictoriaMetrics without sending the raw curve again (a point sent twice is a duplicate there).
+        Days missing from the EJP calendar are reported as an error: nothing sends them later.
         """
         results: dict[str, Any] = {"consumption": 0, "production": 0, "hchp": 0, "batches": 0, "errors": []}
         lines: list[str] = []
@@ -629,9 +640,18 @@ class VictoriaMetricsExporter(BaseExporter):
                 try:
                     tariff = await self._hchp_tariff(db, pdl)
                     if tariff:
-                        async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end):
+                        skipped: set[date] = set()
+                        async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end, skipped=skipped):
                             lines.extend(chunk)
                             results["hchp"] += len(chunk)
+                        if skipped:
+                            message = (
+                                f"{pdl} : heures normales et de pointe non envoyées pour {len(skipped)} jour(s) absent(s) du "
+                                f"calendrier EJP ({min(skipped)} au {max(skipped)}), rattrapage à relancer une fois le "
+                                "calendrier synchronisé"
+                            )
+                            logger.warning(f"[VM] {message}")
+                            results["errors"].append(message)
                 except Exception as e:
                     logger.error(f"[VM] Backfill HC/HP failed for {pdl}: {e}")
                     results["errors"].append(f"{pdl}:hchp: {str(e)}")

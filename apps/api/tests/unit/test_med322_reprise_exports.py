@@ -158,9 +158,12 @@ async def test_ha_hiver_avant_le_calendrier_saute(ejp):
         ((date(2026, 7, 1), VEILLE), (), True),
         ((VEILLE,), (LENDEMAIN,), True),
         ((date(2026, 7, 1),), (), False),
+        # Seul le dernier jour manque : l'import complet n'en perd rien, la reprise l'ajoutera
         ((VEILLE, EJP), (VEILLE - timedelta(days=1), VEILLE), False),
+        # Un hiver manque au milieu : l'import s'y arrêterait, après avoir effacé tout ce qui suit
+        ((date(2025, 7, 1), date(2025, 11, 15), date(2026, 7, 1), VEILLE), (VEILLE - timedelta(days=1), VEILLE), True),
     ],
-    ids=["calendrier-vide", "premier-jour-inconnu", "ete-seul", "trou-plus-tard"],
+    ids=["calendrier-vide", "premier-jour-inconnu", "ete-seul", "dernier-jour-inconnu", "trou-au-milieu"],
 )
 async def test_ha_import_complet_n_efface_pas_sans_calendrier(ejp, releves, connus, conserve):
     for jour in releves:
@@ -235,6 +238,17 @@ async def test_carte_linky(ejp, monkeypatch):
     assert (carte["yesterday_HC"], carte["yesterday_HP"]) == (-1, -1)
 
 
+@pytest.mark.parametrize("complet", [True, False])
+async def test_carte_linky_pourcentage_de_pointe(ejp, monkeypatch, complet):
+    """Part de pointe de l'année : -1 (non disponible) avec un jour inconnu, jamais un pourcentage partiel"""
+    figer(monkeypatch, LENDEMAIN + timedelta(days=1))
+    for jour in jours(VEILLE, LENDEMAIN):
+        ajouter_courbe(ejp, jour, range(24))
+    await publier(ejp, *(j for j in jours(date(2025, 12, 31), LENDEMAIN) if complet or j != EJP))
+    carte = next(iter((await capteurs(ejp, monkeypatch, "_export_linky_card_stats")).values()))["attributes"]
+    assert carte["peak_offpeak_percent"] == (25.0 if complet else -1)
+
+
 async def test_totaux_non_publies_avec_un_jour_inconnu(ejp):
     for jour in (VEILLE, EJP, LENDEMAIN):
         ajouter_courbe(ejp, jour, range(24))
@@ -288,14 +302,14 @@ async def test_vm_calendrier_vide_puis_rempli(ejp, passe):
         ajouter_courbe(ejp, jour, range(24))
     points, etat = await passe(None)
     assert points == attendus(ete)
-    assert etat[EJP_PENDING_KEY] == {PRM: [VEILLE.isoformat(), EJP.isoformat(), LENDEMAIN.isoformat()]}
+    assert etat[EJP_PENDING_KEY] == {PRM: dict.fromkeys((VEILLE.isoformat(), EJP.isoformat(), LENDEMAIN.isoformat()))}
 
     await publier(ejp, VEILLE - timedelta(days=1), VEILLE, EJP)
     _, apres_echec = await passe(etat, echec=True)
     assert apres_echec == etat
     points, etat = await passe(etat)
     assert points == attendus(VEILLE, EJP)
-    assert etat[EJP_PENDING_KEY] == {PRM: [LENDEMAIN.isoformat()]}
+    assert etat[EJP_PENDING_KEY] == {PRM: {LENDEMAIN.isoformat(): None}}
 
     await publier(ejp, LENDEMAIN)
     points, etat = await passe(etat)
@@ -331,3 +345,37 @@ async def test_vm_passage_de_version(ejp, passe, calendrier):
     # Un nouveau jour au calendrier ne renvoie rien
     await publier(ejp, LENDEMAIN)
     assert (await passe(etat))[0] == {}
+
+
+async def test_vm_passage_de_version_au_milieu_d_un_jour_en_attente(ejp, passe):
+    """Matin envoyé par l'ancienne version, suite reçue sans calendrier : seule la suite part, le matin serait en double"""
+    empreinte = hchp_fingerprint(tariff_profile("EJP"), [(22 * 60, 6 * 60)])
+    etat = {**ancien_etat(empreinte), "offer_rules": True}
+    curseur = datetime.fromisoformat(etat["cursor"])
+    ajouter_courbe(ejp, VEILLE, range(12), mise_a_jour=curseur - timedelta(hours=1))
+    ajouter_courbe(ejp, VEILLE, range(12, 24), mise_a_jour=curseur + timedelta(hours=1))
+    for _ in range(2):
+        points, etat = await passe(etat)
+        assert points == {}
+    await publier(ejp, VEILLE - timedelta(days=1), VEILLE)
+    points, etat = await passe(etat)
+    assert points == {(VEILLE, h): (1000, 0) for h in range(12, 24)}
+    assert (await passe(etat))[0] == {}
+
+
+async def test_vm_rattrapage_signale_les_jours_inconnus(ejp, monkeypatch):
+    """Un rattrapage ne se dit pas réussi quand des jours sans calendrier n'ont pas été envoyés"""
+    for jour in (VEILLE, EJP):
+        ajouter_courbe(ejp, jour, range(24))
+    await publier(ejp, VEILLE - timedelta(days=1), VEILLE)
+    envoyes: list = []
+
+    async def envoyer(self, lignes):
+        envoyes.extend(lignes)
+
+    monkeypatch.setattr(victoriametrics.VictoriaMetricsExporter, "_send_lines", envoyer)
+    resultat = await exporteur().run_backfill(ejp.db, [PRM], hchp_only=True)
+    assert resultat["hchp"] == len(envoyes) == 24
+    assert len(resultat["errors"]) == 1 and EJP.isoformat() in resultat["errors"][0]
+    await publier(ejp, EJP)
+    assert (await exporteur().run_backfill(ejp.db, [PRM], hchp_only=True))["errors"] == []
