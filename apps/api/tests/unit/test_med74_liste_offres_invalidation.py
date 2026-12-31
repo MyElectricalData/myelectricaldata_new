@@ -240,6 +240,17 @@ async def test_panne_pendant_ecriture_puis_retour_de_valkey(banc, monkeypatch):
     verifier_listes(await processus.listes(auteur=True), MODIFIEE)
 
 
+async def test_ecriture_manquee_par_valkey_publiee_a_la_lecture_suivante(banc, monkeypatch):
+    """L'écrivain n'a jamais lu le marqueur courant : il ne doit pas l'adopter, mais publier le sien."""
+    processus = await preparer(banc)
+    with monkeypatch.context() as panne:
+        panne.setattr(cache_service, "redis_client", ValkeyEnPanne())
+        succes(await processus.ecrire("PUT", OFFRE, json=PRIX))
+        verifier_listes(await processus.listes(auteur=True), MODIFIEE)
+    verifier_listes(await processus.listes(auteur=True), MODIFIEE)
+    verifier_listes(await processus.listes(), MODIFIEE)
+
+
 async def test_modification_refusee_sans_changement(banc):
     processus = await preparer(banc)
     reponse = await processus.ecrire("PUT", f"{URL}/inexistante", json=PRIX)

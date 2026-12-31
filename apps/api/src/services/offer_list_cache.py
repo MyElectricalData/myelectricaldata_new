@@ -10,7 +10,8 @@ Une offre écrite doit se voir à la lecture suivante, dans tous les process et 
 - c'est un marqueur aléatoire, pas un compteur : perdu par Valkey (redémarrage, éviction), un compteur repartirait
   à 1 et les process restés sur une époque plus grande serviraient encore l'ancienne liste.
 
-Valkey injoignable pendant une écriture : l'écriture réussit, l'ancienne liste peut resservir au plus ``ttl`` secondes.
+Valkey injoignable pendant une écriture : l'écriture réussit et son process publie le marqueur dès sa prochaine
+lecture. D'ici là, les autres peuvent resservir l'ancienne liste, au plus ``ttl`` secondes.
 """
 
 import secrets
@@ -31,54 +32,57 @@ class OfferListCache(SharedResponseCache):
     def __init__(self, prefix: str, ttl: int, label: str) -> None:
         super().__init__(prefix, ttl, label)
         self._epoch = _new_marker()
-        # Dernier marqueur vu dans Valkey. Différent de l'époque locale seulement après une écriture que Valkey
-        # n'a pas reçue : ce process garde alors son époque, il ne revient pas à l'ancienne liste.
-        self._seen: int | None = None
+        # Écriture que Valkey n'a pas encore reçue : publiée à la prochaine lecture de ce process
+        self._unpublished = False
 
     def invalidate(self) -> None:
         self._adopt(_new_marker())
 
     async def ainvalidate(self) -> None:
         self.invalidate()
-        # Retenu ici : une lecture simultanée peut remettre l'ancienne époque pendant l'envoi
-        marker = self._epoch
+        self._unpublished = True
         client = cache_service.redis_client
         if client is None:
             return
         try:
-            await client.set(self._epoch_key, marker)
+            await self._publish(client)
         except Exception as e:
             cache_service.warn_valkey("écriture réponse", e, self._epoch_key)
-            return
-        self._follow(marker)
+
+    async def _publish(self, client: Redis) -> None:
+        """Marqueur NEUF à chaque envoi : une liste calculée sous l'époque locale peut ignorer l'écriture d'un autre."""
+        local, marker = self._epoch, _new_marker()
+        await client.set(self._epoch_key, marker)
+        # Époque changée pendant l'envoi : une autre écriture a pu suivre, elle reste à publier
+        if self._epoch == local:
+            self._adopt(marker)
+            self._unpublished = False
 
     async def _current_key(self, key: str) -> str:
         client = cache_service.redis_client
         if client is not None:
             try:
-                shared = await self._shared_marker(client)
-                if shared != self._seen:
-                    self._follow(shared)
+                if self._unpublished:
+                    await self._publish(client)
+                else:
+                    shared = await self._shared_marker(client)
+                    # _adopt oublie les calculs en cours : sans changement, une rafale doit continuer à les partager
+                    if shared != self._epoch:
+                        self._adopt(shared)
             except Exception as e:
                 cache_service.warn_valkey("lecture réponse", e, self._epoch_key)
         return self._with_epoch(key)
 
     async def _shared_marker(self, client: Redis) -> int:
-        """Marqueur publié ; absent, un NEUF est posé : l'époque locale peut dater d'avant une écriture manquée."""
+        """Marqueur publié ; absent, un NEUF est posé : l'époque locale peut dater d'avant l'écriture d'un autre."""
         value = await client.get(self._epoch_key)
         if value is None:
             marker = _new_marker()
             if await client.set(self._epoch_key, marker, nx=True):
                 return marker
             value = await client.get(self._epoch_key)
-        # Encore perdu entre les deux appels : marqueur propre à ce process, corrigé à la lecture suivante
+        # Encore perdu entre les deux appels : marqueur propre à ce process, remplacé à la lecture suivante
         return _new_marker() if value is None else int(value)
-
-    def _follow(self, marker: int) -> None:
-        self._seen = marker
-        # _adopt oublie les calculs en cours : seulement si l'époque change, sinon une rafale ne les partage plus
-        if marker != self._epoch:
-            self._adopt(marker)
 
 
 def new_offers_cache() -> OfferListCache:
