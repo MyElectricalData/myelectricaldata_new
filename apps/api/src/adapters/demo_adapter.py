@@ -1,16 +1,166 @@
 """
 Demo Adapter - Provides mock data for demo accounts
 
-This adapter intercepts Enedis API calls for demo users and returns
-pre-generated mock data from Redis cache instead of making real API calls.
+This adapter intercepts Enedis API calls for demo users and returns generated
+mock data instead of making real API calls. Contract and address come from the
+Redis cache, with defaults when it is empty.
+
+Mesures aux unités réelles d'Enedis, en valeurs entières (MED-323) : Wh pour le
+quotidien, W (puissance moyenne du créneau) pour la courbe de charge, VA pour la
+puissance maximale. Le site les lit comme celles d'un vrai compteur.
 """
 import logging
+import math
+import random
+from collections.abc import Callable
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from ..services.cache import cache_service
 from .enedis_format import v5_to_2026
 
 logger = logging.getLogger(__name__)
+
+PARIS = ZoneInfo("Europe/Paris")
+SLOT = timedelta(minutes=30)
+
+PDL_SOLAR = "04004253849201"  # Maison avec panneaux solaires, seule à produire
+PDL_SECONDARY = "04004253849202"  # Résidence secondaire
+
+# Consommation quotidienne moyenne (Wh) et puissance souscrite (VA)
+DEFAULT_PROFILE = (15_000, 6_000)
+PROFILES = {
+    "04004253849200": (20_000, 6_000),  # Résidence principale
+    PDL_SOLAR: (25_000, 9_000),
+    PDL_SECONDARY: (8_000, 3_000),
+}
+SOLAR_DAILY_WH = 15_000  # Production quotidienne moyenne
+
+
+def _draw(usage_point_id: str, day: date, kind: str, low: float, high: float) -> float:
+    """Tirage propre à un PDL, un jour et une mesure, identique d'un process à l'autre (`hash()` ne l'est pas)"""
+    return random.Random(f"{usage_point_id}:{day.isoformat()}:{kind}").uniform(low, high)
+
+
+def _days(start: str, end: str) -> list[date]:
+    """Jours de [start, end[ : fin exclue, comme dateFin Enedis"""
+    first = date.fromisoformat(start)
+    return [first + timedelta(days=i) for i in range((date.fromisoformat(end) - first).days)]
+
+
+def _consumption_wh(usage_point_id: str, day: date) -> int:
+    """Énergie consommée dans la journée"""
+    base_wh, _ = PROFILES.get(usage_point_id, DEFAULT_PROFILE)
+    # Seasonal variation (winter: higher, summer: lower)
+    season_factor = 1 + 0.3 * math.cos(2 * math.pi * (day.timetuple().tm_yday - 30) / 365)
+    # Weekly variation (weekend: lower)
+    week_factor = 0.8 if day.weekday() >= 5 else 1.0
+    # Résidence secondaire: only significant consumption in summer and winter holidays
+    away = usage_point_id == PDL_SECONDARY and day.month not in (7, 8, 12, 1)
+    occupancy_factor = 0.1 if away else 1.0
+    return round(
+        base_wh * season_factor * week_factor * occupancy_factor * _draw(usage_point_id, day, "conso", 0.9, 1.1)
+    )
+
+
+def _production_wh(usage_point_id: str, day: date) -> int:
+    """Énergie produite dans la journée"""
+    # Peak in June (day ~172), minimum in December (day ~355)
+    season_factor = 1 + 0.5 * math.sin(2 * math.pi * (day.timetuple().tm_yday - 80) / 365)
+    # Weather: 30% to 100% of potential
+    return round(SOLAR_DAILY_WH * season_factor * _draw(usage_point_id, day, "prod", 0.3, 1.0))
+
+
+def _consumption_factor(hour: int) -> float:
+    """Part relative de la consommation selon l'heure"""
+    if hour < 6:
+        return 0.5  # Low at night
+    if hour < 9:
+        return 1.3  # Morning peak
+    if hour < 18:
+        return 1.0  # Normal day
+    if hour < 22:
+        return 1.4  # Evening peak
+    return 0.7  # Late night
+
+
+def _production_factor(hour: int) -> float:
+    """Courbe en cloche de 6 h à 20 h, maximum à midi"""
+    return max(0.0, 1 - abs(hour - 12) / 7) if 6 <= hour < 20 else 0.0
+
+
+def _slots(day: date) -> list[datetime]:
+    """Débuts des demi-heures du jour à Paris : 48, 46 au passage à l'heure d'été, 50 à l'heure d'hiver.
+
+    Le pas s'ajoute en UTC : sur une heure locale, il suivrait l'horloge murale et donnerait toujours 48.
+    """
+    slot = datetime(day.year, day.month, day.day, tzinfo=PARIS).astimezone(timezone.utc)
+    slots = []
+    while (local := slot.astimezone(PARIS)).date() == day:
+        slots.append(local)
+        slot += SLOT
+    return slots
+
+
+def _curve_w(energy_wh: int, day: date, factor: Callable[[int], float]) -> list[tuple[datetime, int]]:
+    """Puissance moyenne (W) de chaque demi-heure ; la somme × 0,5 h redonne l'énergie du jour, à l'arrondi près"""
+    slots = _slots(day)
+    factors = [factor(slot.hour) for slot in slots]
+    slot_hours = SLOT / timedelta(hours=1)
+    total = sum(factors)
+    return [(slot, round(energy_wh * f / total / slot_hours)) for slot, f in zip(slots, factors, strict=True)]
+
+
+def _max_power_va(usage_point_id: str, day: date) -> int:
+    """Pointe instantanée du jour : au-dessus de la courbe (moyenne sur 30 min), sous la puissance souscrite"""
+    _, subscribed_va = PROFILES.get(usage_point_id, DEFAULT_PROFILE)
+    curve_peak = max(watts for _, watts in _curve_w(_consumption_wh(usage_point_id, day), day, _consumption_factor))
+    return min(round(curve_peak * _draw(usage_point_id, day, "pmax", 1.5, 3.0)), subscribed_va)
+
+
+def _daily_readings(start: str, end: str, value: Callable[[date], int]) -> list[dict[str, Any]]:
+    return [
+        {"value": str(value(day)), "date": day.isoformat(), "interval_length": "PT1D", "measure_type": "B"}
+        for day in _days(start, end)
+    ]
+
+
+def _curve_readings(
+    start: str, end: str, energy_wh: Callable[[date], int], factor: Callable[[int], float]
+) -> list[dict[str, Any]]:
+    """Points datés comme EnedisAdapter les rend : début du créneau, heure de Paris sans décalage"""
+    return [
+        {
+            "value": str(watts),
+            "date": slot.strftime("%Y-%m-%d %H:%M:%S"),
+            "interval_length": "PT30M",
+            "measure_type": "B",
+        }
+        for day in _days(start, end)
+        for slot, watts in _curve_w(energy_wh(day), day, factor)
+    ]
+
+
+def _meter_reading(
+    usage_point_id: str, start: str, end: str, reading_type: dict[str, str], readings: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """Réponse de mesure au format v5"""
+    return {
+        "meter_reading": {
+            "usage_point_id": usage_point_id,
+            "start": start,
+            "end": end,
+            "quality": "CORRIGE",
+            "reading_type": reading_type,
+            "interval_reading": readings,
+        }
+    }
+
+
+ENERGY_WH = {"unit": "Wh", "measurement_kind": "energy", "aggregate": "sum"}
+POWER_W = {"unit": "W", "measurement_kind": "power", "aggregate": "average"}
+MAX_POWER_VA = {"unit": "VA", "measurement_kind": "power", "aggregate": "maximum"}
 
 
 class DemoAdapter:
@@ -25,395 +175,52 @@ class DemoAdapter:
         """Check if user is a demo account"""
         return user_email == self.DEMO_EMAIL
 
+    # Générateurs v5 : aucun cache, `client_secret` n'est là que pour garder la signature des adaptateurs
+
     async def _v5_get_consumption_daily(
-        self,
-        usage_point_id: str,
-        start: str,
-        end: str,
-        client_secret: str,
+        self, usage_point_id: str, start: str, end: str, client_secret: str
     ) -> dict[str, Any]:
-        """
-        Generate mock daily consumption data dynamically (no cache).
-
-        Args:
-            usage_point_id: PDL number
-            start: Start date (YYYY-MM-DD)
-            end: End date (YYYY-MM-DD)
-            client_secret: User's client secret for decryption
-
-        Returns:
-            Mock consumption data in Enedis format
-        """
-        logger.debug(f"[DEMO] Generating dynamic consumption data for {usage_point_id} from {start} to {end}")
-
-        # Generate daily consumption data dynamically
-        from datetime import timedelta
-        import math
-
-        start_date = datetime.strptime(start, "%Y-%m-%d")
-        end_date = datetime.strptime(end, "%Y-%m-%d")
-
-        # Define consumption profiles based on PDL
-        if usage_point_id == "04004253849200":  # Résidence principale
-            base_daily_kwh = 20  # 6 kVA - typical residential consumption
-        elif usage_point_id == "04004253849201":  # Maison avec panneaux solaires
-            base_daily_kwh = 25  # 9 kVA - higher consumption
-        elif usage_point_id == "04004253849202":  # Résidence secondaire
-            base_daily_kwh = 8  # 3 kVA - seasonal usage
-        else:
-            base_daily_kwh = 15  # Default
-
-        interval_reading = []
-        current_date = start_date
-
-        while current_date < end_date:  # fin exclue, comme dateFin Enedis
-            date_str = current_date.strftime("%Y-%m-%d")
-            day_of_year = current_date.timetuple().tm_yday
-
-            # Seasonal variation (winter: higher, summer: lower)
-            season_factor = 1 + 0.3 * math.cos(2 * math.pi * (day_of_year - 30) / 365)
-
-            # Weekly variation (weekend: lower)
-            weekday = current_date.weekday()
-            week_factor = 0.8 if weekday >= 5 else 1.0
-
-            # Résidence secondaire: only significant consumption in summer and winter holidays
-            if usage_point_id == "04004253849202":
-                month = current_date.month
-                # High usage in July-August (summer) and December-January (winter holidays)
-                if month in [7, 8] or month in [12, 1]:
-                    occupancy_factor = 1.0
-                else:
-                    occupancy_factor = 0.1  # Very low when unoccupied
-            else:
-                occupancy_factor = 1.0
-
-            # Calculate daily value with variations
-            daily_value = base_daily_kwh * season_factor * week_factor * occupancy_factor
-
-            # Add some randomness (±10%)
-            import random
-            random.seed(hash(date_str + usage_point_id))  # Deterministic randomness
-            daily_value *= (0.9 + random.random() * 0.2)
-
-            interval_reading.append({
-                "value": f"{daily_value:.3f}",
-                "date": date_str,
-                "interval_length": "PT1D",
-                "measure_type": "B",
-            })
-
-            current_date += timedelta(days=1)
-
-        logger.debug(f"[DEMO] Generated {len(interval_reading)} consumption records")
-
-        return {
-            "meter_reading": {
-                "usage_point_id": usage_point_id,
-                "start": start,
-                "end": end,
-                "quality": "CORRIGE",
-                "reading_type": {
-                    "unit": "kWh",
-                    "measurement_kind": "energy",
-                    "aggregate": "sum"
-                },
-                "interval_reading": interval_reading
-            }
-        }
+        logger.debug(f"[DEMO] Generating daily consumption for {usage_point_id} from {start} to {end}")
+        readings = _daily_readings(start, end, lambda day: _consumption_wh(usage_point_id, day))
+        return _meter_reading(usage_point_id, start, end, ENERGY_WH, readings)
 
     async def _v5_get_consumption_detail(
-        self,
-        usage_point_id: str,
-        start: str,
-        end: str,
-        client_secret: str,
+        self, usage_point_id: str, start: str, end: str, client_secret: str
     ) -> dict[str, Any]:
-        """
-        Get mock detailed consumption data (30-minute intervals).
-
-        For demo purposes, we generate 30-minute intervals from daily data.
-        """
-        logger.debug(f"[DEMO] Fetching mock detailed consumption data for {usage_point_id}")
-
-        # Get daily data first
-        daily_data = await self._v5_get_consumption_daily(usage_point_id, start, end, client_secret)
-
-        # Convert daily to 30-minute intervals (simplified version)
-        interval_reading = []
-        for daily_record in daily_data.get("meter_reading", {}).get("interval_reading", []):
-            date_str = daily_record["date"]
-            daily_value = float(daily_record["value"])
-
-            # Define consumption patterns by hour (48 half-hour intervals per day)
-            # Pattern represents relative consumption by time of day
-            hourly_factors = []
-            for hour in range(24):
-                # Create consumption pattern: lower at night (0-6h), higher during day
-                if 0 <= hour < 6:
-                    factor = 0.5  # Low at night
-                elif 6 <= hour < 9:
-                    factor = 1.3  # Morning peak
-                elif 9 <= hour < 18:
-                    factor = 1.0  # Normal day
-                elif 18 <= hour < 22:
-                    factor = 1.4  # Evening peak
-                else:
-                    factor = 0.7  # Late night
-
-                # Each hour has 2 half-hour intervals
-                hourly_factors.extend([factor, factor])
-
-            # Normalize factors so they sum to 48 (total intervals per day)
-            factor_sum = sum(hourly_factors)
-            normalized_factors = [f * 48 / factor_sum for f in hourly_factors]
-
-            # Generate intervals
-            interval_idx = 0
-            for hour in range(24):
-                for half in [0, 30]:
-                    interval_value = (daily_value / 48) * normalized_factors[interval_idx]
-
-                    timestamp = f"{date_str}T{hour:02d}:{half:02d}:00+01:00"
-                    interval_reading.append({
-                        "value": f"{interval_value:.3f}",
-                        "date": timestamp,
-                        "interval_length": "PT30M",
-                        "measure_type": "B",
-                    })
-                    interval_idx += 1
-
-        return {
-            "meter_reading": {
-                "usage_point_id": usage_point_id,
-                "start": start,
-                "end": end,
-                "quality": "CORRIGE",
-                "reading_type": {
-                    "unit": "kWh",
-                    "measurement_kind": "energy",
-                    "aggregate": "sum"
-                },
-                "interval_reading": interval_reading
-            }
-        }
+        logger.debug(f"[DEMO] Generating consumption curve for {usage_point_id} from {start} to {end}")
+        readings = _curve_readings(
+            start, end, lambda day: _consumption_wh(usage_point_id, day), _consumption_factor
+        )
+        return _meter_reading(usage_point_id, start, end, POWER_W, readings)
 
     async def _v5_get_production_daily(
-        self,
-        usage_point_id: str,
-        start: str,
-        end: str,
-        client_secret: str,
+        self, usage_point_id: str, start: str, end: str, client_secret: str
     ) -> dict[str, Any]:
-        """Generate mock daily production data dynamically (no cache)"""
-        logger.debug(f"[DEMO] Generating dynamic production data for {usage_point_id} from {start} to {end}")
-
-        # Only PDL 04004253849201 (Maison avec panneaux solaires) has production
-        if usage_point_id != "04004253849201":
-            return {
-                "meter_reading": {
-                    "usage_point_id": usage_point_id,
-                    "start": start,
-                    "end": end,
-                    "reading_type": {"unit": "kWh", "measurement_kind": "energy", "aggregate": "sum"},
-                    "interval_reading": []
-                }
-            }
-
-        # Generate daily production data dynamically
-        from datetime import timedelta
-        import math
-
-        start_date = datetime.strptime(start, "%Y-%m-%d")
-        end_date = datetime.strptime(end, "%Y-%m-%d")
-
-        base_daily_kwh = 15  # Average daily solar production (9 kVA installation)
-
-        interval_reading = []
-        current_date = start_date
-
-        while current_date < end_date:  # fin exclue, comme dateFin Enedis
-            date_str = current_date.strftime("%Y-%m-%d")
-            day_of_year = current_date.timetuple().tm_yday
-
-            # Seasonal variation (higher in summer, lower in winter)
-            # Peak in June (day ~172), minimum in December (day ~355)
-            season_factor = 1 + 0.5 * math.sin(2 * math.pi * (day_of_year - 80) / 365)
-
-            # Weather variation (simulate cloudy/sunny days)
-            import random
-            random.seed(hash(date_str + usage_point_id + "prod"))  # Deterministic randomness
-            weather_factor = 0.3 + random.random() * 0.7  # 30% to 100% of potential
-
-            # Calculate daily value with variations
-            daily_value = base_daily_kwh * season_factor * weather_factor
-
-            interval_reading.append({
-                "value": f"{daily_value:.3f}",
-                "date": date_str,
-                "interval_length": "PT1D",
-                "measure_type": "B",
-            })
-
-            current_date += timedelta(days=1)
-
-        logger.debug(f"[DEMO] Generated {len(interval_reading)} production records")
-
-        return {
-            "meter_reading": {
-                "usage_point_id": usage_point_id,
-                "start": start,
-                "end": end,
-                "quality": "CORRIGE",
-                "reading_type": {
-                    "unit": "kWh",
-                    "measurement_kind": "energy",
-                    "aggregate": "sum"
-                },
-                "interval_reading": interval_reading
-            }
-        }
+        logger.debug(f"[DEMO] Generating daily production for {usage_point_id} from {start} to {end}")
+        readings = (
+            _daily_readings(start, end, lambda day: _production_wh(usage_point_id, day))
+            if usage_point_id == PDL_SOLAR
+            else []
+        )
+        return _meter_reading(usage_point_id, start, end, ENERGY_WH, readings)
 
     async def _v5_get_production_detail(
-        self,
-        usage_point_id: str,
-        start: str,
-        end: str,
-        client_secret: str,
+        self, usage_point_id: str, start: str, end: str, client_secret: str
     ) -> dict[str, Any]:
-        """Get mock detailed production data (30-minute intervals)"""
-        logger.debug(f"[DEMO] Fetching mock detailed production data for {usage_point_id}")
-
-        # Get daily data first
-        daily_data = await self._v5_get_production_daily(usage_point_id, start, end, client_secret)
-
-        # Convert daily to 30-minute intervals
-        interval_reading = []
-        for daily_record in daily_data.get("meter_reading", {}).get("interval_reading", []):
-            date_str = daily_record["date"]
-            daily_value = float(daily_record["value"])
-
-            # Define solar production pattern (bell curve during daylight)
-            hourly_factors = []
-            for hour in range(24):
-                # Solar production only during daylight (6h-20h)
-                if 6 <= hour < 20:
-                    # Bell curve: peak at noon (12h)
-                    distance_from_noon = abs(hour - 12)
-                    factor = max(0, 1 - (distance_from_noon / 7))  # Softer curve
-                else:
-                    factor = 0.0
-
-                # Each hour has 2 half-hour intervals
-                hourly_factors.extend([factor, factor])
-
-            # Normalize factors so they sum to 48 (total intervals per day)
-            factor_sum = sum(hourly_factors)
-            if factor_sum > 0:
-                normalized_factors = [f * 48 / factor_sum for f in hourly_factors]
-            else:
-                normalized_factors = [0] * 48
-
-            # Generate intervals
-            interval_idx = 0
-            for hour in range(24):
-                for half in [0, 30]:
-                    interval_value = (daily_value / 48) * normalized_factors[interval_idx]
-
-                    timestamp = f"{date_str}T{hour:02d}:{half:02d}:00+01:00"
-                    interval_reading.append({
-                        "value": f"{interval_value:.3f}",
-                        "date": timestamp,
-                        "interval_length": "PT30M",
-                        "measure_type": "B",
-                    })
-                    interval_idx += 1
-
-        return {
-            "meter_reading": {
-                "usage_point_id": usage_point_id,
-                "start": start,
-                "end": end,
-                "quality": "CORRIGE",
-                "reading_type": {
-                    "unit": "kWh",
-                    "measurement_kind": "energy",
-                    "aggregate": "sum"
-                },
-                "interval_reading": interval_reading
-            }
-        }
+        logger.debug(f"[DEMO] Generating production curve for {usage_point_id} from {start} to {end}")
+        readings = (
+            _curve_readings(start, end, lambda day: _production_wh(usage_point_id, day), _production_factor)
+            if usage_point_id == PDL_SOLAR
+            else []
+        )
+        return _meter_reading(usage_point_id, start, end, POWER_W, readings)
 
     async def _v5_get_max_power(
-        self,
-        usage_point_id: str,
-        start: str,
-        end: str,
-        client_secret: str,
+        self, usage_point_id: str, start: str, end: str, client_secret: str
     ) -> dict[str, Any]:
-        """
-        Get mock max power data.
-        Generate realistic daily max power data based on consumption patterns.
-        """
-        logger.debug(f"[DEMO] Fetching mock max power data for {usage_point_id} from {start} to {end}")
-
-        # Get consumption data to derive max power
-        cache_key = f"demo:consumption:daily:{usage_point_id}"
-        cached_data = await self.cache_service.get(cache_key, client_secret)
-
-        if not cached_data:
-            logger.warning(f"[DEMO] No cached consumption data found for {usage_point_id}")
-            return {
-                "meter_reading": {
-                    "usage_point_id": usage_point_id,
-                    "start": start,
-                    "end": end,
-                    "reading_type": {"unit": "kVA", "measurement_kind": "power", "aggregate": "maximum"},
-                    "interval_reading": []
-                }
-            }
-
-        # Filter data by date range
-        all_data = cached_data.get("data", [])
-        filtered_data = [
-            item for item in all_data
-            if start <= item["date"] < end
-        ]
-
-        # Calculate max power (roughly 1.5-2x average hourly consumption)
-        # If daily consumption is 20 kWh, average per hour is ~0.83 kW, peaks can be 2-3 kVA
-        interval_reading = []
-        for item in filtered_data:
-            daily_kwh = float(item["value"])
-            # Estimate max power as daily_kwh / 12 (assuming 12 hours of active use)
-            # Then add some variation for realistic peaks
-            import random
-            base_power = daily_kwh / 12
-            max_power = base_power * random.uniform(2.0, 3.5)  # Peak is 2-3.5x average
-
-            interval_reading.append({
-                "value": f"{max_power:.3f}",
-                "date": item["date"],
-                "interval_length": "PT1D",
-                "measure_type": "B",
-            })
-
-        logger.debug(f"[DEMO] Returning {len(interval_reading)} max power records")
-
-        return {
-            "meter_reading": {
-                "usage_point_id": usage_point_id,
-                "start": start,
-                "end": end,
-                "quality": "CORRIGE",
-                "reading_type": {
-                    "unit": "kVA",
-                    "measurement_kind": "power",
-                    "aggregate": "maximum"
-                },
-                "interval_reading": interval_reading
-            }
-        }
+        logger.debug(f"[DEMO] Generating max power for {usage_point_id} from {start} to {end}")
+        readings = _daily_readings(start, end, lambda day: _max_power_va(usage_point_id, day))
+        return _meter_reading(usage_point_id, start, end, MAX_POWER_VA, readings)
 
     # ------------------------------------------------------------------
     # Format Data Connect 2026 : les générateurs ci-dessus produisent du v5,
