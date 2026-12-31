@@ -1,0 +1,286 @@
+"""MED-325, persistance des lectures du client sur SQLite et PostgreSQL.
+
+La route peut servir la réponse de la passerelle même après un échec d'écriture.
+Chaque contrôle en base ouvre donc une nouvelle session après la lecture.
+"""
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime, timedelta
+from types import SimpleNamespace
+from typing import NamedTuple
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from src.adapters.enedis_format import build_measure
+from src.models import Base
+from src.models.client_mode import ConfirmedEmptyDay, ConsumptionData, DataGranularity, ProductionData, SyncStatus
+from src.models.database import make_engine
+from src.routers import enedis_client
+from src.schemas import APIResponse
+from src.services import sync
+from tests.unit.postgres_reel import postgres_url  # noqa: F401
+
+PDL = "99999999999991"
+AUJOURDHUI = date.today()
+JOUR = timedelta(days=1)
+QUOTIDIEN = DataGranularity.DAILY
+COURBE = DataGranularity.DETAILED
+DEMI_HEURES = [f"{heure:02d}:{minute:02d}" for heure in range(24) for minute in (0, 30)]
+
+
+class Lecture(NamedTuple):
+    route: Callable[..., Awaitable[APIResponse]]
+    modele: type[ConsumptionData | ProductionData]
+    granularite: DataGranularity
+    metier: str
+
+
+CONSO_JOUR = Lecture(enedis_client.get_consumption_daily, ConsumptionData, QUOTIDIEN, "CONS")
+PROD_JOUR = Lecture(enedis_client.get_production_daily, ProductionData, QUOTIDIEN, "PROD")
+CONSO_COURBE = Lecture(enedis_client.get_consumption_detail, ConsumptionData, COURBE, "CONS")
+PROD_COURBE = Lecture(enedis_client.get_production_detail, ProductionData, COURBE, "PROD")
+CAS = pytest.mark.parametrize(
+    "cas",
+    [CONSO_JOUR, PROD_JOUR, CONSO_COURBE, PROD_COURBE],
+    ids=["conso-jour", "prod-jour", "conso-courbe", "prod-courbe"],
+)
+
+
+@pytest.fixture(params=["sqlite", "postgres"])
+def sessions(request, tmp_path) -> async_sessionmaker[AsyncSession]:
+    # postgres_url démarre sa propre boucle asyncio, il faut la demander hors de la boucle du test.
+    if request.param == "postgres":
+        url = request.getfixturevalue("postgres_url")
+    else:
+        url = f"sqlite+aiosqlite:///{tmp_path / 'client.db'}"
+    # Le moteur du client applique WAL et busy_timeout à chaque connexion SQLite.
+    return async_sessionmaker(make_engine(url), expire_on_commit=False)
+
+
+@pytest.fixture(autouse=True)
+async def base_vide(sessions, monkeypatch):
+    monkeypatch.setattr(sync, "_daily_upsert_effective", None)
+    moteur = sessions.kw["bind"]
+    try:
+        async with moteur.begin() as connexion:
+            if moteur.dialect.name == "postgresql":
+                await connexion.run_sync(Base.metadata.drop_all)
+            await connexion.run_sync(Base.metadata.create_all)
+        yield
+    finally:
+        await moteur.dispose()
+
+
+def points(debut, fin, granularite, valeur):
+    mesures = []
+    jour = debut
+    while jour < fin:
+        if granularite == QUOTIDIEN:
+            mesures.append({"d": jour.isoformat(), "v": str(valeur)})
+        else:
+            mesures.extend({"d": f"{jour} {heure}:00", "v": str(valeur), "p": "PT30M"} for heure in DEMI_HEURES)
+        jour += JOUR
+    return mesures
+
+
+def fausse_passerelle(monkeypatch, cas):
+    etat = SimpleNamespace(valeur=7200 if cas.granularite == QUOTIDIEN else 300, jour_vide=None, mesures=None)
+
+    async def lire(usage_point_id, debut, fin, use_cache=True):
+        mesures = etat.mesures
+        if mesures is None:
+            mesures = points(date.fromisoformat(debut), date.fromisoformat(fin), cas.granularite, etat.valeur)
+        quotidien = cas.granularite == QUOTIDIEN
+        donnees = build_measure(
+            usage_point_id,
+            debut,
+            fin,
+            [point for point in mesures if point["d"] != etat.jour_vide],
+            grandeur_metier=cas.metier,
+            grandeur_physique="EA" if quotidien else "PA",
+            unite="Wh" if quotidien else "W",
+            pas="P1D" if quotidien else None,
+        )
+        return {"success": True, "data": donnees}
+
+    etat.appels = AsyncMock(side_effect=lire)
+    adaptateur = SimpleNamespace(**{cas.route.__name__: etat.appels})
+    monkeypatch.setattr(enedis_client, "get_med_adapter", lambda: adaptateur)
+    monkeypatch.setattr(sync, "get_med_adapter", lambda: adaptateur)
+    monkeypatch.setattr(enedis_client, "verify_pdl_ownership", AsyncMock(return_value=True))
+    monkeypatch.setattr(enedis_client, "get_activation_date", AsyncMock(return_value=None))
+    monkeypatch.setattr(enedis_client, "_detail_chunk_backoff", {})
+    return etat
+
+
+async def lire(sessions, cas, debut, fin=AUJOURDHUI, *, avec_cache=True):
+    async with sessions() as session:
+        reponse = await cas.route(
+            usage_point_id=PDL,
+            start=debut.isoformat(),
+            end=fin.isoformat(),
+            use_cache=avec_cache,
+            current_user=MagicMock(),
+            db=session,
+        )
+    assert reponse.success, reponse.error
+    return reponse.data
+
+
+async def relire(sessions, modele):
+    async with sessions() as session:
+        return (await session.scalars(select(modele))).all()
+
+
+def verifier_lignes(lignes, cas, debut, jours, valeurs):
+    horaires = [None] if cas.granularite == QUOTIDIEN else DEMI_HEURES
+    attendues = {(debut + i * JOUR, heure) for i in range(jours) for heure in horaires}
+    assert len(lignes) == len(attendues)
+    assert {(ligne.date, ligne.interval_start) for ligne in lignes} == attendues
+    assert {ligne.usage_point_id for ligne in lignes} == {PDL}
+    assert {ligne.granularity for ligne in lignes} == {cas.granularite}
+    assert {ligne.value for ligne in lignes} <= valeurs
+
+
+def erreurs_ecriture(caplog):
+    return [
+        entree.getMessage().splitlines()[0]
+        for entree in caplog.records
+        if entree.levelno >= logging.WARNING and "non écrits en base" in entree.getMessage()
+    ]
+
+
+@CAS
+async def test_relecture_forcee_met_a_jour_les_memes_lignes(sessions, monkeypatch, cas):
+    passerelle = fausse_passerelle(monkeypatch, cas)
+    debut = AUJOURDHUI - 5 * JOUR
+    await lire(sessions, cas, debut)
+    avant = await relire(sessions, cas.modele)
+    verifier_lignes(avant, cas, debut, 5, {passerelle.valeur})
+
+    passerelle.valeur *= 2
+    await lire(sessions, cas, debut, avec_cache=False)
+    apres = await relire(sessions, cas.modele)
+    verifier_lignes(apres, cas, debut, 5, {passerelle.valeur})
+    assert {ligne.id for ligne in apres} == {ligne.id for ligne in avant}
+
+
+@pytest.mark.parametrize("cas", [CONSO_COURBE, PROD_COURBE], ids=["consommation", "production"])
+@pytest.mark.parametrize("avec_cache", [True, False], ids=["avec-cache", "sans-cache"])
+async def test_courbe_de_90_jours(sessions, monkeypatch, caplog, cas, avec_cache):
+    passerelle = fausse_passerelle(monkeypatch, cas)
+    debut = AUJOURDHUI - 90 * JOUR
+    donnees = await lire(sessions, cas, debut, avec_cache=avec_cache)
+    lignes = await relire(sessions, cas.modele)
+    assert len(donnees["grandeur"][0]["points"]) == 4320
+    erreurs = erreurs_ecriture(caplog)
+    assert len(lignes) == 4320, erreurs
+    assert not erreurs
+    verifier_lignes(lignes, cas, debut, 90, {passerelle.valeur})
+
+
+async def test_consommation_quotidienne_de_1094_jours(sessions, monkeypatch):
+    passerelle = fausse_passerelle(monkeypatch, CONSO_JOUR)
+    debut = AUJOURDHUI - 1094 * JOUR
+    await lire(sessions, CONSO_JOUR, debut)
+    verifier_lignes(await relire(sessions, ConsumptionData), CONSO_JOUR, debut, 1094, {passerelle.valeur})
+
+
+@pytest.mark.parametrize("jours", [7, 90])
+async def test_derniere_ligne_invalide_annule_toute_la_courbe(sessions, jours):
+    mesures = points(AUJOURDHUI - jours * JOUR, AUJOURDHUI, COURBE, 300)
+    lignes = sync.parse_energy_points(mesures, PDL, COURBE)
+    assert len(lignes) == jours * 48
+    # Après découpage en lots, l'échec du dernier doit aussi annuler les précédents (tout ou rien).
+    lignes[-1]["value"] = None
+    async with sessions() as session:
+        # IntegrityError seulement : une limite de paramètres SQL dépassée ne prouverait rien sur l'atomicité.
+        with pytest.raises(IntegrityError):
+            await sync.upsert_energy_records(session, lignes, ConsumptionData)
+        await session.rollback()
+    assert await relire(sessions, ConsumptionData) == []
+
+
+@pytest.mark.parametrize("cas", [CONSO_COURBE, CONSO_JOUR], ids=["courbe", "quotidien"])
+async def test_page_et_synchro_ecrivent_les_memes_jours(sessions, monkeypatch, caplog, cas):
+    passerelle = fausse_passerelle(monkeypatch, cas)
+    debut = AUJOURDHUI - 7 * JOUR
+    for tour in range(5):
+        passerelle.valeur = 300 + tour
+        valeur_synchro = 600 + tour
+        mesures = points(debut, AUJOURDHUI, cas.granularite, valeur_synchro)
+        lignes = sync.parse_energy_points(mesures, PDL, cas.granularite)
+        # Forcer la passerelle à chaque tour, même si la synchro a déjà rempli la plage.
+        async with sessions() as session:
+            await asyncio.gather(
+                lire(sessions, cas, debut, avec_cache=False),
+                sync.SyncService(session)._upsert_energy_records(lignes, ConsumptionData),
+            )
+        resultat = await relire(sessions, ConsumptionData)
+        assert not erreurs_ecriture(caplog)
+        verifier_lignes(resultat, cas, debut, 7, {passerelle.valeur, valeur_synchro})
+
+
+@CAS
+async def test_seule_la_synchro_planifiee_renseigne_son_etat(sessions, monkeypatch, cas):
+    passerelle = fausse_passerelle(monkeypatch, cas)
+    debut = AUJOURDHUI - JOUR
+    await lire(sessions, cas, debut)
+    verifier_lignes(await relire(sessions, cas.modele), cas, debut, 1, {passerelle.valeur})
+    assert await relire(sessions, SyncStatus) == []
+
+
+@pytest.mark.parametrize("cas", [CONSO_JOUR, PROD_JOUR], ids=["consommation", "production"])
+async def test_jour_vide_confirme_puis_mesure_disponible(sessions, monkeypatch, cas):
+    jour = AUJOURDHUI - 30 * JOUR
+    fin = jour + JOUR
+    async with sessions.begin() as session:
+        session.add(
+            ConfirmedEmptyDay(
+                usage_point_id=PDL,
+                data_type="consumption" if cas.modele is ConsumptionData else "production",
+                granularity=QUOTIDIEN.value,
+                day=jour,
+                checked_at=datetime.now(UTC),
+            )
+        )
+
+    passerelle = fausse_passerelle(monkeypatch, cas)
+    passerelle.jour_vide = jour.isoformat()
+    donnees = await lire(sessions, cas, jour, fin)
+    passerelle.appels.assert_not_awaited()
+    assert donnees["grandeur"][0]["points"] == []
+    assert await relire(sessions, cas.modele) == []
+
+    passerelle.jour_vide = None
+    await lire(sessions, cas, jour, fin, avec_cache=False)
+    passerelle.appels.assert_awaited_once_with(PDL, jour.isoformat(), fin.isoformat(), use_cache=False)
+    verifier_lignes(await relire(sessions, cas.modele), cas, jour, 1, {passerelle.valeur})
+
+    passerelle.appels.reset_mock()
+    donnees = await lire(sessions, cas, jour, fin)
+    passerelle.appels.assert_not_awaited()
+    assert donnees["_from_local_cache"] is True
+    assert donnees["grandeur"][0]["points"] == [{"d": jour.isoformat(), "v": str(passerelle.valeur)}]
+    verifier_lignes(await relire(sessions, cas.modele), cas, jour, 1, {passerelle.valeur})
+
+
+async def test_seul_le_point_valide_du_jour_est_ecrit(sessions, monkeypatch):
+    passerelle = fausse_passerelle(monkeypatch, CONSO_COURBE)
+    passerelle.mesures = [
+        {"d": f"{AUJOURDHUI} 00:00:00", "v": None, "p": "PT30M"},
+        {"d": "date illisible", "v": "200", "p": "PT30M"},
+        {"d": f"{AUJOURDHUI} 01:00:00", "v": "illisible", "p": "PT30M"},
+        {"d": f"{AUJOURDHUI} 00:30:00", "v": "300", "p": "PT30M"},
+    ]
+    await lire(sessions, CONSO_COURBE, AUJOURDHUI, AUJOURDHUI + JOUR)
+    lignes = await relire(sessions, ConsumptionData)
+    assert [(r.usage_point_id, r.date, r.granularity, r.interval_start, r.value) for r in lignes] == [
+        (PDL, AUJOURDHUI, COURBE, "00:30", 300)
+    ]
