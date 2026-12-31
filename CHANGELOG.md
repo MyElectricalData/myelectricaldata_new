@@ -1,5 +1,33 @@
 # Changelog
 
+## [2.71.3](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.2...2.71.3) (2026-12-31)
+
+### Bug Fixes
+
+* **api:** MED-311 / exports au tarif du fournisseur, week-end, jours fériés, FlexiWatt et Pointe Mobile ([5929904](https://github.com/MyElectricalData/myelectricaldata_new/commit/59299043d9acec94944f8a3845e7fa4a8ea8c74c))
+* **api:** MED-311 / reprise après relevé quotidien ou vieille de 30 jours, jours cochés sans plage, jour réduit au capteur ([f7c42e8](https://github.com/MyElectricalData/myelectricaldata_new/commit/f7c42e8629b72db7b1fb8d8f0de227b98ed5927d))
+* **web:** MED-313 / la courbe détaillée ombre les heures creuses de l'offre ([ab1425d](https://github.com/MyElectricalData/myelectricaldata_new/commit/ab1425d1582d96d9012290401246cdeedf52aedc))
+* **web:** MED-313 / la page kWh dit la règle d'heures creuses appliquée ([9ea5689](https://github.com/MyElectricalData/myelectricaldata_new/commit/9ea56893a09174c818c6c64a0018ec57363246e6))
+* **web:** MED-313 / mention de la règle plus lisible, écart connu des exports documenté ([7d1410f](https://github.com/MyElectricalData/myelectricaldata_new/commit/7d1410f55b32d78b8caf1b06d8054159a875a94d))
+* **web:** MED-313 / page kWh, corrections de la revue ([7ae813d](https://github.com/MyElectricalData/myelectricaldata_new/commit/7ae813d5f044116ed8dd72831f7e3c0975e21b05))
+* **web:** MED-313 / page kWh, répartition HC/HP selon l'offre et à l'heure de Paris ([168352d](https://github.com/MyElectricalData/myelectricaldata_new/commit/168352dedb93c3c70c9fe600325ebbf99e1c738c))
+* **web:** MED-319 / boutons de comparaison dans le cadre en petite largeur ([645dbc0](https://github.com/MyElectricalData/myelectricaldata_new/commit/645dbc0b059d25b394b01a00902a8099869549c0))
+* **web:** MED-319 / calendrier de la courbe juste à l'ouest de Greenwich ([143cc60](https://github.com/MyElectricalData/myelectricaldata_new/commit/143cc60d9f8e5bf272e75836f0d314ca37a15c8b))
+* **web:** MED-319 / comparaison « Semaine -1 » et « Année -1 » du jour affiché ([850ec95](https://github.com/MyElectricalData/myelectricaldata_new/commit/850ec9517cadb7f3c1ceed5481c1711220109148))
+* **web:** MED-319 / courbe et comparaisons justes les jours de changement d'heure ([48dd1c1](https://github.com/MyElectricalData/myelectricaldata_new/commit/48dd1c1fbf647fd38f3df43b174e1de91404f800))
+* **web:** MED-319 / datetime de l'export et page Production à l'heure de Paris ([7bf4f38](https://github.com/MyElectricalData/myelectricaldata_new/commit/7bf4f384652a3298abb3d80c2de6114b162d372d))
+* **web:** MED-319 / l'export d'une carte annuelle contient les relevés de son total ([335025b](https://github.com/MyElectricalData/myelectricaldata_new/commit/335025b6e69cb1ebc319a865b926e16f5c07405f))
+* **web:** MED-319 / la comparaison choisie survit à un rechargement de la courbe ([66cfd0a](https://github.com/MyElectricalData/myelectricaldata_new/commit/66cfd0afea55d0371807d77ba227cbe006be7106))
+* **web:** MED-319 / mois des courbes annuelles sans le fuseau du navigateur ([e612e05](https://github.com/MyElectricalData/myelectricaldata_new/commit/e612e0517206c5bab7d93928d22632e33d39b99a))
+* **web:** MED-320 / la case Zen Flex décochée reste visible jusqu'à l'enregistrement ([e088a8d](https://github.com/MyElectricalData/myelectricaldata_new/commit/e088a8d5e5d83511396b8a92807e3f557cf92506))
+* **web:** MED-320 / la case Zen Flex par type de jour n'apparaît que si elle sert ([8fa683e](https://github.com/MyElectricalData/myelectricaldata_new/commit/8fa683e379cd84c19359c3e2dfaf4a8b8a24ad30))
+* **web:** MED-320 / la case Zen Flex reste visible après une relecture en échec ou un décochage en cours d'envoi ([bebe80b](https://github.com/MyElectricalData/myelectricaldata_new/commit/bebe80b38d7f95c2fda9ba41fa3cbe407a7dec64))
+
+### Refactoring
+
+* **api:** MED-311 / jours fériés nationaux partagés entre la prévision Tempo et les règles des offres ([98e062c](https://github.com/MyElectricalData/myelectricaldata_new/commit/98e062c6f295f375d36b6a6cd0fa0dd83ec49f3c))
+* **web:** MED-313 / règle d'heures creuses de l'offre partagée entre les pages ([b159ecf](https://github.com/MyElectricalData/myelectricaldata_new/commit/b159ecf7691986a946ccf0b3bb45ec15c71a9445))
+
 ## [2.71.2](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.71.1...2.71.2) (2026-12-31)
 
 ### Bug Fixes
