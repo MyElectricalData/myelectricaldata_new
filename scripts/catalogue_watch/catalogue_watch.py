@@ -724,7 +724,8 @@ def http_fetch(url: str, timeout: float = 40, handlers: tuple = ()) -> Response:
     try:
         with urllib.request.build_opener(_NoRedirect, *handlers).open(request, timeout=timeout) as reply:
             body = reply.read(MAX_BYTES + 1)
-            if len(body) > MAX_BYTES:
+            # Une coupure en route rend un corps partiel sans erreur : une panne, pas un document illisible
+            if len(body) > MAX_BYTES or len(body) < int(reply.headers["Content-Length"] or 0):
                 return Response(None)
             try:
                 modified = parsedate_to_datetime(reply.headers["Last-Modified"])
