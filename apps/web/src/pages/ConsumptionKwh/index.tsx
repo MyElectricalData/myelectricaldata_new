@@ -168,7 +168,7 @@ export default function ConsumptionKwh() {
 
   // Heures creuses de la page : offre Zen Flex choisie (grille EDF, MED-237), règle de l'offre (MED-313),
   // repli Tempo, plages du PDL
-  const { selectedOffer, offpeakHours, curveOffpeakHours, offerOffpeakRangesAt, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
+  const { selectedOffer, offpeakHours, curveOffpeakHours, offerOffpeakRangesAt, ejpCalendar, ignoreSeasons } = useKwhOffpeak(selectedPDLDetails)
 
   const {
     chartData,
@@ -183,6 +183,7 @@ export default function ConsumptionKwh() {
     selectedPDL,
     selectedPDLDetails,
     selectedOffer,
+    ejpCalendar,
     hcHpCalculationTrigger,
     detailDateRange
   })
@@ -361,12 +362,12 @@ export default function ConsumptionKwh() {
   // Trigger HC/HP calculation
   useEffect(() => {
     // offpeakHours en dépendance : le catalogue des offres (Zen Flex) peut arriver après les relevés
-    if (hcHpCalculationTrigger > 0 && offpeakHours) {
+    if (hcHpCalculationTrigger > 0 && (offpeakHours || ejpCalendar)) {
       setTimeout(() => {
         setHcHpCalculationComplete(true)
       }, 500)
     }
-  }, [hcHpCalculationTrigger, offpeakHours])
+  }, [hcHpCalculationTrigger, offpeakHours, ejpCalendar])
 
   // Auto-load dateRange from cache when page loads (ALWAYS if cache exists)
   // This runs when cache is detected OR when new data arrives
@@ -740,6 +741,7 @@ export default function ConsumptionKwh() {
                 detailWeekOffset={detailWeekOffset}
                 offpeakHours={curveOffpeakHours}
                 offerOffpeakRangesAt={offerOffpeakRangesAt}
+                ejpCalendar={ejpCalendar}
                 ignoreSeasons={ignoreSeasons}
               />
 

@@ -9,6 +9,8 @@ import { ZenFlexOffpeakNotice } from './ZenFlexOffpeakNotice'
 import { OfferOffpeakNotice } from './OfferOffpeakNotice'
 import { hasOffpeakRanges, isBasePricing as isBasePricingOf, isTempoOffpeakFallback, isTempoOption } from '@/utils/offpeakHours'
 import { meterOffpeakHours, offerOffpeakRule, type OfferWithProvider } from '@/utils/offerOffpeak'
+import { isEjpTariff, mergeEjpUnknownDays, toEjpExport, type EjpUnknownDays } from '@/utils/ejp'
+import { EjpNotice } from '@/components/EjpNotice'
 import { isZenFlexOffer } from '@/utils/zenFlex'
 
 // Dates des périodes = minuit UTC (MED-38) : formatées en UTC pour ne pas glisser d'un jour selon le fuseau
@@ -29,6 +31,8 @@ interface YearData {
   startDate: Date
   endDate: Date
   months: MonthlyData[]
+  /** PDL en EJP : jours absents du calendrier, exclus des kWh */
+  unknownDays?: EjpUnknownDays
   dataAvailable?: number
   totalDays?: number
 }
@@ -91,7 +95,10 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
   const offpeakHours = meterOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
   const isTempoFallback = !offerRule && !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
-  if (monthlyHcHpByYear.length === 0 || (!offerRule && (!offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))))) {
+  // EJP : heures normales et de pointe du calendrier d'EDF, affichées même sans plage du compteur (issue #299)
+  const isEjp = isEjpTariff(selectedPDLDetails?.pricing_option, selectedOffer)
+
+  if (monthlyHcHpByYear.length === 0 || (!offerRule && !isEjp && (!offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))))) {
     return null
   }
 
@@ -112,10 +119,10 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
     const selectedData = Array.from(selectedYears)
       .map(index => monthlyHcHpByYear[index])
       .sort((a, b) => a.year.localeCompare(b.year)) // Sort by year ascending
-    const jsonData = JSON.stringify(selectedData, null, 2)
+    const jsonData = JSON.stringify(isEjp ? toEjpExport(selectedData) : selectedData, null, 2)
     navigator.clipboard.writeText(jsonData)
     const yearLabels = selectedData.map(d => d.year).join(', ')
-    toast.success(`Données HC/HP de ${yearLabels} copiées dans le presse-papier`)
+    toast.success(`Données ${isEjp ? 'EJP' : 'HC/HP'} de ${yearLabels} copiées dans le presse-papier`)
   }
 
   const zoomOut = () => {
@@ -193,9 +200,10 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
   return (
     <div className="mt-8">
       <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-        Consommation HC/HP par mois
+        {isEjp ? 'Consommation heures normales / pointe par mois' : 'Consommation HC/HP par mois'}
       </h3>
 
+      {isEjp && <EjpNotice unknownDays={mergeEjpUnknownDays(selectedYearsData.map(year => year.unknownDays))} />}
       {isBasePricing && <BaseEstimateNotice />}
       {(isTempoFallback || isTempoOffer) && <TempoDefaultOffpeakNotice offerChosen={isTempoOffer} />}
       {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
@@ -349,12 +357,12 @@ export function MonthlyHcHp({ monthlyHcHpByYear, selectedPDLDetails, selectedOff
                 <React.Fragment key={yearData.year}>
                   <Bar
                     dataKey={`hc_${yearData.year}`}
-                    name={`HC ${yearData.year}`}
+                    name={`${isEjp ? 'Normales' : 'HC'} ${yearData.year}`}
                     fill={hcColors[tabIndex % hcColors.length]}
                   />
                   <Bar
                     dataKey={`hp_${yearData.year}`}
-                    name={`HP ${yearData.year}`}
+                    name={`${isEjp ? 'Pointe' : 'HP'} ${yearData.year}`}
                     fill={hpColors[tabIndex % hpColors.length]}
                   />
                 </React.Fragment>

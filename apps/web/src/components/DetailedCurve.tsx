@@ -7,6 +7,7 @@ import { logger } from '@/utils/logger'
 import { useResponsiveDayCount } from '@/hooks/useResponsiveDayCount'
 import { getIntervalLength, getReadings, getUnit, resamplePowerKw } from '@/utils/enedisMeasure'
 import { comparedDays, detailCalendarStart } from '@/utils/historyRange'
+import { EJP_PEAK_HOURS, ejpOffpeakRanges, type EjpCalendar } from '@/utils/ejp'
 import { offpeakFraction, offpeakRangesResolver, parseFullOffpeakDays, parseOffpeakHours, parseOffpeakSeasons, type OffpeakRange } from '@/utils/offpeakHours'
 import { zenFlexDateKey } from '@/utils/zenFlex'
 import type { MeasureReading } from '@/types/api'
@@ -95,6 +96,11 @@ export interface DetailedCurveProps {
    * s'appliquent. Référence stable attendue. Absente : offpeakHours seul.
    */
   offerOffpeakRangesAt?: (day: string) => OffpeakRange[] | null
+  /**
+   * Calendrier d'un PDL en EJP (issue #299) : heures normales et de pointe au lieu des HC et HP, zone ombrée sur la
+   * pointe. null : pas encore chargé, aucune répartition. Passer alors offpeakHours et offerOffpeakRangesAt à undefined.
+   */
+  ejpCalendar?: EjpCalendar | null
   /** Offre Tempo : heures creuses fixes, les plages saisonnières (clé « seasons ») ne s'appliquent pas */
   ignoreSeasons?: boolean
 }
@@ -135,6 +141,7 @@ export function DetailedCurve({
   detailWeekOffset,
   offpeakHours,
   offerOffpeakRangesAt,
+  ejpCalendar,
   ignoreSeasons = false
 }: DetailedCurveProps) {
   const queryClient = useQueryClient()
@@ -147,41 +154,52 @@ export function DetailedCurve({
   )
   const hasOffpeak = useMemo(
     () =>
+      !!ejpCalendar ||
       !!offerOffpeakRangesAt ||
       parseOffpeakHours(offpeakHours).length > 0 ||
       (!ignoreSeasons && (parseOffpeakSeasons(offpeakHours) !== null || parseFullOffpeakDays(offpeakHours).length > 0)),
-    [offpeakHours, offerOffpeakRangesAt, ignoreSeasons]
+    [offpeakHours, offerOffpeakRangesAt, ejpCalendar, ignoreSeasons]
   )
 
   /**
    * Part HC de chaque point (au prorata des minutes, comme le graphe mensuel et l'export HA), avec les
    * plages du jour du point : jour de Paris du relevé s'il est connu, sinon celui de la journée.
+   * EJP : part en heures normales, null pour un jour absent du calendrier.
    */
   const hcShares = (points: CurvePoint[], day: string) => points.map((point, index) => {
     const parisDay = point.apiDatetime ? zenFlexDateKey(point.apiDatetime) : day
-    const ranges = offerOffpeakRangesAt?.(parisDay) ?? offpeakRangesAt(parisDay)
+    const ranges = ejpCalendar
+      ? ejpOffpeakRanges(parisDay, ejpCalendar)
+      : offerOffpeakRangesAt?.(parisDay) ?? offpeakRangesAt(parisDay)
+    if (ranges === null) return null
     // Offre à règle et compteur sans plage : liste vide laissée à offpeakFraction, soit 22h-6h comme dans les blocs HC/HP
     if (ranges.length === 0 && !offerOffpeakRangesAt) return 0
     const [hour, minute] = point.time.split(':').map(Number)
     return offpeakFraction(hour, minute, pointMinutes(points, index), ranges)
   })
 
-  /** kWh HC et HP d'une journée */
+  /** kWh HC et HP d'une journée, null si la répartition d'un point est inconnue */
   const splitHcHp = (points: CurvePoint[], day: string) => {
     const shares = hcShares(points, day)
-    return points.reduce((acc, point, index) => ({
-      hc: acc.hc + point.energyKwh * shares[index],
-      hp: acc.hp + point.energyKwh * (1 - shares[index]),
-    }), { hc: 0, hp: 0 })
+    let hc = 0
+    let hp = 0
+    for (const [index, point] of points.entries()) {
+      const share = shares[index]
+      if (share === null) return null
+      hc += point.energyKwh * share
+      hp += point.energyKwh * (1 - share)
+    }
+    return { hc, hp }
   }
 
-  /** Plages HC du jour sur l'axe des temps : une zone par suite contiguë de créneaux majoritairement HC */
+  /** Plages HC du jour (EJP : pointe) sur l'axe des temps : une zone par suite contiguë de créneaux qui y sont en majorité */
   const offpeakAreas = (points: CurvePoint[], day: string) => {
     const shares = hcShares(points, day)
     const areas: Array<{ x1: string; x2: string }> = []
     let runStart = -1
     points.forEach((_, index) => {
-      const isHc = shares[index] >= 0.5
+      const share = shares[index]
+      const isHc = share !== null && (ejpCalendar ? share < 0.5 : share >= 0.5)
       if (isHc && runStart < 0) runStart = index
       if (runStart >= 0 && (!isHc || index === points.length - 1)) {
         const runEnd = isHc ? index : index - 1
@@ -325,10 +343,14 @@ export function DetailedCurve({
 
   const handleExport = () => {
     if (!detailByDayData[selectedDetailDay]) return
+    const { date, data, totalEnergyKwh } = detailByDayData[selectedDetailDay]
+    const split = ejpCalendar ? splitHcHp(data, date) : null
     const jsonData = JSON.stringify({
-      date: detailByDayData[selectedDetailDay].date,
-      data: detailByDayData[selectedDetailDay].data,
-      totalEnergyKwh: detailByDayData[selectedDetailDay].totalEnergyKwh
+      date,
+      data,
+      totalEnergyKwh,
+      // EJP : null quand le jour est absent du calendrier
+      ...(ejpCalendar ? { normalKwh: split?.hc ?? null, peakKwh: split?.hp ?? null } : {})
     }, null, 2)
     navigator.clipboard.writeText(jsonData)
     toast.success('Données copiées dans le presse-papier')
@@ -662,11 +684,19 @@ export function DetailedCurve({
                         {dayData.totalEnergyKwh.toFixed(2)} kWh
                       </span>
                       {hasOffpeak && (() => {
-                        const { hc, hp } = splitHcHp(dayData.data, dayData.date)
+                        const split = splitHcHp(dayData.data, dayData.date)
+                        if (!split) {
+                          return (
+                            <span className="text-[10px] leading-tight text-amber-600 dark:text-amber-300" title="Jour ou veille absent du calendrier EJP">
+                              EJP inconnu
+                            </span>
+                          )
+                        }
+                        const { hc, hp } = split
                         return (
                           <span className="flex flex-wrap justify-center gap-x-1.5 text-[10px] leading-tight whitespace-nowrap">
-                            <span className="text-indigo-600 dark:text-indigo-300">HC {hc.toFixed(2)} kWh</span>
-                            <span className="text-orange-600 dark:text-orange-300">HP {hp.toFixed(2)} kWh</span>
+                            <span className="text-indigo-600 dark:text-indigo-300">{ejpCalendar ? 'Normales' : 'HC'} {hc.toFixed(2)} kWh</span>
+                            <span className="text-orange-600 dark:text-orange-300">{ejpCalendar ? 'Pointe' : 'HP'} {hp.toFixed(2)} kWh</span>
                           </span>
                         )
                       })()}
@@ -829,13 +859,13 @@ export function DetailedCurve({
                     labelFormatter={(label) => `Heure: ${label}`}
                   />
                   <Legend />
-                  {/* Plages d'heures creuses du contrat, derrière la courbe */}
+                  {/* Plages d'heures creuses du contrat (EJP : heures de pointe), derrière la courbe */}
                   {hasOffpeak && offpeakAreas(detailByDayData[selectedDetailDay]?.data ?? [], detailByDayData[selectedDetailDay]?.date ?? '').map(area => (
                     <ReferenceArea
                       key={`hc-${area.x1}`}
                       x1={area.x1}
                       x2={area.x2}
-                      fill={isDarkMode ? '#6366F1' : '#A5B4FC'}
+                      fill={ejpCalendar ? '#FB923C' : isDarkMode ? '#6366F1' : '#A5B4FC'}
                       fillOpacity={isDarkMode ? 0.15 : 0.25}
                       strokeOpacity={0}
                     />
@@ -877,7 +907,9 @@ export function DetailedCurve({
               </ResponsiveContainer>
               {hasOffpeak && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-2 text-center">
-                  Zones ombrées : heures creuses de votre {offerOffpeakRangesAt ? 'offre' : 'contrat'}
+                  {ejpCalendar
+                    ? `Zones ombrées : heures de pointe, de ${EJP_PEAK_HOURS} les jours EJP`
+                    : `Zones ombrées : heures creuses de votre ${offerOffpeakRangesAt ? 'offre' : 'contrat'}`}
                 </p>
               )}
             </>

@@ -9,6 +9,8 @@ import { ZenFlexOffpeakNotice } from './ZenFlexOffpeakNotice'
 import { OfferOffpeakNotice } from './OfferOffpeakNotice'
 import { hasOffpeakRanges, isBasePricing as isBasePricingOf, isTempoOffpeakFallback, isTempoOption } from '@/utils/offpeakHours'
 import { meterOffpeakHours, offerOffpeakRule } from '@/utils/offerOffpeak'
+import { isEjpTariff, toEjpExport } from '@/utils/ejp'
+import { EjpNotice } from '@/components/EjpNotice'
 import { isZenFlexOffer } from '@/utils/zenFlex'
 import type { HcHpDistributionProps, HcHpPeriodData } from '../types/consumption.types'
 
@@ -46,28 +48,36 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
   const offpeakHours = meterOffpeakHours(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer)
   const isTempoFallback = !offerRule && !isZenFlex && !isTempoOffer && isTempoOffpeakFallback(selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option)
 
-  if (hcHpByYear.length === 0 || (!offerRule && (!offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))))) {
+  // EJP : heures normales et de pointe du calendrier d'EDF, affichées même sans plage du compteur (issue #299)
+  const isEjp = isEjpTariff(selectedPDLDetails?.pricing_option, selectedOffer)
+
+  if (hcHpByYear.length === 0 || (!offerRule && !isEjp && (!offpeakHours || (isBasePricing && !hasOffpeakRanges(offpeakHours))))) {
     return null
   }
 
+  const splitLabel = isEjp ? 'EJP' : 'HC/HP'
+  const hcLabel = isEjp ? 'Heures normales' : 'Heures Creuses (HC)'
+  const hpLabel = isEjp ? 'Heures de pointe' : 'Heures Pleines (HP)'
+
   const handleExportAll = () => {
-    const jsonData = JSON.stringify(hcHpByYear, null, 2)
+    const jsonData = JSON.stringify(isEjp ? toEjpExport(hcHpByYear) : hcHpByYear, null, 2)
     navigator.clipboard.writeText(jsonData)
-    toast.success('Données HC/HP copiées dans le presse-papier')
+    toast.success(`Données ${splitLabel} copiées dans le presse-papier`)
   }
 
   const handleExportPeriod = (yearData: HcHpPeriodData) => {
-    const jsonData = JSON.stringify(yearData, null, 2)
+    const jsonData = JSON.stringify(isEjp ? toEjpExport(yearData) : yearData, null, 2)
     navigator.clipboard.writeText(jsonData)
-    toast.success('Données HC/HP copiées')
+    toast.success(`Données ${splitLabel} copiées`)
   }
 
   return (
     <div className="mt-6">
       <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">
-        Répartition HC/HP par année
+        {isEjp ? 'Répartition heures normales / pointe par année' : 'Répartition HC/HP par année'}
       </h3>
 
+      {isEjp && <EjpNotice unknownDays={hcHpByYear[selectedHcHpPeriod]?.unknownDays} />}
       {isBasePricing && <BaseEstimateNotice />}
       {(isTempoFallback || isTempoOffer) && <TempoDefaultOffpeakNotice offerChosen={isTempoOffer} />}
       {isZenFlex && <ZenFlexOffpeakNotice offpeakHours={offpeakHours} />}
@@ -139,8 +149,8 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
         const hpPercentage = yearData.totalKwh > 0 ? (yearData.hpKwh / yearData.totalKwh) * 100 : 0
 
         const pieData = [
-          { name: 'Heures Creuses (HC)', value: yearData.hcKwh, color: 'rgba(96, 165, 250, 0.6)' },  // blue-400 with transparency
-          { name: 'Heures Pleines (HP)', value: yearData.hpKwh, color: 'rgba(251, 146, 60, 0.6)' },  // orange-400 with transparency
+          { name: hcLabel, value: yearData.hcKwh, color: 'rgba(96, 165, 250, 0.6)' },  // blue-400 with transparency
+          { name: hpLabel, value: yearData.hpKwh, color: 'rgba(251, 146, 60, 0.6)' },  // orange-400 with transparency
         ]
 
         return (
@@ -174,7 +184,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
                     cy="50%"
                     labelLine={false}
                     label={({ name, percent }: { name?: string; percent?: number }) =>
-                      `${name?.split(' ')[0] || ''} ${((percent || 0) * 100).toFixed(1)}%`
+                      `${(isEjp ? name?.split(' ').pop() : name?.split(' ')[0]) || ''} ${((percent || 0) * 100).toFixed(1)}%`
                     }
                     outerRadius={100}
                     fill="#8884d8"
@@ -203,7 +213,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
                   <div className="flex items-center justify-between mb-1">
                     <div className="flex items-center gap-1.5">
                       <Moon size={14} className="text-blue-600 dark:text-blue-400" />
-                      <p className="text-sm text-blue-700 dark:text-blue-300">Heures Creuses (HC)</p>
+                      <p className="text-sm text-blue-700 dark:text-blue-300">{hcLabel}</p>
                     </div>
                     <span className="text-sm font-medium text-blue-600 dark:text-blue-400">
                       {hcPercentage.toFixed(1)}%
@@ -219,7 +229,7 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
                   <div className="flex items-center justify-between mb-1">
                     <div className="flex items-center gap-1.5">
                       <Sun size={14} className="text-orange-600 dark:text-orange-400" />
-                      <p className="text-sm text-orange-700 dark:text-orange-300">Heures Pleines (HP)</p>
+                      <p className="text-sm text-orange-700 dark:text-orange-300">{hpLabel}</p>
                     </div>
                     <span className="text-sm font-medium text-orange-600 dark:text-orange-400">
                       {hpPercentage.toFixed(1)}%
@@ -237,11 +247,11 @@ export function HcHpDistribution({ hcHpByYear, selectedPDLDetails, selectedOffer
               <div className="flex items-start gap-2">
                 <Info className="text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" size={16} />
                 <p className="text-xs text-blue-800 dark:text-blue-300">
-                  Le total HC/HP peut différer légèrement de la "Consommation par années".
-                  Cette différence est due à une simulation basée sur les plages horaires HC/HP,
+                  Le total {splitLabel} peut différer légèrement de la "Consommation par années".
+                  Cette différence est due à une simulation basée sur {isEjp ? 'le calendrier EJP' : 'les plages horaires HC/HP'},
                   car Enedis ne fournit pas ces données détaillées.
-                  Enedis transmet les données par paliers de 30 minutes : quand le changement d'heure creuse/pleine
-                  intervient au milieu d'un intervalle, celui-ci est réparti au prorata des minutes passées en heures creuses.
+                  Enedis transmet les données par paliers de 30 minutes : quand le changement de période tarifaire
+                  intervient au milieu d'un intervalle, celui-ci est réparti au prorata des minutes.
                   C'est la <strong>Consommation par années</strong> qui est la plus précise et qui sera facturée par votre fournisseur.
                 </p>
               </div>

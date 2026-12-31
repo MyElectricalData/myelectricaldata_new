@@ -1,3 +1,4 @@
+import type { EjpUnknownDays } from '@/utils/ejp'
 import type { OfferWithProvider } from '@/utils/offerOffpeak'
 import type { EnedisMeasure, PDL } from '@/types/api'
 
@@ -121,9 +122,13 @@ export interface HcHpPeriodData {
   periodLabel: string
   startDate: Date
   endDate: Date
+  /** PDL en EJP : heures normales */
   hcKwh: number
+  /** PDL en EJP : heures de pointe */
   hpKwh: number
   totalKwh: number
+  /** PDL en EJP : jours absents du calendrier, exclus des kWh */
+  unknownDays?: EjpUnknownDays
 }
 
 export interface HcHpDistributionProps {

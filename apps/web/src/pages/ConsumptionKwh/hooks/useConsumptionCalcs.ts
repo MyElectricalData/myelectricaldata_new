@@ -2,6 +2,7 @@ import { useMemo, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ignoresPdlSeasons, offpeakRangesResolver, offpeakFraction } from '@/utils/offpeakHours'
 import { meterOffpeakHours, offerOffpeakRule, type OfferWithProvider } from '@/utils/offerOffpeak'
+import { ejpOffpeakRanges, summarizeEjpUnknownDays, type EjpCalendar } from '@/utils/ejp'
 import { parisInstant, zenFlexClock, zenFlexDateKey } from '@/utils/zenFlex'
 import { useDatePreferencesStore } from '@/stores/datePreferencesStore'
 import { dedupeLots, getIntervalLength, getReadings, getUnit, hasReadings, readingEnergyWh, readingHours, sortDayPoints } from '@/utils/enedisMeasure'
@@ -17,6 +18,8 @@ interface UseConsumptionCalcsProps {
   selectedPDLDetails: any
   /** Offre choisie pour le PDL : elle peut imposer ses heures creuses (Zen Flex MED-237, week-end et saisons MED-313) */
   selectedOffer?: OfferWithProvider | null
+  /** Calendrier d'un PDL en EJP (issue #299) : null en cours de chargement, absent pour les autres */
+  ejpCalendar?: EjpCalendar | null
   hcHpCalculationTrigger: number
   detailDateRange: { start: string; end: string } | null
 }
@@ -28,6 +31,7 @@ export function useConsumptionCalcs({
   selectedPDL,
   selectedPDLDetails,
   selectedOffer,
+  ejpCalendar,
   hcHpCalculationTrigger,
   detailDateRange: _detailDateRange // Not used anymore - show all cached data for fluid navigation
 }: UseConsumptionCalcsProps) {
@@ -491,7 +495,8 @@ export function useConsumptionCalcs({
   // Relevés de toute la courbe en cache, au jour de Paris, avec leur part en heures creuses : une seule source pour
   // les répartitions annuelle et mensuelle (MED-313)
   const hcHpReadings = useMemo(() => {
-    if (!selectedPDL) return null
+    // EJP : rien à répartir avant l'arrivée du calendrier, et jamais sur les heures creuses du compteur
+    if (!selectedPDL || ejpCalendar === null) return null
 
     // Offre qui impose ses heures creuses (FlexiWatt 2 saisons, week-end) : sa règle, comme la page Euro (MED-313).
     // Sinon Zen Flex : grille EDF (MED-237) ; Tempo sans plage remontée : 22h-6h (MED-236, #274) ; plages du compteur
@@ -516,12 +521,13 @@ export function useConsumptionCalcs({
         // Heure et jour de Paris, comme la page Euro : ni ceux du navigateur, ni la date UTC d'un horodatage en Z
         const day = zenFlexDateKey(reading.date)
         const { hour, minute } = zenFlexClock(reading.date)
-        const ranges = offerRule?.rangesAt(day) ?? meterRangesAt(day)
+        const ranges = ejpCalendar ? ejpOffpeakRanges(day, ejpCalendar) : offerRule?.rangesAt(day) ?? meterRangesAt(day)
         return {
           day,
           energyKwh: readingEnergyWh(reading, unit, intervalLength) / 1000,
-          // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau)
-          hcShare: offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, ranges)
+          // Part HC au prorata des minutes du créneau (plage HC qui commence ou finit dans le créneau). EJP : part en
+          // heures normales, null pour un jour absent du calendrier
+          hcShare: ranges && offpeakFraction(hour, minute, readingHours(reading, intervalLength) * 60, ranges)
         }
       })
     })
@@ -534,12 +540,12 @@ export function useConsumptionCalcs({
       mostRecentDate: new Date(`${days[days.length - 1]}T00:00:00.000Z`),
       oldestDate: new Date(`${days[0]}T00:00:00.000Z`),
       // Sans règle d'offre ni plage, le mensuel reste sans répartition
-      hasOffpeakSource: !!offerRule || !!offpeakHours,
+      hasOffpeakSource: !!ejpCalendar || !!offerRule || !!offpeakHours,
     }
     // detailData : le cache est lu par findAll, mais la courbe arrivée après le premier rendu
     // (« Récupérer » sur un navigateur vierge, MED-239) doit refaire le calcul
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, hcHpCalculationTrigger, detailData, queryClient])
+  }, [selectedPDL, selectedPDLDetails?.offpeak_hours, selectedPDLDetails?.pricing_option, selectedOffer, ejpCalendar, hcHpCalculationTrigger, detailData, queryClient])
 
   // Calculate HC/HP statistics by year from all cached detailed data
   const hcHpByYear = useMemo(() => {
@@ -559,8 +565,8 @@ export function useConsumptionCalcs({
     const result = periods.map(period => {
       const periodReadings = uniqueReadings.filter(r => isDayInRange(r.day, period.start, period.end))
 
-      const hcKwh = periodReadings.reduce((sum, r) => sum + r.energyKwh * r.hcShare, 0)
-      const hpKwh = periodReadings.reduce((sum, r) => sum + r.energyKwh * (1 - r.hcShare), 0)
+      const hcKwh = periodReadings.reduce((sum, r) => sum + r.energyKwh * (r.hcShare ?? 0), 0)
+      const hpKwh = periodReadings.reduce((sum, r) => sum + (r.hcShare === null ? 0 : r.energyKwh * (1 - r.hcShare)), 0)
       const totalKwh = hcKwh + hpKwh
 
       return {
@@ -570,9 +576,10 @@ export function useConsumptionCalcs({
         endDate: period.end,
         hcKwh,
         hpKwh,
-        totalKwh
+        totalKwh,
+        unknownDays: summarizeEjpUnknownDays(periodReadings.filter(r => r.hcShare === null).map(r => r.day))
       }
-    }).filter(p => p.totalKwh > 0)
+    }).filter(p => p.totalKwh > 0 || p.unknownDays) // gardée si tous ses jours EJP sont inconnus, pour le dire
 
     return result
   }, [hcHpReadings, preset, customDate])
@@ -609,6 +616,7 @@ export function useConsumptionCalcs({
           }
         }
 
+        if (reading.hcShare === null) return
         monthlyData[monthKey].hcKwh += reading.energyKwh * reading.hcShare
         monthlyData[monthKey].hpKwh += reading.energyKwh * (1 - reading.hcShare)
       })
@@ -627,6 +635,7 @@ export function useConsumptionCalcs({
         startDate: period.start,
         endDate: period.end,
         months,
+        unknownDays: summarizeEjpUnknownDays(periodReadings.filter(r => r.hcShare === null).map(r => r.day)),
         dataAvailable: uniqueDays, // Number of days with data
         totalDays: Math.round((period.end.getTime() - period.start.getTime()) / 86400000) + 1
       }
