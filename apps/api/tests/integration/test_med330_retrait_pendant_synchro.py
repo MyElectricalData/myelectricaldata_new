@@ -306,6 +306,23 @@ async def test_retrait_pendant_un_appel_qui_echoue(sessions, passerelle, partage
     assert bilan["production_detail"] == RETIRE, bilan
 
 
+@pytest.mark.parametrize("appel", ["get_contract", "get_address"])
+async def test_quota_pendant_le_retrait_garde_son_heure_de_reprise(sessions, passerelle, partage, appel):
+    """Sans elle, tous les PDL seraient suspendus jusqu'à minuit UTC (MED-131)."""
+    reprise = datetime.now(UTC) + timedelta(minutes=30)
+
+    async def retirer_puis_refuser():
+        await retirer(sessions)
+        raise RateLimitExceededError(reason="hourly_limit", retry_at=reprise)
+
+    passerelle.pendant[TIERS, appel] = retirer_puis_refuser
+    async with sessions() as db:
+        bilan = await sync.SyncService(db).sync_all()
+    assert bilan["pdls"][TIERS]["production_detail"] == RETIRE, bilan
+    assert sync._quota_blocked_until == reprise
+    await verifier_purge(sessions)
+
+
 async def test_retire_puis_choisi_de_nouveau(sessions, passerelle, partage):
     """L'ancien passage s'arrête : le nouveau choix a sa propre ligne et sa propre synchro."""
 

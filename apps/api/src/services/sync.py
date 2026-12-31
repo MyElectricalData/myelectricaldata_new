@@ -1488,6 +1488,9 @@ class SyncService:
         )
         pdl = pdl_result.scalar_one_or_none()
         if pdl is None:
+            if rate_limit_retry_at is not None:
+                # Le quota vaut pour les autres PDL : son heure de reprise reste au bilan malgré le retrait
+                result["retry_at"] = rate_limit_retry_at.isoformat()
             await self._check_shared_pdl()
 
         if pdl and pdl.has_production:
