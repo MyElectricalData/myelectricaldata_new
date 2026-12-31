@@ -112,6 +112,17 @@ donc pas dire que l'offre suit le compteur.
 
 Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
 
+## Licence des données
+
+Les données du catalogue (prix, abonnements, dates) sont sous licence CC BY 4.0. Pour les réutiliser, citez
+MyElectricalData avec un lien vers le site :
+
+```markdown
+Source : [MyElectricalData](https://www.myelectricaldata.fr), données sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.fr).
+```
+
+Périmètre, exclusions et limites : [LICENSE-DATA.md](https://github.com/MyElectricalData/myelectricaldata_new/blob/main/LICENSE-DATA.md). La réponse de l'API ne porte pas de mention de licence.
+
 ## Source de chaque prix
 
 Chaque offre de `data` porte trois champs, toujours présents, `null` quand la valeur est inconnue (MED-300, issue #295) :

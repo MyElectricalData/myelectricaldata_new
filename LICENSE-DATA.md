@@ -1,0 +1,47 @@
+# Licence des données du catalogue d'offres
+
+Les données du catalogue d'offres d'électricité de MyElectricalData sont mises à disposition sous licence
+[Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/deed.fr).
+Le [texte complet de la licence](https://creativecommons.org/licenses/by/4.0/legalcode.fr) fait foi.
+
+Vous pouvez les copier, les redistribuer et les modifier, y compris pour un usage commercial, à condition de citer la source.
+
+## Ce qui est couvert
+
+Tout le catalogue, grilles passées comprises, tel que le rend `GET /api/energy/offers` :
+
+- les prix ;
+- les abonnements ;
+- les dates de validité, et les autres informations qui décrivent une offre (fournisseur, nom, type, puissance).
+
+## Citer la source
+
+Citez MyElectricalData avec un lien vers le site, indiquez la licence et signalez vos modifications. Phrase à recopier :
+
+```markdown
+Source : [MyElectricalData](https://www.myelectricaldata.fr), données sous licence [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/deed.fr).
+```
+
+Si vous avez modifié les données, ajoutez par exemple « données modifiées ».
+
+## Ce qui n'est pas couvert
+
+- les PDF et autres documents publiés par les fournisseurs, même quand le catalogue donne leur adresse ;
+- les textes commerciaux des fournisseurs ;
+- les marques et logos des fournisseurs ;
+- les données de consommation, de production et de compte des utilisateurs, qui ne font pas partie du catalogue ;
+- les données d'Enedis et de RTE ;
+- le code et la documentation du projet, sous licence [Apache 2.0](LICENSE).
+
+## Limites
+
+Cette licence ne porte que sur les droits que nous détenons. Nous ne pouvons pas garantir ceux de chaque fournisseur ni
+d'autres tiers.
+
+Les prix viennent des grilles publiées par les fournisseurs, relevées par le projet ou par ses contributeurs. Les tarifs
+réglementés (Tarif Bleu et Tempo) sont repris des grilles d'EDF, qui ne déclare pas de licence pour elles.
+
+L'origine de chaque prix n'est pas toujours connue : quand elle l'est, les champs `source_url`, `source_read_on` et
+`source_sha256` de l'offre l'indiquent. Quand ils sont à `null`, elle n'est pas documentée dans ces champs.
+
+Les données sont fournies en l'état, sans garantie d'exactitude ni de mise à jour. Seule la grille du fournisseur fait foi.

@@ -269,8 +269,10 @@ Both services include health checks:
 
 ## Licence
 
-MyElectricalData est distribué sous licence [Apache 2.0](LICENSE).
+Le code et la documentation de MyElectricalData sont distribués sous licence [Apache 2.0](LICENSE).
 
 Copyright 2025-2026 m4dm4rtig4n et les contributeurs de MyElectricalData
 
-Cette licence couvre le code et la documentation du projet. Elle ne couvre pas les marques et logos de tiers (Enedis, PayPal, Buy Me a Coffee), ni les données et documents publiés par des tiers (Enedis, RTE, fournisseurs d'énergie).
+Les données du catalogue d'offres (prix, abonnements, dates) sont sous licence [CC BY 4.0](LICENSE-DATA.md) : vous pouvez les réutiliser en citant MyElectricalData, avec un lien vers <https://www.myelectricaldata.fr>.
+
+Aucune de ces deux licences ne couvre les marques et logos de tiers (Enedis, PayPal, Buy Me a Coffee, fournisseurs d'énergie), ni les données d'Enedis et de RTE, ni les documents et textes commerciaux des fournisseurs d'énergie.
