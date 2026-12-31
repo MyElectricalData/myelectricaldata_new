@@ -49,8 +49,14 @@ EnergyOffer (Offre tarifaire)
   ├─ power_kva: Puissance (3, 6, 9, 12, 15, 18, 24, 30, 36)
   ├─ valid_from: Date de début de validité
   ├─ valid_to: Date de fin de validité
-  └─ price_updated_at: Dernière mise à jour
+  ├─ price_updated_at: Dernière mise à jour
+  ├─ source_url: Adresse du document où le prix a été lu (facultatif)
+  ├─ source_read_on: Jour de cette lecture (facultatif)
+  └─ source_sha256: Empreinte du fichier lu (facultatif)
 ```
+
+Les trois champs de source vont ensemble et ne survivent pas à un prix qui change : voir
+[Source de chaque prix](../offers/README.md#source-de-chaque-prix).
 
 ### Scrapers
 

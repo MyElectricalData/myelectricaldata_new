@@ -64,6 +64,10 @@ export interface EnergyOffer {
   valid_to?: string
   // Link to offer page
   offer_url?: string
+  // Lecture qui prouve les prix : document, jour (AAAA-MM-JJ, Paris) et empreinte ; null = inconnue
+  source_url?: string | null
+  source_read_on?: string | null
+  source_sha256?: string | null
   created_at?: string
   is_active?: boolean
 }
@@ -144,6 +148,9 @@ export interface ContributionData {
   power_kva?: number // LEGACY: Power in kVA (use power_variants for new contributions)
   price_sheet_url: string // REQUIRED: Lien vers la fiche des prix
   screenshot_url?: string // OPTIONAL: Screenshot de la fiche des prix
+  source_read_on?: string // OPTIONAL: Jour de lecture de la fiche (AAAA-MM-JJ)
+  source_sha256?: string // OPTIONAL: Empreinte SHA-256 du fichier lu, avec sa date
+  offer_url?: string // OPTIONAL: Page de l'offre, si elle n'est pas la fiche
   valid_from: string // REQUIRED: Date de mise en service de l'offre (ISO format)
 }
 
@@ -198,6 +205,9 @@ export interface Contribution {
   // Documentation
   price_sheet_url?: string
   screenshot_url?: string
+  source_read_on?: string | null
+  source_sha256?: string | null
+  offer_url?: string | null
   valid_from?: string  // Date de mise en service de l'offre
   // Timestamps
   created_at: string

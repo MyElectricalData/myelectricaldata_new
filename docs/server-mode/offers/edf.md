@@ -129,6 +129,18 @@ Assistant). Le catalogue garde donc les grilles passees, inactives : elles ne so
   nouveaux clients mais encore facturee aux anciens, est publiee par EDF et absente des donnees de la CRE.
 - **Mode client** : la migration n'ecrit rien ; les grilles arrivent par la synchronisation du catalogue.
 
+### Source des grilles réglementées
+
+Une migration (MED-300) a donné leur source aux grilles du Tarif Bleu et de Tempo dont la puissance, le jour de début et
+les prix sont exactement ceux du fichier de données. Elle ne change ni prix, ni `offer_url`, ni date de mise à jour.
+
+| Grilles | Adresse | Lue le |
+|---------|---------|--------|
+| depuis le 01/08/2026 | PDF d'EDF | 26/12/2026 |
+| avant le 01/08/2026 | copie de web.archive.org de chaque période | 25/12/2026 |
+
+Toutes portent aussi leur empreinte : relues le 30/12/2026, les adresses rendent les mêmes fichiers, octet pour octet.
+
 ### Au prochain changement de tarif
 
 Aucune migration n'est a ecrire. Cloturer l'ancienne grille la veille (23:59:59, heure de Paris) et ajouter la nouvelle au

@@ -35,8 +35,8 @@ async def test_consommation_quotidienne_au_format_2026(demo):
 async def test_courbe_de_charge_au_format_2026(demo):
     data = await demo.get_consumption_detail(PRM, "2026-09-01", "2026-09-02", "secret")
 
-    # La démo génère des kWh (Enedis : W) : défaut préexistant, l'unité déclarée est conservée
-    assert data["grandeur"][0]["unite"] == "kWh"
+    # La courbe de charge exprime la puissance moyenne en W.
+    assert data["grandeur"][0]["unite"] == "W"
     assert data["grandeur"][0]["points"][0]["p"].startswith("PT")
 
 

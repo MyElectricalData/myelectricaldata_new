@@ -257,7 +257,7 @@ Si rien ne fonctionne, tester avec le compte démo :
 1. Se déconnecter
 2. Se connecter avec :
    Email: demo@myelectricaldata.fr
-   Mot de passe: DemoPassword123!
+   Mot de passe: demo
 3. Les données sont pré-chargées
 4. Tester si l'affichage fonctionne
 ```

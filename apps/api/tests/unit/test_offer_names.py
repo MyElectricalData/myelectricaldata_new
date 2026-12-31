@@ -81,7 +81,7 @@ async def test_contribution_multi_puissances_sans_kva_dans_le_nom(monkeypatch):
         ],
         hc_schedules=None,
         valid_from=None,
-        price_sheet_url=None,
+        price_sheet_url=None, source_read_on=None, source_sha256=None, offer_url=None,
         status="PENDING",
     )
 
@@ -135,7 +135,7 @@ async def test_contribution_une_seule_offre_nom_normalise(monkeypatch):
         power_kva=9,
         hc_schedules=None,
         valid_from=None,
-        price_sheet_url=None,
+        price_sheet_url=None, source_read_on=None, source_sha256=None, offer_url=None,
         status="PENDING",
     )
 

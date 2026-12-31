@@ -110,6 +110,9 @@ interface PendingContribution {
   power_kva?: number
   price_sheet_url: string
   screenshot_url?: string
+  source_read_on?: string | null
+  source_sha256?: string | null
+  offer_url?: string | null
   valid_from?: string
   created_at: string
 }
@@ -1527,6 +1530,17 @@ export default function Contributions() {
                                 <ExternalLink size={14} />
                                 Fiche des prix
                               </a>
+                              {contribution.offer_url && (
+                                <a
+                                  href={contribution.offer_url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-primary-600 dark:text-primary-400 hover:underline inline-flex items-center gap-1"
+                                >
+                                  <ExternalLink size={14} />
+                                  Page de l'offre
+                                </a>
+                              )}
                               {contribution.screenshot_url && (
                                 <a
                                   href={contribution.screenshot_url}
@@ -1539,6 +1553,18 @@ export default function Contributions() {
                                 </a>
                               )}
                             </div>
+                            {contribution.source_read_on && (
+                              <div className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+                                {/* Jour civil : découpé, un passage par Date le décalerait selon le fuseau */}
+                                <p>Lue le {contribution.source_read_on.split('-').reverse().join('/')}</p>
+                                {contribution.source_sha256 && (
+                                  <p className="break-all font-mono text-xs">SHA-256 : {contribution.source_sha256}</p>
+                                )}
+                                <p className="text-xs italic">
+                                  Informations déclarées par le contributeur, non vérifiées
+                                </p>
+                              </div>
+                            )}
                           </div>
 
                           {/* Message History */}
