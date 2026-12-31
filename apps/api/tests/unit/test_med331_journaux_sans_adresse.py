@@ -145,6 +145,51 @@ async def test_échec_mailgun(api, compte, journal, route, monkeypatch):  # noqa
     ligne_utile("\n".join(alertes), destinataire.id)
 
 
+@pytest.mark.parametrize("cas,motif", [("redirection", "302"), ("délai", "ReadTimeout")])
+async def test_motif_échec_mailgun(journal, monkeypatch, cas, motif):
+    """httpx cite l'en-tête Location dans son erreur, et rend un texte vide pour certains délais dépassés."""
+    jeton = "Q6x1Bd-lien"
+
+    def répondre(requête):
+        if cas == "délai":
+            raise httpx.ReadTimeout("", request=requête)
+        return httpx.Response(302, headers={"Location": f"https://ailleurs.test/?to={ADRESSE}&suite={jeton}"})
+
+    simuler_http(monkeypatch, email, répondre)
+    assert await email.EmailService().send_email(ADRESSE, "Sujet", "<p>Texte</p>") is False
+    texte = journal.tout()
+    sans_adresse(texte)
+    sans_fuite(texte, jeton=jeton)
+    ligne_utile(texte, "ERROR", "src.services.email", "[EMAIL]", motif)
+
+
+@pytest.mark.parametrize("acceptée", [False, True], ids=["refusée", "acceptée"])
+async def test_contenu_contribution(api, compte, journal, monkeypatch, acceptée):  # noqa: F811
+    """Le corps reçu est un texte libre : ni adresse ni lien signé n'en sort, même si la demande est refusée."""
+    jeton = "T3n8Kc-capture"
+    monkeypatch.setattr(settings, "SLACK_WEBHOOK_URL", "")
+    corps = {
+        "contribution_type": "NEW_OFFER",
+        "provider_name": "Fournisseur fictif",
+        "offer_name": "Offre fictive",
+        "offer_type": "BASE",
+        "power_kva": 6,
+        "pricing_data": {"base_price": 0.2},
+        "description": f"Me joindre : {INCONNUE}",
+        "screenshot_url": f"https://capture.test/image.png?signature={jeton}",
+    }
+    if acceptée:
+        corps["price_sheet_url"] = "https://fiche.test/prix.pdf"
+    réponse = await energy_offers.create_contribution(corps, compte, api.db)
+    assert réponse.success is acceptée
+    texte = journal.tout()
+    sans_adresse(texte)
+    sans_fuite(texte, jeton=jeton)
+    ligne_utile(texte, "INFO", "[CONTRIBUTION]", compte.id)
+    if acceptée:
+        ligne_utile(texte, "INFO", "[CONTRIBUTION]", compte.id, réponse.data["id"])
+
+
 NOTIFICATIONS = {
     "nouvelle": lambda c, u: energy_offers.send_contribution_notification(c, u, None),
     "lot": lambda c, u: energy_offers.send_batch_contribution_notification([c], u, None),
@@ -259,6 +304,18 @@ async def test_impersonation(api, compte, journal, cas):  # noqa: F811
     texte = journal.tout()
     sans_adresse(texte)
     ligne_utile(texte, "[IMPERSONATION]", "INFO" if cas == "succès" else "WARNING", compte.id, cible.id)
+
+
+@pytest.mark.parametrize("admin", [False, True])
+async def test_impersonation_en_tête_non_conforme(api, compte, journal, admin):  # noqa: F811
+    """L'en-tête est une saisie du client : seul un identifiant de la forme attendue est recopié."""
+    compte.is_admin = admin
+    await api.db.commit()
+    requête = Request({"type": "http", "headers": [(b"x-impersonate-user-id", CIBLE.encode())]})
+    assert await get_impersonation_context(requête, compte, api.db) is None
+    texte = journal.tout()
+    sans_adresse(texte)
+    ligne_utile(texte, "WARNING", "[IMPERSONATION]", compte.id)
 
 
 async def test_amorçage_administrateurs(api, compte, journal, monkeypatch):  # noqa: F811

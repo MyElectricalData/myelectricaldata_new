@@ -377,7 +377,7 @@ async def test_webhook_autre_hôte(hôte, journalisation, monkeypatch):
 
 
 @pytest.mark.parametrize("émetteur", ["httpx", "uvicorn.access"])
-@pytest.mark.parametrize("clé", ["access_token", "token", "code", "state", "client_secret"])
+@pytest.mark.parametrize("clé", ["access_token", "token", "code", "state", "client_secret", "email"])
 @pytest.mark.parametrize("encodé", [False, True], ids=["premier", "second-encodé"])
 async def test_paramètre_sensible(émetteur, clé, encodé, journalisation):
     valeur = "H9v2Qa-confidentiel"

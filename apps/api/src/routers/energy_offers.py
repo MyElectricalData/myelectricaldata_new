@@ -987,7 +987,6 @@ async def create_contribution(
 ) -> APIResponse:
     """Submit a new contribution for review"""
     logger.info(f"[CONTRIBUTION] New contribution from user: {current_user.id}")
-    logger.info(f"[CONTRIBUTION] Data: {contribution_data}")
 
     # Check if user is admin or moderator (privileged user)
     is_privileged = await is_privileged_contributor(current_user, db)
@@ -1064,6 +1063,8 @@ async def create_contribution(
     db.add(contribution)
     await db.commit()
     await db.refresh(contribution)
+    # Le contenu se lit en base par cet identifiant : texte libre, il peut porter une adresse ou un lien signé (MED-331)
+    logger.info(f"[CONTRIBUTION] Contribution {contribution.id} created by user {current_user.id}")
 
     # Send email notification to all admins
     try:

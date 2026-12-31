@@ -147,9 +147,10 @@ class SQLAlchemyFilter(logging.Filter):
         return True
 
 
-# MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…)
+# MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…).
+# `email` (MED-331) : aucune route ne l'attend dans l'URL, mais un client peut l'y mettre par erreur.
 SENSITIVE_QUERY_KEYS = frozenset(
-    {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password"}
+    {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password", "email"}
 )
 _SLACK_HOST = "hooks.slack.com"
 # « ? » d'une URL passée en paramètre, encodé ou non : /login?redirect=/oauth/callback%3Fcode%3D…

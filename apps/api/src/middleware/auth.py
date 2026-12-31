@@ -1,4 +1,5 @@
 from typing import Optional
+from uuid import UUID
 
 from fastapi import Security, HTTPException, status, Depends, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -282,6 +283,14 @@ async def get_role_name(user: User, db: AsyncSession) -> str | None:
     return name
 
 
+def _loggable_user_id(value: str) -> str:
+    """Identifiant reçu d'un client, bon à journaliser : l'en-tête peut contenir n'importe quoi, dont une adresse."""
+    try:
+        return str(UUID(value))
+    except ValueError:
+        return "(malformed id)"
+
+
 async def get_impersonation_context(
     request: Request,
     current_user: User = Depends(get_current_user),
@@ -315,7 +324,7 @@ async def get_impersonation_context(
         or await get_role_name(current_user, db) == "admin"
     )
     if not is_admin:
-        logger.warning(f"[IMPERSONATION] Non-admin user {current_user.id} tried to impersonate {impersonate_user_id}")
+        logger.warning(f"[IMPERSONATION] Non-admin user {current_user.id} tried to impersonate {_loggable_user_id(impersonate_user_id)}")
         return None
 
     # Get the target user
@@ -323,7 +332,7 @@ async def get_impersonation_context(
     target_user = result.scalar_one_or_none()
 
     if not target_user:
-        logger.warning(f"[IMPERSONATION] Admin {current_user.id} tried to impersonate non-existent user {impersonate_user_id}")
+        logger.warning(f"[IMPERSONATION] Admin {current_user.id} tried to impersonate non-existent user {_loggable_user_id(impersonate_user_id)}")
         return None
 
     # Check if target user has enabled data sharing

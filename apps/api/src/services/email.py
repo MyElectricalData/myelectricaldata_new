@@ -38,8 +38,12 @@ class EmailService:
                 )
                 response.raise_for_status()
                 return True
+        except httpx.HTTPStatusError as e:
+            # Pas str(e) : sur une redirection, httpx y recopie l'en-tête Location (MED-331)
+            logger.error(f"[EMAIL] Failed to send email: HTTP {e.response.status_code}")
+            return False
         except Exception as e:
-            logger.error(f"[EMAIL] Failed to send email: {str(e)}")
+            logger.error(f"[EMAIL] Failed to send email: {type(e).__name__}: {e}")
             return False
 
     async def send_verification_email(self, to_email: str, verification_url: str) -> bool:

@@ -71,7 +71,7 @@ Aucun secret, jeton, code OAuth ni mot de passe ne doit apparaître dans un jour
 
 | Où | Protection |
 |----|------------|
-| Lignes d'accès (`uvicorn.access`, et `uvicorn.error` pour les WebSocket) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key` et `password`, paramètres d'une URL passée en paramètre (`redirect=…`) et chemin du webhook Slack (`hooks.slack.com` ou l'hôte de `SLACK_WEBHOOK_URL`) remplacés par `***` |
+| Lignes d'accès (`uvicorn.access`, et `uvicorn.error` pour les WebSocket) et appels sortants (`httpx`) | Valeur des paramètres `access_token`, `refresh_token`, `token`, `code`, `state`, `client_secret`, `api_key`, `password` et `email`, paramètres d'une URL passée en paramètre (`redirect=…`) et chemin du webhook Slack (`hooks.slack.com` ou l'hôte de `SLACK_WEBHOOK_URL`) remplacés par `***` |
 | Toutes les lignes, traces comprises | Identifiants d'une URL (`http://utilisateur:motdepasse@hôte`) et `DETAIL` d'une erreur PostgreSQL, qui cite la ligne refusée, remplacés par `***` |
 | Bibliothèques tierces | Niveau INFO au moins : à DEBUG, `websockets` écrit les trames (jeton Home Assistant), `uvicorn` les cookies d'une connexion WebSocket, `httpcore` les cookies, `aiosqlite` les paramètres SQL. Le DEBUG de l'application (`src`) reste dans `/logs/app.log` |
 | Erreurs SQL | La requête sans ses valeurs (`hide_parameters`). Avec `DEBUG_SQL=true`, elles sont aussi masquées |
@@ -84,9 +84,10 @@ Le test `apps/api/tests/unit/test_med288_journaux_sans_secret.py` échoue si une
 
 Une adresse mail est une donnée personnelle : aucune ligne de journal de la passerelle n'en cite. Un compte y est désigné par son identifiant interne (`user.id`), une adresse de `ADMIN_EMAILS` par son rang dans la liste (`1/2`). Les traces d'administration (`[ADMIN_ACCESS]`, `[ADMIN_FETCH]`, `[IMPERSONATION]`) portent l'identifiant de l'administrateur, et celui du compte quand un seul est visé.
 
-- **Pas de masque automatique** : le formateur n'efface pas les adresses, la règle est de ne pas les écrire. Le test de MED-288 cité plus haut échoue si un appel de journalisation cite une variable `email`, `emails`, `*_email` ou `*_emails` ; `test_med331_journaux_sans_adresse.py` le vérifie sur les routes de compte, l'impersonation et les notifications.
+- **Pas de masque automatique** : le formateur n'efface pas les adresses, la règle est de ne pas les écrire. Le test de MED-288 cité plus haut échoue si un appel de journalisation cite une variable `email`, `emails`, `*_email` ou `*_emails` ; `test_med331_journaux_sans_adresse.py` le vérifie sur les routes de compte, l'impersonation, le dépôt d'une contribution et les notifications.
+- **Valeur reçue d'un client** : ne jamais recopier un corps de requête, un en-tête ou le texte d'une erreur HTTP, qui peuvent porter une adresse sous un nom de variable que le test ne reconnaît pas. Une contribution est citée par son identifiant, son contenu se lit en base ; un `X-Impersonate-User-Id` qui n'a pas la forme d'un identifiant s'écrit `(malformed id)`.
 - **« Mot de passe oublié » sur un compte inconnu** : une ligne INFO sans adresse, sur la sortie standard et dans `/logs/app.log`, pas dans `/admin/logs`. Une faute de frappe n'est pas une erreur du service.
-- **Mail non parti** : `[EMAIL]` donne le motif en ERROR, puis une ligne WARNING de la route appelante nomme le compte (`[SIGNUP]`, `[RESEND_VERIFICATION]`, `[FORGOT_PASSWORD]`, `[CONTRIBUTION]`).
+- **Mail non parti** : `[EMAIL]` donne le motif en ERROR (code HTTP de Mailgun ou type d'erreur réseau), puis une ligne WARNING de la route appelante nomme le compte (`[SIGNUP]`, `[RESEND_VERIFICATION]`, `[FORGOT_PASSWORD]`, `[CONTRIBUTION]`).
 
 Restent hors de portée de ces protections les journaux d'un ingress ou d'un proxy placé devant l'application, à configurer de son côté.
 
