@@ -6,7 +6,7 @@ import random
 import subprocess
 import sys
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -197,3 +197,39 @@ async def test_pdl_sans_production(demo, methode, unite):
     mesure = await grandeur(demo, methode, PRINCIPALE, ETE, decalage(ETE, 1))
     assert mesure["points"] == []
     assert mesure["unite"] == unite
+
+
+@pytest.mark.parametrize("methode", [CONSO_JOUR, PROD_JOUR, "get_max_power"])
+async def test_quotidien_sans_pas_par_point(demo, methode):
+    """Enedis ne donne le pas qu'au niveau de la mesure ; un pas illisible sur un point l'emporterait sur lui."""
+    data = await getattr(demo, methode)(SOLAIRE, ETE, decalage(ETE, 3), "secret")
+    assert data["pas"] == "P1D"
+    assert [set(point) for point in data["grandeur"][0]["points"]] == [{"v", "d"}] * 3
+
+
+@pytest.mark.parametrize("pdl", PUISSANCES)
+async def test_puissance_maximale_datee_dans_un_creneau_de_pointe(demo, pdl):
+    maxima = await grandeur(demo, "get_max_power", pdl, *ANNEE)
+    courbe = await grandeur(demo, CONSO_COURBE, pdl, *ANNEE)
+    watts = {point["d"]: int(point["v"]) for point in courbe["points"]}
+    pointes = defaultdict(int)
+    for horodatage, valeur in watts.items():
+        pointes[horodatage[:10]] = max(pointes[horodatage[:10]], valeur)
+    instants = [datetime.strptime(point["d"], "%Y-%m-%d %H:%M:%S") for point in maxima["points"]]
+    assert [instant.date().isoformat() for instant in instants] == JOURS
+    for instant in instants:
+        creneau = instant.replace(minute=instant.minute // 30 * 30, second=0)
+        assert watts[str(creneau)] == pointes[str(instant.date())], instant
+    assert len({instant.time() for instant in instants}) > 100
+
+
+@pytest.mark.parametrize("pdl,kva", PUISSANCES.items())
+async def test_contrat_sans_cache_au_meme_plafond_que_la_puissance_maximale(demo, pdl, kva):
+    contrat = await demo.get_contract(pdl, "secret")
+    assert contrat["situation_contrat"][0]["subscribed_power"] == {"value": str(kva), "unit": "kVA"}
+
+
+async def test_contrat_en_cache_prioritaire(demo):
+    demo.cache_service.get.return_value = {"subscribed_power": 12}
+    contrat = await demo.get_contract(SOLAIRE, "secret")
+    assert contrat["situation_contrat"][0]["subscribed_power"]["value"] == "12"

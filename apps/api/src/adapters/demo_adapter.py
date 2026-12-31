@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 PARIS = ZoneInfo("Europe/Paris")
 SLOT = timedelta(minutes=30)
+TIMESTAMP = "%Y-%m-%d %H:%M:%S"  # Heure de Paris sans décalage, comme EnedisAdapter la rend
 
 PDL_SOLAR = "04004253849201"  # Maison avec panneaux solaires, seule à produire
 PDL_SECONDARY = "04004253849202"  # Résidence secondaire
@@ -112,28 +113,31 @@ def _curve_w(energy_wh: int, day: date, factor: Callable[[int], float]) -> list[
     return [(slot, round(energy_wh * f / total / slot_hours)) for slot, f in zip(slots, factors, strict=True)]
 
 
-def _max_power_va(usage_point_id: str, day: date) -> int:
-    """Pointe instantanée du jour : au-dessus de la courbe (moyenne sur 30 min), sous la puissance souscrite"""
+def _max_power(usage_point_id: str, day: date) -> tuple[datetime, int]:
+    """Instant et valeur (VA) de la pointe du jour : au-dessus de la courbe (moyenne sur 30 min), sous la
+    puissance souscrite, pendant les créneaux les plus chargés (ils se suivent, de 18 h à 22 h)"""
     _, subscribed_va = PROFILES.get(usage_point_id, DEFAULT_PROFILE)
-    curve_peak = max(watts for _, watts in _curve_w(_consumption_wh(usage_point_id, day), day, _consumption_factor))
-    return min(round(curve_peak * _draw(usage_point_id, day, "pmax", 1.5, 3.0)), subscribed_va)
+    curve = _curve_w(_consumption_wh(usage_point_id, day), day, _consumption_factor)
+    curve_peak = max(watts for _, watts in curve)
+    busiest = [slot for slot, watts in curve if watts == curve_peak]
+    last_second = len(busiest) * SLOT.total_seconds() - 1
+    peak_at = busiest[0] + timedelta(seconds=int(_draw(usage_point_id, day, "heure_pmax", 0, last_second)))
+    return peak_at, min(round(curve_peak * _draw(usage_point_id, day, "pmax", 1.5, 3.0)), subscribed_va)
 
 
 def _daily_readings(start: str, end: str, value: Callable[[date], int]) -> list[dict[str, Any]]:
-    return [
-        {"value": str(value(day)), "date": day.isoformat(), "interval_length": "PT1D", "measure_type": "B"}
-        for day in _days(start, end)
-    ]
+    """Un point par jour, sans pas : comme chez Enedis, seul le pas global de la mesure (P1D) le donne"""
+    return [{"value": str(value(day)), "date": day.isoformat()} for day in _days(start, end)]
 
 
 def _curve_readings(
     start: str, end: str, energy_wh: Callable[[date], int], factor: Callable[[int], float]
 ) -> list[dict[str, Any]]:
-    """Points datés comme EnedisAdapter les rend : début du créneau, heure de Paris sans décalage"""
+    """Points datés du début de leur créneau, comme EnedisAdapter les rend"""
     return [
         {
             "value": str(watts),
-            "date": slot.strftime("%Y-%m-%d %H:%M:%S"),
+            "date": slot.strftime(TIMESTAMP),
             "interval_length": "PT30M",
             "measure_type": "B",
         }
@@ -219,7 +223,8 @@ class DemoAdapter:
         self, usage_point_id: str, start: str, end: str, client_secret: str
     ) -> dict[str, Any]:
         logger.debug(f"[DEMO] Generating max power for {usage_point_id} from {start} to {end}")
-        readings = _daily_readings(start, end, lambda day: _max_power_va(usage_point_id, day))
+        peaks = (_max_power(usage_point_id, day) for day in _days(start, end))
+        readings = [{"value": str(va), "date": peak_at.strftime(TIMESTAMP)} for peak_at, va in peaks]
         return _meter_reading(usage_point_id, start, end, MAX_POWER_VA, readings)
 
     # ------------------------------------------------------------------
@@ -252,13 +257,17 @@ class DemoAdapter:
         logger.debug(f"[DEMO] Fetching mock contract for {usage_point_id}")
         cached_data = await self.cache_service.get(f"demo:contract:{usage_point_id}", client_secret) or {}
         offpeak = cached_data.get("offpeak_hours")
+        _, subscribed_va = PROFILES.get(usage_point_id, DEFAULT_PROFILE)
         return {
             "situation_contrat": [
                 {
                     "contract_type": "Contrat GRD-F",
                     "segment": "C5",
                     "distribution_tariff": "Tarif BT<=36kVA Utilisation demo",
-                    "subscribed_power": {"value": str(cached_data.get("subscribed_power", "6")), "unit": "kVA"},
+                    "subscribed_power": {
+                        "value": str(cached_data.get("subscribed_power", subscribed_va // 1000)),
+                        "unit": "kVA",
+                    },
                 }
             ],
             "synthese_contrat": {"consumption_last_activation_date": cached_data.get("activation_date")},
