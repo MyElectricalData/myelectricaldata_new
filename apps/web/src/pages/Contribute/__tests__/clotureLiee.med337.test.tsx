@@ -209,4 +209,27 @@ describe('MED-337, clôture liée à la nouvelle grille', () => {
     expect(etat().newPowersData).toEqual([])
     expect(etat().editedOffers).toEqual({})
   })
+
+  // Deux débuts dans le même fichier : la clôture, à la veille du plus ancien, ne vaut qu'avec cette grille
+  it.each([[['2026-09-01', '2026-08-01']], [['2026-08-01', '2026-09-01']]])(
+    'ne lie la clôture qu’à la grille d’août quand le fichier en porte deux, ordre %j', async debuts => {
+      const { etat, importer } = await monter(catalogue)
+      await importer(fichier(...debuts.map(d => grille('BasicWatt', [d === '2026-08-01' ? 6 : 9], d))))
+      for (const id of ['b3', 'b6', 'b9']) expect.soft(etat().editedOffers[id].valid_to).toBe('2026-07-31')
+      const aout = within(recap().getByText(/^Valide depuis août/).closest('div')!.parentElement!)
+      fireEvent.click(casePuissance(aout, 6))
+      expect((await envoyer()).map(c => [c.contribution_type, c.power_kva, c.valid_from]))
+        .toEqual([['NEW_OFFER', 9, '2026-09-01']])
+    },
+  )
+
+  it('n’envoie ni grille historique ni nouvelle offre après « Tout désélectionner »', async () => {
+    const { importer } = await preparer()
+    await importer(fichier(basic, grille('Coopérative', [6], '2025-08-01', '2026-02-04'), grille('Neuve', [6], '2026-08-01')))
+    toutDecocher()
+    expect.soft(recap().getAllByRole('checkbox').filter(c => (c as HTMLInputElement).checked)).toEqual([])
+    vi.clearAllMocks()
+    await soumettre()
+    expect(energyApi.submitContributionBatch).not.toHaveBeenCalled()
+  })
 })

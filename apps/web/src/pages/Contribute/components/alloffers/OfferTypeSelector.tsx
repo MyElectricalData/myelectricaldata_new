@@ -4,6 +4,7 @@
 import { Plus, Copy, Info, Trash2, X } from 'lucide-react'
 import { energyApi } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
+import { createEmptyGroup } from '../../utils/newGroup'
 import { TYPE_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 
@@ -33,6 +34,7 @@ export default function OfferTypeSelector({ state }: OfferTypeSelectorProps) {
     setNewGroups,
     setNewPowersData,
     setPowersToRemove,
+    newGroups,
     createGroupOnTypeChangeRef,
     dynamicPriceFields,
     confirmOrExecute,
@@ -102,7 +104,11 @@ export default function OfferTypeSelector({ state }: OfferTypeSelectorProps) {
               <div
                 key={type}
                 onClick={() => {
-                  if (type === filterOfferType) return
+                  if (type === filterOfferType) {
+                    // Type vide déjà choisi dont le groupe a été retiré
+                    if (isEditMode && isEmpty && newGroups.length === 0) setNewGroups([createEmptyGroup()])
+                    return
+                  }
                   confirmOrExecute(() => {
                     // Le changement de type vide les propositions : il pose lui-même le groupe à remplir
                     createGroupOnTypeChangeRef.current = isEditMode && isEmpty

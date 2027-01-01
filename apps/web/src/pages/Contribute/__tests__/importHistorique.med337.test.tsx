@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { screen, within } from '@testing-library/react'
+import { fireEvent, screen, within } from '@testing-library/react'
+import { toast } from '@/stores/notificationStore'
 import { envoyer, fichier, grille, monter, offre, recap } from './contribuer.med337'
 
 vi.mock('@/api/energy', () => ({
@@ -111,5 +112,26 @@ describe('MED-337, périodes des grilles importées', () => {
     const { message } = await importer(suppression)
     expect(message).toContain('1 offre(s) à supprimer')
     expect(detail('Coopérative')).toHaveTextContent(/suppression proposée/i)
+  })
+
+  it('écarte, en le disant, une grille obsolète sans date de fin au lieu de l’envoyer comme ouverte', async () => {
+    await importer(ouverte, { ...grille('BasicWatt', [6], '2026-02-05'), deprecated: true })
+    expect.soft(toast.warning).toHaveBeenCalledWith(expect.stringMatching(/BasicWatt.*valid_until/))
+    expect(await ajouts()).toEqual([['2026-08-01', undefined, 6], ['2026-08-01', undefined, 9]])
+  })
+
+  it('garde sans date de fin une offre fermée à la vente, seule grille de ce nom dans le fichier', async () => {
+    await importer({ ...close, valid_until: undefined, deprecated: true })
+    expect(toast.warning).not.toHaveBeenCalled()
+    expect(await ajouts()).toEqual([['2026-02-05', undefined, 6]])
+  })
+
+  it('ne recoche pas un doublon de la base avec « Tout sélectionner »', async () => {
+    const { importer } = await monter([cooperative, { ...enBase, subscription_price: 99 }])
+    await importer(fichier(grille('BasicWatt', [6, 9], '2026-02-05', '2026-07-31')))
+    const globale = () => within(recap().getByText(/^Tout (dé)?sélectionner$/).parentElement!).getByRole('checkbox')
+    fireEvent.click(globale())
+    fireEvent.click(globale())
+    expect(await ajouts()).toEqual([['2026-02-05', '2026-07-31', 9]])
   })
 })

@@ -158,4 +158,15 @@ describe('MED-337, choix d’un type vide en édition', () => {
     expect(recap().getByText('Soleil')).toBeInTheDocument()
     expect(recap().getByRole('button', { name: 'Soumettre' })).toBeDisabled()
   })
+
+  it('recrée le groupe au clic sur le type vide déjà choisi, sans toucher à un groupe commencé', async () => {
+    const etat = await editer()
+    choisir('Tempo')
+    act(() => etat().setNewGroups([]))
+    choisir('Tempo')
+    expect(etat().newGroups).toEqual(groupeIntact)
+    saisir(/Nom de l'offre \(ex/, 'Soleil')
+    choisir('Tempo')
+    expect(etat().newGroups).toMatchObject([{ name: 'Soleil' }])
+  })
 })

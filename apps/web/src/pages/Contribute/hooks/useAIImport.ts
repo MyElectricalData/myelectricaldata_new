@@ -53,6 +53,13 @@ function isSamePeriod(a: AIJsonOffer, b: AIJsonOffer): boolean {
   return !fromA || !fromB || fromA === fromB
 }
 
+/** Le fichier porte-t-il aussi la grille en vigueur de cette offre ? */
+function hasOpenGrid(offers: AIJsonOffer[], offer: AIJsonOffer): boolean {
+  const key = (o: AIJsonOffer) =>
+    `${UNSUPPORTED_TYPE_CONVERSIONS[o.offer_type] ?? o.offer_type}##${getCleanOfferName(String(o.offer_name)).toLowerCase()}`
+  return offers.some(o => o.deprecated !== true && !o.valid_until && o.power_variants?.length > 0 && key(o) === key(offer))
+}
+
 export function useAIImport(state: AllOffersState) {
   const {
     queryClient,
@@ -444,6 +451,11 @@ export function useAIImport(state: AllOffersState) {
                 powers: groupPowers,
               })
             }
+          } else if (!offer.valid_until && hasOpenGrid(deduplicatedOffers, offer)) {
+            // Seule, une offre fermée à la vente reste en vigueur sans date de fin. À côté de la grille qui la
+            // remplace, elle partirait comme une seconde grille en vigueur
+            periodWarning = `Grille obsolète « ${offer.offer_name || offer.offer_type} » écartée : le fichier porte aussi la grille en vigueur, il lui faut une date de fin ("valid_until").`
+            toast.warning(periodWarning)
           } else {
             const groupPowers: Array<{ power: number; fields: Record<string, string> }> = []
             for (const variant of offer.power_variants) {
@@ -542,6 +554,9 @@ export function useAIImport(state: AllOffersState) {
         if (added + matched + unchanged > 0 && offer.valid_from) {
           const closeDate = dayBefore(offer.valid_from)
           for (const o of gridToClose) {
+            // Deux débuts dans le fichier pour la même offre : le plus ancien fixe la clôture, et lui seul y est lié
+            if (autoClosures[o.id] < closeDate) continue
+            if (autoClosures[o.id] !== closeDate) alreadyReplaced.delete(o.id)
             updatedOffers[o.id] = { ...(updatedOffers[o.id] || {}), valid_to: closeDate }
             autoClosures[o.id] = closeDate
             if (matched + unchanged > 0) alreadyReplaced.add(o.id)
@@ -564,7 +579,8 @@ export function useAIImport(state: AllOffersState) {
       setUnchangedOfferIds(unchangedIds)
       // Lien posé après la boucle : une grille peut être répartie sur plusieurs entrées du fichier
       setNewPowersData(addedPowers.map(({ data, replaces }) => {
-        const linked = replaces.filter(o => !alreadyReplaced.has(o.id))
+        const closeDate = data.valid_from && dayBefore(data.valid_from)
+        const linked = replaces.filter(o => !alreadyReplaced.has(o.id) && autoClosures[o.id] === closeDate)
         if (linked.length === 0) return data
         return { ...data, closures: Object.fromEntries(linked.map(o => [o.id, autoClosures[o.id]])) }
       }))

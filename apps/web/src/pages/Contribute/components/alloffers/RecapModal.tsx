@@ -259,13 +259,26 @@ export default function RecapModal({ state, submitAllModifications, submittingOf
 // --- Checkbox tout sélectionner/désélectionner ---
 
 function GlobalSelectAll({ state }: { state: AllOffersState }) {
-  const { offersArray, filterProvider, isOfferModified, editedOffers, newPowersData, recapExcludedPowers, setRecapExcludedPowers } = state
-  const allModified = offersArray.filter(o => o.provider_id === filterProvider && isOfferModified(o))
-  if (allModified.length === 0) return null
+  const { offersArray, filterProvider, isOfferModified, editedOffers, newPowersData, newGroups, filterOfferType, existingPowers, recapExcludedPowers, setRecapExcludedPowers } = state
+  // Toutes les lignes à cocher du récapitulatif. Un doublon de la base, décoché d'office à l'ouverture, n'y
+  // revient pas : « Tout sélectionner » bloquerait l'envoi
+  const isExcludedDuplicate = (group: typeof newGroups[0], power: number, key: string) =>
+    recapExcludedPowers.has(key) &&
+    isGroupPowerInDb(existingPowers, group.name, group.offer_type || filterOfferType, power, group.validFrom, group.validTo)
+  const keys = [
+    ...offersArray.filter(o => o.provider_id === filterProvider && isOfferModified(o)).map(o => `modified-${o.id}`),
+    ...newPowersData.map((_, i) => `newpower-${i}`),
+    ...newGroups.flatMap((g, gi) => g.alreadyInDb || isBlankGroup(g) ? [] : g.powers.flatMap((p, pi) => {
+      const key = `group-${gi}-${pi}`
+      return isExcludedDuplicate(g, p.power, key) ? [] : [key]
+    })),
+  ]
+  if (keys.length === 0) return null
 
   const excluded = effectiveExclusions(recapExcludedPowers, newPowersData, editedOffers)
-  const allSelected = allModified.every(o => !excluded.has(`modified-${o.id}`))
-  const noneSelected = allModified.every(o => excluded.has(`modified-${o.id}`))
+  const selectedCount = keys.filter(key => !excluded.has(key)).length
+  const allSelected = selectedCount === keys.length
+  const noneSelected = selectedCount === 0
 
   return (
     <div className="flex items-center gap-3 px-1">
@@ -273,13 +286,15 @@ function GlobalSelectAll({ state }: { state: AllOffersState }) {
         type="checkbox"
         checked={allSelected}
         ref={el => { if (el) el.indeterminate = !allSelected && !noneSelected }}
-        onChange={() => setRecapExcludedPowers(prev =>
-          setOffersExcluded(prev, allModified.map(o => o.id), allSelected, newPowersData, editedOffers)
-        )}
+        onChange={() => setRecapExcludedPowers(prev => {
+          const next = new Set(prev)
+          keys.forEach(key => allSelected ? next.add(key) : next.delete(key))
+          return next
+        })}
         className="w-4 h-4 rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500 cursor-pointer"
       />
       <span className="text-sm text-gray-700 dark:text-gray-300">
-        {allSelected ? 'Tout désélectionner' : noneSelected ? 'Tout sélectionner' : `${allModified.filter(o => !excluded.has(`modified-${o.id}`)).length}/${allModified.length} sélectionnés`}
+        {allSelected ? 'Tout désélectionner' : noneSelected ? 'Tout sélectionner' : `${selectedCount}/${keys.length} sélectionnés`}
       </span>
     </div>
   )
