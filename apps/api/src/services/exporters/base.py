@@ -177,6 +177,8 @@ class BaseExporter(ABC):
         - Offre choisie avec une règle de fournisseur (week-end, jours fériés, heures creuses fixées par l'offre) :
           plages du jour de offer_rules.OfferRanges, comme la page Euro (MED-311). Sans offre choisie, aucun
           fournisseur n'est connu : l'option du PDL et ses plages.
+        - Aucune plage connue ni jour coché entièrement creux : 22h-6h pour une offre de week-end aux heures du compteur,
+          comme les pages (MED-318) ; liste vide pour un HC/HP ordinaire, l'appelant décide (tariff.usual_ranges).
         - EJP (offre choisie ou option du PDL) : heures normales et de pointe du calendrier d'EDF (ejp_rule.EjpRanges),
           jamais les heures creuses, saisons ou jours cochés du compteur (issue #299).
 
