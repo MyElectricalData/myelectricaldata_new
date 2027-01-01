@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import OfferTypeSelector from '../components/alloffers/OfferTypeSelector'
 import OfferGroupCard from '../components/alloffers/OfferGroupCard'
 import NewGroupForm, { AddNewGroupButton } from '../components/alloffers/NewGroupForm'
-import { monter, offre } from './contribuer.med337'
+import { envoyer, monter, offre, recap } from './contribuer.med337'
 
 vi.mock('@/api/energy', () => ({
   energyApi: { getProviders: vi.fn(), getOffers: vi.fn(), submitContributionBatch: vi.fn() },
@@ -138,5 +138,24 @@ describe('MED-337, choix d’un type vide en édition', () => {
     choisir('Base')
     expect(etat().filterOfferType).toBe('BASE')
     expect(etat().newGroups).toEqual([])
+  })
+
+  it('laisse soumettre une autre modification sans remplir le groupe intact', async () => {
+    const etat = await editer()
+    choisir('Tempo')
+    act(() => etat().setProvidersToRemove(['p1']))
+    act(() => etat().openRecapModal())
+    expect.soft(recap().queryByText('Sans nom')).toBeNull()
+    expect((await envoyer()).map(c => c.offer_name)).toEqual(['[SUPPRESSION FOURNISSEUR] Enercoop'])
+  })
+
+  it('bloque la soumission d’un groupe commencé mais incomplet', async () => {
+    const etat = await editer()
+    choisir('Tempo')
+    saisir(/Nom de l'offre \(ex/, 'Soleil')
+    act(() => etat().setPriceSheetUrl('https://example.org/grille.pdf'))
+    act(() => etat().openRecapModal())
+    expect(recap().getByText('Soleil')).toBeInTheDocument()
+    expect(recap().getByRole('button', { name: 'Soumettre' })).toBeDisabled()
   })
 })

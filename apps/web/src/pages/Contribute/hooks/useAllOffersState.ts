@@ -438,7 +438,7 @@ export function useAllOffersState() {
   const hasIncompleteGroups = useMemo(() => {
     if (newGroups.length === 0) return false
     return newGroups.some(group => {
-      if (group.alreadyInDb) return false
+      if (group.alreadyInDb || isBlankGroup(group)) return false
       if (!group.name || group.name.trim() === '') return true
       return group.powers.some(p => !isNewPowerComplete({ ...p, offer_type: group.offer_type }))
     })

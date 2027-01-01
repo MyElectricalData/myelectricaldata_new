@@ -7,6 +7,7 @@ import type { EnergyOffer } from '@/api/energy'
 import { formatParisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getLabelColor, getCleanOfferName, isGroupPowerInDb } from '../../utils/offerPricing'
 import { effectiveExclusions, setOffersExcluded } from '../../utils/gridReplacement'
+import { isBlankGroup } from '../../utils/newGroup'
 import { FIELD_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 import DataLicenceNotice from './DataLicenceNotice'
@@ -593,6 +594,7 @@ function NewGroupsSection({ state }: { state: AllOffersState }) {
   return (
     <>
       {newGroups.map((group, index) => {
+        if (isBlankGroup(group)) return null
         const groupType = group.offer_type || filterOfferType
         const fieldKeys = getFieldKeysForOfferType(groupType)
         const isAlreadyInDb = group.alreadyInDb === true
@@ -737,7 +739,7 @@ function NoModificationsWarning({ state }: { state: AllOffersState }) {
     powersToRemove.length > 0 ||
     providersToRemove.length > 0 ||
     deprecatedOffers.length > 0 ||
-    newGroups.length > 0 ||
+    newGroups.some(g => !isBlankGroup(g)) ||
     hasModifiedGroupNames
 
   if (hasAnyContent) return null
