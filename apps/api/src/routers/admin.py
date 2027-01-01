@@ -1,23 +1,27 @@
 from fastapi import APIRouter, Body, Depends, Request, HTTPException, Path, Query
 from pydantic import BaseModel, Field
 from sqlalchemy import select, func, and_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timedelta, UTC
 import logging
 import json
 import asyncio
+import secrets
 from typing import Annotated, Optional, List, Any
-from ..models import User, PDL, EnergyProvider, EnergyOffer, UserClientVersion
+from ..models import User, PDL, EnergyProvider, EnergyOffer, Role, UserClientVersion
 from ..models.database import get_db
 from ..middleware import require_admin, require_admin_flag, require_permission
-from ..schemas import APIResponse, ErrorDetail
-from ..services import rate_limiter, cache_service
+from ..schemas import AdminUserCreate, APIResponse, ErrorDetail
+from ..services import rate_limiter, cache_service, email_service
 from ..services.auth_cache import invalidate_user_auth
 from ..services.cache import SCAN_COUNT
 from ..services.price_update_service import INTERNAL_ERROR, PriceUpdateService
 from ..services.ecowatt_forecast_cache import invalidate_forecast_cache
 from ..services.offer_list_cache import invalidate_offers_cache
+from ..services.password_link import send_password_link
+from ..utils import generate_client_id, generate_client_secret, get_password_hash, is_searchable_text
 from ..config import settings
 from ..config.version import APP_VERSION
 from ..services.client_version_history import RETENTION_DAYS as CLIENT_HISTORY_DAYS, history as client_versions_history
@@ -483,56 +487,73 @@ async def get_user_stats(
     )
 
 
+def _user_exists() -> APIResponse:
+    return APIResponse(success=False, error=ErrorDetail(code="USER_EXISTS", message="User already exists"))
+
+
+def _role_not_found() -> APIResponse:
+    return APIResponse(success=False, error=ErrorDetail(code="ROLE_NOT_FOUND", message="Role not found"))
+
+
+async def _email_taken(db: AsyncSession, email: str) -> bool:
+    return await db.scalar(select(User.id).where(User.email == email)) is not None
+
+
+async def _send_link_by_admin(db: AsyncSession, user: User, log_prefix: str) -> bool:
+    """Envoyer au propriétaire du compte le lien pour choisir son mot de passe (MED-336)"""
+    sent = await send_password_link(db, user, email_service.send_password_choice_email)
+    if sent:
+        logger.info(f"{log_prefix} Password link sent to user {user.id}")
+    else:
+        logger.warning(f"{log_prefix} Password link failed for user {user.id}")
+    return sent
+
+
 @router.post("/users", response_model=APIResponse)
 async def create_user(
-    request: dict,
+    user_data: AdminUserCreate,
     current_user: User = Depends(require_permission('users.edit')),
     db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
-    """Create a new user (requires users.edit permission)"""
-    from ..models import Role
-    import secrets
+    """Create a new user (requires users.edit permission).
 
-    email = request.get('email')
-    role_id = request.get('role_id')
+    The owner chooses the password through the emailed link. `email_sent` is false when the email did not
+    leave: the account exists, and POST /admin/users/{user_id}/reset-password sends a new link.
+    """
+    if await _email_taken(db, user_data.email):
+        return _user_exists()
 
-    if not email:
-        return APIResponse(success=False, error=ErrorDetail(code="MISSING_EMAIL", message="Email is required"))
+    role = None
+    if user_data.role_id:
+        if is_searchable_text(user_data.role_id):
+            role = (await db.execute(select(Role).where(Role.id == user_data.role_id))).scalar_one_or_none()
+        if role is None:
+            return _role_not_found()
 
-    # Check if user already exists
-    existing_result = await db.execute(select(User).where(User.email == email))
-    if existing_result.scalar_one_or_none():
-        return APIResponse(success=False, error=ErrorDetail(code="USER_EXISTS", message="User already exists"))
-
-    # Create user
     new_user = User(
-        email=email,
-        client_id=secrets.token_urlsafe(32),
-        client_secret=secrets.token_urlsafe(64),
-        is_active=False,  # Will be activated when email is verified
-        email_verified=False,
-        debug_mode=False
+        email=user_data.email,
+        # Vrai hash d'un secret jeté : personne ne le connaît, et /login sait le comparer (MED-336)
+        hashed_password=get_password_hash(secrets.token_urlsafe(32)),
+        client_id=generate_client_id(),
+        client_secret=generate_client_secret(),
+        # Seul le lien reçu à cette adresse ouvre le compte : il vaut vérification
+        is_active=True,
+        email_verified=True,
+        role_id=role.id if role else None,
+        is_admin=role is not None and role.name == "admin",  # aligné sur le rôle, comme roles.py
     )
-
-    # Set role if provided
-    if role_id:
-        role_result = await db.execute(select(Role).where(Role.id == role_id))
-        role = role_result.scalar_one_or_none()
-        if role:
-            new_user.role_id = role_id
-
     db.add(new_user)
-    await db.commit()
-    await db.refresh(new_user)
+    try:
+        await db.commit()
+    except IntegrityError:
+        # Course : adresse prise, ou rôle supprimé, entre le contrôle et l'écriture
+        await db.rollback()
+        return _user_exists() if await _email_taken(db, user_data.email) else _role_not_found()
 
-    # TODO: Send activation email
-
+    email_sent = await _send_link_by_admin(db, new_user, "[ADMIN CREATE USER]")
     return APIResponse(
         success=True,
-        data={
-            "message": f"User created: {email}",
-            "user_id": new_user.id
-        }
+        data={"message": "User created", "user_id": new_user.id, "email_sent": email_sent}
     )
 
 
@@ -605,7 +626,10 @@ async def reset_user_password(
     current_user: User = Depends(require_permission('users.edit')),
     db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
-    """Reset a user's password (requires users.edit permission)"""
+    """Email the user a link to choose a new password (requires users.edit permission).
+
+    The current password stays valid until the owner uses the link.
+    """
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
@@ -613,13 +637,13 @@ async def reset_user_password(
     if not user:
         return APIResponse(success=False, error=ErrorDetail(code="USER_NOT_FOUND", message="User not found"))
 
-    # TODO: Send password reset email
-
+    email_sent = await _send_link_by_admin(db, user, "[ADMIN RESET PASSWORD]")
     return APIResponse(
         success=True,
         data={
-            "message": f"Password reset email sent to {user.email}",
-            "user_id": user_id
+            "message": "Password link sent" if email_sent else "Password link not sent",
+            "user_id": user_id,
+            "email_sent": email_sent
         }
     )
 

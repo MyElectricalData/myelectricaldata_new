@@ -34,6 +34,12 @@ class UserLogin(BaseModel):
     password: str
 
 
+class AdminUserCreate(BaseModel):
+    """Admin-only: créer un compte dont le propriétaire choisira le mot de passe (MED-336)."""
+    email: EmailStr
+    role_id: Optional[str] = None
+
+
 class PDLCreate(BaseModel):
     usage_point_id: str = Field(..., min_length=14, max_length=14, pattern=r"^\d{14}$")
     name: Optional[str] = Field(None, max_length=100)

@@ -53,14 +53,16 @@ Tableau avec colonnes :
 - Activer/Desactiver un utilisateur
 - Modifier le role
 - Activer/Desactiver mode debug
-- Reinitialiser le mot de passe
+- Reinitialiser le mot de passe (MED-336) : envoie au proprietaire un lien valable 1 heure, le mot de passe actuel reste valable tant qu'il n'en a pas choisi un autre ; le meme bouton renvoie un lien expire
 - Supprimer (avec confirmation)
 
 ### Creation d'utilisateur (FAIT)
 
 - Formulaire de creation rapide
 - Attribution d'un role
-- Generation automatique mot de passe temporaire
+- Aucun mot de passe choisi ni vu par l'administrateur (MED-336) : le compte est cree actif, et son proprietaire choisit le mot de passe par un lien recu par mail, valable 1 heure
+- Adresse deja prise, adresse invalide ou role disparu : message en francais, la fenetre reste ouverte avec la saisie
+- Mail non parti : le compte est cree, un avertissement invite a renvoyer le lien par « Reinitialiser le mot de passe »
 
 ### Statistiques (FAIT)
 
@@ -83,10 +85,10 @@ Tableau avec colonnes :
 ## API utilisee
 
 - `GET /admin/users` : Liste des utilisateurs, avec `clients[]` par utilisateur (`family`, `version`, `last_seen`, `up_to_date`, `ambiguous`, `comparable`, table `user_client_versions`)
-- `POST /admin/users` : Creer un utilisateur
+- `POST /admin/users` : Creer un utilisateur, corps `{ email, role_id? }`, reponse `{ user_id, email_sent }` ; refus `USER_EXISTS`, `ROLE_NOT_FOUND`, 422 si l'adresse est invalide
 - `PUT /admin/users/{id}` : Modifier un utilisateur
 - `DELETE /admin/users/{id}` : Supprimer un utilisateur
-- `POST /admin/users/{id}/reset-password` : Reset mot de passe
+- `POST /admin/users/{id}/reset-password` : Envoyer un lien de choix du mot de passe, reponse `{ user_id, email_sent }`
 
 ## Notes
 

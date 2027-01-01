@@ -65,7 +65,7 @@ Utilisateur → Actions → Modifier le rôle
 
 Rôles disponibles :
 - **Utilisateur** : Accès standard aux fonctionnalités
-- **Administrateur** : Accès complet + administration
+- **Administrateur** : Accès aux pages d'administration, sauf les actions réservées à `ADMIN_EMAILS` (voir « Créer un utilisateur »)
 
 ### Désactiver / Activer
 
@@ -77,6 +77,14 @@ Un utilisateur désactivé :
 - Ne peut plus se connecter
 - Ses données sont conservées
 - Peut être réactivé à tout moment
+
+### Réinitialiser le mot de passe
+
+```
+Utilisateur → Actions → Réinitialiser le mot de passe
+```
+
+Envoie au propriétaire du compte un lien, valable 1 heure, pour choisir un nouveau mot de passe. Un nouvel envoi annule le lien précédent, même si le mail ne part pas : dans ce cas la page le signale, et il faut renvoyer le lien. Le mot de passe actuel reste valable tant que le propriétaire n'en a pas choisi un autre, et un compte désactivé le reste.
 
 ### Supprimer
 
@@ -94,13 +102,16 @@ Utilisateur → Actions → Supprimer
 
 ## Créer un utilisateur
 
-Les utilisateurs se créent via l'inscription publique (`/signup`).
+Un utilisateur s'inscrit lui-même (`/signup`), ou un administrateur crée son compte avec le bouton **Créer un utilisateur** : adresse email et, au besoin, rôle.
 
-Pour créer un administrateur :
-1. L'utilisateur s'inscrit normalement
-2. Un admin existant modifie son rôle
+L'administrateur ne choisit ni ne voit de mot de passe. Le compte est créé actif, et son propriétaire reçoit par mail un lien, valable 1 heure, pour choisir le sien. Tant qu'il ne l'a pas fait, personne ne peut se connecter à ce compte.
 
-Ou via la variable d'environnement `ADMIN_EMAILS` :
+- **Lien expiré** : le propriétaire utilise « Mot de passe oublié », ou l'administrateur renvoie un lien avec **Réinitialiser le mot de passe**.
+- **Mail non parti** (Mailgun non configuré ou en erreur) : le compte est créé quand même, et la page le signale. Corriger la configuration `MAILGUN_*`, puis renvoyer le lien.
+
+Pour créer un administrateur, choisir le rôle Administrateur à la création, ou modifier ensuite le rôle du compte. Ce rôle ne suffit pas pour tout : créer un utilisateur, l'activer ou le désactiver, lui envoyer un lien de mot de passe et le supprimer restent réservés aux adresses de la variable d'environnement `ADMIN_EMAILS`.
+
+Pour un administrateur complet, ajouter son adresse à `ADMIN_EMAILS` :
 ```bash
 ADMIN_EMAILS=admin@example.com,admin2@example.com
 ```

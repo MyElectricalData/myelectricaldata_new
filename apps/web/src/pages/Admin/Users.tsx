@@ -1,5 +1,6 @@
 import { useState, useMemo, useCallback, memo } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { isAxiosError } from 'axios'
 import { adminApi } from '@/api/admin'
 import { rolesApi } from '@/api/roles'
 import { useAuth } from '@/hooks/useAuth'
@@ -14,6 +15,12 @@ import type { Role } from '@/types/api'
 
 type SortColumn = 'email' | 'created_at' | 'role' | 'pdl_count' | 'is_active'
 type SortDirection = 'asc' | 'desc'
+
+// Refus de POST /admin/users (HTTP 200 avec success: false), les messages de l'API sont en anglais
+const CREATE_ERRORS: Record<string, string> = {
+  USER_EXISTS: 'Cette adresse email est déjà utilisée par un compte',
+  ROLE_NOT_FOUND: "Ce rôle n'existe plus, rechargez la page",
+}
 
 // Composant mémorisé pour les icônes de tri (évite les re-renders inutiles)
 const SortIcon = memo(({ column, sortColumn, sortDirection }: {
@@ -346,17 +353,26 @@ export default function Users() {
 
   const createUserMutation = useMutation({
     mutationFn: (data: { email: string, role_id?: string }) => adminApi.createUser(data),
-    onSuccess: () => {
-      toast.success('Utilisateur créé avec succès')
+    onSuccess: (response) => {
+      // L'API répond 200 avec success: false sur un refus : la fenêtre reste ouverte avec la saisie
+      if (!response.success) {
+        toast.error(CREATE_ERRORS[response.error?.code ?? ''] ?? 'Erreur lors de la création')
+        return
+      }
+      if (response.data?.email_sent) {
+        toast.success('Compte créé, lien envoyé à son propriétaire')
+      } else {
+        toast.warning("Compte créé, mais le mail n'est pas parti. Utilisez « Réinitialiser le mot de passe » pour renvoyer le lien.")
+      }
       queryClient.invalidateQueries({ queryKey: ['admin-users'] })
       queryClient.invalidateQueries({ queryKey: ['admin-users-stats'] }) // TEST 2
       setShowCreateModal(false)
       setCreateEmail('')
       setCreateRoleId('')
     },
-    onError: (error: any) => {
-      const message = error.response?.data?.error?.message || 'Erreur lors de la création'
-      toast.error(message)
+    onError: (error: unknown) => {
+      const invalid = isAxiosError(error) && error.response?.status === 422
+      toast.error(invalid ? 'Adresse email invalide' : 'Erreur lors de la création')
     }
   })
 
@@ -386,11 +402,19 @@ export default function Users() {
 
   const resetPasswordMutation = useMutation({
     mutationFn: (userId: string) => adminApi.resetUserPassword(userId),
-    onSuccess: () => {
-      toast.success('Mot de passe réinitialisé avec succès')
+    onSuccess: (response) => {
+      if (!response.success) {
+        toast.error(response.error?.code === 'USER_NOT_FOUND' ? 'Utilisateur introuvable' : "Erreur lors de l'envoi du lien")
+        return
+      }
+      if (!response.data?.email_sent) {
+        toast.error("Le mail n'est pas parti. Vérifiez la configuration des mails du serveur, puis réessayez.")
+        return
+      }
+      toast.success('Lien envoyé au propriétaire du compte')
       setResetPasswordConfirm(null)
     },
-    onError: () => toast.error('Erreur lors de la réinitialisation')
+    onError: () => toast.error("Erreur lors de l'envoi du lien")
   })
 
   const resetQuotaMutation = useMutation({
@@ -698,7 +722,7 @@ export default function Users() {
                 </select>
               </div>
               <div className="text-xs text-gray-600 dark:text-gray-400 bg-blue-50 dark:bg-blue-900/20 p-3 rounded">
-                L'utilisateur recevra un email d'activation pour définir son mot de passe.
+                L'utilisateur recevra un email avec un lien, valable 1 heure, pour choisir son mot de passe. S'il expire, le bouton « Réinitialiser le mot de passe » en renvoie un.
               </div>
             </div>
             <div className="flex gap-3">
@@ -773,10 +797,10 @@ export default function Users() {
               Réinitialiser le mot de passe
             </h3>
             <p className="text-sm mb-4">
-              Réinitialiser le mot de passe de <strong>{resetPasswordConfirm.email}</strong> ?
+              Envoyer à <strong>{resetPasswordConfirm.email}</strong> un lien pour choisir un nouveau mot de passe ?
             </p>
             <p className="text-xs text-gray-600 dark:text-gray-400 bg-blue-50 dark:bg-blue-900/20 p-3 rounded mb-4">
-              L'utilisateur recevra un email avec un lien pour réinitialiser son mot de passe.
+              Le lien est valable 1 heure. S'il a expiré, ce même bouton en renvoie un. Le mot de passe actuel reste valable tant que l'utilisateur n'en a pas choisi un autre.
             </p>
             <div className="flex gap-3">
               <button
@@ -784,7 +808,7 @@ export default function Users() {
                 disabled={resetPasswordMutation.isPending}
                 className="flex-1 btn btn-primary"
               >
-                Réinitialiser
+                Envoyer le lien
               </button>
               <button
                 onClick={() => setResetPasswordConfirm(null)}

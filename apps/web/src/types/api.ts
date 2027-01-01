@@ -124,6 +124,13 @@ export interface AdminUserCreate {
   role_id?: string
 }
 
+/** Création d'un compte et bouton « Réinitialiser » : email_sent est faux quand le mail n'est pas parti */
+export interface AdminPasswordLink {
+  message: string
+  user_id: string
+  email_sent: boolean
+}
+
 export interface AdminUserStats {
   total_users: number
   active_users: number
