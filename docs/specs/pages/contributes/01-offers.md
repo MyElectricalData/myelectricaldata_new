@@ -271,7 +271,7 @@ Permet de proposer l'ajout de plusieurs nouvelles puissances pour un fournisseur
   - Optionnel pour les admins/moderateurs
 - Boutons "Annuler les modifications" et "Envoyer les contributions"
 - La case « Tout deselectionner » couvre toutes les lignes a cocher : modifications, nouvelles puissances et nouveaux groupes. Un doublon de la base, decoche d'office a l'ouverture, n'est pas recoche par « Tout selectionner » (MED-337)
-- Tout decocher n'envoie rien : un message previent et les modifications sont gardees (MED-337)
+- Tout decocher n'envoie rien : un message previent et les modifications sont gardees. Le recapitulatif se ferme comme a chaque envoi ; a sa reouverture, les lignes sont de nouveau cochees, sauf les doublons de la base (MED-337)
 
 **Recap ajout de puissance :**
 
@@ -646,7 +646,7 @@ Permet d'importer les tarifs d'un fournisseur via un JSON genere par une IA exte
 }
 ```
 
-Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent plus chez le fournisseur. Sans aucun prix, ces offres sont affichees en orange dans le panneau de resultat et proposees a la suppression dans le recapitulatif. Avec des prix, la grille s'ajoute a l'historique et rien n'est supprime. Sans `valid_until`, elle reste en vigueur (offre fermee a la vente), sauf si le fichier porte aussi la grille ouverte de la meme offre : elle est alors ecartee avec un message (MED-337).
+Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent plus chez le fournisseur. Sans aucun prix, ces offres sont affichees en orange dans le panneau de resultat et proposees a la suppression dans le recapitulatif. Avec des prix, la grille s'ajoute a l'historique et rien n'est supprime. Sans `valid_until`, elle reste en vigueur (offre fermee a la vente), sauf si le fichier porte aussi la grille ouverte de la meme offre : elle est alors ecartee, avec une notification affichee 5 secondes (MED-337).
 
 **Logique d'import (`importAIJson`) :**
 
@@ -662,7 +662,7 @@ Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent 
   - Si match par `power_kva` dans les offres existantes du fournisseur : injection dans `editedOffers`
   - Si pas de match : ajout dans `newPowersData`
 - Offres avec `deprecated: true` et sans `power_variants` : stockees dans `deprecatedOffers` et proposees a la suppression
-- Rapport detaille par offre (matched, added, unchanged, historical, deprecated, warnings). Seules les offres reellement visees comptent dans « offre(s) a supprimer », jamais une grille historique (MED-337)
+- Rapport detaille par offre (matched, added, unchanged, historical, deprecated, warnings). Seules les offres reellement visees comptent dans « offre(s) a supprimer », jamais une grille historique (MED-337). Le panneau se ferme des que l'import propose quelque chose, y compris une grille historique deja en base : seuls la notification et le recapitulatif restent alors visibles
 - Si import multi-types : passage automatique du filtre en "all"
 
 **Detection d'offres obsoletes :**
