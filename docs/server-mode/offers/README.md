@@ -112,6 +112,30 @@ donc pas dire que l'offre suit le compteur.
 
 Les offres de `data` ne changent pas : un client plus ancien ignore `conventions`.
 
+### Compression et cache
+
+Sans `provider_id`, la liste (avec ou sans `include_history`) est calculée une fois, puis gardée compressée dans Valkey
+(MED-74). Avec le catalogue du 1er janvier 2027 :
+
+| Appel                  | Offres | JSON   | Gzip    |
+| ---------------------- | ------ | ------ | ------- |
+| `include_history=true` | 4 622  | 4,8 Mo | 0,27 Mo |
+| sans historique        | 2 009  | 2,1 Mo | 0,12 Mo |
+
+- **Compression** : un client qui envoie `Accept-Encoding: gzip` reçoit `Content-Encoding: gzip`. Les autres reçoivent le
+  même JSON, non compressé. Les navigateurs et la plupart des bibliothèques HTTP s'en chargent seuls ; avec curl, ajouter
+  `--compressed`.
+- **Fraîcheur** : une offre créée, modifiée ou supprimée par l'API se voit à l'appel suivant, sur tous les serveurs.
+- **Délai de 300 s au plus** : une écriture faite hors de l'API (SQL, script, migration, offres EDF par défaut recréées
+  au démarrage), une offre qui atteint son `valid_to`, ou une écriture faite pendant que Valkey est injoignable.
+- **`timestamp`** : heure à laquelle la liste a été lue dans le catalogue, et non heure de l'appel.
+- **Hors cache** : la liste filtrée par `provider_id` n'est ni gardée ni compressée. En mode client, l'API n'applique ni
+  cache ni compression : le nginx de son image compresse déjà les réponses.
+
+Tout nouveau code qui écrit dans `energy_offers` appelle `invalidate_offers_cache()`
+(`apps/api/src/services/offer_list_cache.py`) juste après son `commit()`, jamais avant : une lecture entre les deux
+remettrait l'ancienne liste en cache.
+
 ## Licence des données
 
 Les données du catalogue (prix, abonnements, dates) sont sous licence CC BY 4.0. Pour les réutiliser, citez

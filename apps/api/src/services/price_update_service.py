@@ -10,6 +10,7 @@ import logging
 
 from ..models import EnergyProvider, EnergyOffer
 from .offer_grids import PRICE_FIELDS, end_of_day, paris_day, start_of_day
+from .offer_list_cache import invalidate_offers_cache
 from .offer_source import PriceSource
 from .offer_sync_plan import Change, Creation, OfferKey, SyncPlan, build_plan, stored_price
 from .price_scrapers import (
@@ -176,6 +177,7 @@ class PriceUpdateService:
         try:
             result = await self._apply(provider_name, fingerprint, set(create), set(close), cached)
             await self.db.commit()
+            await invalidate_offers_cache()
         except SyncRefused as refusal:
             await self.db.rollback()
             logger.warning(f"Update of {provider_name} refused ({refusal.reason})")

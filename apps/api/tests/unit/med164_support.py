@@ -21,8 +21,9 @@ class FauxValkey:
         self.expirer(cle)
         return self.valeurs.get(cle)
 
-    async def set(self, cle, valeur, *, nx=False, ex=None, px=None):
+    async def set(self, cle, valeur, *, nx=False, ex=None, px=None, get=False):
         self.expirer(cle)
+        precedente = self.valeurs.get(cle)
         if nx and cle in self.valeurs:
             return None
         self.valeurs[cle] = valeur if isinstance(valeur, bytes) else str(valeur).encode()
@@ -32,7 +33,7 @@ class FauxValkey:
         if duree is not None:
             self.ttls[cle] = duree
             self.expirations[cle] = time.monotonic() + duree
-        return True
+        return precedente if get else True
 
     async def setex(self, cle, seconds, valeur):
         return await self.set(cle, valeur, ex=seconds)

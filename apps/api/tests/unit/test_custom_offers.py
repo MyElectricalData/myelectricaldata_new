@@ -23,7 +23,7 @@ from src.routers.energy_offers import (
     CustomOfferRequest,
     create_custom_offer,
     delete_custom_offer,
-    list_offers,
+    read_offers,
     update_custom_offer,
 )
 from src.services.custom_offers import CUSTOM_PROVIDER_ID, CUSTOM_PROVIDER_NAME
@@ -70,7 +70,7 @@ async def test_creation_offre_hc_hp_sous_le_fournisseur_reserve(db):
     assert provider.name == CUSTOM_PROVIDER_NAME
 
     # Elle apparaît dans la liste des offres, comme les offres de la passerelle
-    listed = await list_offers(provider_id=None, include_history=False, db=db)
+    listed = await read_offers(db, provider_id=None, include_history=False)
     assert [o["id"] for o in listed.data] == [offer["id"]]
 
 
