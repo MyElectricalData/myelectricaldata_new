@@ -8,6 +8,7 @@ import { offersWithHistoryQueryOptions, providersQueryOptions } from '@/api/ener
 import { pdlApi } from '@/api/pdl'
 import { toast } from '@/stores/notificationStore'
 import { usePermissions } from '@/hooks/usePermissions'
+import { parisDay, parisToday } from '@/utils/offerDates'
 import type {
   EditedOffersMap,
   NewPowerData,
@@ -185,8 +186,8 @@ export function useAllOffersState() {
     const groups: Record<string, EnergyOffer[]> = {}
     for (const offer of providerOffers) {
       const cleanName = getCleanOfferName(offer.name)
-      const fromDate = offer.valid_from ? new Date(offer.valid_from).toLocaleDateString('sv-SE') : ''
-      const toDate = offer.valid_to ? new Date(offer.valid_to).toLocaleDateString('sv-SE') : ''
+      const fromDate = parisDay(offer.valid_from)
+      const toDate = parisDay(offer.valid_to)
       const periodKey = fromDate
         ? (toDate ? `${fromDate}##${toDate}` : `${fromDate}##active`)
         : 'active'
@@ -247,8 +248,7 @@ export function useAllOffersState() {
     if (!edited) return false
     return Object.entries(edited).some(([key, value]) => {
       if (key === 'valid_from' || key === 'valid_to') {
-        const origStr = String((offer as unknown as Record<string, unknown>)[key] || '')
-        return value !== origStr
+        return parisDay(value) !== parisDay(offer[key])
       }
       const orig = Number((offer as unknown as Record<string, unknown>)[key])
       const next = Number(value)
@@ -476,12 +476,9 @@ export function useAllOffersState() {
     const grouped: Record<string, EnergyOffer[]> = {}
     for (const offer of offers) {
       const groupName = offer.name.replace(/\s*-\s*\d+\s*kVA$/i, '').trim()
-      let periodKey: string
-      if (offer.valid_to) {
-        periodKey = `${offer.valid_from || ''}|${offer.valid_to}`
-      } else {
-        periodKey = offer.valid_from || 'active'
-      }
+      // En jours de Paris, le format demande a l'import : des instants UTC y seraient relus la veille
+      const from = parisDay(offer.valid_from)
+      const periodKey = offer.valid_to ? `${from}|${parisDay(offer.valid_to)}` : from || 'active'
       const key = `${offer.offer_type}##${groupName}##${periodKey}`
       if (!grouped[key]) grouped[key] = []
       grouped[key].push(offer)
@@ -518,17 +515,17 @@ export function useAllOffersState() {
       }
       if (isDeprecated) {
         entry.deprecated = true
-        if (grp[0].valid_from) entry.valid_from = grp[0].valid_from
-        if (grp[0].valid_to) entry.valid_until = grp[0].valid_to
+        if (grp[0].valid_from) entry.valid_from = parisDay(grp[0].valid_from)
+        entry.valid_until = parisDay(grp[0].valid_to)
       } else if (grp[0].valid_from) {
-        entry.valid_from = grp[0].valid_from
+        entry.valid_from = parisDay(grp[0].valid_from)
       }
       exportOffers.push(entry)
     }
     return {
       provider_name: providerName,
       data_source: 'Export MyElectricalData',
-      extraction_date: new Date().toISOString().split('T')[0],
+      extraction_date: parisToday(),
       offers: exportOffers,
     }
   }

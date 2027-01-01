@@ -4,6 +4,7 @@ import { Building2, Zap, Tag, X, AlertTriangle, Loader2, ChevronDown, Search } f
 import type { EnergyOffer } from '@/api/energy'
 import { offersWithHistoryQueryOptions, providersQueryOptions } from '@/api/energyQueries'
 import { isOfferExpired } from '@/utils/offers'
+import { formatParisDay } from '@/utils/offerDates'
 
 interface OfferSelectorProps {
   selectedOfferId: string | null | undefined
@@ -513,7 +514,7 @@ export default function OfferSelector({
 
   const formatExpiredLabel = (offer: EnergyOffer) => {
     if (offer.valid_to) {
-      const date = new Date(offer.valid_to).toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' })
+      const date = formatParisDay(offer.valid_to, { month: 'short', year: 'numeric' })
       return `jusqu'à ${date}`
     }
     return 'obsolète'

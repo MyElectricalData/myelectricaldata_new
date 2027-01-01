@@ -1,5 +1,6 @@
 import { Plus, X, AlertTriangle } from 'lucide-react'
 import { SingleDatePicker } from '@/components/SingleDatePicker'
+import { parisToday } from '@/utils/offerDates'
 import { type ValidityPeriod } from '../types'
 
 interface ValidityPeriodManagerProps {
@@ -59,7 +60,7 @@ export default function ValidityPeriodManager({
     // Générer un ID unique basé sur le timestamp
     const newPeriod: ValidityPeriod = {
       id: `period-${Date.now()}`,
-      validFrom: new Date().toISOString().split('T')[0],
+      validFrom: parisToday(),
       validTo: '',
     }
     onAdd(newPeriod)

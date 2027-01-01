@@ -3,6 +3,7 @@
 
 import { energyApi, type BulkDecisionResult, type ContributionData } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
+import { parisDay, parisToday } from '@/utils/offerDates'
 import { getCleanOfferName, formatPower } from '../utils/offerPricing'
 import type { AllOffersState } from './useAllOffersState'
 
@@ -66,10 +67,10 @@ export function useOfferSubmission(state: AllOffersState) {
         const edited = editedOffers[offer.id] || {}
         const powerKva = offer.power_kva || 6
 
-        const hasNewValidTo = edited.valid_to !== undefined && edited.valid_to !== '' && edited.valid_to !== (offer.valid_to || '')
-        // au jour pres : un import ecrit '2026-02-05', la base renvoie '2026-02-05T00:00:00+00:00'
-        const hasNewValidFrom = edited.valid_from && edited.valid_from.slice(0, 10) !== (offer.valid_from || '').slice(0, 10)
-        const isHistoricalAdd = hasNewValidTo && hasNewValidFrom && !offer.valid_to
+        // En jours de Paris : le champ de date ecrit '2026-08-01', la base rend '2026-07-31T22:00:00+00:00'
+        const isValidToChanged = edited.valid_to !== undefined && parisDay(edited.valid_to) !== parisDay(offer.valid_to)
+        const isValidFromChanged = !!edited.valid_from && parisDay(edited.valid_from) !== parisDay(offer.valid_from)
+        const isHistoricalAdd = isValidToChanged && !!edited.valid_to && isValidFromChanged && !offer.valid_to
 
         const pricingData: Record<string, unknown> = {
           subscription_price: parsePrice(edited.subscription_price, offer.subscription_price),
@@ -91,7 +92,7 @@ export function useOfferSubmission(state: AllOffersState) {
           hp_price_winter: parsePrice(edited.hp_price_winter, offer.hp_price_winter),
           hc_price_summer: parsePrice(edited.hc_price_summer, offer.hc_price_summer),
           hp_price_summer: parsePrice(edited.hp_price_summer, offer.hp_price_summer),
-          ...(edited.valid_to !== undefined ? { valid_to: edited.valid_to || '' } : {}),
+          ...(isValidToChanged ? { valid_to: edited.valid_to } : {}),
         }
 
         if (isHistoricalAdd) {
@@ -119,7 +120,8 @@ export function useOfferSubmission(state: AllOffersState) {
             power_kva: powerKva,
             pricing_data: pricingData,
             price_sheet_url: priceSheetUrl,
-            valid_from: edited.valid_from || offer.valid_from || new Date().toISOString().split('T')[0],
+            // Sans date en base, n'en envoyer aucune : l'API garde alors le début tel quel
+            valid_from: (isValidFromChanged ? edited.valid_from : offer.valid_from) || undefined,
           })
         }
       }
@@ -143,7 +145,7 @@ export function useOfferSubmission(state: AllOffersState) {
           description: `Demande de suppression de la puissance ${power} kVA pour ${currentProvider.name} (${groupName})`,
           power_kva: power,
           price_sheet_url: priceSheetUrl,
-          valid_from: new Date().toISOString().split('T')[0],
+          valid_from: parisToday(),
         })
       }
 
@@ -159,7 +161,7 @@ export function useOfferSubmission(state: AllOffersState) {
             description: `Offre signalée comme obsolète par l'IA : ${dep.warning}`,
             power_kva: 0,
             price_sheet_url: priceSheetUrl,
-            valid_from: new Date().toISOString().split('T')[0],
+            valid_from: parisToday(),
           })
           allContributions[allContributions.length - 1].existing_offer_id = offerId
         }
@@ -193,7 +195,7 @@ export function useOfferSubmission(state: AllOffersState) {
           power_kva: newPower.power,
           pricing_data: pricingData,
           price_sheet_url: priceSheetUrl,
-          valid_from: newPower.valid_from || new Date().toISOString().split('T')[0],
+          valid_from: newPower.valid_from || parisToday(),
         })
       }
 
@@ -238,7 +240,7 @@ export function useOfferSubmission(state: AllOffersState) {
               ...(group.validTo ? { valid_to: group.validTo } : {}),
             },
             price_sheet_url: priceSheetUrl,
-            valid_from: group.validFrom || new Date().toISOString().split('T')[0],
+            valid_from: group.validFrom || parisToday(),
           })
         }
       }
@@ -263,7 +265,7 @@ export function useOfferSubmission(state: AllOffersState) {
             description: `Renommage du groupe d'offres "${originalName}" en "${newName}" pour ${currentProvider.name} (${offerType || filterOfferType})`,
             power_kva: offer.power_kva || (power ? parseInt(power) : 6),
             price_sheet_url: priceSheetUrl,
-            valid_from: new Date().toISOString().split('T')[0],
+            valid_from: parisToday(),
           })
         }
       }
@@ -281,7 +283,7 @@ export function useOfferSubmission(state: AllOffersState) {
         offer_type: 'BASE',
         description: `Demande de suppression du fournisseur "${providerToDelete.name}" et de toutes ses offres.`,
         price_sheet_url: priceSheetUrl || 'N/A',
-        valid_from: new Date().toISOString().split('T')[0],
+        valid_from: parisToday(),
       })
     }
 

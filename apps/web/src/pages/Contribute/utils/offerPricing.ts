@@ -3,6 +3,7 @@
 
 import type { PriceFieldConfig, NewGroupPower } from '../types'
 import type { EnergyOffer } from '@/api/energy'
+import { formatParisDay } from '@/utils/offerDates'
 
 // --- Mapping type d'offre -> champs de prix ---
 
@@ -197,7 +198,7 @@ export function getGroupPeriodLabel(groupName: string): string {
   const validFrom = parts[1]
   const validTo = parts[2]
   if (validFrom === 'active') return ''
-  const monthYear = (date: string) => new Date(date).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' })
+  const monthYear = (date: string) => formatParisDay(date, { month: 'long', year: 'numeric' })
   if (validTo === 'active' || !validTo) return `Valide depuis ${monthYear(validFrom)}`
   return `${monthYear(validFrom)} → ${monthYear(validTo)}`
 }

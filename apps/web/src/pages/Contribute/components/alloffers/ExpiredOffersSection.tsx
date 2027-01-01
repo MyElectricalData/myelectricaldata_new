@@ -4,6 +4,7 @@
 import { ChevronDown, ChevronRight, Clock, Trash2, RotateCcw } from 'lucide-react'
 import { energyApi, type EnergyOffer } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
+import { formatParisDay, parisToday } from '@/utils/offerDates'
 import OfferRow from './OfferRow'
 import { getGroupNameWithoutPeriod, getGroupPeriodLabel, OFFER_TYPE_PRICE_FIELDS } from '../../utils/offerPricing'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
@@ -61,7 +62,7 @@ export default function ExpiredOffersSection({ state }: ExpiredOffersSectionProp
           description: `Demande de réactivation de l'offre ${cleanName}${periodLabel ? ` (${periodLabel})` : ''} (${offer.power_kva || '?'} kVA)`,
           power_kva: offer.power_kva || 0,
           price_sheet_url: '',
-          valid_from: new Date().toISOString().split('T')[0],
+          valid_from: parisToday(),
         }))
         await energyApi.submitContributionBatch(contributions, '')
         toast.success(`Demande de réactivation soumise pour ${cleanName}${periodLabel ? ` (${periodLabel})` : ''}`)
@@ -177,7 +178,7 @@ function ExpiredGroupRow({ gName, offers, state, onReactivate, onDeleteRequest }
         <div className="flex items-center gap-2">
           {latestValidTo && (
             <span className="text-xs text-amber-600 dark:text-amber-400 border border-amber-300 dark:border-amber-600 px-2 py-0.5 rounded">
-              Expiré le {new Date(latestValidTo).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+              Expiré le {formatParisDay(latestValidTo)}
             </span>
           )}
           <button

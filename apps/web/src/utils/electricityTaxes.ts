@@ -1,3 +1,5 @@
+import { parisDay } from './offerDates'
+
 /**
  * Détail des taxes d'une facture d'électricité, déduit des montants TTC.
  *
@@ -84,8 +86,8 @@ const EMPTY: TaxBreakdown = {
  * en vigueur à cette date, et c'est elles qu'il faut retirer pour retrouver les parts du total.
  */
 export function offerPriceMonth(offer?: { valid_from?: string; price_updated_at?: string } | null): string | undefined {
-  const date = offer?.valid_from || offer?.price_updated_at
-  return date ? date.slice(0, 7) : undefined
+  const day = parisDay(offer?.valid_from) || parisDay(offer?.price_updated_at)
+  return day.slice(0, 7) || undefined
 }
 
 /**

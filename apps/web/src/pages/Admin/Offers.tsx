@@ -5,17 +5,8 @@ import { Zap, Edit2, Trash2, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, Ch
 import { energyApi, type EnergyProvider, type EnergyOffer, type OfferConflict, type RefreshChoices, type RefreshPreview, type SyncStatus } from '@/api/energy'
 import { usePermissions } from '@/hooks/usePermissions'
 import { toast } from '@/stores/notificationStore'
+import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
-
-/** Jour de Paris (YYYY-MM-DD) d'une borne de grille : minuit Paris s'affiche bien le jour même. */
-function parisDay(value?: string | null): string {
-  if (!value) return ''
-  if (value.length === 10) return value
-  return new Date(value).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
-}
-
-/** Jour de Paris au format français (JJ/MM/AAAA). */
-const frenchParisDay = (value?: string | null): string => parisDay(value).split('-').reverse().join('/')
 
 const CONFLICT_REASONS: Record<OfferConflict['reason'], string> = {
   older_date: 'La date lue sur le site est antérieure à celle de la grille en base.',
@@ -463,7 +454,12 @@ export default function Offers() {
 
   const handleSaveEdit = () => {
     if (!editingOffer) return
-    updateMutation.mutate({ offerId: editingOffer.id, data: editFormData })
+    // Un jour modifié puis remis rend l'instant d'origine, sinon l'API le réécrirait à minuit ou 23:59:59
+    const data = { ...editFormData }
+    for (const key of ['valid_from', 'valid_to'] as const) {
+      if (parisDay(data[key]) === parisDay(editingOffer[key])) data[key] = editingOffer[key]
+    }
+    updateMutation.mutate({ offerId: editingOffer.id, data })
   }
 
   // Sorting
@@ -846,9 +842,8 @@ export default function Offers() {
 
                 // Find the most recent tariff date
                 const mostRecentDate = allProviderOffers
-                  .filter(o => o.valid_from)
-                  .map(o => new Date(o.valid_from!))
-                  .sort((a, b) => b.getTime() - a.getTime())[0]
+                  .flatMap(o => o.valid_from ?? [])
+                  .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0]
 
                 return (
                   <div
@@ -880,7 +875,7 @@ export default function Offers() {
                         )}
                         {mostRecentDate && (
                           <p className="text-xs text-green-600 dark:text-green-400 font-medium mt-1">
-                            Tarif du {mostRecentDate.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' })}
+                            Tarif du {formatParisDay(mostRecentDate, { month: 'short', year: 'numeric' })}
                           </p>
                         )}
                         {provider.updated_at && !isNotInDatabase && (
@@ -1356,8 +1351,8 @@ export default function Offers() {
                             </td>
                             <td className="px-2 py-1.5 text-xs text-center">
                               {offer.valid_from && (
-                                <div className="text-green-600 dark:text-green-400 font-medium" title={`Tarif valide depuis le ${new Date(offer.valid_from).toLocaleDateString('fr-FR')}`}>
-                                  {new Date(offer.valid_from).toLocaleDateString('fr-FR', {
+                                <div className="text-green-600 dark:text-green-400 font-medium" title={`Tarif valide depuis le ${formatParisDay(offer.valid_from)}`}>
+                                  {formatParisDay(offer.valid_from, {
                                     month: 'short',
                                     year: 'numeric'
                                   })}
@@ -2054,7 +2049,7 @@ export default function Offers() {
                                 )}
                                 {offer.valid_from && (
                                   <span className="text-xs italic">
-                                    À partir du {frenchParisDay(offer.valid_from)}
+                                    À partir du {formatParisDay(offer.valid_from)}
                                   </span>
                                 )}
                               </div>
@@ -2209,8 +2204,8 @@ export default function Offers() {
                             </div>
                             <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
                               {offer.action === 'correct'
-                                ? `Correction de la grille du ${frenchParisDay(offer.valid_from)}`
-                                : `Nouvelle grille à partir du ${frenchParisDay(offer.valid_from)}, l’actuelle est close la veille`}
+                                ? `Correction de la grille du ${formatParisDay(offer.valid_from)}`
+                                : `Nouvelle grille à partir du ${formatParisDay(offer.valid_from)}, l’actuelle est close la veille`}
                             </p>
                           </div>
 

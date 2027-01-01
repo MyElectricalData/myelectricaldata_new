@@ -5,6 +5,7 @@ import { energyApi, type BulkDecisionResult } from '@/api/energy'
 import { isProviderOnlyContribution } from '@/pages/Contribute/utils/contribute.utils'
 import ChatWhatsApp, { type ChatMessage } from '@/components/ChatWhatsApp'
 import type { APIResponse } from '@/types/api'
+import { formatParisDay } from '@/utils/offerDates'
 
 /** L'API répond 200 avec success=false quand elle refuse : le refus devient une erreur, avec son message. */
 function assertAccepted<T>(response: APIResponse<T>): APIResponse<T> {
@@ -1168,7 +1169,7 @@ export default function Contributions() {
                           </span>
                           {contribution.valid_from && (
                             <span className="px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                              {new Date(contribution.valid_from).toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' })}
+                              {formatParisDay(contribution.valid_from, { year: 'numeric', month: 'short' })}
                             </span>
                           )}
                           {hasUnreadMessages(contribution) && !readContributions.has(contribution.id) && (
@@ -1251,7 +1252,7 @@ export default function Contributions() {
                                 {contribution.valid_from && (
                                   <div className="flex items-center gap-2">
                                     <Calendar size={14} className="text-green-600 dark:text-green-400" />
-                                    <span>Valide depuis : {new Date(contribution.valid_from).toLocaleDateString('fr-FR', { year: 'numeric', month: 'long', day: 'numeric' })}</span>
+                                    <span>Valide depuis : {formatParisDay(contribution.valid_from, { year: 'numeric', month: 'long', day: 'numeric' })}</span>
                                   </div>
                                 )}
                                 {contribution.description && (

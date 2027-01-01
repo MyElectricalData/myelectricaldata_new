@@ -305,7 +305,7 @@ Le bloc `EuroTaxBreakdown` retrouve, mois par mois, ce que contient le total TTC
 
 ```typescript
 consommationHT = consommationTTC / 1.2
-moisTaux = offerPriceMonth(offre) ?? mois  // valid_from, à défaut price_updated_at de l'offre
+moisTaux = offerPriceMonth(offre) ?? mois  // valid_from, à défaut price_updated_at de l'offre, au jour de Paris (MED-335)
 accise = kWh * acciseRate(moisTaux)      // tarif légal « ménages » en vigueur à cette date
 energieHT = consommationHT - accise      // fourniture et acheminement
 abonnementHT = abonnementTTC / (1 + subscriptionVatRate(moisTaux))  // 5,5 % avant 2025-08, 20 % ensuite

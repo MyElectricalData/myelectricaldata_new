@@ -5,6 +5,7 @@ import type { SelectedOfferWithProvider } from '../types/euro.types'
 import { ENERCOOP_PEAK_DAYS_PER_SEASON, isEnercoopTwoSeasonsOffer } from '@/utils/simulatorSeasonal'
 import { weekendLabel, weekendRuleOf } from '@/utils/simulatorWeekend'
 import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
+import { formatParisDay } from '@/utils/offerDates'
 
 interface EnergyOffer {
   id: string
@@ -147,7 +148,7 @@ export function OfferPricingCard({
             {isOfferClosed && (
               <span className="inline-block mt-1 text-xs px-2 py-0.5 bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300 rounded">
                 {selectedOffer.valid_to
-                  ? `Offre close depuis le ${new Date(selectedOffer.valid_to).toLocaleDateString('fr-FR', { timeZone: 'UTC' })}`
+                  ? `Offre close depuis le ${formatParisDay(selectedOffer.valid_to)}`
                   : 'Offre close'}
                 {' · '}
                 {/* The PDL's offer is changed from its card on the dashboard */}
