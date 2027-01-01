@@ -138,9 +138,11 @@ async def test_rôle_attribué(gestion, nom):
     assert compte.is_admin is (nom == "admin")
 
 
-async def test_rôle_inconnu(gestion):
+# PostgreSQL refuse l'octet nul dans une requête, SQLite l'accepte (MED-287)
+@pytest.mark.parametrize("rôle", [INCONNU, "admin\0"], ids=["absent", "octet_nul"])
+async def test_rôle_inconnu(gestion, rôle):
     avant = await gestion.état()
-    refus(await gestion.créer(role_id=INCONNU), "ROLE_NOT_FOUND")
+    refus(await gestion.créer(role_id=rôle), "ROLE_NOT_FOUND")
     assert await gestion.état() == avant
     assert not gestion.mail.messages
 
