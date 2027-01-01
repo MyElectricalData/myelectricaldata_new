@@ -162,8 +162,7 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, %s', zone =
 
   it('initialise le groupe du type choisi au premier septembre', async () => {
     const etat = await charger()
-    // Isoler la création du groupe de la remise à zéro liée au changement de filtre.
-    render(<OfferTypeSelector state={{ ...etat.current, isEditMode: true, setFilterOfferType: vi.fn() }} />)
+    render(<OfferTypeSelector state={{ ...etat.current, isEditMode: true }} />)
     fireEvent.click(screen.getByText('Tempo'))
     expect(etat.current.newGroups[0].validFrom).toBe('2026-09-01')
   })

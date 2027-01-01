@@ -66,6 +66,7 @@ Fichier : `apps/web/src/pages/Contribute/components/tabs/AllOffers.tsx`
 - Boutons dynamiques selon le fournisseur selectionne
 - Types supportes : BASE, HC_HP, TEMPO, EJP, ZEN_FLEX, ZEN_WEEK_END, SEASONAL
 - Reset automatique quand on change de fournisseur
+- En mode edition, cliquer un type sans offre ouvre un groupe a remplir. Un groupe laisse vide (sans nom, puissance ni prix) ne compte pas comme une modification (MED-337)
 
 ### Regroupement par nom d'offre (FAIT)
 
@@ -269,6 +270,7 @@ Permet de proposer l'ajout de plusieurs nouvelles puissances pour un fournisseur
   - Obligatoire pour les utilisateurs standards
   - Optionnel pour les admins/moderateurs
 - Boutons "Annuler les modifications" et "Envoyer les contributions"
+- Tout decocher n'envoie rien : un message previent et les modifications sont gardees (MED-337)
 
 **Recap ajout de puissance :**
 
@@ -485,6 +487,7 @@ Chaque groupe d'offres (meme nom commercial) possede une date de validite qui pe
    - `[RENOMMAGE]` ne change que le nom (ni prix ni dates). `offer_url` n'est reportee sur l'offre que si c'est une URL http(s).
    - **Source des prix** (MED-300, API seulement : le formulaire et l'import JSON du site ne les envoient pas) : trois champs facultatifs par contribution, `source_read_on` (jour de lecture de la fiche, `AAAA-MM-JJ`), `source_sha256` (empreinte du fichier lu, avec sa date) et `offer_url` (page de l'offre, si elle n'est pas la fiche). Un champ invalide, une date future ou une date sans fiche http(s) refuse la contribution. Modifier une contribution sans les renvoyer les efface. La date et l'empreinte sont montrées au relecteur comme déclarées par le contributeur. Effet sur l'offre : [Source de chaque prix](../../../server-mode/offers/README.md#source-de-chaque-prix).
 3. **Import IA d'une nouvelle grille** (MED-53, issue #145) : quand le JSON importe une `valid_from` posterieure a la grille ouverte du meme nom, la grille importee remplace l'ancienne **en entier** : toutes les puissances de l'ancienne grille, meme absentes de l'import, sont cloturees a la veille (`UPDATE_OFFER` avec `pricing_data.valid_to`), y compris une grille ouverte sans `valid_from` dans la meme contribution que les `NEW_OFFER`. Le recapitulatif affiche « grille du X cloturee au Y, remplacee par la grille du Z » et ne signale plus de doublon. A date egale, l'import met a jour la grille existante, et clot quand meme les grilles ouvertes plus anciennes du meme nom. Une grille ouverte du meme nom qui debute **apres** la grille importee ne se clot pas : l'import reste bloque en doublon, avec un message qui cite sa date (la corriger d'abord si elle est en vigueur depuis la date importee, ou importer la grille plus ancienne comme historique avec `valid_until`). Les dates se comparent en jours de Paris (MED-335) : la base rend « 2026-07-31T22:00:00Z » pour une grille du 1er aout. Un nouveau groupe se compare a la base avec son nom (meme offre, meme type, meme puissance, periode qui chevauche) : deux offres differentes du meme type ne sont pas des doublons.
+   - **Cloture liee a la nouvelle grille** (MED-337) : la cloture posee par l'import n'est retenue que si au moins une nouvelle puissance de la grille qui la remplace l'est, sinon l'offre n'aurait plus de grille en vigueur. Dans le recapitulatif, decocher une ligne close decoche toute la nouvelle grille, et inversement ; decocher une partie seulement des nouvelles puissances garde la cloture. Supprimer la derniere nouvelle puissance, ou changer de fournisseur, retire la cloture. Restent independantes : une date de fin saisie a la main, et une cloture dont la nouvelle grille est deja en base. Une ligne close qui porte aussi un prix corrige a la main suit la meme case. Meme regle a l'ecran et a l'envoi : `effectiveExclusions` (`utils/gridReplacement.ts`).
 4. **Affichage** : Badge avec la date de validite dans l'en-tete du groupe d'offres (a cote du compteur de puissances)
 5. **Toggle historique** : Checkbox pour afficher les tarifs expires dans la liste
 
@@ -648,6 +651,7 @@ Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent 
 
 - `valid_from` et `valid_until` : dates `AAAA-MM-JJ`. Un instant ISO (export du site anterieur a MED-335) est converti au jour de Paris ; une date illisible, une heure sans fuseau, ou une grille close sans debut ou finissant avant son debut refuse l'import
 - Une offre avec `valid_until` et des prix s'ajoute a l'historique, meme sans `deprecated` : elle ne met jamais a jour la grille ouverte
+- Une entree a une seule puissance est ignoree si une entree a plusieurs puissances du meme nom et du meme type porte deja cette puissance pour la meme grille. Deux grilles ouvertes sont la meme si leurs debuts sont egaux ou si l'un manque ; une grille historique ne l'est que pour exactement la meme periode (MED-337)
 - Rapprochement par nom commercial exact ; a defaut, par un nom approchant s'il est le seul et si le fichier ne le cite pas lui-meme (« Flex Plus » n'ecrase pas « Flex » quand le fichier porte les deux ; seul, il met a jour « Flex » : verifier le recapitulatif)
 - Un second import qui redonne la valeur de la base retire les prix poses par le premier ; une correction faite a la main reste
 - L'export JSON du site (bouton « Copier les offres en JSON ») ecrit ces memes dates `AAAA-MM-JJ` : le reimporter tel quel ne modifie, ne clot et n'ajoute rien
@@ -657,7 +661,7 @@ Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent 
   - Si match par `power_kva` dans les offres existantes du fournisseur : injection dans `editedOffers`
   - Si pas de match : ajout dans `newPowersData`
 - Offres avec `deprecated: true` et sans `power_variants` : stockees dans `deprecatedOffers` et proposees a la suppression
-- Rapport detaille par offre (matched, added, deprecated, warnings)
+- Rapport detaille par offre (matched, added, unchanged, historical, deprecated, warnings). Seules les offres reellement visees comptent dans « offre(s) a supprimer », jamais une grille historique (MED-337)
 - Si import multi-types : passage automatique du filtre en "all"
 
 **Detection d'offres obsoletes :**
@@ -691,7 +695,9 @@ const [aiImportResult, setAiImportResult] = useState<{
     offer_name: string
     matched: number
     added: number
+    unchanged?: number
     deprecated?: boolean
+    historical?: boolean
     warning?: string
   }>
 } | null>(null)

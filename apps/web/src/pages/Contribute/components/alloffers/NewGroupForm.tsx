@@ -4,9 +4,9 @@
 
 import { Plus, Trash2, X, AlertCircle, Package } from 'lucide-react'
 import { SingleDatePicker } from '@/components/SingleDatePicker'
-import { parisToday } from '@/utils/offerDates'
 import PriceFieldsEditor from './PriceFieldsEditor'
 import { getFieldKeysForOfferType, isGroupPowerInDb, isNewPowerComplete } from '../../utils/offerPricing'
+import { createEmptyGroup } from '../../utils/newGroup'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 
 interface NewGroupFormProps {
@@ -280,7 +280,7 @@ export function AddNewGroupButton({ state }: { state: AllOffersState }) {
 
   return (
     <button
-      onClick={() => setNewGroups(prev => [...prev, { name: '', validFrom: parisToday(), validTo: '', powers: [{ power: 0, fields: {} }] }])}
+      onClick={() => setNewGroups(prev => [...prev, createEmptyGroup()])}
       className="w-full rounded-lg p-3 border-2 border-dashed border-primary-300 dark:border-primary-700 text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 hover:border-primary-400 dark:hover:border-primary-600 transition-all flex items-center justify-center gap-2"
     >
       <Package size={18} />
@@ -309,7 +309,7 @@ export function EmptyTypeMessage({ state }: { state: AllOffersState }) {
         Créez un nouveau groupe d'offres pour proposer des tarifs
       </p>
       <button
-        onClick={() => setNewGroups(prev => [...prev, { name: '', validFrom: parisToday(), validTo: '', powers: [{ power: 0, fields: {} }] }])}
+        onClick={() => setNewGroups(prev => [...prev, createEmptyGroup()])}
         className="inline-flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-medium transition-all"
       >
         <Package size={18} />

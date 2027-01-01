@@ -83,7 +83,9 @@ export interface AIImportDetail {
   offer_name: string
   matched: number
   added: number
-  deprecated?: boolean
+  unchanged?: number
+  deprecated?: boolean // Suppression proposée
+  historical?: boolean // Grille close ajoutée à l'historique
   warning?: string
 }
 

@@ -8,7 +8,7 @@ import { toast } from '@/stores/notificationStore'
 import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getCleanOfferName } from '../utils/offerPricing'
 import { dayBefore, findLaterOpenGrid, findOffersByName, findOpenGridToClose, removeClosures } from '../utils/gridReplacement'
-import type { EditedOffersMap, NewPowerData } from '../types'
+import type { AIImportDetail, EditedOffersMap, NewPowerData } from '../types'
 import type { AllOffersState } from './useAllOffersState'
 
 // Types supportés par le simulateur et le backend
@@ -44,6 +44,14 @@ const CERTAIN_DAY = /^\d{4}-\d{2}-\d{2}$|(Z|[+-]\d{2}:?\d{2})$/i
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AIJsonOffer = any
+
+/** Deux entrées du fichier décrivent-elles la même grille ? Une grille historique ne vaut que pour sa période exacte. */
+function isSamePeriod(a: AIJsonOffer, b: AIJsonOffer): boolean {
+  const [fromA, fromB] = [parisDay(a.valid_from), parisDay(b.valid_from)]
+  const isHistorical = [a, b].some(o => o.valid_until || o.deprecated === true)
+  if (isHistorical) return fromA === fromB && parisDay(a.valid_until) === parisDay(b.valid_until)
+  return !fromA || !fromB || fromA === fromB
+}
 
 export function useAIImport(state: AllOffersState) {
   const {
@@ -109,15 +117,12 @@ export function useAIImport(state: AllOffersState) {
       const multiVariant = offersInGroup.filter((o: AIJsonOffer) => (o.power_variants?.length || 0) > 1)
       const singleVariant = offersInGroup.filter((o: AIJsonOffer) => (o.power_variants?.length || 0) <= 1)
       result.push(...multiVariant)
-      const coveredPowers = new Set<number>()
-      for (const mv of multiVariant) {
-        for (const v of (mv.power_variants || [])) {
-          if (v.power_kva) coveredPowers.add(v.power_kva)
-        }
-      }
       for (const sv of singleVariant) {
         const power = sv.power_variants?.[0]?.power_kva
-        if (!power || !coveredPowers.has(power)) result.push(sv)
+        const isCovered = !!power && multiVariant.some((mv: AIJsonOffer) =>
+          isSamePeriod(mv, sv) && mv.power_variants.some((v: AIJsonOffer) => v.power_kva === power)
+        )
+        if (!isCovered) result.push(sv)
       }
     }
     return result
@@ -203,7 +208,7 @@ export function useAIImport(state: AllOffersState) {
     offer: AIJsonOffer,
     allOffers: EnergyOffer[],
     newDeprecated: typeof state.deprecatedOffers extends (infer T)[] ? T[] : never,
-    details: Array<{ offer_type: string; offer_name: string; matched: number; added: number; unchanged?: number; deprecated?: boolean; warning?: string }>
+    details: AIImportDetail[]
   ) => {
     const matchingOffers = allOffers.filter(o =>
       o.provider_id === filterProvider && o.offer_type === offer.offer_type
@@ -225,7 +230,7 @@ export function useAIImport(state: AllOffersState) {
       offer_name: offer.offer_name || '???',
       matched: 0,
       added: 0,
-      deprecated: true,
+      deprecated: targetOffers.length > 0 || undefined,
       warning: offer.warning || 'Offre signalée comme supprimée ou remplacée.',
     })
   }
@@ -262,7 +267,7 @@ export function useAIImport(state: AllOffersState) {
         return
       }
 
-      const details: Array<{ offer_type: string; offer_name: string; matched: number; added: number; unchanged?: number; deprecated?: boolean; warning?: string }> = []
+      const details: AIImportDetail[] = []
       // Les nouvelles puissances de l'import précédent sont remplacées par celles-ci : leurs clôtures
       // automatiques aussi, sinon l'ancienne grille se clôt sans remplaçante. Une date modifiée à la main
       // depuis reste.
@@ -547,7 +552,7 @@ export function useAIImport(state: AllOffersState) {
           offer_type: offer.offer_type,
           offer_name: offer.offer_name || offer.offer_type,
           matched, added, unchanged,
-          deprecated: isHistoricalImport || undefined,
+          historical: isHistoricalImport || undefined,
           warning: [offer.warning, periodWarning].filter(Boolean).join(' ') || undefined,
         })
       }
@@ -577,7 +582,7 @@ export function useAIImport(state: AllOffersState) {
       const totalMatched = details.reduce((sum, d) => sum + d.matched, 0)
       const totalAdded = details.reduce((sum, d) => sum + d.added, 0)
       const totalUnchanged = details.reduce((sum, d) => sum + (d.unchanged || 0), 0)
-      const totalDeprecated = details.filter(d => d.deprecated).length
+      const totalDeprecated = newDeprecated.reduce((sum, d) => sum + d.offer_ids.length, 0)
 
       const parts: string[] = []
       if (totalMatched > 0) parts.push(`${totalMatched} mise(s) à jour`)

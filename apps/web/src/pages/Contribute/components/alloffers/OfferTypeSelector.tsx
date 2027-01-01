@@ -4,7 +4,6 @@
 import { Plus, Copy, Info, Trash2, X } from 'lucide-react'
 import { energyApi } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
-import { parisToday } from '@/utils/offerDates'
 import { TYPE_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 
@@ -34,7 +33,7 @@ export default function OfferTypeSelector({ state }: OfferTypeSelectorProps) {
     setNewGroups,
     setNewPowersData,
     setPowersToRemove,
-    newGroups,
+    createGroupOnTypeChangeRef,
     dynamicPriceFields,
     confirmOrExecute,
     copyJsonToClipboard,
@@ -105,12 +104,9 @@ export default function OfferTypeSelector({ state }: OfferTypeSelectorProps) {
                 onClick={() => {
                   if (type === filterOfferType) return
                   confirmOrExecute(() => {
+                    // Le changement de type vide les propositions : il pose lui-même le groupe à remplir
+                    createGroupOnTypeChangeRef.current = isEditMode && isEmpty
                     setFilterOfferType(type)
-                    if (isEditMode && isEmpty) {
-                      if (newGroups.length === 0) {
-                        setNewGroups([{ name: '', validFrom: parisToday(), validTo: '', powers: [{ power: 0, fields: {} }] }])
-                      }
-                    }
                   })
                 }}
                 className={`px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center justify-between gap-2 cursor-pointer flex-1 min-w-[calc((100%-0.5rem)/2)] sm:min-w-[calc((100%-1.5rem)/4)] ${
