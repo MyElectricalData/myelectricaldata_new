@@ -82,7 +82,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         # Initialize local user for client mode
         async with async_session_maker() as db:
             local_user = await get_or_create_local_user(db)
-            logger.info(f"👤 Client Mode: Local user ready ({local_user.email})")
+            logger.info(f"👤 Client Mode: Local user ready ({local_user.id})")
 
             # Sync PDL list from remote API at startup
             try:

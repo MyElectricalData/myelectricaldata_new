@@ -258,7 +258,7 @@ async def refresh_consumption_cache(
     Permission requise : admin.consumption_france.refresh
     """
     try:
-        logger.info(f"[CONSUMPTION FRANCE] Refreshing cache (user: {current_user.email}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
+        logger.info(f"[CONSUMPTION FRANCE] Refreshing cache (user: {current_user.id}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
 
         if settings.CLIENT_MODE:
             # Client mode: sync from gateway

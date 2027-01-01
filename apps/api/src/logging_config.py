@@ -82,19 +82,23 @@ def store_log_entry(
 REDACTED = "***"
 _URL_CREDENTIALS = re.compile(r"(?<=://)[^\s/?#]+@")
 _POSTGRES_DETAIL = re.compile(r"(?<=DETAIL:)[^\n]+")
+_ASYNCPG_VALUE = re.compile(r"(invalid input for query argument \$\d+[^:\n]*:)[^\n]+")
 
 
 def mask_text(text: str) -> str:
     """Retire d'une ligne ou d'une trace ce qu'une exception recopie d'elle-même (MED-288).
 
     Au formatage, donc pour tous les loggers : « utilisateur:motdepasse@ » des URL (les erreurs httpx citent l'URL
-    appelée, l'adresse d'un export peut porter ses identifiants) et le DETAIL de PostgreSQL, qui cite la ligne
-    refusée, client_secret compris, sans que hide_parameters la voie.
+    appelée, l'adresse d'un export peut porter ses identifiants), le DETAIL de PostgreSQL, qui cite la ligne
+    refusée, client_secret compris, et la valeur qu'asyncpg refuse d'encoder (une liste à la place d'un texte :
+    adresse mail ou jeton reçu d'un client, MED-331). hide_parameters ne voit aucun des deux derniers.
     """
     if "://" in text and "@" in text:
         text = _URL_CREDENTIALS.sub(f"{REDACTED}@", text)
     if "DETAIL:" in text:
         text = _POSTGRES_DETAIL.sub(f"  {REDACTED}", text)
+    if "invalid input for query argument" in text:
+        text = _ASYNCPG_VALUE.sub(rf"\1 {REDACTED}", text)
     return text
 
 
@@ -147,9 +151,11 @@ class SQLAlchemyFilter(logging.Filter):
         return True
 
 
-# MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…)
+# MED-288 : paramètres d'URL dont la valeur donne un accès (jeton, code OAuth, lien de mot de passe oublié…).
+# `email` (MED-331) : aucune route ne l'attend dans l'URL, mais un client peut l'y mettre par erreur. De même, une
+# valeur qui contient « @ » est masquée quelle que soit sa clé (adresse saisie à la place d'un identifiant).
 SENSITIVE_QUERY_KEYS = frozenset(
-    {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password"}
+    {"access_token", "refresh_token", "token", "code", "state", "client_secret", "api_key", "password", "email"}
 )
 _SLACK_HOST = "hooks.slack.com"
 # « ? » d'une URL passée en paramètre, encodé ou non : /login?redirect=/oauth/callback%3Fcode%3D…
@@ -157,8 +163,8 @@ _NESTED_QUERY = re.compile(r"(?:\?|%(?:25)*3f).*", re.IGNORECASE | re.DOTALL)
 
 
 def _redact_pair(pair: str) -> str:
-    key, equals, _ = pair.partition("=")
-    if equals and unquote_plus(key).lower() in SENSITIVE_QUERY_KEYS:
+    key, equals, value = pair.partition("=")
+    if equals and (unquote_plus(key).lower() in SENSITIVE_QUERY_KEYS or "@" in unquote_plus(value)):
         return f"{key}={REDACTED}"
     return _NESTED_QUERY.sub(f"?{REDACTED}", pair)
 

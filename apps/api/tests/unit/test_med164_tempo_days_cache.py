@@ -66,7 +66,7 @@ def verifier_succes(reponse):
 
 
 async def rafraichir():
-    resultat = await tempo.refresh_tempo_cache(current_user=SimpleNamespace(email="admin@test"), db=object())
+    resultat = await tempo.refresh_tempo_cache(current_user=SimpleNamespace(id="admin", email="admin@test"), db=object())
     assert resultat.success is True
 
 

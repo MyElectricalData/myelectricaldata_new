@@ -377,7 +377,7 @@ async def test_webhook_autre_hôte(hôte, journalisation, monkeypatch):
 
 
 @pytest.mark.parametrize("émetteur", ["httpx", "uvicorn.access"])
-@pytest.mark.parametrize("clé", ["access_token", "token", "code", "state", "client_secret"])
+@pytest.mark.parametrize("clé", ["access_token", "token", "code", "state", "client_secret", "email"])
 @pytest.mark.parametrize("encodé", [False, True], ids=["premier", "second-encodé"])
 async def test_paramètre_sensible(émetteur, clé, encodé, journalisation):
     valeur = "H9v2Qa-confidentiel"
@@ -631,6 +631,33 @@ async def test_détail_postgresql(postgres_url, journalisation, monkeypatch):  #
     sans_fuite(journal + "\n" + "\n".join(écrits), secret=secret)
 
 
+@pytest.mark.parametrize("en_lot", [False, True], ids=["unitaire", "executemany"])
+async def test_valeur_refusée_par_asyncpg(postgres_url, journalisation, monkeypatch, en_lot):  # noqa: F811
+    """asyncpg cite la valeur d'un autre type que prévu dans son message, que hide_parameters ne voit pas (MED-331)."""
+    témoin, écrits = "capucine@edelweiss.test", []
+    monkeypatch.setattr(logging_config, "store_log_entry", lambda client, niveau, entrée: écrits.append(entrée))
+    valkey = logging_config.RedisLogHandler(SimpleNamespace(redis_client=object()), "redis://valkey.test:6379/0")
+    logging.getLogger().addHandler(valkey)
+    valeurs = {"e": [témoin]}
+    moteur = make_engine(postgres_url)
+    try:
+        async with moteur.connect() as connexion:
+            await connexion.execute(text("CREATE TEMP TABLE compte (email text)"))
+            with pytest.raises(DBAPIError) as erreur:
+                await connexion.execute(text("INSERT INTO compte VALUES (:e)"), [valeurs, valeurs] if en_lot else valeurs)
+            assert témoin in str(erreur.value)
+            logging.getLogger("src").error(f"Refus : {erreur.value}", exc_info=erreur.value)
+            logging.getLogger("src").error(f"Refus répr : {erreur.value.orig!r}")
+    finally:
+        await moteur.dispose()
+        valkey.flush()
+    journal = journalisation.tout()
+    ligne_utile(journal, "Refus", "invalid input for query argument $1", "***")
+    ligne_utile(journal, "[SQL:", "INSERT INTO compte")
+    assert écrits
+    sans_fuite(journal + "\n" + "\n".join(écrits), adresse=témoin)
+
+
 async def test_requête_sqlite_réussie(moteur, journalisation):
     témoin = "L3b7Xt-paramètre"
     async with moteur.connect() as connexion:
@@ -715,8 +742,10 @@ def sensible(nom):
             "webhook_url",
             "api_key",
             "cookie",
+            "email",
+            "emails",
         }
-        or nom.endswith("_token")
+        or nom.endswith(("_token", "_email", "_emails"))
         or "secret" in nom
         or "password" in nom
     )
@@ -788,6 +817,11 @@ def test_détecteur_sur_extraits():
         "logger.debug(msg=requête.state)": "state",
         "print(secret.encode())": "secret",
         'self.logger.warning(f"{token[:4]}")': "token",
+        'logger.info(f"{current_user.email}")': "email",
+        'logger.warning("%s", admin_email)': "admin_email",
+        'logger.debug(d["email"])': "email",
+        "print(settings.ADMIN_EMAILS)": "ADMIN_EMAILS",
+        "logger.error(emails)": "emails",
     }
     for source, nom in fautifs.items():
         assert violations(source, "essai") == [f"essai:1 {nom}"]
@@ -796,6 +830,7 @@ def test_détecteur_sur_extraits():
         "print(code == state, password is None)",
         'log.info("%s %s %s", bool(token), len(secret), type(cookie).__name__)',
         "print(not token, réponse.status_code, demande.state.identifiant)",
+        "logger.info(user.email_verified, len(admin_emails), settings.REQUIRE_EMAIL_VERIFICATION, user.id)",
     ]
     for source in permis:
         assert not violations(source, "essai"), source

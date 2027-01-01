@@ -1337,7 +1337,7 @@ async def purge_provider_offers(
 
         await db.commit()
 
-        logger.info(f"[ADMIN] User {current_user.email} purged {offers_count} offers from provider {provider}")
+        logger.info(f"[ADMIN] User {current_user.id} purged {offers_count} offers from provider {provider}")
 
         return APIResponse(
             success=True,
@@ -1619,7 +1619,7 @@ async def get_user_shared_pdls(
             "created_at": pdl.created_at.isoformat(),
         })
 
-    logger.info(f"[ADMIN_ACCESS] Admin {current_user.email} accessed PDL list for user {user.email}")
+    logger.info(f"[ADMIN_ACCESS] Admin {current_user.id} accessed PDL list for user {user.id}")
 
     return APIResponse(
         success=True,
@@ -1755,8 +1755,8 @@ async def get_user_shared_cache_data(
             cache_entries_count = 1
 
     logger.info(
-        f"[ADMIN_ACCESS] Admin {current_user.email} accessed {data_type} cache "
-        f"for user {user.email}, PDL {pdl.usage_point_id}"
+        f"[ADMIN_ACCESS] Admin {current_user.id} accessed {data_type} cache "
+        f"for user {user.id}, PDL {pdl.usage_point_id}"
     )
 
     return APIResponse(
@@ -1841,7 +1841,7 @@ async def get_user_cache_stats(
 
         stats.append(pdl_stats)
 
-    logger.info(f"[ADMIN_ACCESS] Admin {current_user.email} accessed cache stats for user {user.email}")
+    logger.info(f"[ADMIN_ACCESS] Admin {current_user.id} accessed cache stats for user {user.id}")
 
     return APIResponse(
         success=True,
@@ -2016,8 +2016,8 @@ async def admin_fetch_enedis_data(
                     cached_count += 1
 
             logger.info(
-                f"[ADMIN_FETCH] Admin {current_user.email} fetched {data_type} data "
-                f"for user {user.email}, PDL {pdl.usage_point_id} ({start_date} to {end_date}). "
+                f"[ADMIN_FETCH] Admin {current_user.id} fetched {data_type} data "
+                f"for user {user.id}, PDL {pdl.usage_point_id} ({start_date} to {end_date}). "
                 f"Cached {cached_count} days."
             )
 
@@ -2102,7 +2102,7 @@ async def get_all_shared_pdls(
             })
 
     logger.info(
-        f"[ADMIN_ACCESS] Admin {current_user.email} accessed all shared PDLs "
+        f"[ADMIN_ACCESS] Admin {current_user.id} accessed all shared PDLs "
         f"({len(shared_pdls)} PDLs from {len(users_with_sharing)} users)"
     )
 

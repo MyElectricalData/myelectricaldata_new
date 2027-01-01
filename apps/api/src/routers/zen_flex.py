@@ -94,7 +94,7 @@ async def refresh_zen_flex(
 
     Permission requise : admin.zen_flex.refresh
     """
-    logger.info(f"[ZEN_FLEX] Rafraîchissement manuel (user: {current_user.email}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
+    logger.info(f"[ZEN_FLEX] Rafraîchissement manuel (user: {current_user.id}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
     if settings.CLIENT_MODE:
         from ..services.sync import SyncService
 

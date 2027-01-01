@@ -183,7 +183,10 @@ async def decide_batch(
     to_decide = set(locked_ids)
     # Témoin de la transaction du lot : le libérer échoue si elle est perdue, en PostgreSQL comme en SQLite
     await db.execute(text("SAVEPOINT batch_alive"))
-    for contribution_id in contribution_ids:
+    for rank, contribution_id in enumerate(contribution_ids, 1):
+        # Valeur reçue du client : recopiée seulement si la base la connaît, sinon son rang dans le lot (MED-331)
+        known = isinstance(contribution_id, str) and contribution_id in locked_ids
+        label = contribution_id if known else f"{rank}/{len(contribution_ids)}"
         try:
             async with db.begin_nested():
                 contribution = None
@@ -203,10 +206,10 @@ async def decide_batch(
                 offer = DecidedOffer(contribution.offer_name, contribution.offer_type, contribution.created_at)
         except ContributionIgnoredError as e:
             outcome.skipped += 1
-            logger.warning(f"{log_prefix} Contribution {contribution_id} {e}")
+            logger.warning(f"{log_prefix} Contribution {label} {e}")
             continue
         except Exception as e:
-            logger.error(f"{log_prefix} Error processing contribution {contribution_id}: {str(e)}")
+            logger.error(f"{log_prefix} Error processing contribution {label}: {str(e)}")
             outcome.errors.append({"contribution_id": contribution_id, "error": str(e) or type(e).__name__})
             outcome.skipped += 1
             await db.execute(text("RELEASE SAVEPOINT batch_alive"))
@@ -986,8 +989,7 @@ async def create_contribution(
     contribution_data: dict, current_user: User = Depends(require_not_demo), db: AsyncSession = Depends(get_db, scope="function")
 ) -> APIResponse:
     """Submit a new contribution for review"""
-    logger.info(f"[CONTRIBUTION] New contribution from user: {current_user.email}")
-    logger.info(f"[CONTRIBUTION] Data: {contribution_data}")
+    logger.info(f"[CONTRIBUTION] New contribution from user: {current_user.id}")
 
     # Check if user is admin or moderator (privileged user)
     is_privileged = await is_privileged_contributor(current_user, db)
@@ -1064,6 +1066,8 @@ async def create_contribution(
     db.add(contribution)
     await db.commit()
     await db.refresh(contribution)
+    # Le contenu se lit en base par cet identifiant : texte libre, il peut porter une adresse ou un lien signé (MED-331)
+    logger.info(f"[CONTRIBUTION] Contribution {contribution.id} created by user {current_user.id}")
 
     # Send email notification to all admins
     try:
@@ -1303,7 +1307,7 @@ async def update_contribution(
     except ValueError as e:
         return APIResponse(success=False, error=ErrorDetail(code="INVALID_DATA", message=str(e)))
 
-    logger.info(f"[CONTRIBUTION] Updating contribution {contribution_id} from user: {current_user.email}")
+    logger.info(f"[CONTRIBUTION] Updating contribution {contribution_id} from user: {current_user.id}")
 
     # Update fields
     contribution.contribution_type = contribution_data.get("contribution_type", contribution.contribution_type)
@@ -1369,7 +1373,7 @@ async def delete_contribution(
     if contribution.status not in ("pending", "rejected"):
         raise HTTPException(status_code=400, detail="Seules les contributions en attente ou rejetées peuvent être supprimées")
 
-    logger.info(f"[CONTRIBUTION] Deleting contribution {contribution_id} from user: {current_user.email}")
+    logger.info(f"[CONTRIBUTION] Deleting contribution {contribution_id} from user: {current_user.id}")
 
     # Delete associated messages first (cascade)
     await db.execute(
@@ -1533,7 +1537,7 @@ async def reply_to_contribution(
     await db.commit()
     await db.refresh(contribution_message)
 
-    logger.info(f"[CONTRIBUTION] User {current_user.email} replied to contribution {contribution_id}")
+    logger.info(f"[CONTRIBUTION] User {current_user.id} replied to contribution {contribution_id}")
 
     return APIResponse(
         success=True,
@@ -1891,10 +1895,10 @@ async def bulk_approve_contributions(
         try:
             await send_batch_approval_notification(contributions_list, contributor)
         except Exception as e:
-            logger.error(f"[BULK APPROVE] Failed to send approval notification to {contributor.email}: {str(e)}")
+            logger.error(f"[BULK APPROVE] Failed to send approval notification to {contributor.id}: {str(e)}")
             email_errors.append({"email": contributor.email, "count": len(contributions_list), "error": str(e)})
 
-    logger.info(f"[BULK APPROVE] {outcome.message} by admin {current_user.email}")
+    logger.info(f"[BULK APPROVE] {outcome.message} by admin {current_user.id}")
 
     return APIResponse(
         success=True,
@@ -1955,10 +1959,10 @@ async def bulk_reject_contributions(
             else:
                 await send_batch_rejection_notification(contributions_list, contributor, reason)
         except Exception as e:
-            logger.error(f"[BULK REJECT] Failed to send rejection notification to {contributor.email}: {str(e)}")
+            logger.error(f"[BULK REJECT] Failed to send rejection notification to {contributor.id}: {str(e)}")
             email_errors.append({"email": contributor.email, "count": len(contributions_list), "error": str(e)})
 
-    logger.info(f"[BULK REJECT] {outcome.message} by admin {current_user.email}")
+    logger.info(f"[BULK REJECT] {outcome.message} by admin {current_user.id}")
 
     return APIResponse(
         success=True,
@@ -2384,12 +2388,14 @@ MyElectricalData
     """
 
     # Send to all admins
-    for admin_email in admin_emails:
+    for rank, admin_email in enumerate(admin_emails, 1):
         try:
-            await email_service.send_email(admin_email, subject, html_content, text_content)
-            logger.info(f"[CONTRIBUTION] Notification sent to admin: {admin_email}")
+            if await email_service.send_email(admin_email, subject, html_content, text_content):
+                logger.info(f"[CONTRIBUTION] Notification sent to admin {rank}/{len(admin_emails)}")
+            else:
+                logger.warning(f"[CONTRIBUTION] Notification failed for admin {rank}/{len(admin_emails)}")
         except Exception as e:
-            logger.error(f"[CONTRIBUTION] Failed to send email to {admin_email}: {str(e)}")
+            logger.error(f"[CONTRIBUTION] Notification failed for admin {rank}/{len(admin_emails)}: {str(e)}")
 
 
 async def send_batch_contribution_notification(
@@ -2491,12 +2497,14 @@ Gérer les contributions : {admin_url}
 MyElectricalData
     """
 
-    for admin_email in admin_emails:
+    for rank, admin_email in enumerate(admin_emails, 1):
         try:
-            await email_service.send_email(admin_email, subject, html_content, text_content)
-            logger.info(f"[CONTRIBUTION] Notification batch envoyée à : {admin_email}")
+            if await email_service.send_email(admin_email, subject, html_content, text_content):
+                logger.info(f"[CONTRIBUTION] Notification batch envoyée à l'admin {rank}/{len(admin_emails)}")
+            else:
+                logger.warning(f"[CONTRIBUTION] Échec de la notification batch à l'admin {rank}/{len(admin_emails)}")
         except Exception as e:
-            logger.error(f"[CONTRIBUTION] Erreur envoi batch à {admin_email}: {str(e)}")
+            logger.error(f"[CONTRIBUTION] Erreur envoi batch à l'admin {rank}/{len(admin_emails)}: {str(e)}")
 
 
 async def send_rejection_notification(contribution: OfferContribution | DecidedOffer, contributor: User, reason: str) -> None:
@@ -2579,10 +2587,12 @@ MyElectricalData - Base de données communautaire des offres d'électricité
     """
 
     try:
-        await email_service.send_email(contributor.email, subject, html_content, text_content)
-        logger.info(f"[CONTRIBUTION] Rejection notification sent to contributor: {contributor.email}")
+        if await email_service.send_email(contributor.email, subject, html_content, text_content):
+            logger.info(f"[CONTRIBUTION] Rejection notification sent to contributor: {contributor.id}")
+        else:
+            logger.warning(f"[CONTRIBUTION] Rejection email failed for contributor {contributor.id}")
     except Exception as e:
-        logger.error(f"[CONTRIBUTION] Failed to send rejection email to {contributor.email}: {str(e)}")
+        logger.error(f"[CONTRIBUTION] Failed to send rejection email to {contributor.id}: {str(e)}")
         raise
 
 
@@ -2686,10 +2696,12 @@ MyElectricalData - Base de données communautaire des offres d'électricité
     """
 
     try:
-        await email_service.send_email(contributor.email, subject, html_content, text_content)
-        logger.info(f"[CONTRIBUTION] Batch rejection notification ({total} contributions) sent to: {contributor.email}")
+        if await email_service.send_email(contributor.email, subject, html_content, text_content):
+            logger.info(f"[CONTRIBUTION] Batch rejection notification ({total} contributions) sent to: {contributor.id}")
+        else:
+            logger.warning(f"[CONTRIBUTION] Batch rejection email failed for contributor {contributor.id}")
     except Exception as e:
-        logger.error(f"[CONTRIBUTION] Failed to send batch rejection email to {contributor.email}: {str(e)}")
+        logger.error(f"[CONTRIBUTION] Failed to send batch rejection email to {contributor.id}: {str(e)}")
         raise
 
 
@@ -2790,10 +2802,12 @@ MyElectricalData - Base de données communautaire des offres d'électricité
     """
 
     try:
-        await email_service.send_email(contributor.email, subject, html_content, text_content)
-        logger.info(f"[CONTRIBUTION] Batch approval notification ({total} contributions) sent to: {contributor.email}")
+        if await email_service.send_email(contributor.email, subject, html_content, text_content):
+            logger.info(f"[CONTRIBUTION] Batch approval notification ({total} contributions) sent to: {contributor.id}")
+        else:
+            logger.warning(f"[CONTRIBUTION] Batch approval email failed for contributor {contributor.id}")
     except Exception as e:
-        logger.error(f"[CONTRIBUTION] Failed to send batch approval email to {contributor.email}: {str(e)}")
+        logger.error(f"[CONTRIBUTION] Failed to send batch approval email to {contributor.id}: {str(e)}")
         raise
 
 
@@ -2879,8 +2893,10 @@ MyElectricalData - Base de données communautaire des offres d'électricité
     """
 
     try:
-        await email_service.send_email(contributor.email, subject, html_content, text_content)
-        logger.info(f"[CONTRIBUTION] Info request notification sent to contributor: {contributor.email}")
+        if await email_service.send_email(contributor.email, subject, html_content, text_content):
+            logger.info(f"[CONTRIBUTION] Info request notification sent to contributor: {contributor.id}")
+        else:
+            logger.warning(f"[CONTRIBUTION] Info request email failed for contributor {contributor.id}")
     except Exception as e:
-        logger.error(f"[CONTRIBUTION] Failed to send info request email to {contributor.email}: {str(e)}")
+        logger.error(f"[CONTRIBUTION] Failed to send info request email to {contributor.id}: {str(e)}")
         raise

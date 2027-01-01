@@ -36,7 +36,7 @@ async def get_or_create_local_user(db: AsyncSession) -> User:
     user = result.scalar_one_or_none()
 
     if user:
-        logger.debug(f"[CLIENT_AUTH] Local user found: {user.email}")
+        logger.debug(f"[CLIENT_AUTH] Local user found: {user.id}")
         return user
 
     # Create local user with MED credentials
@@ -57,7 +57,7 @@ async def get_or_create_local_user(db: AsyncSession) -> User:
     await db.commit()
     await db.refresh(user)
 
-    logger.info(f"[CLIENT_AUTH] Local user created: {user.email}")
+    logger.info(f"[CLIENT_AUTH] Local user created: {user.id}")
     return user
 
 
