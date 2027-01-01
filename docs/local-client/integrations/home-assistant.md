@@ -626,6 +626,8 @@ jours expliqués. Il n'a pas de bouton Fermer : l'import suivant le met à jour,
 Changer l'adresse de Home Assistant ou le préfixe des statistiques le retire aussi : il ne dit rien de la nouvelle
 destination, que le prochain import vérifiera. Export Énergie désactivé, seul s'affiche le constat d'un import lancé à la
 main, jusqu'au rechargement de la page, et le statut n'en tient pas compte.
+Retirer un [PDL partagé](../architecture.md#pdl-partagés-avec-ladmin) efface ses lignes du constat, celles des autres PDL
+restent.
 
 | Message | Ce qui se passe | Que faire | Statut |
 | --- | --- | --- | --- |
