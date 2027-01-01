@@ -28,6 +28,7 @@ import {
   getGroupPeriodLabel,
   detectDynamicPriceFields,
 } from '../utils/offerPricing'
+import { orphanClosures, removeClosures } from '../utils/gridReplacement'
 
 // Ordre de tri des types d'offres (réutilisé depuis les types)
 const typeOrder: string[] = ['BASE', 'HC_HP', 'TEMPO', 'EJP', 'SEASONAL', 'BASE_WEEKEND', 'HC_NUIT_WEEKEND', 'HC_WEEKEND']
@@ -318,6 +319,15 @@ export function useAllOffersState() {
       ...prev,
       [offerId]: { ...prev[offerId], [fieldKey]: value },
     }))
+  }
+
+  // Retrait d'une nouvelle puissance : la dernière d'une grille importée emporte la clôture de l'ancienne
+  const removeNewPower = (index: number) => {
+    const removed = newPowersData[index]
+    if (!removed) return
+    const remaining = newPowersData.filter((_, i) => i !== index)
+    setNewPowersData(remaining)
+    setEditedOffers(prev => removeClosures(prev, orphanClosures(removed, remaining)))
   }
 
   // Duplication des tarifs vers la ligne suivante ou toutes les lignes
@@ -615,6 +625,10 @@ export function useAllOffersState() {
     setPowersToRemove([])
     setNewPowersData([])
     setNewGroups([])
+    // Le type affiché peut rester le même d'un fournisseur à l'autre : sans ceci, la clôture d'un import
+    // survivrait seule à ses nouvelles puissances
+    setEditedOffers({})
+    setEditedOfferNames({})
     setAiJsonInput('')
     setAiImportResult(null)
     setDeprecatedOffers([])
@@ -763,6 +777,7 @@ export function useAllOffersState() {
     isOfferModified,
     confirmOrExecute,
     updateField,
+    removeNewPower,
     duplicateOfferFields,
     isPowerAlreadyUsed,
     getRequiredPriceFields,

@@ -34,6 +34,8 @@ export interface NewPowerData {
   offer_name?: string
   valid_from?: string
   valid_to?: string
+  // Clôtures de l'ancienne grille (id -> valid_to) posées par l'import, qui ne valent qu'avec cette grille
+  closures?: Record<string, string>
 }
 
 // --- Nouveaux groupes d'offres ---

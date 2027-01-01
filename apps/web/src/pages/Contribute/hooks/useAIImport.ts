@@ -7,8 +7,8 @@ import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { toast } from '@/stores/notificationStore'
 import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getCleanOfferName } from '../utils/offerPricing'
-import { dayBefore, findLaterOpenGrid, findOffersByName, findOpenGridToClose } from '../utils/gridReplacement'
-import type { EditedOffersMap } from '../types'
+import { dayBefore, findLaterOpenGrid, findOffersByName, findOpenGridToClose, removeClosures } from '../utils/gridReplacement'
+import type { EditedOffersMap, NewPowerData } from '../types'
 import type { AllOffersState } from './useAllOffersState'
 
 // Types supportés par le simulateur et le backend
@@ -263,20 +263,15 @@ export function useAIImport(state: AllOffersState) {
       }
 
       const details: Array<{ offer_type: string; offer_name: string; matched: number; added: number; unchanged?: number; deprecated?: boolean; warning?: string }> = []
-      const updatedOffers = { ...editedOffers }
       // Les nouvelles puissances de l'import précédent sont remplacées par celles-ci : leurs clôtures
       // automatiques aussi, sinon l'ancienne grille se clôt sans remplaçante. Une date modifiée à la main
       // depuis reste.
-      for (const [id, closeDate] of Object.entries(autoClosuresRef.current)) {
-        if (updatedOffers[id]?.valid_to !== closeDate) continue
-        const rest = { ...updatedOffers[id] }
-        delete rest.valid_to
-        if (Object.keys(rest).length > 0) updatedOffers[id] = rest
-        else delete updatedOffers[id]
-      }
+      const updatedOffers = removeClosures(editedOffers, autoClosuresRef.current)
       const autoClosures: Record<string, string> = {}
+      // Offres closes dont la nouvelle grille est déjà en base : leur clôture vaut sans les puissances ajoutées
+      const alreadyReplaced = new Set<string>()
       const importedEdits = { ...importedEditsRef.current }
-      const addedPowers: Array<{ power: number; fields: Record<string, string>; offer_type: string; offer_name: string; valid_from?: string; valid_to?: string }> = []
+      const addedPowers: Array<{ data: NewPowerData; replaces: EnergyOffer[] }> = []
       const newDeprecated: Array<{ offer_type: string; offer_name: string; offer_ids: string[]; warning: string }> = []
       const historicalGroups: Array<{ name: string; validFrom: string; validTo: string; offer_type: string; alreadyInDb?: boolean; powers: Array<{ power: number; fields: Record<string, string> }> }> = []
       const unchangedIds = new Set<string>()
@@ -524,11 +519,14 @@ export function useAIImport(state: AllOffersState) {
                 if (variant[key] !== undefined) fields[key] = String(variant[key])
               }
               addedPowers.push({
-                power: variant.power_kva,
-                fields,
-                offer_type: offer.offer_type,
-                offer_name: offer.offer_name || offer.offer_type,
-                valid_from: offer.valid_from,
+                data: {
+                  power: variant.power_kva,
+                  fields,
+                  offer_type: offer.offer_type,
+                  offer_name: offer.offer_name || offer.offer_type,
+                  valid_from: offer.valid_from,
+                },
+                replaces: gridToClose,
               })
               added++
             }
@@ -541,6 +539,7 @@ export function useAIImport(state: AllOffersState) {
           for (const o of gridToClose) {
             updatedOffers[o.id] = { ...(updatedOffers[o.id] || {}), valid_to: closeDate }
             autoClosures[o.id] = closeDate
+            if (matched + unchanged > 0) alreadyReplaced.add(o.id)
           }
         }
 
@@ -558,7 +557,12 @@ export function useAIImport(state: AllOffersState) {
       importedEditsRef.current = importedEdits
       setEditedOffers(updatedOffers)
       setUnchangedOfferIds(unchangedIds)
-      setNewPowersData(addedPowers)
+      // Lien posé après la boucle : une grille peut être répartie sur plusieurs entrées du fichier
+      setNewPowersData(addedPowers.map(({ data, replaces }) => {
+        const linked = replaces.filter(o => !alreadyReplaced.has(o.id))
+        if (linked.length === 0) return data
+        return { ...data, closures: Object.fromEntries(linked.map(o => [o.id, autoClosures[o.id]])) }
+      }))
       setNewGroups(historicalGroups)
       setDeprecatedOffers(newDeprecated)
 

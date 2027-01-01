@@ -6,6 +6,7 @@
 
 import type { EnergyOffer } from '@/api/energy'
 import { parisDay } from '@/utils/offerDates'
+import type { EditedOffersMap, NewPowerData } from '../types'
 import { getCleanOfferName } from './offerPricing'
 
 const nameKey = (name: string) => getCleanOfferName(name).toLowerCase()
@@ -77,4 +78,68 @@ export function findLaterOpenGrid(
     parisDay(o.valid_from) > importDay &&
     getCleanOfferName(o.name).toLowerCase() === name
   )
+}
+
+/** Retire des dates de fin posées par l'import. Une date modifiée à la main depuis reste. */
+export function removeClosures(editedOffers: EditedOffersMap, closures: Record<string, string>): EditedOffersMap {
+  const result = { ...editedOffers }
+  for (const [id, closeDate] of Object.entries(closures)) {
+    if (result[id]?.valid_to !== closeDate) continue
+    const rest = { ...result[id] }
+    delete rest.valid_to
+    if (Object.keys(rest).length > 0) result[id] = rest
+    else delete result[id]
+  }
+  return result
+}
+
+/** Clôtures que plus aucune nouvelle puissance ne justifie une fois `removed` supprimée. */
+export function orphanClosures(removed: NewPowerData, remaining: NewPowerData[]): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(removed.closures ?? {}).filter(([id, date]) => !remaining.some(p => p.closures?.[id] === date))
+  )
+}
+
+// Clés « newpower-<index> » de la grille qui remplace l'offre, [] si sa clôture n'est pas liée
+function replacementKeys(offerId: string, newPowers: NewPowerData[], editedOffers: EditedOffersMap): string[] {
+  const closeDate = editedOffers[offerId]?.valid_to
+  if (!closeDate) return []
+  return newPowers.flatMap((p, i) => p.closures?.[offerId] === closeDate ? [`newpower-${i}`] : [])
+}
+
+/**
+ * Exclusions réelles du récapitulatif : une clôture liée suit la nouvelle grille, retenue tant qu'une de ses
+ * puissances l'est. Sans quoi l'offre resterait sans grille en vigueur. À lire par l'écran ET par l'envoi.
+ */
+export function effectiveExclusions(
+  excluded: Set<string>,
+  newPowers: NewPowerData[],
+  editedOffers: EditedOffersMap,
+): Set<string> {
+  const result = new Set(excluded)
+  for (const offerId of new Set(newPowers.flatMap(p => Object.keys(p.closures ?? {})))) {
+    const keys = replacementKeys(offerId, newPowers, editedOffers)
+    if (keys.length === 0) continue
+    if (keys.every(key => excluded.has(key))) result.add(`modified-${offerId}`)
+    else result.delete(`modified-${offerId}`)
+  }
+  return result
+}
+
+/** Exclut ou reprend des offres modifiées ; pour une clôture liée, toute la grille qui la remplace. */
+export function setOffersExcluded(
+  excluded: Set<string>,
+  offerIds: string[],
+  exclude: boolean,
+  newPowers: NewPowerData[],
+  editedOffers: EditedOffersMap,
+): Set<string> {
+  const result = new Set(excluded)
+  for (const offerId of offerIds) {
+    for (const key of [`modified-${offerId}`, ...replacementKeys(offerId, newPowers, editedOffers)]) {
+      if (exclude) result.add(key)
+      else result.delete(key)
+    }
+  }
+  return result
 }

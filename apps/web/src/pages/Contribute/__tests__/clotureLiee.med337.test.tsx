@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { act, fireEvent, screen, within } from '@testing-library/react'
 import { energyApi, type ContributionData } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
 import { GroupDateEditor, OrphanNewPowers } from '../components/alloffers/OfferGroupCard'
@@ -144,6 +144,7 @@ describe('MED-337, clôture liée à la nouvelle grille', () => {
     expect.soft(energyApi.submitContributionBatch).not.toHaveBeenCalled()
     const alertes = [toast.warning, toast.info, toast.error].flatMap(fn => vi.mocked(fn).mock.calls)
     expect.soft(alertes, 'Alerte de sélection vide').not.toHaveLength(0)
+    expect(etat().submittingOffers, 'Écran de chargement fermé').toBe(false)
     expect(etat().editedOffers).toEqual(editedOffers)
     expect(etat().newPowersData).toEqual(newPowersData)
   })
@@ -180,5 +181,32 @@ describe('MED-337, clôture liée à la nouvelle grille', () => {
     expect(etat().unchangedOfferIds).toContain('a6')
     fireEvent.click(casePuissance(nouvelle(), 9))
     verifierRemplacement(await envoyer(), [])
+  })
+
+  // Une entrée par puissance, 6 kVA déjà en base : le lien ne dépend pas de l'ordre du fichier
+  it.each([[[6, 9]], [[9, 6]]])('garde les clôtures d’une grille répartie sur les entrées %j', async ordre => {
+    const aout = { ...offre('a6', 'BasicWatt', 6, '2026-08-01'), subscription_price: 26, base_price: 0.28 }
+    const { importer } = await monter([...catalogue, aout])
+    await importer(fichier(...ordre.map(kva => grille('BasicWatt', [kva], '2026-08-01'))))
+    fireEvent.click(casePuissance(nouvelle(), 9))
+    verifierRemplacement(await envoyer(), [])
+  })
+
+  it('retire la clôture avec la dernière puissance sans perdre un prix corrigé sur la même ligne', async () => {
+    const etat = await remplacer()
+    act(() => etat().updateField('b3', 'subscription_price', '15'))
+    for (const index of [2, 1, 0]) act(() => etat().removeNewPower(index))
+    expect(etat().editedOffers).toEqual({ b3: { subscription_price: '15' } })
+    expect(etat().totalModificationsCount).toBe(1)
+  })
+
+  it('oublie la clôture avec la nouvelle grille quand on change de fournisseur', async () => {
+    const { etat, importer } = await monter([...catalogue, { ...offre('z6', 'Autre', 6), provider_id: 'p2' }])
+    await importer(fichier(basic))
+    act(() => etat().setFilterProvider('p2'))
+    expect(etat().filterOfferType).toBe('BASE')
+    act(() => etat().setFilterProvider('p1'))
+    expect(etat().newPowersData).toEqual([])
+    expect(etat().editedOffers).toEqual({})
   })
 })
