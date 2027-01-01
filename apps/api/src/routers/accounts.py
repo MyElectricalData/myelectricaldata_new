@@ -23,6 +23,7 @@ from ..schemas import (
 )
 from ..services import cache_service, email_service, rate_limiter
 from ..services.auth_cache import invalidate_user_auth
+from ..services.password_link import send_password_link
 from ..utils import (
     PASSWORD_MAX_BYTES,
     has_lone_surrogate,
@@ -592,35 +593,11 @@ async def forgot_password(request: Request, db: AsyncSession = Depends(get_db, s
             data={"message": "If the email exists, a password reset link has been sent."}
         )
 
-    # Delete old password reset tokens for this user
-    result = await db.execute(select(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
-    old_tokens = result.scalars().all()
-    for old_token in old_tokens:
-        await db.delete(old_token)
-
-    # Create new reset token
-    reset_token = secrets.token_urlsafe(32)
-    expires_at = datetime.now(UTC) + timedelta(hours=1)  # Token valid for 1 hour
-
-    password_reset = PasswordResetToken(
-        user_id=user.id,
-        token=reset_token,
-        expires_at=expires_at,
-    )
-    db.add(password_reset)
-    await db.commit()
-
-    # Send email with reset link
-    reset_url = f"{settings.FRONTEND_URL}/reset-password?token={reset_token}"
-
-    try:
-        if await email_service.send_password_reset_email(user.email, reset_url):
-            logger.info(f"[FORGOT_PASSWORD] Reset email sent to user {user.id}")
-        else:
-            logger.warning(f"[FORGOT_PASSWORD] Reset email failed for user {user.id}")
-    except Exception as e:
-        logger.error(f"[FORGOT_PASSWORD] Reset email failed for user {user.id}: {str(e)}")
-        # Don't reveal email sending errors to avoid enumeration
+    # The answer never tells whether the email left, to avoid email enumeration
+    if await send_password_link(db, user, email_service.send_password_reset_email):
+        logger.info(f"[FORGOT_PASSWORD] Reset email sent to user {user.id}")
+    else:
+        logger.warning(f"[FORGOT_PASSWORD] Reset email failed for user {user.id}")
 
     return APIResponse(
         success=True,

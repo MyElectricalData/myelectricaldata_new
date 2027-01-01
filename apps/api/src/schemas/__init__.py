@@ -1,4 +1,4 @@
-from .requests import UserCreate, UserLogin, PDLCreate, OAuthCallbackRequest, RoleCreate, RoleUpdate
+from .requests import AdminUserCreate, UserCreate, UserLogin, PDLCreate, OAuthCallbackRequest, RoleCreate, RoleUpdate
 from .responses import (
     APIResponse,
     EnergyOffersResponse,
@@ -12,6 +12,7 @@ from .responses import (
 )
 
 __all__ = [
+    "AdminUserCreate",
     "UserCreate",
     "UserLogin",
     "PDLCreate",
