@@ -134,8 +134,9 @@ prorata des minutes.
 Pour un PDL en **EJP**, `{periode}_hc_kwh` porte les heures normales et `{periode}_hp_kwh` la pointe
 (cf. [EJP](home-assistant.md#ejp)) ; ces clés sont absentes tant qu'un jour de la période manque au calendrier.
 
-Les clés HP/HC sont **absentes** du topic pour un contrat Base, sans plage d'heures creuses renseignée
-(Tempo : 22h-6h par défaut), ou tant que la courbe de charge 30 min n'a pas été collectée : la ventilation
+Les clés HP/HC sont **absentes** du topic pour un contrat Base, pour une offre HC/HP ordinaire sans plage d'heures
+creuses ni jour entièrement HC renseigné (Tempo, OHM Week-end et EDF Zen Week-End HC/HP :
+22h-6h par défaut), ou tant que la courbe de charge 30 min n'a pas été collectée : la ventilation
 est calculée à partir de la courbe, jamais des seuls totaux journaliers.
 
 `this_week_*` couvre du lundi à la veille : le lundi, les valeurs de la semaine valent donc 0, HP/HC compris.

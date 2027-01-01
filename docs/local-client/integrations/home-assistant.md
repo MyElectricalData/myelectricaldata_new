@@ -251,8 +251,23 @@ Les offres suivantes sont ventilées en heures pleines / heures creuses : `HC_HP
 `HC_NUIT_WEEKEND`, `WEEKEND`, `EJP` (heures normales et pointe, cf. [EJP](#ejp)), `SEASONAL`, `ZEN_FLEX`. Certaines ont des jours entiers en heures creuses ou
 leurs propres horaires, cf. [Règles propres à une offre](#règles-propres-à-une-offre). `TEMPO` garde ses 6 séries (couleur x période) et `BASE` une
 seule série. Les plages d'heures creuses sont celles que vous avez saisies sur la carte du PDL
-(cf. [interface](../interface.md)), sinon celles du contrat Enedis. À défaut, le panneau Énergie
-utilise 22h-6h. Aucun capteur HP/HC n'est publié pour une offre BASE.
+(cf. [interface](../interface.md)), sinon celles du contrat Enedis. Aucun capteur HP/HC n'est publié
+pour une offre BASE.
+
+Sans aucune plage connue, les exports suivent la même règle que les pages Consommation. Tempo, Zen Flex, EJP et les
+FlexiWatt d'Enercoop gardent leurs propres horaires, ce tableau ne les concerne pas :
+
+| Carte du PDL | Panneau Énergie | Capteurs, carte linky et MQTT |
+|--------------|-----------------|-------------------------------|
+| Des jours cochés entièrement HC | ces jours en HC, le reste en HP | pareil |
+| Aucun jour coché, offre de week-end aux heures creuses du compteur (OHM Week-end, EDF Zen Week-End HC/HP) | 22h-6h en semaine, jours réduits de l'offre en HC | pareil |
+| Aucun jour coché, offre HC/HP ordinaire | 22h-6h | aucune ventilation |
+
+Il en va de même pour une saison laissée vide, ou avant la date de début des heures creuses saisonnières, quand aucune
+plage habituelle ne prend le relais (22h-6h partout si aucun jour n'est coché).
+
+> **À la mise à jour qui apporte cette règle**, les capteurs la suivent tout de suite. Dans le panneau Énergie, seules les
+> nouvelles heures la suivent : celles déjà importées gardent leur ancienne ventilation, et aucune n'est comptée deux fois.
 
 Les **jours entièrement HC** cochés sur la carte du PDL (cf. [interface](../interface.md)) comptent toute la
 journée en heures creuses, quelle que soit la saison, y compris pour un PDL qui n'a aucune plage (HP le
@@ -286,8 +301,8 @@ unique de l'offre. Une offre à **vos propres prix** impose toujours son type.
 Avec une offre **Tempo** sélectionnée, les heures creuses des exports sont celles de Tempo, 22h-6h, quelles
 que soient les plages du PDL ; les plages enregistrées ne sont pas modifiées. Un PDL en option Tempo sans
 offre Tempo sélectionnée garde ses plages sur la carte linky (22h-6h s'il n'en a pas) ; ses six séries du
-panneau Énergie sont toujours découpées à 22h-6h. Une offre HC/HP sans plage connue n'en affiche aucune sur
-la carte linky, alors que le panneau Énergie prend 22h-6h. Une offre de type inconnu garde l'option HC/HP ou
+panneau Énergie sont toujours découpées à 22h-6h. Une offre HC/HP ordinaire sans plage connue ni jour
+coché n'en affiche aucune sur la carte linky, alors que le panneau Énergie prend 22h-6h. Une offre de type inconnu garde l'option HC/HP ou
 Tempo de la passerelle ; sans elle, le PDL est exporté en `BASE`, avec l'avertissement ci-dessus.
 
 > **Jusqu'à la version 2.68.3 (issue #294)**, l'option de la passerelle passait avant l'offre : une offre
