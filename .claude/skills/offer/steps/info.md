@@ -74,7 +74,7 @@ Periodes tarifaires :
 | BASE              | Toute consommation                            |
 | HC_HP             | HC: 22h30-6h30, HP: reste                     |
 | TEMPO             | Bleu/Blanc/Rouge + HC (22h-6h) / HP (6h-22h)  |
-| EJP               | Normal: 342j, Pointe: 22j (6h-1h J+1)         |
+| EJP               | Normal: 342j, Pointe: 22j (7h-1h J+1)         |
 | SEASONAL          | Ete (avr-oct) / Hiver (nov-mars) + HC/HP      |
 | HC_NUIT_WEEKEND   | HC: 23h-6h sem + tout weekend, HP: reste sem  |
 | WEEKEND           | Semaine/Weekend + HC/HP                       |

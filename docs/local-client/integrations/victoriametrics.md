@@ -346,6 +346,9 @@ electricity_hchp,usage_point_id=12345678901234 hc_wh=500.0,hp_wh=0.0,hc_kwh=0.5,
 - **Agrégats** : `electricity_hchp_stats` (`period` = `yesterday`, `this_week`, `this_month`, `this_year`) porte
   les mêmes chiffres que les capteurs HC/HP de Home Assistant et de MQTT (kWh arrondis à 2 décimales,
   `this_year` = période d'analyse), recalculés à chaque export.
+- **EJP** : `hc_*` porte les heures normales et `hp_*` la pointe (cf. [EJP](home-assistant.md#ejp)). Un jour
+  d'hiver absent du calendrier n'est pas envoyé : il est retenu et part, une seule fois, quand le calendrier le
+  connaît. Les points déjà envoyés avant la mise à jour gardent leur ancienne ventilation.
 - **Une mesure à part** : la ventilation n'ajoute ni tag ni champ à `electricity_consumption` et
   `electricity_stats`, les tableaux existants ne doublent pas.
 

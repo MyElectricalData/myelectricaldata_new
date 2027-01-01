@@ -131,6 +131,9 @@ export : après la mise à jour qui apporte ces règles, ils les suivent sur tou
 Un créneau à cheval sur une limite d'heures creuses (plage 23h32-5h32, par exemple) est réparti au
 prorata des minutes.
 
+Pour un PDL en **EJP**, `{periode}_hc_kwh` porte les heures normales et `{periode}_hp_kwh` la pointe
+(cf. [EJP](home-assistant.md#ejp)) ; ces clés sont absentes tant qu'un jour de la période manque au calendrier.
+
 Les clés HP/HC sont **absentes** du topic pour un contrat Base, sans plage d'heures creuses renseignée
 (Tempo : 22h-6h par défaut), ou tant que la courbe de charge 30 min n'a pas été collectée : la ventilation
 est calculée à partir de la courbe, jamais des seuls totaux journaliers.

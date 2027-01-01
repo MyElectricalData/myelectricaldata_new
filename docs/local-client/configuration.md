@@ -88,23 +88,25 @@ Le planning n'est pas configurable : il suit les heures de publication d'Enedis 
 | Exports planifiés (Home Assistant, MQTT, VictoriaMetrics) | après chaque synchronisation des PDL, et à leur propre intervalle |
 | Tempo | toutes les heures de 7h à 23h, tant que la couleur du lendemain est inconnue |
 | Zen Flex | toutes les 15 min de 6h à 23h, tant que le lendemain est inconnu ou que l'historique a des trous |
+| EJP | toutes les 15 min de 6h à 23h, tant qu'un jour de saison manque jusqu'à aujourd'hui |
 | Capteurs Tempo Home Assistant (MED-195) | republiés à 6h et 22h **heure de Paris** (changement de journée Tempo et de période HP/HC), sans gigue, et une minute après le démarrage ; indépendant de `TZ` |
 | EcoWatt | 17h, vendredi 12h15, et 8h30 / 20h30 si J+3 est incomplet |
 | Consommation France | 8h, 14h, 20h |
 | Prévisions de production | 9h, 21h |
 
-**Calendriers à la demande** (issue #272) : Tempo et Zen Flex ne sont synchronisés par le planificateur
+**Calendriers à la demande** (issue #272) : Tempo, Zen Flex et EJP ne sont synchronisés par le planificateur
 que si quelque chose les lit en tâche de fond :
 
 | Calendrier | Synchronisé si au moins un de ces lecteurs est actif |
 | --- | --- |
 | Tempo | export Home Assistant avec MQTT et le groupe **RTE Tempo** ou **EDF Tempo** coché ; export MQTT ; export VictoriaMetrics avec `export_tempo` ; PDL actif en option Tempo (Energy Dashboard) ; PDL en Tempo, même inactif, lu par un export Home Assistant activé |
 | Zen Flex | export Home Assistant avec MQTT et le groupe **EDF Zen Flex** coché ; export MQTT ; PDL actif sur une offre EDF Zen Flex ; PDL sur cette offre, même inactif, lu par un export Home Assistant activé |
+| EJP | PDL actif en EJP (offre choisie ou option du compteur) ; PDL en EJP, même inactif, lu par un export Home Assistant, MQTT ou VictoriaMetrics activé |
 
 Sinon le passage est sauté sans appel à la passerelle (`[SCHEDULER] Tempo : aucun lecteur planifié` dans
 les logs, une fois en info). Les pages **Tempo**, **Zen Flex**, **Simulateur** et **Consommation en euros**
-restent à jour : à leur ouverture, si le calendrier n'est pas à jour (lendemain inconnu, ou historique Zen Flex
-incomplet), le client le demande à la passerelle, au plus une fois par heure et par calendrier. La page attend
+restent à jour, comme la page **Consommation (kWh)** d'un PDL en EJP : à leur ouverture, si le calendrier n'est pas
+à jour (lendemain inconnu, historique Zen Flex incomplet, jour EJP manquant), le client le demande à la passerelle, au plus une fois par heure et par calendrier. La page attend
 cette mise à jour 5 secondes au plus : passerelle lente ou injoignable, elle s'affiche avec les données locales
 et le calendrier complété apparaît au rechargement suivant. Si la passerelle pend (délai de 60 s du client),
 chaque ouverture attend ces 5 secondes pendant la minute que dure la tentative, puis plus rien jusqu'à l'heure

@@ -361,6 +361,7 @@ Le mode client utilise une stratégie **local-first** pour minimiser les appels 
 │    • Sync Tempo : toutes les heures (7h-23h) si J+1 inconnu et lu (#272)    │
 │    • Sync Zen Flex : toutes les 15 min (6h-23h) si J+1 inconnu ou trou,     │
 │      et lu par un export ou un PDL (#272)                                   │
+│    • Sync EJP : toutes les 15 min (6h-23h) si un jour manque et lu (#299)   │
 │    • Sync EcoWatt : 17h (quotidien), 12h15 (vendredi), fallback horaire     │
 │    • Exports : selon configuration utilisateur                              │
 │                                                                             │

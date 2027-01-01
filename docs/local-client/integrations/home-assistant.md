@@ -248,7 +248,7 @@ d'analyse : `this_month` est toujours le mois civil entier (depuis le 1er du moi
 d'analyse commence en cours de mois.
 
 Les offres suivantes sont ventilées en heures pleines / heures creuses : `HC_HP`, `HC_WEEKEND`,
-`HC_NUIT_WEEKEND`, `WEEKEND`, `EJP`, `SEASONAL`, `ZEN_FLEX`. Certaines ont des jours entiers en heures creuses ou
+`HC_NUIT_WEEKEND`, `WEEKEND`, `EJP` (heures normales et pointe, cf. [EJP](#ejp)), `SEASONAL`, `ZEN_FLEX`. Certaines ont des jours entiers en heures creuses ou
 leurs propres horaires, cf. [Règles propres à une offre](#règles-propres-à-une-offre). `TEMPO` garde ses 6 séries (couleur x période) et `BASE` une
 seule série. Les plages d'heures creuses sont celles que vous avez saisies sur la carte du PDL
 (cf. [interface](../interface.md)), sinon celles du contrat Enedis. À défaut, le panneau Énergie
@@ -307,6 +307,22 @@ de chaque relevé. Un relevé sans pas déclaré prend le pas déduit des seuls 
 Exception : avec l'offre EDF Zen Flex sélectionnée sur le PDL, les heures creuses suivent la grille
 du fournisseur, 17 h par jour, tous les jours (13h-18h et 20h-8h), et non les plages du contrat
 Enedis. Si l'offre définit ses propres plages (`hc_schedules`), ce sont elles qui s'appliquent.
+
+#### EJP
+
+Avec une offre **EJP** sélectionnée ou, sans offre, une option de compteur EJP, il n'y a pas d'heures creuses :
+la série `hc` porte les **heures normales** et la série `hp` la **pointe**, de 7 h à 1 h le lendemain les
+jours EJP publiés par EDF. Les identifiants des capteurs et des statistiques ne changent pas. Les heures
+creuses, les saisons et les jours cochés de la carte du PDL ne sont pas utilisés.
+
+Un jour d'hiver absent du calendrier (ou dont la veille l'est) n'est jamais deviné : les statistiques
+s'arrêtent avant lui et reprennent à l'import suivant, la carte Linky affiche `-1`, et les totaux de la période
+ne sont pas publiés. EDF ne publie rien avant novembre 2019 : les jours d'hiver antérieurs sont sautés.
+
+Les heures déjà importées dans le panneau Énergie gardent leur ancienne ventilation heures creuses / pleines,
+jusqu'à un import **Complet**. Cet import n'efface et n'écrit rien pour un PDL dont le calendrier a un trou à
+plus de 2 jours du dernier relevé : l'historique est conservé, avec un avertissement. L'import planifié, lui,
+écrit jusqu'à la veille du trou.
 
 #### Règles propres à une offre
 
@@ -458,6 +474,8 @@ Le coût utilise l'offre sélectionnée sur le PDL :
   calendrier (avant le lancement de l'offre en novembre 2023, ou pendant le rattrapage de l'historique)
   restent sans coût, avec un avertissement dans les logs ; des prix HP identiques laissent la série
   sans coût plutôt qu'avec un coût faux ;
+- `EJP` : prix « normal » pour la série `hc`, prix « pointe » pour la série `hp`. Sans offre EJP chiffrée ni
+  prix saisis, aucun coût n'est calculé ;
 - autres offres : prix unique de la série.
 
 #### Tarif réglementé : le prix de chaque jour

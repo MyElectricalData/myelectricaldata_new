@@ -133,6 +133,7 @@ for range_start, range_end in missing_ranges:
 | Tempo sync    | `rte_service.update_tempo_cache()`            | `sync_service.sync_tempo()` (gateway)          |
 | EcoWatt sync  | `rte_service.update_ecowatt_cache()`          | `sync_service.sync_ecowatt()` (gateway)        |
 | Zen Flex sync | `edf_zen_flex_service.update_zen_flex_cache()` | `sync_service.sync_zen_flex()` (gateway)      |
+| EJP sync      | `edf_ejp_service.update_ejp_cache()`          | `sync_service.sync_ejp()` (gateway)            |
 | France sync   | `rte_service.update_consumption_france...()`  | `sync_service.sync_consumption_france()` (gw)  |
 | Gen. forecast | `rte_service.update_generation_forecast...()` | `sync_service.sync_generation_forecast()` (gw) |
 | PDL sync      | N/A                                           | `sync_service.sync_all()`                      |
@@ -188,6 +189,7 @@ for range_start, range_end in missing_ranges:
 | API Enedis         | `docs/external-apis/enedis-api/` | Documentation complète API Enedis DataHub          |
 | API RTE            | `docs/external-apis/rte-api/`    | Documentation API RTE (Tempo, EcoWatt, etc.)       |
 | API EDF Zen Flex   | `docs/external-apis/edf-zen-flex.md` | Calendrier Éco / Sobriété / Bonus (getOPMStatut) |
+| API EDF EJP        | `docs/external-apis/edf-ejp.md`      | Calendrier des jours EJP (pointe mobile)               |
 
 ### Règle de consultation
 
