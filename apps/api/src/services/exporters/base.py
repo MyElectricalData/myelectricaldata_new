@@ -18,6 +18,7 @@ from .offer_rules import apply_offer_rule, offer_rule_of
 from .tariff import (
     DEFAULT_OFFPEAK_RANGES,
     ZEN_FLEX_OFFPEAK_RANGES,
+    SeasonalRanges,
     TariffProfile,
     effective_option,
     hp_hc_window_start,
@@ -28,6 +29,7 @@ from .tariff import (
     parse_offpeak_ranges,
     summarize_hp_hc_kwh,
     tariff_profile,
+    usual_ranges,
     with_seasons,
 )
 
@@ -259,6 +261,12 @@ class BaseExporter(ABC):
             if offer:
                 rule = offer_rule_of(offer.offer_type, offer.name, getattr(offer, "provider_name", None))
                 profile, offpeak_ranges = apply_offer_rule(rule, profile, offpeak_ranges)
+            # Week-end creux sans plage ni jour coché (OHM) : 22h-6h en semaine, comme les pages (MED-318). Un HC/HP
+            # ordinaire garde sa liste vide : rien ne dit alors quand il est creux, et aucune ventilation n'est publiée.
+            if profile.weekend_offpeak and not offpeak_ranges and not profile.full_offpeak_days:
+                offpeak_ranges = SeasonalRanges(
+                    usual_ranges(offpeak_ranges, profile.full_offpeak_days), fingerprint_base=offpeak_ranges
+                )
             if is_ejp(pricing_option):
                 from ..edf_ejp import load_ejp_calendar
 

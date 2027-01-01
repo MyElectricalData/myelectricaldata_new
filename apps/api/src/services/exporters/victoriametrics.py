@@ -118,6 +118,8 @@ def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> s
     Stored in export_state ("<pdl>:hchp:<fingerprint>"): new off-peak ranges, seasons or full off-peak days give
     another key, and the whole curve history is split again. SeasonalRanges is a list: its seasons are read
     explicitly, and every list of ranges is sorted (the same minutes written in another order are the same split).
+    Its fingerprint_base replaces its usual ranges: MED-318 corrected the fallback of a meter without any range, and
+    only what comes next is corrected, the history already sent must not leave again.
     sha256 of a sorted JSON, never hash() (salted per process: history sent again at each restart).
 
     An offer with its own rule (OfferRanges, MED-311) adds a key, and ONLY such an offer: a payload changed for
@@ -131,7 +133,7 @@ def hchp_fingerprint(profile: TariffProfile, ranges: list[tuple[int, int]]) -> s
         meter = "" if ranges.rule.fixed_hours else hchp_fingerprint(profile, ranges.weekday)
         return hashlib.sha256(f"{rule}|{meter}".encode()).hexdigest()[:16]
     payload = {
-        "ranges": sorted(list(r) for r in ranges),
+        "ranges": sorted(list(r) for r in getattr(ranges, "fingerprint_base", ranges)),
         "summer": sorted(list(r) for r in getattr(ranges, "summer", [])),
         "winter": sorted(list(r) for r in getattr(ranges, "winter", [])),
         "since": str(getattr(ranges, "since", None) or ""),

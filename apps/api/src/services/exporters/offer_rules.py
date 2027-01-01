@@ -16,18 +16,17 @@ from typing import Any
 
 from ..french_holidays import is_french_holiday
 from .tariff import (
-    DEFAULT_OFFPEAK_RANGES,
     DayRanges,
     TariffProfile,
     is_zen_flex_offer,
     ranges_for_day,
     season_of,
+    usual_ranges,
 )
 
 Ranges = list[tuple[int, int]]
 
 FULL_DAY: Ranges = [(0, 24 * 60)]
-NEVER: Ranges = [(0, 0)]
 NIGHT: Ranges = [(23 * 60, 6 * 60)]
 ENERCOOP_WINTER: Ranges = [(0, 7 * 60), (13 * 60, 16 * 60)]
 ENERCOOP_SUMMER: Ranges = [(11 * 60, 17 * 60)]
@@ -136,7 +135,7 @@ class OfferRanges(DayRanges):
         self.rule = rule
         self.meter = meter
         self.meter_profile = meter_profile
-        self.weekday = meter or (NEVER if meter_profile.full_offpeak_days else DEFAULT_OFFPEAK_RANGES)
+        self.weekday = usual_ranges(meter, meter_profile.full_offpeak_days)
         super().__init__(NIGHT if rule.night else ENERCOOP_WINTER if rule.two_seasons else self.weekday)
 
     def for_day(self, day: date) -> Ranges:
@@ -149,7 +148,8 @@ def apply_offer_rule(rule: OfferRule | None, profile: TariffProfile, ranges: Ran
     """(profil, plages) selon la règle de l'offre choisie
 
     Inchangés pour un prix unique, et pour un simple week-end aux heures du compteur (OHM), que
-    TariffProfile.weekend_offpeak suffit à décrire : l'empreinte de leur export ne doit pas bouger.
+    TariffProfile.weekend_offpeak suffit à décrire : l'empreinte de leur export ne doit pas bouger. Le repli d'OHM
+    sans plage est posé ensuite, par BaseExporter._get_pdl_contract_info.
     """
     if rule is None or not rule.split or profile.family != "HC_HP":
         return profile, ranges

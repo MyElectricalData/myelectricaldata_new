@@ -74,7 +74,6 @@ from .offer_rules import (
     peak_season_start,
 )
 from .tariff import (
-    DEFAULT_OFFPEAK_RANGES,
     has_periods,
     infer_interval_minutes,
     interval_minutes,
@@ -87,6 +86,7 @@ from .tariff import (
     season_of,
     slot_wh,
     tariff_profile,
+    usual_ranges,
 )
 from .tempo_balance import TempoBalance, tempo_season, tempo_season_balance
 
@@ -6103,8 +6103,8 @@ class HomeAssistantExporter(BaseExporter):
 
         # 1. Profil tarifaire et plages HC (offre choisie, puis option du PDL, cf. _get_pdl_contract_info)
         profile, contract_ranges, _ = await self._get_pdl_contract_info(db, pdl)
-        # Aucune plage connue : 22h-6h
-        parsed_offpeak = contract_ranges or DEFAULT_OFFPEAK_RANGES
+        # Aucune plage connue : 22h-6h, ou aucune heure creuse hors des jours cochés entièrement creux
+        parsed_offpeak = usual_ranges(contract_ranges, profile.full_offpeak_days)
         logger.info(
             f"[HA-WS] PDL {pdl}: tariff={profile}, offpeak_ranges={contract_ranges}, since_date={since_date}"
         )

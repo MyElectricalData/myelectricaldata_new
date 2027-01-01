@@ -19,7 +19,7 @@ PDL.offpeak_hours, saisie dans le client et conservée par la synchronisation :
 - {"ranges": [...], "seasons": {"since": "2026-11-01", "winter": ["0:00-6:00", "22:00-24:00"],
   "summer": ["2:00-6:00", "11:00-15:00"]}}
 Hiver du 1er novembre au 31 mars, été du 1er avril au 31 octobre (CRE). Avant « since », ou pour
-une saison sans plage, les plages habituelles s'appliquent.
+une saison sans plage, les plages habituelles s'appliquent (aucune : cf. usual_ranges).
 """
 
 from __future__ import annotations
@@ -38,6 +38,8 @@ TariffFamily = Literal["BASE", "HC_HP", "TEMPO"]
 # Plage par défaut quand le contrat ne fournit aucune plage : 22h00 - 6h00 (ce sont aussi les heures creuses
 # de l'option Tempo, les mêmes pour tous)
 DEFAULT_OFFPEAK_RANGES: list[tuple[int, int]] = [(22 * 60, 6 * 60)]
+# Aucune heure creuse, sous une forme non vide : un « ranges or … » d'un appelant ne la remplace pas
+NEVER_OFFPEAK_RANGES: list[tuple[int, int]] = [(0, 0)]
 # EDF Zen Week-End Option Flex : 17 h creuses par jour, tous les jours, HP de 8h à 13h et de 18h à 20h
 # (présentation EDF de l'offre ; grille fournisseur, distincte des plages HC du contrat Enedis)
 ZEN_FLEX_OFFPEAK_RANGES: list[tuple[int, int]] = [(13 * 60, 18 * 60), (20 * 60, 8 * 60)]
@@ -64,6 +66,14 @@ def season_of(day: date) -> Literal["summer", "winter"]:
     return "summer" if day.month in SUMMER_MONTHS else "winter"
 
 
+def usual_ranges(ranges: list[tuple[int, int]], full_days: frozenset[int]) -> list[tuple[int, int]]:
+    """Plages HC d'un jour ordinaire, même règle que les pages (offpeakRangesResolver d'offpeakHours.ts)
+
+    Sans plage connue : 22h-6h, ou aucune heure creuse si des jours sont cochés entièrement creux (full_days).
+    """
+    return ranges or (NEVER_OFFPEAK_RANGES if full_days else DEFAULT_OFFPEAK_RANGES)
+
+
 class DayRanges(list[tuple[int, int]]):
     """Plages HC qui dépendent du jour ; le contenu de la liste est la plage habituelle
 
@@ -80,7 +90,11 @@ class DayRanges(list[tuple[int, int]]):
 
 
 class SeasonalRanges(DayRanges):
-    """Plages HC habituelles (contenu de la liste) et plages par saison à partir d'une date"""
+    """Plages HC habituelles (contenu de la liste) et plages par saison à partir d'une date
+
+    fingerprint_base: plages habituelles à garder dans l'empreinte de l'export VictoriaMetrics quand le repli appliqué a
+    changé d'une version à l'autre (MED-318) : une autre empreinte renverrait tout l'historique, en double.
+    """
 
     def __init__(
         self,
@@ -88,8 +102,11 @@ class SeasonalRanges(DayRanges):
         summer: list[tuple[int, int]] | None = None,
         winter: list[tuple[int, int]] | None = None,
         since: date | None = None,
+        fingerprint_base: list[tuple[int, int]] | None = None,
     ) -> None:
         super().__init__(base)
+        # « is None » : une liste vide est une valeur (OHM sans plage, cf. BaseExporter._get_pdl_contract_info)
+        self.fingerprint_base = list(self) if fingerprint_base is None else fingerprint_base
         self.summer = list(summer or [])
         self.winter = list(winter or [])
         self.since = since
@@ -136,12 +153,18 @@ def parse_seasons(raw: Any) -> dict[str, Any] | None:
 def with_seasons(ranges: list[tuple[int, int]], raw: Any) -> list[tuple[int, int]]:
     """Ajoute aux plages données les plages saisonnières de offpeak_hours (raw), s'il y en a
 
-    Sans plage habituelle, 22h-6h sert avant la date de début et pour une saison non saisie.
+    Sans plage habituelle, le repli d'usual_ranges sert avant la date de début et pour une saison non saisie.
     """
     seasons = parse_seasons(raw)
     if not seasons:
         return ranges
-    return SeasonalRanges(ranges or DEFAULT_OFFPEAK_RANGES, seasons["summer"], seasons["winter"], seasons["since"])
+    return SeasonalRanges(
+        usual_ranges(ranges, parse_full_offpeak_days(raw)),
+        seasons["summer"],
+        seasons["winter"],
+        seasons["since"],
+        fingerprint_base=ranges or DEFAULT_OFFPEAK_RANGES,
+    )
 
 
 @dataclass(frozen=True)
