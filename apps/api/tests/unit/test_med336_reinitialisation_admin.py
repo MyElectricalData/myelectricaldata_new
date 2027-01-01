@@ -1,11 +1,15 @@
 """MED-336, envoi d’un lien par un administrateur et choix du mot de passe."""
 
+import asyncio
+import contextlib
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.models import PasswordResetToken, User
+from src.models.database import get_db
 
 from .med287_aide import MDP
 from .med336_support import (  # noqa: F401
@@ -63,6 +67,34 @@ async def test_second_envoi_remplace_le_premier(gestion):
     refus(await gestion.choisir(ancien), "INVALID_TOKEN")
     succès(await gestion.choisir(récent))
     succès(await gestion.connexion(NOUVEAU))
+
+
+async def test_envois_simultanés_un_seul_lien_valable(gestion, application, monkeypatch):  # noqa: F811
+    prêts = []
+    ensemble = asyncio.Event()
+
+    class SessionConcurrente(AsyncSession):
+        async def commit(self) -> None:
+            # Ancien lien effacé, nouveau pas encore écrit : laisser à l'autre envoi le temps d'en être là
+            if any(isinstance(objet, PasswordResetToken) for objet in self.new):
+                prêts.append(self)
+                if len(prêts) == 2:
+                    ensemble.set()
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(ensemble.wait(), timeout=1)
+            await super().commit()
+
+    async def session():
+        async with SessionConcurrente(gestion.banc.engine, expire_on_commit=False) as db:
+            yield db
+
+    monkeypatch.setitem(application.dependency_overrides, get_db, session)
+    for réponse in await asyncio.gather(gestion.bouton(), gestion.bouton()):
+        assert succès(réponse).get("email_sent") is True
+    assert len(prêts) == len(gestion.mail.messages) == 2
+    async with gestion.banc.sessions() as db:
+        requête = select(PasswordResetToken).where(PasswordResetToken.user_id == gestion.cible.id)
+        assert len((await db.scalars(requête)).all()) == 1
 
 
 async def test_renvoi_après_expiration(gestion):

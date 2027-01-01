@@ -491,6 +491,14 @@ def _user_exists() -> APIResponse:
     return APIResponse(success=False, error=ErrorDetail(code="USER_EXISTS", message="User already exists"))
 
 
+def _role_not_found() -> APIResponse:
+    return APIResponse(success=False, error=ErrorDetail(code="ROLE_NOT_FOUND", message="Role not found"))
+
+
+async def _email_taken(db: AsyncSession, email: str) -> bool:
+    return await db.scalar(select(User.id).where(User.email == email)) is not None
+
+
 async def _send_link_by_admin(db: AsyncSession, user: User, log_prefix: str) -> bool:
     """Envoyer au propriétaire du compte le lien pour choisir son mot de passe (MED-336)"""
     sent = await send_password_link(db, user, email_service.send_password_choice_email)
@@ -512,8 +520,7 @@ async def create_user(
     The owner chooses the password through the emailed link. `email_sent` is false when the email did not
     leave: the account exists, and POST /admin/users/{user_id}/reset-password sends a new link.
     """
-    existing_result = await db.execute(select(User.id).where(User.email == user_data.email))
-    if existing_result.scalar_one_or_none():
+    if await _email_taken(db, user_data.email):
         return _user_exists()
 
     role = None
@@ -521,7 +528,7 @@ async def create_user(
         if is_searchable_text(user_data.role_id):
             role = (await db.execute(select(Role).where(Role.id == user_data.role_id))).scalar_one_or_none()
         if role is None:
-            return APIResponse(success=False, error=ErrorDetail(code="ROLE_NOT_FOUND", message="Role not found"))
+            return _role_not_found()
 
     new_user = User(
         email=user_data.email,
@@ -539,9 +546,9 @@ async def create_user(
     try:
         await db.commit()
     except IntegrityError:
-        # Course : la même adresse a été créée entre le contrôle et l'écriture
+        # Course : adresse prise, ou rôle supprimé, entre le contrôle et l'écriture
         await db.rollback()
-        return _user_exists()
+        return _user_exists() if await _email_taken(db, user_data.email) else _role_not_found()
 
     email_sent = await _send_link_by_admin(db, new_user, "[ADMIN CREATE USER]")
     return APIResponse(

@@ -5,7 +5,7 @@ import re
 
 import bcrypt
 import pytest
-from sqlalchemy import update
+from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.config import settings
@@ -143,6 +143,33 @@ async def test_rôle_attribué(gestion, nom):
 async def test_rôle_inconnu(gestion, rôle):
     avant = await gestion.état()
     refus(await gestion.créer(role_id=rôle), "ROLE_NOT_FOUND")
+    assert await gestion.état() == avant
+    assert not gestion.mail.messages
+
+
+async def test_rôle_supprimé_pendant_la_création(gestion, application, monkeypatch):  # noqa: F811
+    if gestion.banc.engine.dialect.name == "sqlite":
+        pytest.skip("SQLite ne contrôle pas les clés étrangères")
+    rôle = Role(name="éphémère", display_name="éphémère")
+    async with gestion.banc.sessions() as db:
+        db.add(rôle)
+        await db.commit()
+    avant = await gestion.état()
+
+    class SessionDoublée(AsyncSession):
+        async def commit(self) -> None:
+            if any(isinstance(objet, User) for objet in self.new):
+                async with gestion.banc.sessions() as autre:
+                    await autre.execute(delete(Role).where(Role.id == rôle.id))
+                    await autre.commit()
+            await super().commit()
+
+    async def session():
+        async with SessionDoublée(gestion.banc.engine, expire_on_commit=False) as db:
+            yield db
+
+    monkeypatch.setitem(application.dependency_overrides, get_db, session)
+    refus(await gestion.créer(role_id=rôle.id), "ROLE_NOT_FOUND")
     assert await gestion.état() == avant
     assert not gestion.mail.messages
 

@@ -5,7 +5,7 @@ import secrets
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
@@ -22,6 +22,8 @@ async def send_password_link(db: AsyncSession, user: User, send: Callable[[str, 
     Le mot de passe actuel n'est pas touché. L'appelant journalise l'issue, sans adresse ni lien (MED-331).
     """
     token = secrets.token_urlsafe(32)
+    # Un envoi à la fois par compte : sans ce verrou, deux envois simultanés laissent deux liens valables
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     await db.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
     db.add(PasswordResetToken(user_id=user.id, token=token, expires_at=datetime.now(UTC) + LINK_LIFETIME))
     await db.commit()

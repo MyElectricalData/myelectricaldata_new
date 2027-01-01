@@ -84,7 +84,7 @@ Un utilisateur désactivé :
 Utilisateur → Actions → Réinitialiser le mot de passe
 ```
 
-Envoie au propriétaire du compte un lien, valable 1 heure, pour choisir un nouveau mot de passe. Un nouvel envoi annule le lien précédent. Le mot de passe actuel reste valable tant que le propriétaire n'en a pas choisi un autre, et un compte désactivé le reste.
+Envoie au propriétaire du compte un lien, valable 1 heure, pour choisir un nouveau mot de passe. Un nouvel envoi annule le lien précédent, même si le mail ne part pas : dans ce cas la page le signale, et il faut renvoyer le lien. Le mot de passe actuel reste valable tant que le propriétaire n'en a pas choisi un autre, et un compte désactivé le reste.
 
 ### Supprimer
 
