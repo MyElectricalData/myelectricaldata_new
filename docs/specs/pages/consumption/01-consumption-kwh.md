@@ -368,9 +368,13 @@ sur les deux, et dans les exports du client.
   creuses ni heures pleines : sa répartition suit le compteur.
 - **Écart connu, option Pointe Mobile** : la page Euro écarte les jours d'hiver dont la couleur Tempo est inconnue, qu'elle
   ne peut pas chiffrer. Cette page les garde. Les kWh sont les mêmes dès que le calendrier Tempo est complet.
-- **Exports** : même répartition que cette page, repli compris (MED-318, `usual_ranges` de `exporters/tariff.py`). Seule
-  différence voulue : pour une offre HC/HP ordinaire sans plage ni jour coché, MQTT, les capteurs et VictoriaMetrics ne
-  publient aucune ventilation, et seul le panneau Énergie de Home Assistant suppose 22h-6h.
+- **Écart connu, option Tempo au compteur avec une offre HC/HP sans règle propre** : sans plage habituelle, cette page
+  suppose 22h-6h et ignore les jours cochés et les saisons (`effectiveOffpeakHours`). La page Euro et les exports les
+  appliquent.
+- **Exports** : même répartition que cette page hors écarts ci-dessus, repli compris (MED-318, `usual_ranges` de
+  `exporters/tariff.py`). Seule différence voulue : pour une offre HC/HP ordinaire sans plage ni jour coché,
+  MQTT, les capteurs et VictoriaMetrics ne publient aucune ventilation, et seul le panneau Énergie de Home Assistant
+  suppose 22h-6h.
 
 ### Jour et heure de Paris (MED-313)
 

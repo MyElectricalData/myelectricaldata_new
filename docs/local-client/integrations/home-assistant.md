@@ -259,7 +259,7 @@ FlexiWatt d'Enercoop gardent leurs propres horaires, ce tableau ne les concerne 
 
 | Carte du PDL | Panneau Énergie | Capteurs, carte linky et MQTT |
 |--------------|-----------------|-------------------------------|
-| Des jours cochés entièrement HC | ces jours en HC, le reste en HP | pareil |
+| Des jours cochés entièrement HC | ces jours en HC, ainsi que les jours réduits d'une offre de week-end, le reste en HP | pareil |
 | Aucun jour coché, offre de week-end aux heures creuses du compteur (OHM Week-end, EDF Zen Week-End HC/HP) | 22h-6h en semaine, jours réduits de l'offre en HC | pareil |
 | Aucun jour coché, offre HC/HP ordinaire | 22h-6h | aucune ventilation |
 

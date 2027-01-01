@@ -400,10 +400,11 @@ Limites :
   ventilation est alors gardée, le même rattrapage la corrige.
 - **Sans plage d'heures creuses habituelle** : même règle que dans Home Assistant (tableau :
   [Heures pleines / heures creuses](home-assistant.md#heures-pleines--heures-creuses)). À la mise à jour qui l'apporte,
-  seuls les **nouveaux relevés** la suivent, pour la même raison. Sont concernés OHM Week-end sans plage ni jour coché, et une
-  seule saison saisie avec des jours cochés. Le passé se corrige par le même rattrapage que ci-dessus. Il sert aussi dans un
-  cas que l'export ne voit pas : avec une seule saison saisie et des jours cochés, ajouter ensuite 22h-6h comme plage
-  habituelle ne renvoie pas l'historique.
+  seuls les **nouveaux relevés** la suivent, pour la même raison. Sont concernés OHM Week-end sans plage ni jour coché, et les
+  heures creuses saisonnières avec des jours cochés (relevés d'avant leur date de début, ou d'une saison laissée vide). Le
+  passé se corrige par le même rattrapage que ci-dessus. Il sert aussi dans un cas que l'export ne voit pas : avec des
+  heures creuses saisonnières et des jours cochés, ajouter ou retirer ensuite 22h-6h comme plage habituelle ne renvoie pas
+  l'historique.
 - **Sans ventilation** : contrat BASE, offre HC/HP ordinaire sans plage d'heures creuses ni jour entièrement HC (aucune
   ligne `electricity_hchp`), PDL en
   production seule, case **Données détaillées** décochée, ou jours sans courbe de charge (un relevé quotidien
