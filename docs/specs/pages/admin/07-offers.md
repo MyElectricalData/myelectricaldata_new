@@ -115,7 +115,7 @@ Tableau groupe par fournisseur :
 Modal avec formulaire :
 
 - Informations generales : Nom
-- Periode validite : Date application, fin validite
+- Periode validite : Date application, fin validite (jours de Paris ; une date remise a la valeur affichee renvoie l'instant d'origine, MED-335)
 - Puissance et abonnement
 - Tarifs selon type :
   - BASE : Prix semaine + week-end

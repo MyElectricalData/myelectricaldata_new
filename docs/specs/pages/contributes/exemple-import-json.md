@@ -3,6 +3,9 @@
 > L'écran d'import qui utilisait ce format était dans l'onglet « Nouvelle contribution », retiré par MED-22.
 > Le format reste celui accepté par l'API (`POST /energy/contribute/batch`). Dans l'interface, l'import
 > passe désormais par le « Mode IA » de l'onglet « Toutes les offres », au format décrit par son prompt.
+>
+> Le Mode IA et l'export JSON du site lisent, eux, `valid_until` à la racine : voir [01-offers.md](01-offers.md).
+> Ce qui est dit plus bas d'un `valid_until` ignoré ne vaut que pour l'API.
 
 Ce document fournit des exemples concrets d'import JSON pour la contribution d'offres d'énergie.
 

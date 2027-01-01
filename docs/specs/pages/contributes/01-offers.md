@@ -627,6 +627,7 @@ Permet d'importer les tarifs d'un fournisseur via un JSON genere par une IA exte
       "offer_name": "Nom de l'offre",
       "offer_type": "BASE",
       "valid_from": "2025-02-01",
+      "valid_until": null,
       "warning": "optionnel",
       "deprecated": false,
       "power_variants": [
@@ -641,7 +642,7 @@ Permet d'importer les tarifs d'un fournisseur via un JSON genere par une IA exte
 }
 ```
 
-Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent plus chez le fournisseur. Ces offres sont affichees en orange dans le panneau de resultat et proposees a la suppression dans le recapitulatif.
+Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent plus chez le fournisseur. Sans aucun prix, ces offres sont affichees en orange dans le panneau de resultat et proposees a la suppression dans le recapitulatif. Avec des prix, la grille s'ajoute a l'historique et rien n'est supprime.
 
 **Logique d'import (`importAIJson`) :**
 
@@ -655,13 +656,13 @@ Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent 
 - Pour chaque variante de puissance :
   - Si match par `power_kva` dans les offres existantes du fournisseur : injection dans `editedOffers`
   - Si pas de match : ajout dans `newPowersData`
-- Offres avec `deprecated: true` : stockees dans `deprecatedOffers` et proposees a la suppression
+- Offres avec `deprecated: true` et sans `power_variants` : stockees dans `deprecatedOffers` et proposees a la suppression
 - Rapport detaille par offre (matched, added, deprecated, warnings)
 - Si import multi-types : passage automatique du filtre en "all"
 
 **Detection d'offres obsoletes :**
 
-Le prompt demande a l'IA de comparer les offres trouvees avec celles existantes. Si une offre n'existe plus, l'IA la retourne avec `deprecated: true`. Ces offres sont :
+Le prompt demande a l'IA de comparer les offres trouvees avec celles existantes. Si une offre n'existe plus, l'IA la retourne avec `deprecated: true`. Retournees sans prix, ces offres sont :
 
 - Affichees en orange dans le resultat d'import ("obsolete - suppression proposee")
 - Stockees dans le state `deprecatedOffers`
