@@ -13,7 +13,7 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, jours de Pa
     vi.unstubAllEnvs()
   })
 
-  it.each([undefined, null, '', 'pas une date'])('rend une chaîne vide pour %j', valeur => {
+  it.each([undefined, null, '', 'pas une date', '01/08/2026', '2026-02-31', '2026-08-01T99:00:00Z'])('rend une chaîne vide pour %j', valeur => {
     expect(parisDay(valeur)).toBe('')
     expect(formatParisDay(valeur)).toBe('')
   })

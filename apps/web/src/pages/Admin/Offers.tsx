@@ -5,17 +5,8 @@ import { Zap, Edit2, Trash2, Search, Filter, ArrowUpDown, ArrowUp, ArrowDown, Ch
 import { energyApi, type EnergyProvider, type EnergyOffer, type OfferConflict, type RefreshChoices, type RefreshPreview, type SyncStatus } from '@/api/energy'
 import { usePermissions } from '@/hooks/usePermissions'
 import { toast } from '@/stores/notificationStore'
+import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getZenFlexDayPrices, isZenFlexOffer } from '@/utils/zenFlex'
-
-/** Jour de Paris (YYYY-MM-DD) d'une borne de grille : minuit Paris s'affiche bien le jour même. */
-function parisDay(value?: string | null): string {
-  if (!value) return ''
-  if (value.length === 10) return value
-  return new Date(value).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
-}
-
-/** Jour de Paris au format français (JJ/MM/AAAA). */
-const frenchParisDay = (value?: string | null): string => parisDay(value).split('-').reverse().join('/')
 
 const CONFLICT_REASONS: Record<OfferConflict['reason'], string> = {
   older_date: 'La date lue sur le site est antérieure à celle de la grille en base.',
@@ -2054,7 +2045,7 @@ export default function Offers() {
                                 )}
                                 {offer.valid_from && (
                                   <span className="text-xs italic">
-                                    À partir du {frenchParisDay(offer.valid_from)}
+                                    À partir du {formatParisDay(offer.valid_from)}
                                   </span>
                                 )}
                               </div>
@@ -2209,8 +2200,8 @@ export default function Offers() {
                             </div>
                             <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
                               {offer.action === 'correct'
-                                ? `Correction de la grille du ${frenchParisDay(offer.valid_from)}`
-                                : `Nouvelle grille à partir du ${frenchParisDay(offer.valid_from)}, l’actuelle est close la veille`}
+                                ? `Correction de la grille du ${formatParisDay(offer.valid_from)}`
+                                : `Nouvelle grille à partir du ${formatParisDay(offer.valid_from)}, l’actuelle est close la veille`}
                             </p>
                           </div>
 

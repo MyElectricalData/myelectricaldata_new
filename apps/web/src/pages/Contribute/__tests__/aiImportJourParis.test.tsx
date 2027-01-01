@@ -66,7 +66,7 @@ async function monter(enBase = offres) {
     return vi.mocked(energyApi.submitContributionBatch).mock.calls[0][0]
   }
 
-  return { importer, envoyer, exporter: result.current.state.buildOfferExportJson }
+  return { result, importer, envoyer, exporter: result.current.state.buildOfferExportJson }
 }
 
 describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, import et export depuis %s', zone => {
@@ -155,6 +155,16 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, import et e
     const état = await importer(grille(de, { valid_until: a }))
     expect.soft(état.newGroups).toMatchObject([{ alreadyInDb: true, validFrom: '2026-08-01', validTo: '2026-08-31' }])
     expect(état.totalModificationsCount).toBe(0)
+  })
+
+  it.each(['01/08/2026', '2026-02-31', 'YYYY-MM-DD', 20260801])('refuse la date %j au lieu de la remplacer par le jour courant', async date => {
+    const { result } = await monter()
+    act(() => result.current.ai.setAiJsonInput(JSON.stringify(grille(date as string))))
+    await act(async () => { await result.current.ai.importAIJson() })
+    expect(result.current.ai.aiImportResult).toMatchObject({
+      success: false, message: expect.stringContaining('"valid_from" illisible'),
+    })
+    expect(result.current.state.totalModificationsCount).toBe(0)
   })
 
   it('réimporte son export sans modification, clôture ni ajout', async () => {

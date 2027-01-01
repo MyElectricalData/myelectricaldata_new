@@ -5,12 +5,10 @@ import { useRef } from 'react'
 import type { EnergyOffer } from '@/api/energy'
 import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { toast } from '@/stores/notificationStore'
+import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getCleanOfferName } from '../utils/offerPricing'
 import { dayBefore, findLaterOpenGrid, findOpenGridToClose } from '../utils/gridReplacement'
 import type { AllOffersState } from './useAllOffersState'
-
-// Jour calendaire d'une date ('YYYY-MM-DD' ou ISO) en JJ/MM/AAAA, sans passer par le fuseau
-const frDay = (date: string) => date.slice(0, 10).split('-').reverse().join('/')
 
 // Types supportés par le simulateur et le backend
 const SUPPORTED_TYPES = ['BASE', 'BASE_WEEKEND', 'HC_HP', 'HC_NUIT_WEEKEND', 'HC_WEEKEND', 'TEMPO', 'EJP', 'SEASONAL']
@@ -157,6 +155,13 @@ export function useAIImport(state: AllOffersState) {
       if (offer.deprecated !== true && (!offer.power_variants || !Array.isArray(offer.power_variants))) {
         errors.push(`${offerLabel} : "power_variants" manquant ou invalide`)
       }
+      // Une date illisible passerait pour absente, et la grille partirait à la date du jour
+      for (const key of ['valid_from', 'valid_until']) {
+        const date = offer[key]
+        if (date && (typeof date !== 'string' || !parisDay(date))) {
+          errors.push(`${offerLabel} : "${key}" illisible (${date}), format attendu : AAAA-MM-JJ`)
+        }
+      }
       const unknownOfferKeys = Object.keys(offer).filter(k => !VALID_OFFER_KEYS.includes(k))
       if (unknownOfferKeys.length > 0) {
         errors.push(`${offerLabel} : clé(s) inconnue(s) : ${unknownOfferKeys.join(', ')}`)
@@ -267,6 +272,10 @@ export function useAIImport(state: AllOffersState) {
       const deduplicatedOffers = deduplicateOffers(data.offers)
 
       for (const offer of deduplicatedOffers) {
+        // En jours de Paris dès l'entrée : un ancien export du site porte des instants UTC
+        offer.valid_from = parisDay(offer.valid_from) || undefined
+        offer.valid_until = parisDay(offer.valid_until) || undefined
+
         let isHistoricalImport = false
         let periodWarning: string | undefined
         // Grille ouverte remplacee : close seulement si la nouvelle grille est retenue
@@ -333,10 +342,9 @@ export function useAIImport(state: AllOffersState) {
           if (existingFiltered.length > 0 && !offer.valid_until) {
             if (offer.valid_from) {
               // Import avec valid_from : chercher les offres avec le meme valid_from, en jour
-              // calendaire comme findOpenGridToClose et findLaterOpenGrid (avant / meme jour / apres)
-              const importDay = offer.valid_from.slice(0, 10)
+              // de Paris comme findOpenGridToClose et findLaterOpenGrid (avant / meme jour / apres)
               const periodMatch = existingFiltered.filter(o =>
-                !o.valid_to && (o.valid_from || '').slice(0, 10) === importDay
+                !o.valid_to && parisDay(o.valid_from) === offer.valid_from
               )
               // La grille importee remplace les grilles ouvertes du meme nom qui debutent avant elle,
               // closes a la veille dans la meme contribution (issue #145). Aussi quand une grille a
@@ -345,7 +353,7 @@ export function useAIImport(state: AllOffersState) {
               // Une grille ouverte qui debute APRES ne se clot pas : doublon, et message qui la cite
               const laterGrid = findLaterOpenGrid(existingForType, offer.offer_name, offer.valid_from)
               if (laterGrid?.valid_from) {
-                periodWarning = `Une grille ouverte depuis le ${frDay(laterGrid.valid_from)} existe déjà pour « ${offer.offer_name} » : si elle est en vigueur depuis le ${frDay(offer.valid_from)}, corrigez d'abord sa date de début ; une grille plus ancienne s'importe comme historique (avec "valid_until").`
+                periodWarning = `Une grille ouverte depuis le ${formatParisDay(laterGrid.valid_from)} existe déjà pour « ${offer.offer_name} » : si elle est en vigueur depuis le ${formatParisDay(offer.valid_from)}, corrigez d'abord sa date de début ; une grille plus ancienne s'importe comme historique (avec "valid_until").`
               }
               existingFiltered = periodMatch.length > 0 ? periodMatch : []
             } else {
@@ -389,17 +397,13 @@ export function useAIImport(state: AllOffersState) {
             })
             : allExistingForType
 
-          const importDate = offer.valid_from ? new Date(offer.valid_from).toLocaleDateString('sv-SE') : ''
-          const importDateTo = offer.valid_until ? new Date(offer.valid_until).toLocaleDateString('sv-SE') : ''
           let allUnchanged = true
 
           for (const variant of offer.power_variants) {
             if (!variant.power_kva || !variant.subscription_price) continue
             const existingMatch = matchingExisting.find(o => {
               if ((o.power_kva || 0) !== variant.power_kva) return false
-              const existDate = o.valid_from ? new Date(o.valid_from).toLocaleDateString('sv-SE') : ''
-              const existDateTo = o.valid_to ? new Date(o.valid_to).toLocaleDateString('sv-SE') : ''
-              return existDate === importDate && existDateTo === importDateTo
+              return parisDay(o.valid_from) === (offer.valid_from ?? '') && parisDay(o.valid_to) === (offer.valid_until ?? '')
             })
             if (!existingMatch) { allUnchanged = false; break }
             const allFieldsToCheck = ['subscription_price', ...fieldKeys]
@@ -484,13 +488,8 @@ export function useAIImport(state: AllOffersState) {
                 if (!isNaN(origVal) && !isNaN(newVal) && Math.abs(origVal - newVal) > 0.00001) { hasRealChange = true; break }
                 if (isNaN(origVal) !== isNaN(newVal)) { hasRealChange = true; break }
               }
-              if (offer.valid_from) {
-                const existingValidFrom = (existing as unknown as Record<string, unknown>).valid_from
-                if (existingValidFrom) {
-                  const importDateStr = new Date(offer.valid_from).toLocaleDateString('sv-SE')
-                  const existingDate = new Date(String(existingValidFrom)).toLocaleDateString('sv-SE')
-                  if (importDateStr !== existingDate) hasRealChange = true
-                }
+              if (offer.valid_from && existing.valid_from && parisDay(existing.valid_from) !== offer.valid_from) {
+                hasRealChange = true
               }
               if (hasRealChange) {
                 updatedOffers[existing.id] = { ...(updatedOffers[existing.id] || {}) }

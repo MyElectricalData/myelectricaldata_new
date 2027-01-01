@@ -5,12 +5,13 @@
 // stocke cette veille à 23:59:59 heure de Paris (end_of_day) : l'offre reste en vigueur toute la journée.
 
 import type { EnergyOffer } from '@/api/energy'
+import { parisDay } from '@/utils/offerDates'
 import { getCleanOfferName } from './offerPricing'
 
-/** Veille d'une date ('YYYY-MM-DD' ou ISO), au format 'YYYY-MM-DD'. */
+/** Veille du jour de Paris d'une date ('YYYY-MM-DD' ou instant ISO), au format 'YYYY-MM-DD'. */
 export function dayBefore(date: string): string {
-  // Jour calendaire de la chaîne, sans passer par le fuseau du navigateur
-  const day = new Date(`${date.slice(0, 10)}T00:00:00Z`)
+  // Calcul en UTC : ni fuseau du navigateur, ni changement d'heure
+  const day = new Date(`${parisDay(date)}T00:00:00Z`)
   day.setUTCDate(day.getUTCDate() - 1)
   return day.toISOString().slice(0, 10)
 }
@@ -27,13 +28,13 @@ export function findOpenGridToClose(
   offerName: string,
   importValidFrom: string,
 ): EnergyOffer[] {
-  // Dates comparées en jour calendaire 'YYYY-MM-DD', comme dayBefore : indépendant du fuseau
+  // Dates comparées en jours de Paris 'YYYY-MM-DD', comme dayBefore : la base rend des instants
   const name = getCleanOfferName(offerName).toLowerCase()
-  const importDay = importValidFrom.slice(0, 10)
+  const importDay = parisDay(importValidFrom)
   // Une grille ouverte sans date de début (legacy) se clôt aussi, comme côté API
   return existingForType.filter(o =>
     !o.valid_to &&
-    (!o.valid_from || o.valid_from.slice(0, 10) < importDay) &&
+    (!o.valid_from || parisDay(o.valid_from) < importDay) &&
     getCleanOfferName(o.name).toLowerCase() === name
   )
 }
@@ -50,11 +51,11 @@ export function findLaterOpenGrid(
   importValidFrom: string,
 ): EnergyOffer | undefined {
   const name = getCleanOfferName(offerName).toLowerCase()
-  const importDay = importValidFrom.slice(0, 10)
+  const importDay = parisDay(importValidFrom)
   return existingForType.find(o =>
     !o.valid_to &&
     !!o.valid_from &&
-    o.valid_from.slice(0, 10) > importDay &&
+    parisDay(o.valid_from) > importDay &&
     getCleanOfferName(o.name).toLowerCase() === name
   )
 }

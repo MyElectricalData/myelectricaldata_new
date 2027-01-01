@@ -2,6 +2,7 @@
 // Fonction pure sans dependance React (texte pur)
 
 import type { EnergyOffer } from '@/api/energy'
+import { parisDay } from '@/utils/offerDates'
 import { getCleanOfferName } from './offerPricing'
 
 /**
@@ -33,8 +34,8 @@ export function generateAIPrompt(
 
     for (const offer of currentOffers) {
       const cleanName = getCleanOfferName(offer.name)
-      const validFrom = offer.valid_from ? new Date(offer.valid_from).toLocaleDateString('sv-SE') : null
-      const validTo = offer.valid_to ? new Date(offer.valid_to).toLocaleDateString('sv-SE') : null
+      const validFrom = parisDay(offer.valid_from) || null
+      const validTo = parisDay(offer.valid_to) || null
       const key = `${offer.offer_type}::${cleanName}::${validFrom || ''}::${validTo || ''}`
 
       if (!groups[key]) {
