@@ -5,6 +5,7 @@ import { energyApi, type BulkDecisionResult, type ContributionData } from '@/api
 import { toast } from '@/stores/notificationStore'
 import { parisDay, parisToday } from '@/utils/offerDates'
 import { getCleanOfferName, formatPower } from '../utils/offerPricing'
+import { effectiveExclusions } from '../utils/gridReplacement'
 import type { AllOffersState } from './useAllOffersState'
 
 // Helper pour parser les valeurs numériques en évitant NaN
@@ -57,13 +58,12 @@ export function useOfferSubmission(state: AllOffersState) {
 
     if (!hasProviderModifications && !hasProviderDeletions) return
 
-    setSubmittingOffers(true)
-
+    const excluded = effectiveExclusions(recapExcludedPowers, newPowersData, editedOffers)
     const allContributions: ContributionData[] = []
 
     // Modifications de tarifs existants
     if (currentProvider) {
-      for (const offer of modifiedOffers.filter(o => !recapExcludedPowers.has(`modified-${o.id}`))) {
+      for (const offer of modifiedOffers.filter(o => !excluded.has(`modified-${o.id}`))) {
         const edited = editedOffers[offer.id] || {}
         const powerKva = offer.power_kva || 6
 
@@ -169,7 +169,7 @@ export function useOfferSubmission(state: AllOffersState) {
 
       // Nouvelles puissances
       for (let npIdx = 0; npIdx < newPowersData.length; npIdx++) {
-        if (recapExcludedPowers.has(`newpower-${npIdx}`)) continue
+        if (excluded.has(`newpower-${npIdx}`)) continue
         const newPower = newPowersData[npIdx]
         const effectiveType = newPower.offer_type || filterOfferType
         // offer_name porte la cle du groupe ("nom##periode") : n'en envoyer que le nom
@@ -206,7 +206,7 @@ export function useOfferSubmission(state: AllOffersState) {
         if (!group.name || group.powers.length === 0) continue
         const groupOfferType = group.offer_type || filterOfferType
         for (let pIdx = 0; pIdx < group.powers.length; pIdx++) {
-          if (recapExcludedPowers.has(`group-${gIdx}-${pIdx}`)) continue
+          if (excluded.has(`group-${gIdx}-${pIdx}`)) continue
           const power = group.powers[pIdx]
           if (!power.power || power.power <= 0) continue
           allContributions.push({
@@ -287,7 +287,13 @@ export function useOfferSubmission(state: AllOffersState) {
       })
     }
 
+    if (allContributions.length === 0) {
+      toast.warning('Rien à envoyer : tout est décoché dans le récapitulatif. Vos modifications sont conservées.')
+      return
+    }
+
     // Envoi batch
+    setSubmittingOffers(true)
     try {
       const response = await energyApi.submitContributionBatch(allContributions, priceSheetUrl, directApply)
       if (response.success) {

@@ -28,6 +28,8 @@ import {
   getGroupPeriodLabel,
   detectDynamicPriceFields,
 } from '../utils/offerPricing'
+import { createEmptyGroup, isBlankGroup } from '../utils/newGroup'
+import { orphanClosures, removeClosures } from '../utils/gridReplacement'
 
 // Ordre de tri des types d'offres (réutilisé depuis les types)
 const typeOrder: string[] = ['BASE', 'HC_HP', 'TEMPO', 'EJP', 'SEASONAL', 'BASE_WEEKEND', 'HC_NUIT_WEEKEND', 'HC_WEEKEND']
@@ -113,6 +115,7 @@ export function useAllOffersState() {
 
   // Refs
   const skipFilterResetRef = useRef(false)
+  const createGroupOnTypeChangeRef = useRef(false)
   const prevProviderRef = useRef(filterProvider)
   const pdlInitDoneRef = useRef(false)
   const targetOfferTypeRef = useRef<string | null>(null)
@@ -277,7 +280,7 @@ export function useAllOffersState() {
     const deprecatedCount = deprecatedOffers.reduce((sum, d) => sum + d.offer_ids.length, 0)
     const provOffers = offersArray.filter(o => o.provider_id === filterProvider && o.is_active !== false)
     const newGroupsWithNewPowers = newGroups.filter(group => {
-      if (group.alreadyInDb) return false
+      if (group.alreadyInDb || isBlankGroup(group)) return false
       const groupType = group.offer_type || filterOfferType
       const provPowers = provOffers.map(o => ({
         power: o.power_kva || 0, offer_type: o.offer_type, offer_name: getCleanOfferName(o.name),
@@ -318,6 +321,15 @@ export function useAllOffersState() {
       ...prev,
       [offerId]: { ...prev[offerId], [fieldKey]: value },
     }))
+  }
+
+  // Retrait d'une nouvelle puissance : la dernière d'une grille importée emporte la clôture de l'ancienne
+  const removeNewPower = (index: number) => {
+    const removed = newPowersData[index]
+    if (!removed) return
+    const remaining = newPowersData.filter((_, i) => i !== index)
+    setNewPowersData(remaining)
+    setEditedOffers(prev => removeClosures(prev, orphanClosures(removed, remaining)))
   }
 
   // Duplication des tarifs vers la ligne suivante ou toutes les lignes
@@ -426,7 +438,7 @@ export function useAllOffersState() {
   const hasIncompleteGroups = useMemo(() => {
     if (newGroups.length === 0) return false
     return newGroups.some(group => {
-      if (group.alreadyInDb) return false
+      if (group.alreadyInDb || isBlankGroup(group)) return false
       if (!group.name || group.name.trim() === '') return true
       return group.powers.some(p => !isNewPowerComplete({ ...p, offer_type: group.offer_type }))
     })
@@ -615,6 +627,10 @@ export function useAllOffersState() {
     setPowersToRemove([])
     setNewPowersData([])
     setNewGroups([])
+    // Le type affiché peut rester le même d'un fournisseur à l'autre : sans ceci, la clôture d'un import
+    // survivrait seule à ses nouvelles puissances
+    setEditedOffers({})
+    setEditedOfferNames({})
     setAiJsonInput('')
     setAiImportResult(null)
     setDeprecatedOffers([])
@@ -629,7 +645,8 @@ export function useAllOffersState() {
     }
     setPowersToRemove([])
     setNewPowersData([])
-    setNewGroups([])
+    setNewGroups(createGroupOnTypeChangeRef.current ? [createEmptyGroup()] : [])
+    createGroupOnTypeChangeRef.current = false
     setDeprecatedOffers([])
     setUnchangedOfferIds(new Set())
     setEditedOffers({})
@@ -746,6 +763,7 @@ export function useAllOffersState() {
     unchangedOfferIds, setUnchangedOfferIds,
     deprecatedOffers, setDeprecatedOffers,
     skipFilterResetRef,
+    createGroupOnTypeChangeRef,
 
     // Champs dynamiques
     dynamicPriceFields,
@@ -763,6 +781,7 @@ export function useAllOffersState() {
     isOfferModified,
     confirmOrExecute,
     updateField,
+    removeNewPower,
     duplicateOfferFields,
     isPowerAlreadyUsed,
     getRequiredPriceFields,

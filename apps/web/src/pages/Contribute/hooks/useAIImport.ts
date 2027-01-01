@@ -7,8 +7,8 @@ import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { toast } from '@/stores/notificationStore'
 import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getCleanOfferName } from '../utils/offerPricing'
-import { dayBefore, findLaterOpenGrid, findOffersByName, findOpenGridToClose } from '../utils/gridReplacement'
-import type { EditedOffersMap } from '../types'
+import { dayBefore, findLaterOpenGrid, findOffersByName, findOpenGridToClose, removeClosures } from '../utils/gridReplacement'
+import type { AIImportDetail, EditedOffersMap, NewPowerData } from '../types'
 import type { AllOffersState } from './useAllOffersState'
 
 // Types supportés par le simulateur et le backend
@@ -44,6 +44,21 @@ const CERTAIN_DAY = /^\d{4}-\d{2}-\d{2}$|(Z|[+-]\d{2}:?\d{2})$/i
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AIJsonOffer = any
+
+/** Deux entrées du fichier décrivent-elles la même grille ? Une grille historique ne vaut que pour sa période exacte. */
+function isSamePeriod(a: AIJsonOffer, b: AIJsonOffer): boolean {
+  const [fromA, fromB] = [parisDay(a.valid_from), parisDay(b.valid_from)]
+  const isHistorical = [a, b].some(o => o.valid_until || o.deprecated === true)
+  if (isHistorical) return fromA === fromB && parisDay(a.valid_until) === parisDay(b.valid_until)
+  return !fromA || !fromB || fromA === fromB
+}
+
+/** Le fichier porte-t-il aussi la grille en vigueur de cette offre ? */
+function hasOpenGrid(offers: AIJsonOffer[], offer: AIJsonOffer): boolean {
+  const key = (o: AIJsonOffer) =>
+    `${UNSUPPORTED_TYPE_CONVERSIONS[o.offer_type] ?? o.offer_type}##${getCleanOfferName(String(o.offer_name)).toLowerCase()}`
+  return offers.some(o => o.deprecated !== true && !o.valid_until && o.power_variants?.length > 0 && key(o) === key(offer))
+}
 
 export function useAIImport(state: AllOffersState) {
   const {
@@ -109,15 +124,12 @@ export function useAIImport(state: AllOffersState) {
       const multiVariant = offersInGroup.filter((o: AIJsonOffer) => (o.power_variants?.length || 0) > 1)
       const singleVariant = offersInGroup.filter((o: AIJsonOffer) => (o.power_variants?.length || 0) <= 1)
       result.push(...multiVariant)
-      const coveredPowers = new Set<number>()
-      for (const mv of multiVariant) {
-        for (const v of (mv.power_variants || [])) {
-          if (v.power_kva) coveredPowers.add(v.power_kva)
-        }
-      }
       for (const sv of singleVariant) {
         const power = sv.power_variants?.[0]?.power_kva
-        if (!power || !coveredPowers.has(power)) result.push(sv)
+        const isCovered = !!power && multiVariant.some((mv: AIJsonOffer) =>
+          isSamePeriod(mv, sv) && mv.power_variants.some((v: AIJsonOffer) => v.power_kva === power)
+        )
+        if (!isCovered) result.push(sv)
       }
     }
     return result
@@ -203,7 +215,7 @@ export function useAIImport(state: AllOffersState) {
     offer: AIJsonOffer,
     allOffers: EnergyOffer[],
     newDeprecated: typeof state.deprecatedOffers extends (infer T)[] ? T[] : never,
-    details: Array<{ offer_type: string; offer_name: string; matched: number; added: number; unchanged?: number; deprecated?: boolean; warning?: string }>
+    details: AIImportDetail[]
   ) => {
     const matchingOffers = allOffers.filter(o =>
       o.provider_id === filterProvider && o.offer_type === offer.offer_type
@@ -225,7 +237,7 @@ export function useAIImport(state: AllOffersState) {
       offer_name: offer.offer_name || '???',
       matched: 0,
       added: 0,
-      deprecated: true,
+      deprecated: targetOffers.length > 0 || undefined,
       warning: offer.warning || 'Offre signalée comme supprimée ou remplacée.',
     })
   }
@@ -262,21 +274,16 @@ export function useAIImport(state: AllOffersState) {
         return
       }
 
-      const details: Array<{ offer_type: string; offer_name: string; matched: number; added: number; unchanged?: number; deprecated?: boolean; warning?: string }> = []
-      const updatedOffers = { ...editedOffers }
+      const details: AIImportDetail[] = []
       // Les nouvelles puissances de l'import précédent sont remplacées par celles-ci : leurs clôtures
       // automatiques aussi, sinon l'ancienne grille se clôt sans remplaçante. Une date modifiée à la main
       // depuis reste.
-      for (const [id, closeDate] of Object.entries(autoClosuresRef.current)) {
-        if (updatedOffers[id]?.valid_to !== closeDate) continue
-        const rest = { ...updatedOffers[id] }
-        delete rest.valid_to
-        if (Object.keys(rest).length > 0) updatedOffers[id] = rest
-        else delete updatedOffers[id]
-      }
+      const updatedOffers = removeClosures(editedOffers, autoClosuresRef.current)
       const autoClosures: Record<string, string> = {}
+      // Offres closes dont la nouvelle grille est déjà en base : leur clôture vaut sans les puissances ajoutées
+      const alreadyReplaced = new Set<string>()
       const importedEdits = { ...importedEditsRef.current }
-      const addedPowers: Array<{ power: number; fields: Record<string, string>; offer_type: string; offer_name: string; valid_from?: string; valid_to?: string }> = []
+      const addedPowers: Array<{ data: NewPowerData; replaces: EnergyOffer[] }> = []
       const newDeprecated: Array<{ offer_type: string; offer_name: string; offer_ids: string[]; warning: string }> = []
       const historicalGroups: Array<{ name: string; validFrom: string; validTo: string; offer_type: string; alreadyInDb?: boolean; powers: Array<{ power: number; fields: Record<string, string> }> }> = []
       const unchangedIds = new Set<string>()
@@ -444,6 +451,11 @@ export function useAIImport(state: AllOffersState) {
                 powers: groupPowers,
               })
             }
+          } else if (!offer.valid_until && hasOpenGrid(deduplicatedOffers, offer)) {
+            // Seule, une offre fermée à la vente reste en vigueur sans date de fin. À côté de la grille qui la
+            // remplace, elle partirait comme une seconde grille en vigueur
+            periodWarning = `Grille obsolète « ${offer.offer_name || offer.offer_type} » écartée : le fichier porte aussi la grille en vigueur, il lui faut une date de fin ("valid_until").`
+            toast.warning(periodWarning)
           } else {
             const groupPowers: Array<{ power: number; fields: Record<string, string> }> = []
             for (const variant of offer.power_variants) {
@@ -524,11 +536,14 @@ export function useAIImport(state: AllOffersState) {
                 if (variant[key] !== undefined) fields[key] = String(variant[key])
               }
               addedPowers.push({
-                power: variant.power_kva,
-                fields,
-                offer_type: offer.offer_type,
-                offer_name: offer.offer_name || offer.offer_type,
-                valid_from: offer.valid_from,
+                data: {
+                  power: variant.power_kva,
+                  fields,
+                  offer_type: offer.offer_type,
+                  offer_name: offer.offer_name || offer.offer_type,
+                  valid_from: offer.valid_from,
+                },
+                replaces: gridToClose,
               })
               added++
             }
@@ -539,8 +554,12 @@ export function useAIImport(state: AllOffersState) {
         if (added + matched + unchanged > 0 && offer.valid_from) {
           const closeDate = dayBefore(offer.valid_from)
           for (const o of gridToClose) {
+            // Deux débuts dans le fichier pour la même offre : le plus ancien fixe la clôture, et lui seul y est lié
+            if (autoClosures[o.id] < closeDate) continue
+            if (autoClosures[o.id] !== closeDate) alreadyReplaced.delete(o.id)
             updatedOffers[o.id] = { ...(updatedOffers[o.id] || {}), valid_to: closeDate }
             autoClosures[o.id] = closeDate
+            if (matched + unchanged > 0) alreadyReplaced.add(o.id)
           }
         }
 
@@ -548,7 +567,7 @@ export function useAIImport(state: AllOffersState) {
           offer_type: offer.offer_type,
           offer_name: offer.offer_name || offer.offer_type,
           matched, added, unchanged,
-          deprecated: isHistoricalImport || undefined,
+          historical: isHistoricalImport || undefined,
           warning: [offer.warning, periodWarning].filter(Boolean).join(' ') || undefined,
         })
       }
@@ -558,7 +577,13 @@ export function useAIImport(state: AllOffersState) {
       importedEditsRef.current = importedEdits
       setEditedOffers(updatedOffers)
       setUnchangedOfferIds(unchangedIds)
-      setNewPowersData(addedPowers)
+      // Lien posé après la boucle : une grille peut être répartie sur plusieurs entrées du fichier
+      setNewPowersData(addedPowers.map(({ data, replaces }) => {
+        const closeDate = data.valid_from && dayBefore(data.valid_from)
+        const linked = replaces.filter(o => !alreadyReplaced.has(o.id) && autoClosures[o.id] === closeDate)
+        if (linked.length === 0) return data
+        return { ...data, closures: Object.fromEntries(linked.map(o => [o.id, autoClosures[o.id]])) }
+      }))
       setNewGroups(historicalGroups)
       setDeprecatedOffers(newDeprecated)
 
@@ -573,7 +598,7 @@ export function useAIImport(state: AllOffersState) {
       const totalMatched = details.reduce((sum, d) => sum + d.matched, 0)
       const totalAdded = details.reduce((sum, d) => sum + d.added, 0)
       const totalUnchanged = details.reduce((sum, d) => sum + (d.unchanged || 0), 0)
-      const totalDeprecated = details.filter(d => d.deprecated).length
+      const totalDeprecated = newDeprecated.reduce((sum, d) => sum + d.offer_ids.length, 0)
 
       const parts: string[] = []
       if (totalMatched > 0) parts.push(`${totalMatched} mise(s) à jour`)

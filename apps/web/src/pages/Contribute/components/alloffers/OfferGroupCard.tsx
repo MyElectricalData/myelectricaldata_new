@@ -351,7 +351,7 @@ function NewPowerRow({ state, index }: { state: AllOffersState; index: number })
   const {
     newPowersData, setNewPowersData,
     filterOfferType, dynamicPriceFields,
-    isPowerAlreadyUsed, isNewPowerComplete,
+    isPowerAlreadyUsed, isNewPowerComplete, removeNewPower,
   } = state
 
   const newPower = newPowersData[index]
@@ -452,7 +452,7 @@ function NewPowerRow({ state, index }: { state: AllOffersState; index: number })
 
         {/* Bouton supprimer */}
         <button
-          onClick={() => setNewPowersData(prev => prev.filter((_, i) => i !== index))}
+          onClick={() => removeNewPower(index)}
           className="p-1.5 text-red-500 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 rounded transition-colors shrink-0"
           title="Supprimer cette puissance"
         >

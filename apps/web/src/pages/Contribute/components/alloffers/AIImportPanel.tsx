@@ -4,6 +4,7 @@
 import { Sparkles, Copy, AlertCircle } from 'lucide-react'
 import { toast } from '@/stores/notificationStore'
 import { generateAIPrompt } from '../../utils/aiPrompt'
+import type { AIImportResult } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 
 interface AIImportPanelProps {
@@ -144,7 +145,7 @@ export default function AIImportPanel({ state, importAIJson }: AIImportPanelProp
 
 // --- Affichage du résultat d'import ---
 
-function AIImportResultDisplay({ result }: { result: { success: boolean; message: string; details?: { offer_type: string; offer_name: string; matched: number; added: number; deprecated?: boolean; warning?: string }[] } }) {
+function AIImportResultDisplay({ result }: { result: AIImportResult }) {
   const lines = result.message.split('\n')
   const title = lines[0]
   const errorLines = lines.slice(1)
@@ -177,10 +178,13 @@ function AIImportResultDisplay({ result }: { result: { success: boolean; message
                 <span className="text-orange-600 dark:text-orange-400 font-medium">obsolète — suppression proposée</span>
               ) : (
                 <>
+                  {d.historical && 'grille historique, '}
                   {d.matched > 0 && <span>{d.matched} mise(s) à jour</span>}
                   {d.matched > 0 && d.added > 0 && ', '}
                   {d.added > 0 && <span className="text-blue-500">{d.added} nouvelle(s) puissance(s)</span>}
-                  {d.matched === 0 && d.added === 0 && <span className="text-gray-400">aucune correspondance</span>}
+                  {d.matched + d.added > 0 && !!d.unchanged && ', '}
+                  {!!d.unchanged && <span>{d.unchanged} déjà en base</span>}
+                  {d.matched + d.added + (d.unchanged ?? 0) === 0 && <span className="text-gray-400">aucune correspondance</span>}
                 </>
               )}
               {d.warning && (

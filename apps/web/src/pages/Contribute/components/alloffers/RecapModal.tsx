@@ -6,6 +6,8 @@ import { Send, X, Plus, Trash2, Pencil, AlertCircle, Package, Zap, Link } from '
 import type { EnergyOffer } from '@/api/energy'
 import { formatParisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getLabelColor, getCleanOfferName, isGroupPowerInDb } from '../../utils/offerPricing'
+import { effectiveExclusions, setOffersExcluded } from '../../utils/gridReplacement'
+import { isBlankGroup } from '../../utils/newGroup'
 import { FIELD_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 import DataLicenceNotice from './DataLicenceNotice'
@@ -257,12 +259,26 @@ export default function RecapModal({ state, submitAllModifications, submittingOf
 // --- Checkbox tout sélectionner/désélectionner ---
 
 function GlobalSelectAll({ state }: { state: AllOffersState }) {
-  const { offersArray, filterProvider, isOfferModified, recapExcludedPowers, setRecapExcludedPowers } = state
-  const allModified = offersArray.filter(o => o.provider_id === filterProvider && isOfferModified(o))
-  if (allModified.length === 0) return null
+  const { offersArray, filterProvider, isOfferModified, editedOffers, newPowersData, newGroups, filterOfferType, existingPowers, recapExcludedPowers, setRecapExcludedPowers } = state
+  // Toutes les lignes à cocher du récapitulatif. Un doublon de la base, décoché d'office à l'ouverture, n'y
+  // revient pas : « Tout sélectionner » bloquerait l'envoi
+  const isExcludedDuplicate = (group: typeof newGroups[0], power: number, key: string) =>
+    recapExcludedPowers.has(key) &&
+    isGroupPowerInDb(existingPowers, group.name, group.offer_type || filterOfferType, power, group.validFrom, group.validTo)
+  const keys = [
+    ...offersArray.filter(o => o.provider_id === filterProvider && isOfferModified(o)).map(o => `modified-${o.id}`),
+    ...newPowersData.map((_, i) => `newpower-${i}`),
+    ...newGroups.flatMap((g, gi) => g.alreadyInDb || isBlankGroup(g) ? [] : g.powers.flatMap((p, pi) => {
+      const key = `group-${gi}-${pi}`
+      return isExcludedDuplicate(g, p.power, key) ? [] : [key]
+    })),
+  ]
+  if (keys.length === 0) return null
 
-  const allSelected = allModified.every(o => !recapExcludedPowers.has(`modified-${o.id}`))
-  const noneSelected = allModified.every(o => recapExcludedPowers.has(`modified-${o.id}`))
+  const excluded = effectiveExclusions(recapExcludedPowers, newPowersData, editedOffers)
+  const selectedCount = keys.filter(key => !excluded.has(key)).length
+  const allSelected = selectedCount === keys.length
+  const noneSelected = selectedCount === 0
 
   return (
     <div className="flex items-center gap-3 px-1">
@@ -270,21 +286,15 @@ function GlobalSelectAll({ state }: { state: AllOffersState }) {
         type="checkbox"
         checked={allSelected}
         ref={el => { if (el) el.indeterminate = !allSelected && !noneSelected }}
-        onChange={() => {
-          setRecapExcludedPowers(prev => {
-            const next = new Set(prev)
-            if (allSelected) {
-              allModified.forEach(o => next.add(`modified-${o.id}`))
-            } else {
-              allModified.forEach(o => next.delete(`modified-${o.id}`))
-            }
-            return next
-          })
-        }}
+        onChange={() => setRecapExcludedPowers(prev => {
+          const next = new Set(prev)
+          keys.forEach(key => allSelected ? next.add(key) : next.delete(key))
+          return next
+        })}
         className="w-4 h-4 rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500 cursor-pointer"
       />
       <span className="text-sm text-gray-700 dark:text-gray-300">
-        {allSelected ? 'Tout désélectionner' : noneSelected ? 'Tout sélectionner' : `${allModified.filter(o => !recapExcludedPowers.has(`modified-${o.id}`)).length}/${allModified.length} sélectionnés`}
+        {allSelected ? 'Tout désélectionner' : noneSelected ? 'Tout sélectionner' : `${selectedCount}/${keys.length} sélectionnés`}
       </span>
     </div>
   )
@@ -305,6 +315,10 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
     .sort((a, b) => (a.power_kva || 0) - (b.power_kva || 0))
 
   if (allRelevant.length === 0) return null
+
+  const excluded = effectiveExclusions(recapExcludedPowers, newPowersData, editedOffers)
+  const toggleOffers = (ids: string[], exclude: boolean) =>
+    setRecapExcludedPowers(prev => setOffersExcluded(prev, ids, exclude, newPowersData, editedOffers))
 
   // Regrouper par (clean name + offer_type)
   const groups: Record<string, typeof allRelevant> = {}
@@ -331,14 +345,17 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
         const fieldKeys = getFieldKeysForOfferType(groupType)
         const modifiedOffers = offers.filter(o => isOfferModified(o))
         const allUnchanged = modifiedOffers.length === 0
-        const selectedCount = modifiedOffers.filter(o => !recapExcludedPowers.has(`modified-${o.id}`)).length
+        const selectedCount = modifiedOffers.filter(o => !excluded.has(`modified-${o.id}`)).length
         const allSelected = selectedCount === modifiedOffers.length
         const noneSelected = selectedCount === 0
         // Grille remplacée par une grille importée plus récente : close à la veille (issue #145)
-        const closed = modifiedOffers.find(o => editedOffers[o.id]?.valid_to)
+        const closures = modifiedOffers.filter(o => editedOffers[o.id]?.valid_to)
+        const closed = closures.find(o => !excluded.has(`modified-${o.id}`))
+        const keptOpen = closures.filter(o => !o.valid_to && excluded.has(`modified-${o.id}`))
         const replacement = closed && newPowersData.find(p =>
           p.offer_type === groupType && p.valid_from && p.offer_name && getCleanOfferName(p.offer_name) === groupName
         )
+        const isLinked = !!closed && newPowersData.some(p => p.closures?.[closed.id] === editedOffers[closed.id].valid_to)
 
         return (
           <div key={groupKey} className={`rounded-lg border overflow-hidden ${allUnchanged ? 'bg-red-50 dark:bg-red-900/20 border-red-300 dark:border-red-700' : 'bg-gray-50 dark:bg-gray-900 border-gray-200 dark:border-gray-700'}`}>
@@ -362,6 +379,13 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
               <p className="px-4 py-2 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800">
                 {groupName} : grille{closed.valid_from ? ` du ${formatParisDay(closed.valid_from)}` : ''} clôturée au {formatParisDay(editedOffers[closed.id].valid_to)}
                 {replacement?.valid_from ? `, remplacée par la grille du ${formatParisDay(replacement.valid_from)}` : ''}
+                {isLinked && '. Les deux vont ensemble : décocher cette clôture décoche toute la nouvelle grille'}
+              </p>
+            )}
+            {keptOpen.length > 0 && (
+              <p className="px-4 py-2 text-xs text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/20 border-b border-blue-200 dark:border-blue-800">
+                {groupName} : clôture décochée, la grille{keptOpen[0].valid_from ? ` du ${formatParisDay(keptOpen[0].valid_from)}` : ''} reste en vigueur
+                {closed ? ` en ${keptOpen.map(o => `${o.power_kva} kVA`).join(', ')}` : ''}
               </p>
             )}
 
@@ -376,14 +400,7 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
                           type="checkbox"
                           checked={allSelected}
                           ref={el => { if (el) el.indeterminate = !allSelected && !noneSelected }}
-                          onChange={() => {
-                            setRecapExcludedPowers(prev => {
-                              const next = new Set(prev)
-                              if (allSelected) modifiedOffers.forEach(o => next.add(`modified-${o.id}`))
-                              else modifiedOffers.forEach(o => next.delete(`modified-${o.id}`))
-                              return next
-                            })
-                          }}
+                          onChange={() => toggleOffers(modifiedOffers.map(o => o.id), allSelected)}
                           className="w-3.5 h-3.5 rounded border-gray-300 dark:border-gray-600 text-primary-600 focus:ring-primary-500 cursor-pointer"
                         />
                       )}
@@ -405,17 +422,9 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
                       isModified={isOfferModified(offer)}
                       isUnchanged={!isOfferModified(offer) && unchangedOfferIds.has(offer.id)}
                       edited={editedOffers[offer.id] || {}}
-                      isExcluded={isOfferModified(offer) && recapExcludedPowers.has(`modified-${offer.id}`)}
+                      isExcluded={isOfferModified(offer) && excluded.has(`modified-${offer.id}`)}
                       hasUnchangedColumn={offers.some(o => unchangedOfferIds.has(o.id))}
-                      onToggle={() => {
-                        const key = `modified-${offer.id}`
-                        setRecapExcludedPowers(prev => {
-                          const next = new Set(prev)
-                          if (next.has(key)) next.delete(key)
-                          else next.add(key)
-                          return next
-                        })
-                      }}
+                      onToggle={() => toggleOffers([offer.id], !excluded.has(`modified-${offer.id}`))}
                     />
                   ))}
                 </tbody>
@@ -600,6 +609,7 @@ function NewGroupsSection({ state }: { state: AllOffersState }) {
   return (
     <>
       {newGroups.map((group, index) => {
+        if (isBlankGroup(group)) return null
         const groupType = group.offer_type || filterOfferType
         const fieldKeys = getFieldKeysForOfferType(groupType)
         const isAlreadyInDb = group.alreadyInDb === true
@@ -744,7 +754,7 @@ function NoModificationsWarning({ state }: { state: AllOffersState }) {
     powersToRemove.length > 0 ||
     providersToRemove.length > 0 ||
     deprecatedOffers.length > 0 ||
-    newGroups.length > 0 ||
+    newGroups.some(g => !isBlankGroup(g)) ||
     hasModifiedGroupNames
 
   if (hasAnyContent) return null
