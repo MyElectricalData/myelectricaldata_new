@@ -1,12 +1,7 @@
-"""MED-311, règles fournisseur des exports comparées à la page Euro.
-
-Garde-fous déjà verts : OHM (deux graphies), HC_HP, Tempo, Zen Flex et PDL sans offre.
-Dans la table, Octopus, LLUM, l'ancienne offre Enercoop HP/HC et la Base du fournisseur
-inconnu passent aussi, ainsi que les prix hors fériés EDF/Engie et Pointe Mobile.
-La carte Linky doit encore apprendre à chiffrer les offres saisonnières.
-"""
+"""MED-311 et MED-318, plages et prix exportés par Home Assistant comparés à la page Euro."""
 
 import json
+from collections import defaultdict
 from collections.abc import AsyncIterator, Iterable
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from pathlib import Path
@@ -14,7 +9,7 @@ from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, create_async_engine
 
 from src.config import settings
@@ -22,9 +17,8 @@ from src.models import PDL, Base, EnergyOffer, EnergyProvider, User
 from src.models.client_mode import ConsumptionData, DataGranularity, ProductionData
 from src.models.tempo_day import TempoColor, TempoDay
 from src.services import statistics
-from src.services.exporters import home_assistant, tariff, victoriametrics
+from src.services.exporters import home_assistant, mqtt, tariff, victoriametrics
 from src.services.exporters.home_assistant import HomeAssistantExporter
-from src.services.exporters.offer_rules import OfferRanges
 from src.services.statistics import StatisticsService
 
 PRM = "12345678901234"
@@ -34,9 +28,13 @@ EDF_HC = "EDF Zen Week-End HC/HP"
 NUIT = "Enercoop Nuit & Week-end"
 SAISONS = "Enercoop 2 saisons"
 OHM = "OHM Week-end"
+OCTOPUS = "Octopus Eco Fixe"
+OFFRES_HCHP = [nom for nom, o in TABLE["offers"].items() if o["offer_type"] != "BASE_WEEKEND"] + ["HC_HP"]
+PARIS = ZoneInfo("Europe/Paris")
 OFFRES = {
     **TABLE["offers"],
     "HC_HP": dict(provider="EDF", name="Tarif Bleu", offer_type="HC_HP", hc_price=0.16, hp_price=0.23),
+    "EJP": dict(provider="EDF", name="EJP", offer_type="EJP"),
     "Tempo": dict(provider="EDF", name="Tempo", offer_type="TEMPO"),
     "Zen Flex": dict(provider="EDF", name="Zen Week-End Option Flex", offer_type="SEASONAL"),
 }
@@ -93,7 +91,7 @@ async def installer(db: AsyncSession, offre: str, compteur: str = "22h-6h", *, c
 
 
 def figer(monkeypatch: pytest.MonkeyPatch, aujourd_hui: date) -> None:
-    instant = datetime.combine(aujourd_hui, time(12), ZoneInfo("Europe/Paris"))
+    instant = datetime.combine(aujourd_hui, time(12), PARIS)
 
     class DateFixe(date):
         @classmethod
@@ -105,7 +103,7 @@ def figer(monkeypatch: pytest.MonkeyPatch, aujourd_hui: date) -> None:
         def now(cls, tz: tzinfo | None = None) -> datetime:
             return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
 
-    for module in (home_assistant, statistics, victoriametrics):
+    for module in (home_assistant, mqtt, statistics, victoriametrics):
         monkeypatch.setattr(module, "date", DateFixe)
         monkeypatch.setattr(module, "datetime", Horloge)
 
@@ -133,7 +131,6 @@ def horaire(minute: int) -> str:
 
 
 def plages_du_jour(jour: date, profil: tariff.TariffProfile, plages: list[tuple[int, int]]) -> str:
-    plages = plages or tariff.DEFAULT_OFFPEAK_RANGES
     texte = []
     debut = None
     for minute in range(1440):
@@ -148,20 +145,69 @@ def plages_du_jour(jour: date, profil: tariff.TariffProfile, plages: list[tuple[
     return " ".join(texte)
 
 
-@pytest.mark.parametrize("offre", [nom for nom, o in TABLE["offers"].items() if o["offer_type"] != "BASE_WEEKEND"])
+def plages_page_euro(offre, compteur):
+    # Octopus suit les seules plages du compteur, comme HC_HP.
+    jours = TABLE["expected"][OCTOPUS if offre == "HC_HP" else offre][compteur]
+    # La courbe de 48 demi-heures ne décrit pas les dimanches de 23 ou 25 heures à Paris.
+    return {
+        date.fromisoformat(jour): plages
+        for jour, (plages, _, _) in jours.items()
+        if jour not in ("2026-03-29", "2026-10-25")
+    }
+
+
+async def courbe_demi_horaire(db, jours):
+    await db.execute(
+        insert(ConsumptionData.__table__),
+        [
+            dict(
+                usage_point_id=PRM,
+                date=jour,
+                granularity=DataGranularity.DETAILED,
+                interval_start=horaire(minute),
+                raw_data={"p": "PT30M"},
+                value=1000,
+            )
+            for jour in jours
+            for minute in range(0, 1440, 30)
+        ],
+    )
+
+
+def verifier_heures(plages, kwh):
+    """À 1 kW, chaque minute couverte par les plages de la page Euro vaut 1/60 kWh."""
+
+    def minutes(texte):
+        h, m = map(int, texte.split(":"))
+        return h * 60 + m
+
+    for jour, texte in plages.items():
+        intervalles = [tuple(map(minutes, plage.split("-"))) for plage in texte.split()]
+        for heure in range(24):
+            debut = heure * 60
+            hc = sum(max(0, min(fin, debut + 60) - max(borne, debut)) for borne, fin in intervalles) / 60
+            obtenu = tuple(kwh.get((jour, heure, tarif), 0) for tarif in ("hc", "hp"))
+            assert obtenu == pytest.approx((hc, 1 - hc), abs=0.0005), f"{jour} à {heure} h (HC, HP), plages {texte!r}"
+    assert all(jour in plages and tarif in ("hc", "hp") for jour, _, tarif in kwh)
+
+
+async def verifier_panneau(db, plages):
+    series = await HomeAssistantExporter({})._get_consumption_statistics_by_tariff(db, PRM)
+    kwh = defaultdict(float)
+    for tarif, points in series.items():
+        for point in points:
+            instant = datetime.fromisoformat(point["start"]).astimezone(PARIS)
+            kwh[instant.date(), instant.hour, tarif] += point["state"]
+    verifier_heures(plages, kwh)
+
+
+@pytest.mark.parametrize("offre", OFFRES_HCHP)
 @pytest.mark.parametrize("compteur", TABLE["meters"])
 async def test_plages_page_euro(db, offre, compteur):
     await installer(db, offre, compteur)
-    profil, plages, _ = await HomeAssistantExporter({})._get_pdl_contract_info(db, PRM)
-    if compteur == "mercredi coché creux, sans plage" and not isinstance(plages, OfferRanges):
-        pytest.skip("offre sans règle de fournisseur : les statistiques HA prennent encore 22h-6h, écart d'avant MED-311")
-    ecarts = []
-    for jour, (attendu, _, _) in TABLE["expected"][offre][compteur].items():
-        obtenu = plages_du_jour(date.fromisoformat(jour), profil, plages)
-        if obtenu != attendu:
-            ecarts.append(f"{jour} obtenu {obtenu!r}, attendu {attendu!r}")
-    if ecarts:
-        pytest.fail("\n".join(ecarts[:3]))
+    plages = plages_page_euro(offre, compteur)
+    await courbe_demi_horaire(db, plages)
+    await verifier_panneau(db, plages)
 
 
 @pytest.mark.parametrize("offre", TABLE["offers"])
@@ -217,7 +263,7 @@ async def test_capteurs_du_14_juillet(db, monkeypatch, publication, offre, atten
 
 @pytest.mark.parametrize("offre,attendu", [(EDF_HC, 3.36), (NUIT, 4.08), (SAISONS, 2.88)])
 async def test_capteur_jour_reduit_sans_courbe(db, monkeypatch, publication, offre, attendu):
-    """Relevé quotidien seul, un férié : 24 kWh au prix des heures creuses, la répartition horaire n'y change rien."""
+    """Un férié sans courbe donne 24 kWh au prix des heures creuses, quelle que soit la répartition horaire."""
     figer(monkeypatch, date(2026, 7, 15))
     await installer(db, offre)
     db.add(ConsumptionData(usage_point_id=PRM, date=date(2026, 7, 14), granularity=DataGranularity.DAILY, value=24000))
