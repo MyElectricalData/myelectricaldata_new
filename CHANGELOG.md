@@ -1,5 +1,34 @@
 # Changelog
 
+## [2.75.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.74.0...2.75.0) (2027-01-01)
+
+### Features
+
+* **ha:** MED-328 / signale les jours manquants du panneau Énergie ([1b1b478](https://github.com/MyElectricalData/myelectricaldata_new/commit/1b1b4784151db3dc92f0de05a70ead6bf58f6fc3))
+* **web:** MED-328 / affiche les jours manquants du panneau Énergie ([dcf78fd](https://github.com/MyElectricalData/myelectricaldata_new/commit/dcf78fd6457378f9b73d1f411de18317f2b8e3e9))
+
+### Bug Fixes
+
+* **api:** MED-331 / aucune adresse mail dans les journaux de la passerelle ([e7bfa20](https://github.com/MyElectricalData/myelectricaldata_new/commit/e7bfa20908d7032b44c6d561c482eb7166607871))
+* **api:** MED-331 / contenu reçu et erreurs HTTP hors des journaux ([97e2e5f](https://github.com/MyElectricalData/myelectricaldata_new/commit/97e2e5f226e84ef02b1a55b887a8cff1f1f72ff0))
+* **api:** MED-331 / saisies non reconnues hors des journaux (callback Enedis, lots, erreurs de mail) ([9aba1b2](https://github.com/MyElectricalData/myelectricaldata_new/commit/9aba1b2fed68b4b95cdbc6b37adb6f3d9d4dab57))
+* **api:** MED-331 / valeur refusée par asyncpg masquée dans les journaux ([31a7d93](https://github.com/MyElectricalData/myelectricaldata_new/commit/31a7d9324b61ccd8ffaded441d08b4479bad53c6))
+* **api:** MED-74 / ne ressert plus une liste d'offres d'époque inconnue ([6c6a967](https://github.com/MyElectricalData/myelectricaldata_new/commit/6c6a96777db365897c196a7a2519e01bbc8ec57b))
+* **client:** MED-330 / arrête la synchro d'un PDL partagé retiré en cours de route ([1c358ef](https://github.com/MyElectricalData/myelectricaldata_new/commit/1c358ef545f02e25086fee44bd5819853c013a01))
+* **client:** MED-330 / efface du constat des jours un PDL partagé retiré ([55a2f98](https://github.com/MyElectricalData/myelectricaldata_new/commit/55a2f98b5cfb7ab62be81ebfac6dc0cd9de2112f))
+* **client:** MED-330 / garde l'heure de reprise du quota quand le partage est retiré ([0c6880d](https://github.com/MyElectricalData/myelectricaldata_new/commit/0c6880db00a637416c00ab3e57dc7b3304bfd6f7))
+* **client:** MED-330 / n'écrit plus contrat, adresse et puissance max d'un partage retiré ([62495a6](https://github.com/MyElectricalData/myelectricaldata_new/commit/62495a67af8cb849795b40fdeb5ed8804b5aeba2))
+* **export:** MED-330 / arrête les lots restants d'un partage retiré pendant l'envoi ([225af4e](https://github.com/MyElectricalData/myelectricaldata_new/commit/225af4ed92d408a74ae995bd00de22843a88366e))
+* **export:** MED-330 / n'envoie plus à VictoriaMetrics un PDL partagé retiré pendant l'export ([b9ba03c](https://github.com/MyElectricalData/myelectricaldata_new/commit/b9ba03c9c34329b7e4d94f878268ddea22524dad))
+* **ha:** MED-328 / jours refusés par Home Assistant et pertes d'un import Complet ([f0b5b1e](https://github.com/MyElectricalData/myelectricaldata_new/commit/f0b5b1e87acbc2902126825797c422b1276f10d8))
+* **ha:** MED-328 / une vérification impossible ne cache plus l'alerte précédente ([0ea9161](https://github.com/MyElectricalData/myelectricaldata_new/commit/0ea9161fb54eb8a53424d91d97c18410070457d3))
+* **web:** MED-328 / relit le constat des jours manquants après un enregistrement ([efa4b28](https://github.com/MyElectricalData/myelectricaldata_new/commit/efa4b281a6d2f5f740f06f42f6c8e50b60adb294))
+
+### Performance
+
+* **api:** MED-74 / publie au retour de Valkey une écriture du catalogue manquée ([abb18bf](https://github.com/MyElectricalData/myelectricaldata_new/commit/abb18bfef4be8a22cd83692038d6c78438a1d082))
+* **api:** MED-74 / sert la liste des offres en gzip depuis un cache partagé ([01b3a5a](https://github.com/MyElectricalData/myelectricaldata_new/commit/01b3a5aed18c62ba01eff90039116f46962c92ed))
+
 ## [2.74.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.73.1...2.74.0) (2026-12-31)
 
 ### Features
