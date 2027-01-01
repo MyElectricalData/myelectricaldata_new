@@ -430,7 +430,7 @@ async def refresh_generation_forecast_cache(
     Permission requise : admin.generation_forecast.refresh
     """
     try:
-        logger.info(f"[GENERATION FORECAST] Refreshing cache (user: {current_user.email}, type: {production_type or 'ALL'}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
+        logger.info(f"[GENERATION FORECAST] Refreshing cache (user: {current_user.id}, type: {production_type or 'ALL'}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
 
         if settings.CLIENT_MODE:
             # Client mode: sync from gateway

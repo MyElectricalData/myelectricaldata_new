@@ -163,6 +163,8 @@ async def ouvrir_banc(url, monkeypatch):
     courriel_admin = "admin@example.test" if postgres else "local@localhost"
     monkeypatch.setattr(settings, "ADMIN_EMAILS", courriel_admin)
     monkeypatch.setattr(cache_service, "redis_client", FauxValkey())
+    # La liste des offres ouvre sa propre session (MED-74)
+    monkeypatch.setattr(energy_offers, "async_session_maker", sessions)
     for nom in ("send_contribution_notification", "send_batch_contribution_notification", "send_rejection_notification",
                 "send_batch_approval_notification", "send_batch_rejection_notification", "send_info_request_notification"):
         monkeypatch.setattr(energy_offers, nom, AsyncMock())

@@ -351,6 +351,8 @@ Les clés portent les dates demandées par le client : un client qui envoie des 
 
 Chaque vrai calcul laisse une ligne `[TEMPO] calcul (cache miss) …`, `[ZEN_FLEX] calcul (cache miss) …`, `[ECOWATT] calcul (cache miss) …` ou `[CONSUMPTION_FRANCE] calcul (cache miss) …`.
 
+`GET /energy/offers` sans `provider_id` (MED-74, clé `energy_offers:response:e<époque>:current` ou `…:history`, TTL de 300 s, `services/offer_list_cache.py`) suit le même modèle, avec une relecture exacte : une offre écrite doit se voir à l'appel suivant dans tous les process. L'époque partagée y est donc relue à **chaque** appel, et c'est un marqueur aléatoire plutôt qu'un compteur, pour qu'une clé perdue par Valkey (redémarrage, éviction) ne ramène pas une ancienne liste. L'invalidation suit le commit de chaque écriture du catalogue et supprime les deux listes de l'ancien marqueur. Si le marqueur ne peut pas être lu, la requête recalcule la liste sans utiliser Valkey. Une écriture faite pendant une panne de Valkey est publiée à la prochaine lecture du process qui l'a faite ; d'ici là, les autres peuvent servir l'ancienne liste, au plus 300 s. Chaque vrai calcul laisse une ligne `[OFFERS] calcul (cache miss) …`.
+
 #### Pool de connexions Valkey
 
 Le pool par défaut de redis-py 8.x est plafonné à 100 connexions et lève `MaxConnectionsError` au-delà : pendant une rafale de clients, chaque lecture en trop devenait un « cache miss » silencieux, donc un recalcul. Le cache utilise un pool **bloquant** (MED-164) : une commande attend une connexion libre au lieu d'échouer.

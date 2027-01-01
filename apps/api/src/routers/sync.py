@@ -9,8 +9,10 @@ from typing import Any
 
 import httpx
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ..models import PDL
 from ..models.database import get_db, async_session_maker
 from ..adapters.myelectricaldata import RateLimitExceededError, UsagePointsUnreadableError
 from ..services.sync import (
@@ -136,7 +138,9 @@ async def select_shared_pdl(
 
     async def run_sync() -> None:
         async with async_session_maker() as background_db:
-            await SyncService(background_db).sync_pdl(usage_point_id)
+            sync_service = SyncService(background_db)
+            sync_service.expected_shared = frozenset({usage_point_id})
+            await sync_service.sync_pdl(usage_point_id)
 
     background_tasks.add_task(run_sync)
     logger.info(f"[API] PDL partagé {usage_point_id} ajouté à la synchro")
@@ -220,12 +224,18 @@ async def trigger_sync_pdl(
         )
 
     logger.info(f"[API] Sync triggered for PDL {usage_point_id}")
+    # Un PDL partagé retiré avant la tâche de fond ne doit pas être synchronisé (MED-330)
+    shared = await db.scalar(
+        select(PDL.id).where(PDL.usage_point_id == usage_point_id, PDL.shared_owner_id.is_not(None))
+    )
 
     async def run_sync() -> None:
         # Create a NEW database session for background task
         # The request's session is closed when the HTTP response is sent
         async with async_session_maker() as background_db:
             sync_service = SyncService(background_db)
+            if shared is not None:
+                sync_service.expected_shared = frozenset({usage_point_id})
             await sync_service.sync_pdl(usage_point_id)
 
     background_tasks.add_task(run_sync)

@@ -20,6 +20,7 @@ def make_exporter(config: dict | None = None) -> HomeAssistantExporter:
     exporter.discovery_prefix = "homeassistant"
     # PDL avec consommation (#234) : la base de ces tests est un MagicMock, la lecture du drapeau est doublée
     exporter._pdls_without_consumption = AsyncMock(return_value=set())  # type: ignore[method-assign]
+    exporter._shared_pdls = AsyncMock(return_value=set())  # type: ignore[method-assign]  # MED-330
     return exporter
 
 
@@ -189,6 +190,7 @@ async def test_import_statistics_injects_both_external_and_entity_cost_stats() -
         patch.object(exporter, "_get_production_statistics", AsyncMock(return_value=[])),
         patch.object(exporter, "_import_stats_in_chunks", side_effect=fake_import_chunks),
         patch.object(exporter, "clear_statistics", AsyncMock(return_value={"success": True})),
+        patch.object(exporter, "_read_exported_days", AsyncMock(return_value={})),
     ):
         result = await exporter.import_statistics(MagicMock(), ["12345678901234"], clear_first=False)
 

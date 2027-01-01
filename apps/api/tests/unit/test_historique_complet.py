@@ -130,7 +130,7 @@ async def test_puissance_max_borne_la_passerelle_a_la_fenetre_du_journalier(serv
     ])
     service.save_max_power = AsyncMock()
 
-    data = await enedis_client._max_power_data(MagicMock(), PRM, ANCIEN.isoformat(), TODAY.isoformat(), use_cache=True)
+    data = await enedis_client._max_power_data(MagicMock(), MagicMock(), PRM, ANCIEN.isoformat(), TODAY.isoformat(), use_cache=True)
 
     assert _calls(adapter.get_consumption_max_power) == _expected(DAILY_WINDOW)
     assert data["grandeur"][0]["points"] == [{"v": "6100", "d": f"{ANCIEN.isoformat()} 18:42:00"}]

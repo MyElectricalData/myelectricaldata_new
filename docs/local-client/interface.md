@@ -121,6 +121,10 @@ Un compte admin de la passerelle voit, sous les cartes, le panneau **PDL partag�
 - Un PDL coché garde sa carte, avec le badge **Partagé** (info-bulle : e-mail du propriétaire), et son éventuelle liaison consommation / production est recopiée.
 - Un compte non admin ne voit pas le panneau (la passerelle répond 403 à `GET /admin/shared-pdls`, il se masque).
 - Décocher demande une confirmation, car la purge supprime aussi les mesures du PDL.
+- Décocher pendant une synchro ou un export arrête ce PDL : plus rien n'est enregistré ensuite, les autres PDL continuent.
+- Ce qui est déjà parti vers Home Assistant, MQTT, VictoriaMetrics ou InfluxDB n'est pas effacé par le client.
+- Des relevés d'un PDL retiré pendant sa synchro peuvent être restés en base avec une ancienne version. Pour les effacer,
+  cocher de nouveau ce PDL, puis le décocher.
 
 Détail du flux, du quota et de la purge : [Architecture, PDL partagés](architecture.md#pdl-partagés-avec-ladmin).
 

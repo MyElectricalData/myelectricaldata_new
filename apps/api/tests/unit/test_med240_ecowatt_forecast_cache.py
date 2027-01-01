@@ -93,7 +93,7 @@ def entrees(valkey):
 
 
 async def rafraichir(route):
-    resultat = await route(current_user=SimpleNamespace(email="admin@test"), db=object())
+    resultat = await route(current_user=SimpleNamespace(id="admin", email="admin@test"), db=object())
     assert resultat.success is True
 
 

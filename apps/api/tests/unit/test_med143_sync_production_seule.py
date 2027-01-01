@@ -27,7 +27,7 @@ PRODUCTION_STEPS = ("_sync_production_daily", "_sync_production_detail")
 def pdl_row(consumption: bool, production: bool, active: bool = True) -> SimpleNamespace:
     """PDL tel que le rend la base, avec les drapeaux demandés"""
     return SimpleNamespace(
-        usage_point_id=PRM, is_active=active, has_consumption=consumption, has_production=production
+        usage_point_id=PRM, is_active=active, shared_owner_id=None, has_consumption=consumption, has_production=production
     )
 
 
