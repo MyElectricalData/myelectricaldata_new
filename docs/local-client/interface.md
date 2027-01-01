@@ -110,6 +110,7 @@ La puissance et les heures creuses modifiées sur la carte du PDL sont enregistr
 - Relire le contrat Enedis depuis le site de la passerelle (bouton « Sync » du PDL) remplace votre saisie.
 - Avec une offre Tempo ou EDF Zen Flex, aucun message sur les heures creuses : celles de l'offre s'appliquent.
 - En **EJP** (offre choisie ou, sans offre, option du compteur), les heures creuses ne servent pas : les pages et les exports comptent des heures normales et des heures de pointe, de 7 h à 1 h les jours EJP publiés par EDF.
+- En **EJP**, le prix de l'offre choisie s'applique à tous les jours, y compris ceux d'avant sa grille (avant le 1er août 2026 pour la grille actuelle) : limite connue, l'EJP ne suit pas les grilles successives du Tarif Bleu.
 - Une valeur ancienne n'est jamais prise d'office pour une saisie : tant que vous ne choisissez pas, les exports ne changent pas. Seule une correction déjà datée par la passerelle est suivie dès la mise à jour du client.
 - Sans offre choisie, le coût de la carte Linky de Home Assistant utilise le Tarif Bleu qui correspond à la puissance de la carte du PDL, même quand les autres exports suivent celle d'Enedis. Choisissez votre offre pour lever l'écart.
 - Les heures déjà importées dans le panneau Énergie de Home Assistant gardent leur ancienne ventilation.
