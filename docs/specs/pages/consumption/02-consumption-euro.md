@@ -89,6 +89,9 @@ Calcul (`useConsumptionEuroCalcs`) :
 - Puissance souscrite
 - **Comparaison d'offres** : Possibilité de comparer avec une autre offre compatible
 - Tarif réglementé (MED-284) : la carte montre la grille en vigueur aujourd'hui et précise que les coûts suivent le prix de chaque jour
+- EJP (issue #299), limite connue : l'EJP n'est pas traité comme un tarif réglementé à grilles successives. Le prix de
+  l'offre choisie s'applique à tous les jours, y compris ceux d'avant sa grille (avant le 1er août 2026 pour la grille
+  actuelle)
 
 ### 4. Graphiques (`EuroYearlyChart`)
 

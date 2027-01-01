@@ -505,6 +505,9 @@ les capteurs de coût, les coûts de la carte Linky et les prix Tempo publiés.
   c'est la couleur du 31 juillet au prix du 1er août.
 - Un jour dont la grille manque au catalogue est compté au prix de l'offre sélectionnée.
 - Les offres de marché et les offres saisies à la main ne changent pas : leur prix vaut pour tous les jours.
+- **EJP** (limite connue) : bien que ce soit une option du Tarif Bleu, son prix ne suit pas les grilles successives.
+  Le prix de l'offre sélectionnée vaut pour tous les jours, y compris ceux d'avant sa grille (avant le 1er août 2026
+  pour la grille actuelle).
 - L'abonnement n'est pas exporté vers Home Assistant.
 
 **Coûts déjà importés.** L'import différentiel ne réécrit jamais une heure déjà présente : après la mise à jour, les
