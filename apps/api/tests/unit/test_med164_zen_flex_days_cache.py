@@ -66,7 +66,7 @@ def verifier_succes(reponse):
 
 
 async def rafraichir():
-    resultat = await zen_flex.refresh_zen_flex(current_user=SimpleNamespace(email="admin@test"), db=object())
+    resultat = await zen_flex.refresh_zen_flex(current_user=SimpleNamespace(id="admin", email="admin@test"), db=object())
     assert resultat.success is True
 
 

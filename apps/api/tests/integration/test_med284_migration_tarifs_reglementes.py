@@ -19,7 +19,7 @@ from sqlalchemy import Column, delete, insert, inspect, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from src.models import EnergyOffer, EnergyProvider, PDL, User
-from src.routers.energy_offers import list_offers
+from src.routers.energy_offers import read_offers
 from tests.unit.postgres_reel import postgres_url  # noqa: F401
 from tests.unit.test_med284_tarifs_reglementes_source import API, KWH, catalogue, chaine, source
 
@@ -225,7 +225,7 @@ async def test_une_grille_par_jour_a_midi_de_paris(base, avant):
 
 async def ids_visibles(base, historique):
     async with AsyncSession(base) as session:
-        reponse = await list_offers(provider_id=None, include_history=historique, db=session)
+        reponse = await read_offers(session, provider_id=None, include_history=historique)
         return {o["id"] for o in reponse.data}
 
 

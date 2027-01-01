@@ -257,7 +257,7 @@ async def test_max_power_servi_depuis_la_base_ne_sollicite_pas_la_passerelle(mon
     monkeypatch.setattr(enedis_client, "LocalDataService", lambda db: service)
     monkeypatch.setattr(enedis_client, "get_med_adapter", lambda: adapter)
 
-    data = await enedis_client._max_power_data(MagicMock(), PRM, "2026-09-30", "2026-10-01", use_cache=True)
+    data = await enedis_client._max_power_data(MagicMock(), MagicMock(), PRM, "2026-09-30", "2026-10-01", use_cache=True)
 
     adapter.get_consumption_max_power.assert_not_awaited()
     grandeur = data["grandeur"][0]
@@ -278,7 +278,9 @@ async def test_max_power_complete_les_jours_manquants_puis_relit_la_base(monkeyp
     monkeypatch.setattr(enedis_client, "get_med_adapter", lambda: adapter)
 
     monkeypatch.setattr(enedis_client, "get_activation_date", AsyncMock(return_value=None))
-    data = await enedis_client._max_power_data(MagicMock(), PRM, "2026-09-29", "2026-10-01", use_cache=True)
+    monkeypatch.setattr(enedis_client, "verify_pdl_ownership", AsyncMock(return_value=True))
+    db = MagicMock(commit=AsyncMock())
+    data = await enedis_client._max_power_data(db, MagicMock(), PRM, "2026-09-29", "2026-10-01", use_cache=True)
 
     adapter.get_consumption_max_power.assert_awaited_once_with(PRM, "2026-09-29", "2026-10-01")
     assert [r["value"] for r in service.save_max_power.await_args.args[0]] == [4680, 6510]

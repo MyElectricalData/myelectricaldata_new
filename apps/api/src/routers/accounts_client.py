@@ -88,7 +88,7 @@ async def auto_login(
         path="/",  # Cookie valid for all paths
     )
 
-    logger.info(f"[CLIENT_AUTH] Auto-login successful for {user.email}")
+    logger.info(f"[CLIENT_AUTH] Auto-login successful for {user.id}")
 
     return APIResponse(
         success=True,

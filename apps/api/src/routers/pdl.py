@@ -117,7 +117,7 @@ async def list_pdls(
     ✨ **Utilisez cet endpoint en premier** pour récupérer vos `usage_point_id`
     à utiliser dans les autres endpoints de l'API Enedis.
     """
-    logger.info(f"[PDL] list_pdls called for user: {current_user.email}")
+    logger.info(f"[PDL] list_pdls called for user: {current_user.id}")
     result = await db.execute(
         select(PDL)
         .where(PDL.user_id == current_user.id)

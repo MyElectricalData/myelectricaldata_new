@@ -127,9 +127,32 @@ class BaseExporter(ABC):
         """
         pass
 
+    async def _shared_pdls(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
+        """PDL partagés (MED-112) parmi usage_point_ids : retirés, leurs données sont purgées (MED-330)"""
+        if not usage_point_ids:
+            return set()
+        from ...models.pdl import PDL
+
+        result = await db.execute(
+            select(PDL.usage_point_id).where(PDL.usage_point_id.in_(usage_point_ids), PDL.shared_owner_id.is_not(None))
+        )
+        return set(result.scalars().all())
+
     async def _pdls_without_consumption(self, db: AsyncSession, usage_point_ids: list[str]) -> set[str]:
         """PDL production seule parmi usage_point_ids : cf. pdls_without_consumption"""
         return await pdls_without_consumption(db, usage_point_ids)
+
+    async def _removed_shares(self, db: AsyncSession, shared: set[str]) -> set[str]:
+        """PDL de `shared` (partagés au début du passage) absents de la base : retirés et purgés entre-temps (MED-330)
+
+        Un PDL du compte peut n'avoir aucune ligne locale (#234) : il n'est jamais dans `shared`, donc jamais écarté.
+        """
+        if not shared:
+            return set()
+        from ...models.pdl import PDL
+
+        result = await db.execute(select(PDL.usage_point_id).where(PDL.usage_point_id.in_(shared)))
+        return shared - set(result.scalars().all())
 
     async def _get_pdl_contract_info(
         self, db: AsyncSession, pdl: str

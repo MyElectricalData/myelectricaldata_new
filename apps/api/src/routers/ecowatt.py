@@ -350,7 +350,7 @@ async def refresh_ecowatt_cache(
                     )
 
         # Perform refresh
-        logger.info(f"[ECOWATT] Refreshing cache (user: {current_user.email}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
+        logger.info(f"[ECOWATT] Refreshing cache (user: {current_user.id}, mode: {'CLIENT' if settings.CLIENT_MODE else 'SERVER'})")
 
         if settings.CLIENT_MODE:
             # Client mode: sync from gateway

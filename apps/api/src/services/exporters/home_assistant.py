@@ -37,8 +37,10 @@ import logging
 import re
 import ssl
 from collections import defaultdict
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import asdict, replace
 from datetime import UTC, date, datetime, time, timedelta
+from functools import partial
 from typing import Any, NamedTuple
 from zoneinfo import ZoneInfo
 
@@ -61,6 +63,7 @@ from ..regulated_tariff import (
 from .analysis_period import analysis_previous_window, analysis_year_window, load_analysis_period
 from .base import BaseExporter
 from .ejp_rule import EjpRanges, is_ejp
+from .missing_days import DayReport, LocalDays, classify_days, read_base_days, read_local_days, report_messages
 from .offer_rules import (
     OfferRanges,
     OfferRule,
@@ -458,6 +461,100 @@ async def close_series_change(db: AsyncSession, config: Any, usage_point_id: str
     return remaining
 
 
+def energy_target(config: dict[str, Any]) -> tuple[str, str]:
+    """Où l'import Énergie écrit : l'adresse de Home Assistant et le préfixe des séries"""
+    return (config.get("ha_url") or "").rstrip("/"), config.get("statistic_id_prefix", "myelectricaldata")
+
+
+def has_missing_days(config: dict[str, Any] | None) -> bool:
+    """Le dernier import Énergie a-t-il signalé des jours manquants ou un import Complet nécessaire ? (MED-328)
+
+    Lu dans le constat gardé, pas dans le résultat du passage : un export MQTT seul ne doit pas repasser l'export en
+    succès complet. Sans objet quand le panneau Énergie est désactivé ou n'a plus d'adresse : aucun import ne
+    remplacerait plus ce constat.
+    """
+    config = config or {}
+    imported = config.get("energy_enabled", True) and config.get("ha_url") and config.get("ha_token")
+    return bool(imported and (config.get("day_report") or {}).get("warnings"))
+
+
+def _without_pdls(report: dict[str, Any], pdls: Collection[str]) -> dict[str, Any]:
+    """Constat sans les messages qui citent un de ces PDL ; les messages généraux restent"""
+    kept = {
+        key: [message for message in report.get(key) or [] if not any(pdl in message for pdl in pdls)]
+        for key in ("warnings", "notices")
+    }
+    return {**report, **kept}
+
+
+def _set_day_report(config: Any, report: dict[str, Any]) -> None:
+    """Pose le constat, ou le retire s'il est vide ; le statut du dernier export suit, sauf s'il porte une erreur"""
+    updated = {key: value for key, value in (config.config or {}).items() if key != "day_report"}
+    if report["warnings"] or report["notices"]:
+        updated["day_report"] = report
+    config.config = updated
+    if config.last_export_status in ("success", "partial") and not config.last_export_error:
+        config.last_export_status = "partial" if has_missing_days(updated) else "success"
+
+
+async def store_day_report(db: AsyncSession, config: Any, result: dict[str, Any] | None) -> None:
+    """Garde le constat des jours d'un import Énergie réussi dans config.config, à la place du précédent (MED-328)
+
+    Un export planifié ne laisse ses avertissements que dans les logs : la page Home Assistant affiche ce constat.
+    Import absent ou en échec : l'ancien reste. Plus rien à signaler : la clé disparaît. Même règle de relecture que
+    store_series_changes. Le statut du dernier export suit, sauf s'il porte une erreur : après un import Complet lancé
+    seul, la page ne doit plus annoncer un export incomplet.
+    """
+    if not result or not result.get("success") or "day_report" not in result:
+        return
+    report = {"at": datetime.now(UTC).isoformat(), **result["day_report"]}
+    async with _series_changes_lock:
+        await db.refresh(config)
+        # Partage retiré après le calcul du constat : ses messages ne reviennent pas derrière la purge (MED-330)
+        if shared := set(result.get("shared_pdls") or ()):
+            from ...models.pdl import PDL
+
+            present = await db.execute(select(PDL.usage_point_id).where(PDL.usage_point_id.in_(shared)))
+            report = _without_pdls(report, shared - set(present.scalars()))
+        _set_day_report(config, report)
+        await db.commit()
+
+
+async def forget_pdls(db: AsyncSession, pdls: Collection[str]) -> None:
+    """Retire des configurations Home Assistant ce qui cite des PDL partagés purgés (MED-330)
+
+    Constat des jours (MED-328) et changements de séries (MED-293). À appeler APRÈS le commit de la purge : attendre ce
+    verrou avec une écriture en cours bloquerait SQLite contre l'écrivain qui le tient (MED-194). Committe.
+    """
+    if not pdls:
+        return
+    from ...models.client_mode import ExportConfig, ExportType
+
+    async with _series_changes_lock:
+        query = select(ExportConfig).where(ExportConfig.export_type == ExportType.HOME_ASSISTANT)
+        for config in (await db.execute(query.execution_options(populate_existing=True))).scalars().all():
+            current = config.config or {}
+            changes = current.get("series_changes") or {}
+            if any(pdl in changes for pdl in pdls):
+                kept = {pdl: text for pdl, text in changes.items() if pdl not in pdls}
+                config.config = {**current, "series_changes": kept}
+            report = current.get("day_report")
+            if report and (cleaned := _without_pdls(report, pdls)) != report:
+                _set_day_report(config, cleaned)
+        await db.commit()
+
+
+async def store_next_energy_export(db: AsyncSession, config: Any, at: datetime) -> None:
+    """Pose l'échéance Énergie sur la configuration RELUE (cf. store_series_changes)
+
+    La réécrire depuis la copie d'avant l'export rétablirait le constat d'un PDL purgé entre-temps (MED-330).
+    """
+    async with _series_changes_lock:
+        await db.refresh(config)
+        config.config = {**(config.config or {}), "next_energy_export_at": at.isoformat()}
+        await db.commit()
+
+
 class _ExportRecord(NamedTuple):
     """Relevé retenu pour l'export Energy Dashboard, jour par jour (MED-277)
 
@@ -491,6 +588,17 @@ class HomeAssistantExporter(BaseExporter):
     # Version de Home Assistant, lue dans le message auth_ok à chaque connexion WebSocket
     # (None tant qu'aucune connexion n'a eu lieu : traitée comme une version récente)
     _ha_version: str | None = None
+    # Remis à neuf à chaque import, absents avant (cf. _warn et _note_accepted_days) : avertissements du résultat, et jours
+    # des lots acceptés par Home Assistant, par statistique
+    _export_warnings: list[str]
+    _accepted_days: dict[str, set[date]]
+    # Home Assistant a-t-il des séries de PDL absents de cet export ? Un import Complet les effacerait aussi
+    _foreign_series: bool = False
+    # Plus grosse réponse acceptée (défaut de websockets : 1 Mio). Trois ans d'heures Tempo d'un PDL pèsent 1,5 Mo
+    # (mesuré, MED-328) et l'historique de Home Assistant n'a pas de limite de durée
+    _WS_MAX_SIZE: int = 64 * 1024 * 1024
+    # Délai maximal de chaque lecture de l'historique pour le contrôle des jours (0,05 s par PDL mesuré sur 3 ans)
+    _HISTORY_TIMEOUT_S: int = 60
     # Délai maximal de la poignée de main WebSocket du test de connexion (MED-169)
     _WS_TEST_TIMEOUT_S: float = 30
     # Les deux suivants sont remplacés par un nouveau dict avant toute écriture, jamais modifiés au niveau de la classe.
@@ -501,6 +609,8 @@ class HomeAssistantExporter(BaseExporter):
     # Changements de séries à annoncer dès que HA accepte une heure (cf. _confirm_series_change) :
     # préfixe des nouvelles séries -> (PDL, message)
     _pending_series_changes: dict[str, tuple[str, str]] = {}
+    # PDL partagé en cours d'import (MED-330) : rend son numéro s'il vient d'être retiré ; None = PDL du compte
+    _share_gone: Callable[[], Awaitable[set[str]]] | None = None
 
     def _validate_config(self) -> None:
         """Validate Home Assistant configuration
@@ -3907,6 +4017,7 @@ class HomeAssistantExporter(BaseExporter):
             ping_timeout=None,
             close_timeout=30,
             open_timeout=30,
+            max_size=self._WS_MAX_SIZE,
         )
 
     async def _ws_send_and_receive(
@@ -4047,6 +4158,10 @@ class HomeAssistantExporter(BaseExporter):
         except ValueError:
             return None
 
+    async def _share_removed(self) -> bool:
+        """Le PDL partagé en cours d'import vient-il d'être retiré (MED-330) ? Ses lots restants ne partent plus."""
+        return self._share_gone is not None and bool(await self._share_gone())
+
     async def _import_stats_in_chunks(
         self,
         ws: websockets.WebSocketClientProtocol,
@@ -4078,6 +4193,8 @@ class HomeAssistantExporter(BaseExporter):
 
         # Si stats est vide, envoyer quand même pour créer l'entité dans HA
         if not stats:
+            if await self._share_removed():
+                return 0, msg_id, errors
             response = await self._ws_send_and_receive(
                 ws,
                 {
@@ -4104,6 +4221,9 @@ class HomeAssistantExporter(BaseExporter):
 
         # Split stats into chunks
         for i in range(0, len(stats), chunk_size):
+            if await self._share_removed():
+                logger.info(f"[HA-WS] {metadata.get('statistic_id')} : partage retiré, suite non envoyée")
+                break
             chunk = stats[i:i + chunk_size]
 
             response = await self._ws_send_and_receive(
@@ -4120,6 +4240,7 @@ class HomeAssistantExporter(BaseExporter):
             if response.get("success", True):
                 total_imported += len(chunk)
                 self._confirm_series_change(metadata["statistic_id"])
+                self._note_accepted_days(metadata["statistic_id"], chunk)
                 logger.info(
                     f"[HA-WS] Imported chunk {i//chunk_size + 1}: "
                     f"{len(chunk)} stats for {metadata.get('statistic_id')}"
@@ -5049,6 +5170,257 @@ class HomeAssistantExporter(BaseExporter):
             datetime.fromisoformat(oldest) if oldest else None,
         )
 
+    async def _read_exported_days(self, usage_point_ids: list[str]) -> dict[str, set[date]] | None:
+        """Jours (Paris) déjà présents dans chaque série de consommation et de production, None si illisibles (MED-328)
+
+        À appeler AVANT l'effacement d'un import complet : les anciennes versions de Home Assistant effacent en
+        arrière-plan, une lecture faite juste après y verrait encore l'ancien historique (cf. _forget_cleared).
+        Lecture par heure, sur tout l'historique : par jour, Home Assistant découperait selon SON fuseau et
+        pourrait cacher un trou d'un jour. Une requête par PDL, pour borner la taille des réponses.
+        """
+        prefix = self.config.get("statistic_id_prefix", "myelectricaldata")
+        tz_paris = ZoneInfo("Europe/Paris")
+        try:
+            async with asyncio.timeout(self._HISTORY_TIMEOUT_S):
+                listing = await self.list_statistics(prefix)
+        except TimeoutError:
+            logger.warning("[HA-WS] Séries de Home Assistant illisibles pour le contrôle des jours : délai dépassé")
+            return None
+        if not listing.get("success"):
+            return None
+        self._foreign_series = any(
+            stat_id.startswith((f"{prefix}:consumption_", f"{prefix}:production_"))
+            and not self._statistic_belongs_to(prefix, stat_id, usage_point_ids)
+            for stat_id in listing.get("statistic_ids", [])
+        )
+        ids_by_pdl = {
+            pdl: [
+                stat_id
+                for stat_id in listing.get("statistic_ids", [])
+                if stat_id.startswith(f"{prefix}:consumption_{pdl}_") or stat_id == f"{prefix}:production_{pdl}"
+            ]
+            for pdl in usage_point_ids
+        }
+        ids_by_pdl = {pdl: ids for pdl, ids in ids_by_pdl.items() if ids}
+        exported: dict[str, set[date]] = {}
+        if not ids_by_pdl:
+            return exported
+        try:
+            async with self._ws_connect() as ws:
+                # open_timeout ne couvre que l'ouverture : un serveur muet retiendrait l'import
+                async with asyncio.timeout(self._WS_TEST_TIMEOUT_S):
+                    await ws.recv()  # auth_required
+                    await ws.send(json.dumps({"type": "auth", "access_token": self.config.get("ha_token")}))
+                    if json.loads(await ws.recv()).get("type") != "auth_ok":
+                        return None
+                for msg_id, ids in enumerate(ids_by_pdl.values(), start=1):
+                    response = await self._ws_send_and_receive(
+                        ws,
+                        {
+                            "type": "recorder/statistics_during_period",
+                            "start_time": datetime(2010, 1, 1, tzinfo=tz_paris).isoformat(),
+                            "statistic_ids": ids,
+                            "period": "hour",
+                            "types": ["state"],
+                        },
+                        msg_id=msg_id,
+                        timeout=self._HISTORY_TIMEOUT_S,
+                    )
+                    if not response.get("success", True):
+                        logger.warning(f"[HA-WS] Historique illisible pour le contrôle des jours : {response.get('error')}")
+                        return None
+                    for stat_id, rows in (response.get("result") or {}).items():
+                        starts = (self._parse_ha_timestamp(row.get("start"), tz_paris) for row in rows)
+                        exported[stat_id] = {start.astimezone(tz_paris).date() for start in starts if start}
+        except Exception as e:
+            logger.warning(f"[HA-WS] Historique illisible pour le contrôle des jours : {e}")
+            return None
+        return exported
+
+    async def _read_local_days(self, db: AsyncSession, pdl: str, has_consumption: bool) -> dict[str, LocalDays] | None:
+        """Jours en base d'un PDL (cf. read_local_days), None si illisibles : le PDL est signalé, l'import continue"""
+        try:
+            return await read_local_days(db, pdl, has_consumption=has_consumption)
+        except Exception as e:
+            logger.warning(f"[HA-WS] {pdl} : jours en base illisibles : {e}")
+            return None
+
+    @staticmethod
+    def _forget_cleared(exported: dict[str, set[date]] | None, clear_result: dict[str, Any]) -> None:
+        """Retire les séries que Home Assistant vient d'effacer ; un effacement refusé ne retire rien"""
+        for stat_id in clear_result.get("statistic_ids") or () if clear_result.get("success") else ():
+            if exported:
+                exported.pop(stat_id, None)
+
+    def _note_accepted_days(self, statistic_id: str, stats: list[dict[str, Any]]) -> None:
+        """Jours d'un lot accepté par Home Assistant, qui l'écrit en différé : le relire aussitôt les manquerait"""
+        accepted = getattr(self, "_accepted_days", None)
+        if accepted is not None:
+            accepted.setdefault(statistic_id, set()).update(self._days_of(stats))
+
+    @staticmethod
+    def _days_of(stats: Iterable[dict[str, Any]]) -> set[date]:
+        """Jours d'une série produite par l'exporteur (`start` à l'heure de Paris)"""
+        return {date.fromisoformat(day) for day in {stat["start"][:10] for stat in stats}}
+
+    async def _full_import_consumption_days(self, db: AsyncSession, pdl: str) -> set[date]:
+        """Jours de consommation qu'un import Complet écrirait
+
+        Relus depuis le début : un trou du calendrier arrête l'export pour tous les jours qui le suivent.
+        """
+        # Relecture de contrôle : ses avertissements de calendrier sont ceux de l'import, déjà donnés
+        warnings, self._export_warnings = self._export_warnings, []
+        try:
+            hours = await self._get_consumption_statistics_by_tariff(db, pdl)
+        finally:
+            self._export_warnings = warnings
+        return {day for stats in hours.values() for day in self._days_of(stats)}
+
+    async def _report_days(
+        self,
+        db: AsyncSession,
+        results: dict[str, Any],
+        exported: dict[str, set[date]] | None,
+        checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]],
+        shared: set[str],
+    ) -> None:
+        """Complète le résultat d'un import avec les jours qui manquent dans Home Assistant (MED-328)
+
+        Dernier geste d'un import déjà écrit : un contrôle en échec est signalé, il ne fait pas échouer l'import.
+        """
+        # Liste (le résultat part en JSON) des partagés du début : store_day_report en a besoin (MED-330)
+        results["shared_pdls"] = sorted(shared)
+        try:
+            await self._fill_day_report(db, results, exported, checks, shared)
+        except Exception as e:
+            logger.exception("[HA-WS] Contrôle des jours manquants en échec")
+            message = f"Vérification des jours manquants impossible : {e}"
+            self._warn(message)
+            results.update(incomplete=True, notices=[], day_report={"warnings": [message], "notices": []})
+
+    def _days_in_ha(self, exported: dict[str, set[date]], data_type: str, pdl: str) -> set[date]:
+        """Jours d'un PDL dans Home Assistant après l'import, toutes séries confondues"""
+        series = f"{self.config.get('statistic_id_prefix', 'myelectricaldata')}:{data_type}_{pdl}"
+        return {
+            day
+            for source in (exported, self._accepted_days)
+            for stat_id, stat_days in source.items()
+            if stat_id == series or stat_id.startswith(f"{series}_")
+            for day in stat_days
+        }
+
+    async def _fill_day_report(
+        self,
+        db: AsyncSession,
+        results: dict[str, Any],
+        exported: dict[str, set[date]] | None,
+        checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]],
+        shared: set[str],
+    ) -> None:
+        """Écrit le constat des jours dans le résultat de l'import
+
+        `missing_days` (dates par PDL et type), `notices`, `incomplete` et `day_report`, le constat à garder pour la page.
+        Jamais dans `errors` : l'import a réussi.
+
+        Ce qui n'a pas pu être vérifié est un avertissement et rend l'import incomplet : le constat remplace le précédent,
+        une alerte encore vraie disparaîtrait sinon derrière un succès.
+
+        `checks` : par PDL, (jours en base, jours produits par l'import, date depuis laquelle la base a été relue).
+        `shared` : PDL partagés au début de l'import, écartés du constat s'ils ont été retirés depuis.
+        """
+        from ...models.client_mode import ProductionData
+
+        today = self._now().date()
+        unverified: list[str] = []
+        if exported is None:
+            unverified.append(
+                "Vérification de l'historique de Home Assistant impossible : les jours présents en base mais absents du "
+                "panneau Énergie n'ont pas pu être recherchés"
+            )
+        reports: dict[str, dict[str, DayReport]] = {}
+        # Jours d'avant la relecture supposés exportables, faute d'absent : à recalculer avant de conseiller un Complet
+        assumed: dict[str, tuple[LocalDays, set[date]]] = {}
+        for pdl, (local_days, produced, since) in checks.items():
+            if local_days is None:
+                unverified.append(f"{pdl} : vérification des jours manquants impossible, base locale illisible")
+                continue
+            reports[pdl] = {}
+            for data_type, days in local_days.items():
+                in_ha = None if exported is None else self._days_in_ha(exported, data_type, pdl)
+                producible = days.base
+                if data_type == "consumption":
+                    producible = produced
+                    if since is not None:
+                        # Un Différentiel ne calcule que les heures depuis `since`
+                        older = {day for day in days.base if day < since.date()}
+                        if in_ha is None or older <= in_ha:
+                            producible = produced | older
+                            if in_ha is not None:
+                                assumed[pdl] = (days, in_ha)
+                        else:
+                            producible = await self._full_import_consumption_days(db, pdl)
+                reports[pdl][data_type] = classify_days(
+                    today=today, base_days=days.base, producible_days=producible,
+                    empty_days=days.confirmed_empty, ha_days=in_ha, sent_since=since.date() if since else None,
+                )
+
+        # Un Complet va être conseillé : compter tout ce qu'il effacerait sans pouvoir le réécrire
+        lost_production = 0
+        if exported is not None and any(r.full_import for by_type in reports.values() for r in by_type.values()):
+            for pdl, (days, in_ha) in assumed.items():
+                reports[pdl]["consumption"] = classify_days(
+                    today=today, base_days=days.base,
+                    producible_days=await self._full_import_consumption_days(db, pdl),
+                    empty_days=days.confirmed_empty, ha_days=in_ha,
+                )
+            for pdl, by_type in reports.items():
+                # Production d'un PDL qui n'en a plus : pas contrôlée, mais effacée comme les autres
+                if "production" not in by_type and (old := self._days_in_ha(exported, "production", pdl)):
+                    lost_production += len(old - await read_base_days(db, pdl, ProductionData))
+
+        # Partage retiré pendant l'import ou ce contrôle : sa base est purgée, ses jours non envoyés ne manquent pas
+        # (MED-330). Écarté ici, après les relectures, et avant de compter ce qu'un Complet effacerait
+        for pdl in await self._removed_shares(db, shared):
+            reports.pop(pdl, None)
+
+        # Un Complet épargnerait l'historique de ces PDL sans rien y écrire (calendrier tarifaire incomplet, cf.
+        # _pdls_without_calendar) : ni à conseiller, ni à compter dans ce qu'il effacerait (MED-322)
+        for pdl in await self._pdls_without_calendar(db, list(reports)):
+            if report := reports[pdl].get("consumption"):
+                reports[pdl]["consumption"] = replace(
+                    report,
+                    full_import=(),
+                    withheld=tuple(sorted({*report.withheld, *report.full_import})),
+                    erased_by_full_import=(),
+                )
+
+        total_erased = lost_production + sum(
+            len(r.erased_by_full_import) for by_type in reports.values() for r in by_type.values()
+        )
+        warnings: list[str] = [*unverified]
+        notices: list[str] = []
+        for pdl, by_type in reports.items():
+            for data_type, report in by_type.items():
+                found = report_messages(
+                    pdl, data_type, report, total_erased - len(report.erased_by_full_import), self._foreign_series
+                )
+                warnings += found[0]
+                notices += found[1]
+        for message in warnings:
+            self._warn(message)
+        for message in notices:
+            logger.info(f"[HA-WS] {message}")
+        results["missing_days"] = {
+            pdl: {
+                data_type: {key: [day.isoformat() for day in days] for key, days in asdict(report).items()}
+                for data_type, report in by_type.items()
+            }
+            for pdl, by_type in reports.items()
+        }
+        results["notices"] = notices
+        results["incomplete"] = bool(warnings)
+        results["day_report"] = {"warnings": warnings, "notices": notices}
+
     async def import_statistics(
         self,
         db: AsyncSession,
@@ -5105,6 +5477,9 @@ class HomeAssistantExporter(BaseExporter):
         preserved: set[str] = set()
         # PDL dont l'import complet change les séries, lus avant l'effacement : cf. _warn_series_change
         replaced: set[str] = set()
+        # Jours déjà dans Home Assistant, lus avant l'effacement : cf. _report_days
+        exported_days = await self._read_exported_days(usage_point_ids)
+        day_checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]] = {}
 
         # Optionally clear existing statistics (disabled for incremental mode)
         if clear_first and not incremental:
@@ -5113,12 +5488,14 @@ class HomeAssistantExporter(BaseExporter):
             clear_result = await self._clear_for_full_import(no_consumption | preserved)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
+            self._forget_cleared(exported_days, clear_result)
 
         token = self.config.get("ha_token")
 
-        self._export_warnings: list[str] = []
+        self._export_warnings = []
         self._series_changes: dict[str, str] = {}
         self._pending_series_changes = {}
+        self._accepted_days = {}
         results = {
             "consumption": 0,
             "production": 0,
@@ -5165,7 +5542,9 @@ class HomeAssistantExporter(BaseExporter):
                 # Import statistics for each PDL
                 mode_str = "incremental" if incremental else "full"
                 logger.info(f"[HA-WS] Processing {len(usage_point_ids)} PDLs ({mode_str} mode): {usage_point_ids}")
+                shared = await self._shared_pdls(db, usage_point_ids)
                 for pdl in usage_point_ids:
+                    self._share_gone = partial(self._removed_shares, db, {pdl}) if pdl in shared else None
                     (
                         init_consumption, init_cost, init_production, last_consumption, last_cost, last_production
                     ) = self._extract_per_pdl_state(prefix, pdl, last_sums_raw, last_dates_raw)
@@ -5187,12 +5566,16 @@ class HomeAssistantExporter(BaseExporter):
 
                     # Get consumption data by tariff
                     logger.info(f"[HA-WS] Getting consumption data for PDL {pdl}" + (f" (since {pdl_since})" if pdl_since else ""))
+                    # Jours en base lus AVANT les heures : un relevé arrivé entre les deux ne passe pas pour retenu
+                    local_days = await self._read_local_days(db, pdl, has_consumption)
                     # Consumption read WITHOUT filter: the cost series has its own resume point
                     consumption_hours = (
                         await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since) if has_consumption else {}
                     )
                     if pdl in preserved:
                         consumption_hours = self._without_preserved(pdl, consumption_hours)
+                    produced_days = {day for stats in consumption_hours.values() for day in self._days_of(stats)}
+                    day_checks[pdl] = (local_days, produced_days, pdl_since)
                     moved_hours = self._hours_in_other_period(pdl, "consumption", last_consumption, consumption_hours)
                     consumption_by_tariff = {
                         tag: self._continue_series(
@@ -5304,6 +5687,7 @@ class HomeAssistantExporter(BaseExporter):
                         logger.debug(f"[HA-WS] Imported {imported} production stats for {pdl}")
 
                 logger.info(f"[HA-WS] Import completed: {results['consumption']} consumption, {results['cost']} cost, {results['production']} production")
+                await self._report_days(db, results, exported_days, day_checks, shared)
 
                 return {
                     "success": True,
@@ -5404,6 +5788,9 @@ class HomeAssistantExporter(BaseExporter):
         preserved: set[str] = set()
         # PDL dont l'import complet change les séries, lus avant l'effacement : cf. _warn_series_change
         replaced: set[str] = set()
+        # Jours déjà dans Home Assistant, lus avant l'effacement : cf. _report_days
+        exported_days = await self._read_exported_days(usage_point_ids)
+        day_checks: dict[str, tuple[dict[str, LocalDays] | None, set[date], datetime | None]] = {}
 
         # Step 1: Clear si demandé (disabled for incremental mode)
         if clear_first and not incremental:
@@ -5413,6 +5800,7 @@ class HomeAssistantExporter(BaseExporter):
             clear_result = await self._clear_for_full_import(no_consumption | preserved)
             if not clear_result.get("success"):
                 logger.warning(f"[HA-WS] Failed to clear statistics: {clear_result.get('message')}")
+            self._forget_cleared(exported_days, clear_result)
         elif incremental:
             await emit_progress(current_step, total_steps, f"Mode incrémental: import depuis {since_date.date() if since_date else 'N/A'}...")
         current_step += 1
@@ -5422,6 +5810,7 @@ class HomeAssistantExporter(BaseExporter):
         self._export_warnings = []
         self._series_changes = {}
         self._pending_series_changes = {}
+        self._accepted_days = {}
         results: dict[str, Any] = {
             "consumption": 0,
             "production": 0,
@@ -5467,7 +5856,9 @@ class HomeAssistantExporter(BaseExporter):
                     **ZEN_FLEX_SERIES,
                 }
 
+                shared = await self._shared_pdls(db, usage_point_ids)
                 for pdl_idx, pdl in enumerate(usage_point_ids):
+                    self._share_gone = partial(self._removed_shares, db, {pdl}) if pdl in shared else None
                     (
                         init_consumption, init_cost, init_production, last_consumption, last_cost, last_production
                     ) = self._extract_per_pdl_state(prefix, pdl, last_sums_raw, last_dates_raw)
@@ -5507,12 +5898,16 @@ class HomeAssistantExporter(BaseExporter):
                         f"PDL {pdl_idx + 1}/{num_pdls}: Lecture consommation...",
                         results["consumption"], results["cost"], results["production"]
                     )
+                    # Jours en base lus AVANT les heures : un relevé arrivé entre les deux ne passe pas pour retenu
+                    local_days = await self._read_local_days(db, pdl, has_consumption)
                     # Consumption read WITHOUT filter: the cost series has its own resume point
                     consumption_hours = (
                         await self._get_consumption_statistics_by_tariff(db, pdl, pdl_since) if has_consumption else {}
                     )
                     if pdl in preserved:
                         consumption_hours = self._without_preserved(pdl, consumption_hours)
+                    produced_days = {day for stats in consumption_hours.values() for day in self._days_of(stats)}
+                    day_checks[pdl] = (local_days, produced_days, pdl_since)
                     moved_hours = self._hours_in_other_period(pdl, "consumption", last_consumption, consumption_hours)
                     consumption_by_tariff = {
                         tag: self._continue_series(
@@ -5648,6 +6043,7 @@ class HomeAssistantExporter(BaseExporter):
                     current_step += 1
 
                 logger.info(f"[HA-WS] Import completed: {results['consumption']} consumption, {results['cost']} cost, {results['production']} production")
+                await self._report_days(db, results, exported_days, day_checks, shared)
 
                 return {
                     "success": True,

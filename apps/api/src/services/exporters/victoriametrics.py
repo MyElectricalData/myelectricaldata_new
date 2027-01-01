@@ -24,7 +24,8 @@ import hashlib
 import json
 import logging
 import math
-from collections.abc import AsyncIterator, Collection
+from collections import Counter
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from itertools import groupby
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Any, Optional
@@ -484,20 +485,25 @@ class VictoriaMetricsExporter(BaseExporter):
         # PDL production seule : ni consommation brute, ni stats ni Tempo de consommation (#234, MED-173)
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
+        # Lines, counts and series kept per PDL until the sending
+        shared = await self._shared_pdls(db, usage_point_ids)
+        blocks: dict[str, tuple[list[str], Counter[str], list[str]]] = {}
+
         # Per-PDL exports
         for pdl in usage_point_ids:
+            pdl_lines, counts, pdl_series = blocks[pdl] = ([], Counter(), [])
             with_consumption = pdl not in no_consumption
 
             # Raw data: an error here holds the cursor back (its records would be skipped for good)
             for series in self._raw_series(pdl, with_consumption_data and with_consumption,
                                            with_production_data, with_detailed):
-                enabled_series.append(series)
+                pdl_series.append(series)
                 _, direction, granularity = series.split(":")
                 since = cursor if series in known_series else None
                 try:
                     async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, since=since):
-                        lines.extend(chunk)
-                        results[direction] += len(chunk)
+                        pdl_lines.extend(chunk)
+                        counts[direction] += len(chunk)
                 except Exception as e:
                     raw_ok = False
                     logger.error(f"[VM] Raw {series} export failed: {e}")
@@ -509,7 +515,7 @@ class VictoriaMetricsExporter(BaseExporter):
                     tariff = await self._hchp_tariff(db, pdl)
                     if tariff:
                         key = f"{pdl}:hchp:{hchp_fingerprint(*tariff)}"
-                        enabled_series.append(key)
+                        pdl_series.append(key)
                         known = key in known_series or known_before_offer_rules(export_state, known_series, pdl, tariff[1])
                         since = cursor if known else None
                         # Days missing from the EJP calendar at a previous pass: every unsent slot, once they are known
@@ -518,14 +524,14 @@ class VictoriaMetricsExporter(BaseExporter):
                         ready = {day: unsent for day, unsent in pending.items() if day not in waiting}
                         for start, end, unsent in _day_runs(ready):
                             async for chunk in self._iter_hchp_lines(db, pdl, *tariff, since=unsent, start=start, end=end):
-                                lines.extend(chunk)
-                                results["hchp"] += len(chunk)
+                                pdl_lines.extend(chunk)
+                                counts["hchp"] += len(chunk)
                         skipped: set[date] = set()
                         async for chunk in self._iter_hchp_lines(
                             db, pdl, *tariff, since=since, exclude=pending, skipped=skipped
                         ):
-                            lines.extend(chunk)
-                            results["hchp"] += len(chunk)
+                            pdl_lines.extend(chunk)
+                            counts["hchp"] += len(chunk)
                         waiting.update(dict.fromkeys(skipped, since))
                         if waiting:
                             ejp_pending[pdl] = {
@@ -554,25 +560,41 @@ class VictoriaMetricsExporter(BaseExporter):
                     stats_lines = await self._build_stats_lines(stats, pdl, now_ns, directions, year_window)
                     if with_consumption:
                         stats_lines += await self._build_hchp_stats_lines(db, pdl, now_ns)
-                    lines.extend(stats_lines)
-                    results["stats"] += len(stats_lines)
+                    pdl_lines.extend(stats_lines)
+                    counts["stats"] += len(stats_lines)
 
                 # Tempo consumption by color
                 if self.export_tempo_enabled and with_consumption:
                     tempo_consumption_lines = await self._build_tempo_consumption_lines(
                         stats, pdl, now_ns, year_window
                     )
-                    lines.extend(tempo_consumption_lines)
-                    results["tempo"] += len(tempo_consumption_lines)
+                    pdl_lines.extend(tempo_consumption_lines)
+                    counts["tempo"] += len(tempo_consumption_lines)
 
             except Exception as e:
                 logger.error(f"[VM] Export failed for PDL {pdl}: {e}")
                 results["errors"].append(f"{pdl}: {str(e)}")
 
+        # Everything leaves at the end of the pass: nothing of a shared PDL removed (and purged) meanwhile (MED-330)
+        try:
+            removed = await self._removed_shares(db, shared)
+        except Exception as e:
+            removed, raw_ok = shared, False
+            logger.error(f"[VM] Shared PDLs not checked before sending, left out of this pass: {e}")
+            results["errors"].append(f"shared: {str(e)}")
+        for pdl, (pdl_lines, counts, pdl_series) in blocks.items():
+            if pdl in removed:
+                logger.info(f"[VM] {pdl}: shared PDL removed during the export, {len(pdl_lines)} metrics not sent")
+                continue
+            lines.extend(pdl_lines)
+            enabled_series.extend(pdl_series)
+            for key, count in counts.items():
+                results[key] += count
+
         # Send everything through one HTTP client, in batches of BATCH_SIZE lines
         if lines:
             try:
-                await self._send_lines(lines)
+                await self._send_lines(lines, **self._drop_between_batches(db, shared, lines, removed))
                 results["batches"] = math.ceil(len(lines) / BATCH_SIZE)
                 logger.info(f"[VM] Sent {len(lines)} metrics in {results['batches']} batch(es)")
             except Exception as e:
@@ -583,11 +605,14 @@ class VictoriaMetricsExporter(BaseExporter):
         if raw_ok:
             results["export_state"] = {
                 "cursor": (started_at - CURSOR_MARGIN).isoformat(),
-                "series": sorted(enabled_series),
+                # A share removed during the sending leaves the cursor too, as one removed before it
+                "series": sorted(series for series in enabled_series if series.split(":")[0] not in removed),
                 OFFER_RULES_KEY: True,
                 EJP_RULE_KEY: True,
-                **({EJP_PENDING_KEY: ejp_pending} if ejp_pending else {}),
             }
+            # Nothing to catch up for a share removed: it leaves with its series
+            if pending_days := {pdl: days for pdl, days in ejp_pending.items() if pdl not in removed}:
+                results["export_state"][EJP_PENDING_KEY] = pending_days
 
         logger.info(
             f"[VM] Full export completed: raw consumption={results['consumption']} "
@@ -621,7 +646,11 @@ class VictoriaMetricsExporter(BaseExporter):
         lines: list[str] = []
         no_consumption = await self._pdls_without_consumption(db, usage_point_ids)
 
+        shared = await self._shared_pdls(db, usage_point_ids)
+        blocks: dict[str, tuple[list[str], Counter[str]]] = {}
+
         for pdl in usage_point_ids:
+            pdl_lines, counts = blocks[pdl] = ([], Counter())
             raw_series = [] if hchp_only else self._raw_series(
                 pdl, export_consumption and pdl not in no_consumption, export_production, export_detailed
             )
@@ -629,8 +658,8 @@ class VictoriaMetricsExporter(BaseExporter):
                 _, direction, granularity = series.split(":")
                 try:
                     async for chunk in self._iter_raw_lines(db, pdl, direction, granularity, start=start, end=end):
-                        lines.extend(chunk)
-                        results[direction] += len(chunk)
+                        pdl_lines.extend(chunk)
+                        counts[direction] += len(chunk)
                 except Exception as e:
                     logger.error(f"[VM] Backfill {series} failed: {e}")
                     results["errors"].append(f"{series}: {str(e)}")
@@ -642,8 +671,8 @@ class VictoriaMetricsExporter(BaseExporter):
                     if tariff:
                         skipped: set[date] = set()
                         async for chunk in self._iter_hchp_lines(db, pdl, *tariff, start=start, end=end, skipped=skipped):
-                            lines.extend(chunk)
-                            results["hchp"] += len(chunk)
+                            pdl_lines.extend(chunk)
+                            counts["hchp"] += len(chunk)
                         if skipped:
                             message = (
                                 f"{pdl} : heures normales et de pointe non envoyées pour {len(skipped)} jour(s) absent(s) du "
@@ -656,9 +685,24 @@ class VictoriaMetricsExporter(BaseExporter):
                     logger.error(f"[VM] Backfill HC/HP failed for {pdl}: {e}")
                     results["errors"].append(f"{pdl}:hchp: {str(e)}")
 
+        # Same rule as run_full_export: nothing of a shared PDL removed meanwhile (MED-330)
+        try:
+            removed = await self._removed_shares(db, shared)
+        except Exception as e:
+            removed = shared
+            logger.error(f"[VM] Shared PDLs not checked before sending, left out of this backfill: {e}")
+            results["errors"].append(f"shared: {str(e)}")
+        for pdl, (pdl_lines, counts) in blocks.items():
+            if pdl in removed:
+                logger.info(f"[VM] {pdl}: shared PDL removed during the backfill, {len(pdl_lines)} metrics not sent")
+                continue
+            lines.extend(pdl_lines)
+            for key, count in counts.items():
+                results[key] += count
+
         if lines:
             try:
-                await self._send_lines(lines)
+                await self._send_lines(lines, **self._drop_between_batches(db, shared, lines, removed))
                 results["batches"] = math.ceil(len(lines) / BATCH_SIZE)
             except Exception as e:
                 logger.error(f"[VM] Backfill send failed: {e}")
@@ -695,24 +739,54 @@ class VictoriaMetricsExporter(BaseExporter):
             return None
         return analysis_year_window(period, date.today())
 
-    async def _send_lines(self, lines: list[str]) -> None:
+    def _drop_between_batches(
+        self, db: AsyncSession, shared: set[str], lines: list[str], removed: set[str]
+    ) -> dict[str, Any]:
+        """Extra argument of _send_lines for a pass holding shared PDLs (MED-330), nothing without one
+
+        A share removed (and purged) while the batches leave loses its lines not sent yet; its PDL joins `removed`.
+        `lines` is shortened in place: what the caller counts afterwards is what left.
+        """
+        if not shared:
+            return {}
+
+        async def drop(sent: int) -> None:
+            gone = await self._removed_shares(db, shared - removed)
+            if not gone:
+                return
+            removed.update(gone)
+            tags = [f"usage_point_id={pdl}" for pdl in gone]
+            before = len(lines)
+            lines[sent:] = [line for line in lines[sent:] if not any(tag in line for tag in tags)]
+            logger.info(f"[VM] Shared PDL removed during the sending, {before - len(lines)} metrics not sent")
+
+        return {"before_batch": drop}
+
+    async def _send_lines(self, lines: list[str], before_batch: Callable[[int], Awaitable[None]] | None = None) -> None:
         """Send lines in batches of BATCH_SIZE through ONE HTTP client, pausing between batches (MED-233)
 
         BATCH_SIZE follows the InfluxDB recommendation (5000 lines per write); the pause spares the target
         during a first pass that sends years of curve. The first refused batch raises: the rest is not sent.
+        before_batch(number of lines sent) runs after each pause and may shorten what is left of `lines`.
         """
         async with httpx.AsyncClient(timeout=30.0) as client:
-            for i in range(0, len(lines), BATCH_SIZE):
-                if i:
+            sent = 0
+            while sent < len(lines):
+                if sent:
                     await _sleep(BATCH_PAUSE_SECONDS)
+                    if before_batch:
+                        await before_batch(sent)
+                        if sent >= len(lines):
+                            break
                 response = await client.post(
                     f"{self.url}/write",
                     params={"db": self.database},
-                    content="\n".join(lines[i : i + BATCH_SIZE]),
+                    content="\n".join(lines[sent : sent + BATCH_SIZE]),
                     headers={"Content-Type": "text/plain"},
                     auth=self._get_auth(),
                 )
                 response.raise_for_status()
+                sent += BATCH_SIZE
 
     # =========================================================================
     # DATA LINES BUILDERS

@@ -412,7 +412,7 @@ async def sync_admin_users(db: AsyncSession) -> None:
         logger.info(f"[SEED] Syncing admin role for {len(admin_emails)} configured admin(s)...")
 
         updated_count = 0
-        for email in admin_emails:
+        for rank, email in enumerate(admin_emails, 1):
             # Find user by email (case-insensitive)
             result = await db.execute(
                 select(User).where(User.email.ilike(email))
@@ -420,7 +420,7 @@ async def sync_admin_users(db: AsyncSession) -> None:
             user = result.scalar_one_or_none()
 
             if not user:
-                logger.debug(f"[SEED] Admin user not found (not yet registered): {email}")
+                logger.debug(f"[SEED] Admin user not found (not yet registered): entry {rank} of ADMIN_EMAILS")
                 continue
 
             # Check if user needs update
@@ -434,7 +434,7 @@ async def sync_admin_users(db: AsyncSession) -> None:
 
             if needs_update:
                 updated_count += 1
-                logger.info(f"[SEED] Admin role assigned to: {user.email}")  # type: ignore[attr-defined]
+                logger.info(f"[SEED] Admin role assigned to: {user.id}")  # type: ignore[attr-defined]
 
         if updated_count > 0:
             await db.commit()

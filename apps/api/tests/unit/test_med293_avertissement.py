@@ -16,6 +16,7 @@ from src.services.exporters import home_assistant
 from src.services.exporters.home_assistant import HomeAssistantExporter
 
 from .med293_support import DAYS, PARIS, PRM, Client, client_local as client_local, couleur, releves
+from .med328_support import hors_jours
 from .test_med293_reprise_ha import Import, Recorder, importer as importer
 
 
@@ -95,7 +96,7 @@ async def test_import_complet_avertit_une_fois(client: Client, importer: Import,
     await releves(client.db, DAYS[0], range(12, 24), quotidien=False)
     resultat = await importer(base_a_midi, False)
     assert set(resultat["series_changes"]) == {PRM}
-    assert resultat["warnings"] == list(resultat["series_changes"].values())
+    assert hors_jours(resultat) == list(resultat["series_changes"].values())
     assert not heures(base_a_midi, "base")
     assert (await importer(base_a_midi, False))["series_changes"] == {}
 
