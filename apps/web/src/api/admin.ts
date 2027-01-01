@@ -1,5 +1,5 @@
 import { apiClient } from './client'
-import type { AdminUserCreate } from '@/types/api'
+import type { AdminPasswordLink, AdminUserCreate } from '@/types/api'
 
 export const adminApi = {
   listUsers: async () => {
@@ -11,7 +11,7 @@ export const adminApi = {
   },
 
   createUser: async (data: AdminUserCreate) => {
-    return apiClient.post('admin/users', data)
+    return apiClient.post<AdminPasswordLink>('admin/users', data)
   },
 
   toggleUserStatus: async (userId: string) => {
@@ -23,7 +23,7 @@ export const adminApi = {
   },
 
   resetUserPassword: async (userId: string) => {
-    return apiClient.post(`admin/users/${userId}/reset-password`)
+    return apiClient.post<AdminPasswordLink>(`admin/users/${userId}/reset-password`)
   },
 
   resetUserQuota: async (userId: string) => {
