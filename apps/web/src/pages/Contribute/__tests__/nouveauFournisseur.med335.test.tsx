@@ -154,6 +154,22 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, %s', zone =
     verifierSaisie()
   })
 
+  it('conserve le prix saisi pendant la création par le modérateur', async () => {
+    await preparer(true)
+    let repondre = () => {}
+    api.createProvider.mockImplementation(() => new Promise(resolve => {
+      repondre = () => resolve({ success: true, data: nouveau })
+    }))
+    await ouvrir(false)
+    fireEvent.change(screen.getByPlaceholderText(/OHM Energie/), { target: { value: 'Soleil' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Créer le fournisseur' }))
+    act(() => etat.setEditedOffers(prix))
+    await act(async () => { repondre() })
+    await stabiliser()
+    expect(screen.queryByPlaceholderText(/OHM Energie/)).not.toBeInTheDocument()
+    verifierSaisie()
+  })
+
   it('sélectionne le fournisseur créé en l’absence de modifications', async () => {
     await preparer(true)
     await ouvrir(false)

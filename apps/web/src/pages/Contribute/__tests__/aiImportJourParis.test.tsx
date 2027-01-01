@@ -109,7 +109,7 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, import et e
       expect.soft(c.contribution_type).toBe('UPDATE_OFFER')
       expect.soft(c.pricing_data?.base_price).toBe(0.28)
       expect.soft(c.pricing_data).not.toHaveProperty('valid_to')
-      const jour = new Date(c.valid_from).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
+      const jour = new Date(c.valid_from ?? '').toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
       expect.soft(jour).toBe('2026-08-01')
     }
   })
@@ -157,7 +157,7 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, import et e
     expect(état.totalModificationsCount).toBe(0)
   })
 
-  it.each(['01/08/2026', '2026-02-31', 'YYYY-MM-DD', 20260801])('refuse la date %j au lieu de la remplacer par le jour courant', async date => {
+  it.each(['01/08/2026', '2026-02-31', 'YYYY-MM-DD', '2026-09-01xxx', '2026-07-31T22:00:00', 20260801])('refuse la date %j au lieu de la remplacer par le jour courant', async date => {
     const { result } = await monter()
     act(() => result.current.ai.setAiJsonInput(JSON.stringify(grille(date as string))))
     await act(async () => { await result.current.ai.importAIJson() })
@@ -165,6 +165,89 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, import et e
       success: false, message: expect.stringContaining('"valid_from" illisible'),
     })
     expect(result.current.state.totalModificationsCount).toBe(0)
+  })
+
+  it.each([
+    { cas: 'une fin avant le début', dates: { valid_from: '2026-09-01', valid_until: '2026-08-31' } },
+    { cas: 'une fin sans début', dates: { valid_from: undefined, valid_until: '2026-08-31' } },
+  ])('refuse $cas', async ({ dates }) => {
+    const { result } = await monter()
+    const données = grille('2026-08-01')
+    Object.assign(données.offers[0], dates)
+    act(() => result.current.ai.setAiJsonInput(JSON.stringify(données)))
+    await act(async () => { await result.current.ai.importAIJson() })
+    expect(result.current.ai.aiImportResult).toMatchObject({
+      success: false, message: expect.stringContaining('"valid_from" doit précéder "valid_until"'),
+    })
+    expect(result.current.state.totalModificationsCount).toBe(0)
+  })
+
+  it('traite une grille close sans « deprecated » comme historique, sans toucher à la grille ouverte', async () => {
+    const { importer, envoyer } = await monter()
+    const données = grille('2026-03-16', { prix: 0.2, valid_until: '2026-07-31' })
+    Object.assign(données.offers[0], { deprecated: false })
+    const état = await importer(données)
+    expect.soft(état.editedOffers).toEqual({})
+    expect(await envoyer()).toMatchObject(puissances.map(power_kva => ({
+      contribution_type: 'NEW_OFFER', power_kva, valid_from: '2026-03-16', pricing_data: { valid_to: '2026-07-31' },
+    })))
+  })
+
+  describe('offres aux noms voisins', () => {
+    const plus: EnergyOffer = { ...offres[1], id: 'p6', name: 'Flex Plus', subscription_price: 18 }
+
+    it('réimporte l’export de Flex et Flex Plus sans rien modifier', async () => {
+      const { exporter, importer } = await monter([offres[1], plus])
+      const état = await importer(exporter([offres[1], plus], 'EDF'))
+      expect.soft(état.editedOffers).toEqual({})
+      expect(état.unchangedOfferIds).toEqual(new Set(['f6', 'p6']))
+    })
+
+    it('ajoute Flex Plus sans écraser Flex, cité dans le même fichier', async () => {
+      const { exporter, importer } = await monter([offres[1]])
+      const état = await importer(exporter([offres[1], plus], 'EDF'))
+      expect.soft(état.editedOffers).toEqual({})
+      expect(état.newPowersData).toMatchObject([{ power: 6, offer_name: 'Flex Plus' }])
+    })
+
+    it('ne choisit pas entre deux noms approchants', async () => {
+      const { importer } = await monter([{ ...offres[1], name: 'Flex Vert' }, plus])
+      const état = await importer(grille('2026-08-01', { prix: 0.28, variantes: [6] }))
+      expect.soft(état.editedOffers).toEqual({})
+      expect(état.newPowersData).toHaveLength(1)
+    })
+
+    it('accepte toujours un nom approchant unique', async () => {
+      const { importer } = await monter([plus])
+      const état = await importer(grille('2026-08-01', { prix: 0.28, variantes: [6] }))
+      expect(Object.keys(état.editedOffers)).toEqual(['p6'])
+    })
+  })
+
+  describe('second import', () => {
+    it('retire les prix du premier quand la grille redevient celle de la base', async () => {
+      const { importer } = await monter()
+      await importer(grille('2026-08-01', { prix: 0.28 }))
+      const état = await importer(grille('2026-08-01'))
+      expect.soft(état.editedOffers).toEqual({})
+      expect(état.totalModificationsCount).toBe(0)
+    })
+
+    it('garde un prix corrigé à la main depuis le premier', async () => {
+      const { result, importer } = await monter()
+      await importer(grille('2026-08-01', { prix: 0.28 }))
+      act(() => result.current.state.setEditedOffers(e => ({ ...e, f6: { ...e.f6, base_price: '0.29' } })))
+      const état = await importer(grille('2026-08-01'))
+      expect(état.editedOffers).toEqual({ f6: { base_price: '0.29' } })
+    })
+  })
+
+  it('clôt une grille sans date de début sans lui en inventer une', async () => {
+    const { importer, envoyer } = await monter([{ ...offres[1], valid_from: undefined }])
+    await importer(grille('2026-08-01', { variantes: [6] }))
+    const clôture = (await envoyer()).find(c => c.contribution_type === 'UPDATE_OFFER')
+    expect.soft(clôture).toMatchObject({ existing_offer_id: 'f6', pricing_data: { valid_to: '2026-07-31' } })
+    expect(clôture?.valid_from).toBeUndefined()
   })
 
   it('réimporte son export sans modification, clôture ni ajout', async () => {

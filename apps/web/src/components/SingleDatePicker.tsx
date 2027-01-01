@@ -3,6 +3,7 @@ import { format, parseISO } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { DayPicker } from 'react-day-picker'
 import { Calendar } from 'lucide-react'
+import { parisToday } from '@/utils/offerDates'
 import 'react-day-picker/style.css'
 
 // Locale française avec mois en majuscule
@@ -75,7 +76,8 @@ export function SingleDatePicker({
   }
 
   // Date max par défaut : aujourd'hui + 1 an
-  const defaultMaxDate = new Date()
+  const today = parseISO(parisToday())
+  const defaultMaxDate = new Date(today)
   defaultMaxDate.setFullYear(defaultMaxDate.getFullYear() + 1)
 
   const pickerStyles = `
@@ -262,6 +264,7 @@ export function SingleDatePicker({
             <div className="single-date-picker-container">
               <DayPicker
                 mode="single"
+                today={today}
                 captionLayout="dropdown"
                 startMonth={minDate ? parseISO(minDate) : new Date(2020, 0)}
                 endMonth={maxDate ? parseISO(maxDate) : defaultMaxDate}
@@ -272,7 +275,7 @@ export function SingleDatePicker({
                   ...(minDate ? [{ before: parseISO(minDate) }] : []),
                   ...(maxDate ? [{ after: parseISO(maxDate) }] : [])
                 ]}
-                defaultMonth={value ? parseISO(value) : new Date()}
+                defaultMonth={value ? parseISO(value) : today}
               />
             </div>
           </div>

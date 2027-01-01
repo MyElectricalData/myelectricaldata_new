@@ -151,7 +151,7 @@ export interface ContributionData {
   source_read_on?: string // OPTIONAL: Jour de lecture de la fiche (AAAA-MM-JJ)
   source_sha256?: string // OPTIONAL: Empreinte SHA-256 du fichier lu, avec sa date
   offer_url?: string // OPTIONAL: Page de l'offre, si elle n'est pas la fiche
-  valid_from: string // REQUIRED: Date de mise en service de l'offre (ISO format)
+  valid_from?: string // Date de mise en service (ISO) ; absente d'une mise à jour, l'API garde celle de l'offre
 }
 
 export interface ContributionMessage {

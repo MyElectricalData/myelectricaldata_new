@@ -3,7 +3,7 @@
 // Modérateur : création directe (POST /energy/providers, droit offers.edit).
 // Contributeur : contribution NEW_PROVIDER « fournisseur seul », validée par un modérateur (issue #162).
 
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Building2, Plus, Send, X } from 'lucide-react'
 import { energyApi } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
@@ -39,6 +39,9 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
   // Un 403 sur la création directe fait passer le formulaire en proposition, comme pour un contributeur
   const [directForbidden, setDirectForbidden] = useState(false)
   const canCreateDirectly = isPrivilegedUser && !directForbidden
+  // Lue après la réponse du serveur : les offres restent modifiables pendant la création
+  const hasModificationsRef = useRef(hasAnyModifications)
+  useEffect(() => { hasModificationsRef.current = hasAnyModifications }, [hasAnyModifications])
 
   const reset = () => {
     setIsAddingProvider(false)
@@ -59,11 +62,12 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
         website: newProviderWebsite.trim() || undefined,
       })
       if (response.success && response.data) {
-        toast.success(`Fournisseur "${newProviderName.trim()}" créé${hasAnyModifications ? ' : sélectionnez-le après avoir soumis vos modifications en cours' : ''}`)
+        const keepSelection = hasModificationsRef.current
+        toast.success(`Fournisseur "${newProviderName.trim()}" créé${keepSelection ? ' : sélectionnez-le après avoir soumis vos modifications en cours' : ''}`)
         queryClient.invalidateQueries({ queryKey: ['energy-providers'] })
         reset()
         // Changer de fournisseur effacerait la saisie en cours
-        if (!hasAnyModifications) setFilterProvider(response.data.id)
+        if (!keepSelection) setFilterProvider(response.data.id)
       } else {
         toast.error(response.error?.message || 'Erreur lors de la création')
       }

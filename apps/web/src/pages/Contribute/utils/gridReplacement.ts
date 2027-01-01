@@ -8,6 +8,25 @@ import type { EnergyOffer } from '@/api/energy'
 import { parisDay } from '@/utils/offerDates'
 import { getCleanOfferName } from './offerPricing'
 
+const nameKey = (name: string) => getCleanOfferName(name).toLowerCase()
+
+/**
+ * Offres que désigne un nom importé. Le nom exact prime ; à défaut, un nom approchant (l'un contient l'autre)
+ * vaut s'il est seul et si le fichier ne le cite pas lui-même : « Flex Plus » n'écrase pas « Flex » quand les deux
+ * sont importés.
+ */
+export function findOffersByName(offers: EnergyOffer[], offerName: string, fileNames: string[]): EnergyOffer[] {
+  const name = nameKey(offerName)
+  const exact = offers.filter(o => nameKey(o.name) === name)
+  if (exact.length > 0) return exact
+  const cited = new Set(fileNames.map(nameKey))
+  const near = offers.filter(o => {
+    const key = nameKey(o.name)
+    return !cited.has(key) && (key.includes(name) || name.includes(key))
+  })
+  return new Set(near.map(o => nameKey(o.name))).size === 1 ? near : []
+}
+
 /** Veille du jour de Paris d'une date ('YYYY-MM-DD' ou instant ISO), au format 'YYYY-MM-DD'. */
 export function dayBefore(date: string): string {
   // Calcul en UTC : ni fuseau du navigateur, ni changement d'heure

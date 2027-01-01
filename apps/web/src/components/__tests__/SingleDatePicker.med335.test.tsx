@@ -19,6 +19,12 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, %s', zone =
     expect(screen.getByRole('button')).toHaveTextContent('samedi 1 août 2026')
   })
 
+  it('marque le jour courant de Paris et ouvre sur son mois', () => {
+    render(<SingleDatePicker value="" onChange={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button'))
+    expect(document.querySelector('[data-today]')).toHaveAttribute('data-day', '2026-09-01')
+  })
+
   it('renvoie le jour choisi dans le calendrier', () => {
     const onChange = vi.fn()
     render(<SingleDatePicker value="2026-08-15" onChange={onChange} />)

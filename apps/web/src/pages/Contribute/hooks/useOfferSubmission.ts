@@ -120,7 +120,8 @@ export function useOfferSubmission(state: AllOffersState) {
             power_kva: powerKva,
             pricing_data: pricingData,
             price_sheet_url: priceSheetUrl,
-            valid_from: (isValidFromChanged ? edited.valid_from : offer.valid_from) || parisToday(),
+            // Sans date en base, n'en envoyer aucune : l'API garde alors le début tel quel
+            valid_from: (isValidFromChanged ? edited.valid_from : offer.valid_from) || undefined,
           })
         }
       }

@@ -75,6 +75,14 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, contributio
     }])
   })
 
+  it('rend les instants d’origine si les dates reviennent au jour affiché', async () => {
+    const { modifier, envoyer } = await monter(close)
+    modifier({ base_price: '0.28', valid_from: '2026-08-01', valid_to: '2026-08-31' })
+    const [contribution] = await envoyer()
+    expect.soft(contribution.valid_from).toBe('2026-07-31T22:00:00+00:00')
+    expect(contribution.pricing_data).not.toHaveProperty('valid_to')
+  })
+
   it.each([
     { offre: ouverte, champ: 'valid_from', jour: '2026-08-01' },
     { offre: close, champ: 'valid_to', jour: '2026-08-31' },
@@ -104,7 +112,7 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, contributio
     expect.soft(contributions).toMatchObject([{
       contribution_type: 'UPDATE_OFFER', existing_offer_id: 'o6', pricing_data: { valid_to: '2026-09-14' },
     }])
-    const jour = new Date(contributions[0].valid_from).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
+    const jour = new Date(contributions[0].valid_from ?? '').toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' })
     expect(jour).toBe('2026-08-01')
   })
 

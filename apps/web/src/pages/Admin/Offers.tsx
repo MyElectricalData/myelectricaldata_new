@@ -454,7 +454,12 @@ export default function Offers() {
 
   const handleSaveEdit = () => {
     if (!editingOffer) return
-    updateMutation.mutate({ offerId: editingOffer.id, data: editFormData })
+    // Un jour modifié puis remis rend l'instant d'origine, sinon l'API le réécrirait à minuit ou 23:59:59
+    const data = { ...editFormData }
+    for (const key of ['valid_from', 'valid_to'] as const) {
+      if (parisDay(data[key]) === parisDay(editingOffer[key])) data[key] = editingOffer[key]
+    }
+    updateMutation.mutate({ offerId: editingOffer.id, data })
   }
 
   // Sorting

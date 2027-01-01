@@ -9,11 +9,16 @@ import { zenFlexDateKey } from './zenFlex'
  * conversion (periodsOverlap, isOfferExpired).
  */
 
-/** Jour de Paris (AAAA-MM-JJ) d'une date seule ou d'un instant ISO ; '' si elle est vide ou illisible. */
+// ISO seulement : new Date('01/08/2026') lirait le 8 janvier, sans erreur
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/i
+
+/**
+ * Jour de Paris (AAAA-MM-JJ) d'une date seule ou d'un instant ISO ; '' si elle est vide ou illisible. Sans fuseau,
+ * la date garde son jour, comme zenFlexDateKey : l'API en donne toujours un, et l'import IA refuse les autres.
+ */
 export function parisDay(value?: string | null): string {
   const text = value?.trim() ?? ''
-  // ISO seulement : new Date('01/08/2026') lirait le 8 janvier, sans erreur
-  if (!/^\d{4}-\d{2}-\d{2}/.test(text)) return ''
+  if (!ISO_DATE.test(text) || Number.isNaN(Date.parse(text))) return ''
   const literal = text.slice(0, 10)
   try {
     // Un jour inexistant (31 février) glisse au mois suivant ou lève une RangeError

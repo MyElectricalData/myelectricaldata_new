@@ -645,7 +645,10 @@ Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent 
 
 **Logique d'import (`importAIJson`) :**
 
-- `valid_from` et `valid_until` : dates `AAAA-MM-JJ`. Un instant ISO (export du site anterieur a MED-335) est converti au jour de Paris ; une date illisible refuse l'import
+- `valid_from` et `valid_until` : dates `AAAA-MM-JJ`. Un instant ISO (export du site anterieur a MED-335) est converti au jour de Paris ; une date illisible, une heure sans fuseau, ou une grille close sans debut ou finissant avant son debut refuse l'import
+- Une offre avec `valid_until` et des prix s'ajoute a l'historique, meme sans `deprecated` : elle ne met jamais a jour la grille ouverte
+- Rapprochement par nom commercial exact ; a defaut, par un nom approchant s'il est le seul et si le fichier ne le cite pas lui-meme (« Flex Plus » n'ecrase pas « Flex » quand le fichier porte les deux ; seul, il met a jour « Flex » : verifier le recapitulatif)
+- Un second import qui redonne la valeur de la base retire les prix poses par le premier ; une correction faite a la main reste
 - L'export JSON du site (bouton « Copier les offres en JSON ») ecrit ces memes dates `AAAA-MM-JJ` : le reimporter tel quel ne modifie, ne clot et n'ajoute rien
 - Nettoyage automatique des blocs markdown (` ```json ... ``` `)
 - Validation du type d'offre (doit etre un type connu)

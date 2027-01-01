@@ -7,7 +7,8 @@ import { offersWithHistoryQueryOptions } from '@/api/energyQueries'
 import { toast } from '@/stores/notificationStore'
 import { formatParisDay, parisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getCleanOfferName } from '../utils/offerPricing'
-import { dayBefore, findLaterOpenGrid, findOpenGridToClose } from '../utils/gridReplacement'
+import { dayBefore, findLaterOpenGrid, findOffersByName, findOpenGridToClose } from '../utils/gridReplacement'
+import type { EditedOffersMap } from '../types'
 import type { AllOffersState } from './useAllOffersState'
 
 // Types supportés par le simulateur et le backend
@@ -38,6 +39,9 @@ const VALID_OFFER_KEYS = ['offer_name', 'offer_type', 'valid_from', 'valid_until
 const ALL_VALID_VARIANT_KEYS = ['power_kva', 'subscription_price', 'base_price', 'base_price_weekend', 'hc_price', 'hp_price', 'hc_price_weekend', 'hp_price_weekend', 'hc_price_summer', 'hp_price_summer', 'hc_price_winter', 'hp_price_winter', 'tempo_blue_hc', 'tempo_blue_hp', 'tempo_white_hc', 'tempo_white_hp', 'tempo_red_hc', 'tempo_red_hp', 'ejp_normal', 'ejp_peak']
 const VALID_ROOT_KEYS = ['provider_name', 'data_source', 'extraction_date', 'offers']
 
+// Date seule, ou instant avec son fuseau
+const CERTAIN_DAY = /^\d{4}-\d{2}-\d{2}$|(Z|[+-]\d{2}:?\d{2})$/i
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AIJsonOffer = any
 
@@ -63,6 +67,8 @@ export function useAIImport(state: AllOffersState) {
 
   // Clôtures (id -> valid_to) posées par le dernier import : elles suivent ses nouvelles puissances
   const autoClosuresRef = useRef<Record<string, string>>({})
+  // Prix et débuts posés par les imports : retirés si un import suivant redonne la valeur de la base
+  const importedEditsRef = useRef<EditedOffersMap>({})
 
   // Cherche les offres actives du fournisseur par type, avec fallback synonymes
   const findOffersByType = (
@@ -158,9 +164,15 @@ export function useAIImport(state: AllOffersState) {
       // Une date illisible passerait pour absente, et la grille partirait à la date du jour
       for (const key of ['valid_from', 'valid_until']) {
         const date = offer[key]
-        if (date && (typeof date !== 'string' || !parisDay(date))) {
+        // Une heure sans fuseau laisse un doute d'un jour : l'API la lirait en UTC
+        if (date && (typeof date !== 'string' || !parisDay(date) || !CERTAIN_DAY.test(date.trim()))) {
           errors.push(`${offerLabel} : "${key}" illisible (${date}), format attendu : AAAA-MM-JJ`)
         }
+      }
+      // Sans début, une grille close partirait à la date du jour, donc après sa fin
+      const [from, until] = [offer.valid_from, offer.valid_until].map(d => typeof d === 'string' ? parisDay(d) : '')
+      if (until && offer.power_variants?.length > 0 && (!offer.valid_from || (from && from > until))) {
+        errors.push(`${offerLabel} : "valid_from" doit précéder "valid_until" (${offer.valid_from || 'absent'}, ${offer.valid_until})`)
       }
       const unknownOfferKeys = Object.keys(offer).filter(k => !VALID_OFFER_KEYS.includes(k))
       if (unknownOfferKeys.length > 0) {
@@ -263,6 +275,7 @@ export function useAIImport(state: AllOffersState) {
         else delete updatedOffers[id]
       }
       const autoClosures: Record<string, string> = {}
+      const importedEdits = { ...importedEditsRef.current }
       const addedPowers: Array<{ power: number; fields: Record<string, string>; offer_type: string; offer_name: string; valid_from?: string; valid_to?: string }> = []
       const newDeprecated: Array<{ offer_type: string; offer_name: string; offer_ids: string[]; warning: string }> = []
       const historicalGroups: Array<{ name: string; validFrom: string; validTo: string; offer_type: string; alreadyInDb?: boolean; powers: Array<{ power: number; fields: Record<string, string> }> }> = []
@@ -270,6 +283,7 @@ export function useAIImport(state: AllOffersState) {
 
       // Déduplication des offres du JSON
       const deduplicatedOffers = deduplicateOffers(data.offers)
+      const fileNames = deduplicatedOffers.map(o => String(o.offer_name))
 
       for (const offer of deduplicatedOffers) {
         // En jours de Paris dès l'entrée : un ancien export du site porte des instants UTC
@@ -289,6 +303,9 @@ export function useAIImport(state: AllOffersState) {
             processDeprecatedWithoutPrices(offer, currentOffers, newDeprecated, details)
             continue
           }
+        } else if (offer.valid_until) {
+          // Une grille datée d'une fin s'ajoute à l'historique, elle ne met pas à jour la grille ouverte
+          isHistoricalImport = true
         }
 
         // Valider le type
@@ -331,15 +348,10 @@ export function useAIImport(state: AllOffersState) {
         if (isHistoricalImport) {
           existingFiltered = []
         } else if (offer.offer_name && existingForType.length > 0) {
-          const cleanJson = getCleanOfferName(offer.offer_name).toLowerCase()
-          const nameMatch = existingForType.filter(o => {
-            const cleanDb = getCleanOfferName(o.name).toLowerCase()
-            return cleanDb === cleanJson || cleanDb.includes(cleanJson) || cleanJson.includes(cleanDb)
-          })
-          existingFiltered = nameMatch.length > 0 ? nameMatch : []
+          existingFiltered = findOffersByName(existingForType, offer.offer_name, fileNames)
 
           // Filtrer par periode pour matcher la bonne offre
-          if (existingFiltered.length > 0 && !offer.valid_until) {
+          if (existingFiltered.length > 0) {
             if (offer.valid_from) {
               // Import avec valid_from : chercher les offres avec le meme valid_from, en jour
               // de Paris comme findOpenGridToClose et findLaterOpenGrid (avant / meme jour / apres)
@@ -389,13 +401,7 @@ export function useAIImport(state: AllOffersState) {
           const allExistingForType = currentOffers.filter(o =>
             o.provider_id === filterProvider && o.offer_type === offer.offer_type
           )
-          const cleanJson = getCleanOfferName(offer.offer_name || '').toLowerCase()
-          const matchingExisting = cleanJson
-            ? allExistingForType.filter(o => {
-              const cleanDb = getCleanOfferName(o.name).toLowerCase()
-              return cleanDb === cleanJson || cleanDb.includes(cleanJson) || cleanJson.includes(cleanDb)
-            })
-            : allExistingForType
+          const matchingExisting = findOffersByName(allExistingForType, offer.offer_name, fileNames)
 
           let allUnchanged = true
 
@@ -492,14 +498,23 @@ export function useAIImport(state: AllOffersState) {
                 hasRealChange = true
               }
               if (hasRealChange) {
-                updatedOffers[existing.id] = { ...(updatedOffers[existing.id] || {}) }
-                updatedOffers[existing.id].subscription_price = String(variant.subscription_price)
+                const imported: Record<string, string> = { subscription_price: String(variant.subscription_price) }
                 for (const key of fieldKeys) {
-                  if (variant[key] !== undefined) updatedOffers[existing.id][key] = String(variant[key])
+                  if (variant[key] !== undefined) imported[key] = String(variant[key])
                 }
-                if (offer.valid_from) updatedOffers[existing.id].valid_from = offer.valid_from
+                if (offer.valid_from) imported.valid_from = offer.valid_from
+                updatedOffers[existing.id] = { ...updatedOffers[existing.id], ...imported }
+                importedEdits[existing.id] = imported
                 matched++
               } else {
+                // Les valeurs d'un import précédent partent, une correction faite à la main depuis reste
+                const imported = importedEdits[existing.id] ?? {}
+                const rest = Object.fromEntries(
+                  Object.entries(updatedOffers[existing.id] ?? {}).filter(([key, value]) => imported[key] !== value)
+                )
+                if (Object.keys(rest).length > 0) updatedOffers[existing.id] = rest
+                else delete updatedOffers[existing.id]
+                delete importedEdits[existing.id]
                 unchangedIds.add(existing.id)
                 unchanged++
               }
@@ -540,6 +555,7 @@ export function useAIImport(state: AllOffersState) {
 
       // Appliquer les modifications
       autoClosuresRef.current = autoClosures
+      importedEditsRef.current = importedEdits
       setEditedOffers(updatedOffers)
       setUnchangedOfferIds(unchangedIds)
       setNewPowersData(addedPowers)

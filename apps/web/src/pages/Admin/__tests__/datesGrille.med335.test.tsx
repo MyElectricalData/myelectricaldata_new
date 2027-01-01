@@ -12,6 +12,7 @@ const { energyApi } = vi.hoisted(() => ({
     getContributionStats: vi.fn(),
     getPendingContributions: vi.fn(),
     getContributionMessages: vi.fn(),
+    updateOffer: vi.fn(),
   },
 }))
 vi.mock('@/api/energy', () => ({ energyApi }))
@@ -56,6 +57,26 @@ describe.each(['Europe/Paris', 'UTC', 'America/New_York'])('MED-335, %s', zone =
     expect.soft(dernier).toHaveTextContent('Tarif du août 2026')
     expect.soft(date).toHaveAttribute('title', 'Tarif valide depuis le 01/08/2026')
     expect.soft(date).toHaveTextContent('août 2026')
+  })
+
+  it('rend les instants d’origine si une date modifiée revient au jour affiché', async () => {
+    const debut = '2026-08-01T00:00:00+00:00'
+    energyApi.getProvidersWithScrapers.mockResolvedValue({
+      success: true, data: { providers: [{ id: 'edf', name: 'EDF', has_scraper: true }], total: 1 },
+    })
+    energyApi.getSyncStatus.mockResolvedValue({ success: true, data: { sync_in_progress: false } })
+    energyApi.getOffers.mockResolvedValue({ success: true, data: [{ ...offre, valid_from: debut }] })
+    energyApi.updateOffer.mockResolvedValue({ success: true })
+    afficher(Offers)
+    fireEvent.click(await screen.findByRole('button', { name: /^EDF \(1\)/ }))
+    fireEvent.click(screen.getByTitle('Éditer'))
+    const [champDebut, champFin] = document.querySelectorAll<HTMLInputElement>('input[type="date"]')
+    expect(champDebut.value).toBe('2026-08-01')
+    for (const value of ['2026-08-02', '2026-08-01']) fireEvent.change(champDebut, { target: { value } })
+    fireEvent.change(champFin, { target: { value: '2026-09-30' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Enregistrer' }))
+    await vi.waitFor(() => expect(energyApi.updateOffer).toHaveBeenCalled())
+    expect(energyApi.updateOffer.mock.lastCall).toMatchObject(['bleu', { valid_from: debut, valid_to: '2026-09-30' }])
   })
 
   it('affiche le mois puis le jour dans le détail de la contribution', async () => {
