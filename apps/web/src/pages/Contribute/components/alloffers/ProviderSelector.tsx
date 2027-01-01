@@ -134,8 +134,7 @@ export default function ProviderSelector({ state, showAIMode }: ProviderSelector
             setIsAddingProvider(true)
             setNewProviderName('')
             setNewProviderWebsite('')
-            setFilterProvider('')
-            setFilterOfferType('all')
+            // La sélection reste : changer de fournisseur ou de type efface la saisie en cours
           }}
           className="w-full mt-3 px-4 py-2 rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-2 border-2 border-dashed border-primary-300 dark:border-primary-700 text-primary-600 dark:text-primary-400 hover:bg-primary-50 dark:hover:bg-primary-900/20 hover:border-primary-400 dark:hover:border-primary-600"
           title="Proposer un nouveau fournisseur"

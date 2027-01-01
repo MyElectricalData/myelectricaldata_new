@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { Building2, Plus, Send, X } from 'lucide-react'
 import { energyApi } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
+import { parisToday } from '@/utils/offerDates'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 import { PROVIDER_ONLY_MARKER } from '../../utils/contribute.utils'
 import DataLicenceNotice from './DataLicenceNotice'
@@ -25,7 +26,6 @@ function httpStatus(error: unknown): number | undefined {
 
 export default function NewProviderForm({ state }: NewProviderFormProps) {
   const {
-    sortedProviders,
     queryClient,
     isPrivilegedUser,
     isAddingProvider, setIsAddingProvider,
@@ -33,6 +33,7 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
     newProviderWebsite, setNewProviderWebsite,
     creatingProvider, setCreatingProvider,
     setFilterProvider,
+    hasAnyModifications,
   } = state
   const [priceSheetUrl, setPriceSheetUrl] = useState('')
   // Un 403 sur la création directe fait passer le formulaire en proposition, comme pour un contributeur
@@ -44,16 +45,6 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
     setNewProviderName('')
     setNewProviderWebsite('')
     setPriceSheetUrl('')
-  }
-
-  const handleCancel = () => {
-    reset()
-    const edf = sortedProviders.find(p => p.name.toUpperCase() === 'EDF')
-    if (edf) {
-      setFilterProvider(edf.id)
-    } else if (sortedProviders.length > 0) {
-      setFilterProvider(sortedProviders[0].id)
-    }
   }
 
   const handleCreate = async () => {
@@ -68,10 +59,11 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
         website: newProviderWebsite.trim() || undefined,
       })
       if (response.success && response.data) {
-        toast.success(`Fournisseur "${newProviderName.trim()}" créé`)
+        toast.success(`Fournisseur "${newProviderName.trim()}" créé${hasAnyModifications ? ' : sélectionnez-le après avoir soumis vos modifications en cours' : ''}`)
         queryClient.invalidateQueries({ queryKey: ['energy-providers'] })
         reset()
-        setFilterProvider(response.data.id)
+        // Changer de fournisseur effacerait la saisie en cours
+        if (!hasAnyModifications) setFilterProvider(response.data.id)
       } else {
         toast.error(response.error?.message || 'Erreur lors de la création')
       }
@@ -104,7 +96,7 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
         offer_type: 'BASE',
         price_sheet_url: priceSheetUrl.trim(),
         // Sans objet pour un fournisseur seul, exigé par le type
-        valid_from: new Date().toISOString().slice(0, 10),
+        valid_from: parisToday(),
       })
       if (response.success) {
         toast.success(`Fournisseur "${name}" proposé : il apparaîtra après validation par un modérateur`)
@@ -132,7 +124,7 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
           Nouveau fournisseur
         </h3>
         <button
-          onClick={handleCancel}
+          onClick={reset}
           className="p-1.5 text-gray-500 hover:bg-gray-100 dark:hover:bg-gray-700 rounded transition-colors"
           title="Annuler"
         >
@@ -195,7 +187,7 @@ export default function NewProviderForm({ state }: NewProviderFormProps) {
 
       <div className="flex gap-3 mt-4">
         <button
-          onClick={handleCancel}
+          onClick={reset}
           className="flex-1 flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-900/20 hover:bg-red-100 rounded-lg transition-colors"
         >
           <X size={16} />
