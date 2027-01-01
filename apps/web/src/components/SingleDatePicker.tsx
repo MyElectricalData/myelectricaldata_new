@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'react'
-import { format } from 'date-fns'
+import { format, parseISO } from 'date-fns'
 import { fr } from 'date-fns/locale'
 import { DayPicker } from 'react-day-picker'
 import { Calendar } from 'lucide-react'
@@ -55,6 +55,7 @@ export function SingleDatePicker({
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  // DayPicker raisonne en minuit local : parseISO lit « AAAA-MM-JJ » ainsi, new Date() le lit en UTC
   const handleSelect = (date: Date | undefined) => {
     if (date) {
       onChange(format(date, 'yyyy-MM-dd'))
@@ -65,8 +66,7 @@ export function SingleDatePicker({
   // Formater la date pour l'affichage
   const formatDateLong = (dateStr: string) => {
     if (!dateStr) return 'Sélectionner une date'
-    const date = new Date(dateStr)
-    return date.toLocaleDateString('fr-FR', {
+    return parseISO(dateStr).toLocaleDateString('fr-FR', {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
@@ -263,16 +263,16 @@ export function SingleDatePicker({
               <DayPicker
                 mode="single"
                 captionLayout="dropdown"
-                startMonth={minDate ? new Date(minDate) : new Date(2020, 0)}
-                endMonth={maxDate ? new Date(maxDate) : defaultMaxDate}
-                selected={value ? new Date(value) : undefined}
+                startMonth={minDate ? parseISO(minDate) : new Date(2020, 0)}
+                endMonth={maxDate ? parseISO(maxDate) : defaultMaxDate}
+                selected={value ? parseISO(value) : undefined}
                 onSelect={handleSelect}
                 locale={frCapitalized}
                 disabled={[
-                  ...(minDate ? [{ before: new Date(minDate) }] : []),
-                  ...(maxDate ? [{ after: new Date(maxDate) }] : [])
+                  ...(minDate ? [{ before: parseISO(minDate) }] : []),
+                  ...(maxDate ? [{ after: parseISO(maxDate) }] : [])
                 ]}
-                defaultMonth={value ? new Date(value) : new Date()}
+                defaultMonth={value ? parseISO(value) : new Date()}
               />
             </div>
           </div>

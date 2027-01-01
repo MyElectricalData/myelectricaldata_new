@@ -186,8 +186,8 @@ export function useAllOffersState() {
     const groups: Record<string, EnergyOffer[]> = {}
     for (const offer of providerOffers) {
       const cleanName = getCleanOfferName(offer.name)
-      const fromDate = offer.valid_from ? new Date(offer.valid_from).toLocaleDateString('sv-SE') : ''
-      const toDate = offer.valid_to ? new Date(offer.valid_to).toLocaleDateString('sv-SE') : ''
+      const fromDate = parisDay(offer.valid_from)
+      const toDate = parisDay(offer.valid_to)
       const periodKey = fromDate
         ? (toDate ? `${fromDate}##${toDate}` : `${fromDate}##active`)
         : 'active'
@@ -248,8 +248,7 @@ export function useAllOffersState() {
     if (!edited) return false
     return Object.entries(edited).some(([key, value]) => {
       if (key === 'valid_from' || key === 'valid_to') {
-        const origStr = String((offer as unknown as Record<string, unknown>)[key] || '')
-        return value !== origStr
+        return parisDay(value) !== parisDay(offer[key])
       }
       const orig = Number((offer as unknown as Record<string, unknown>)[key])
       const next = Number(value)

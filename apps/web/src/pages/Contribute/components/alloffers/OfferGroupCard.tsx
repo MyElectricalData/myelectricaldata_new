@@ -3,6 +3,7 @@
 
 import { Plus, Trash2, Undo2, Calendar, Copy, AlertCircle, X } from 'lucide-react'
 import type { EnergyOffer } from '@/api/energy'
+import { formatParisDay, parisDay } from '@/utils/offerDates'
 import OfferRow from './OfferRow'
 import PriceFieldsEditor from './PriceFieldsEditor'
 import { getGroupNameWithoutPeriod, getFieldKeysForOfferType } from '../../utils/offerPricing'
@@ -248,17 +249,17 @@ export default function OfferGroupCard({ state, groupName }: OfferGroupCardProps
           {groupValidFrom && (
             <span
               className="text-sm font-medium px-3 py-1 rounded-lg border text-primary-700 dark:text-primary-300 bg-primary-100 dark:bg-primary-900/40 border-primary-300 dark:border-primary-700"
-              title={`Tarif en vigueur depuis le ${new Date(groupValidFrom).toLocaleDateString('fr-FR')}`}
+              title={`Tarif en vigueur depuis le ${formatParisDay(groupValidFrom)}`}
             >
-              Depuis le {new Date(groupValidFrom).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+              Depuis le {formatParisDay(groupValidFrom)}
             </span>
           )}
           {groupValidTo && (
             <span
               className="text-sm font-medium px-3 py-1 rounded-lg border text-amber-700 dark:text-amber-300 bg-amber-100 dark:bg-amber-900/40 border-amber-300 dark:border-amber-700"
-              title={`Tarif expiré le ${new Date(groupValidTo).toLocaleDateString('fr-FR')}`}
+              title={`Tarif expiré le ${formatParisDay(groupValidTo)}`}
             >
-              Jusqu'au {new Date(groupValidTo).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' })}
+              Jusqu'au {formatParisDay(groupValidTo)}
             </span>
           )}
         </div>
@@ -280,8 +281,8 @@ export function GroupDateEditor({ offersInGroup, groupValidFrom, groupValidTo, e
   const firstOfferId = offersInGroup[0]?.id
   const editedGroupDateFrom = editedOffers[firstOfferId]?.valid_from
   const editedGroupDateTo = editedOffers[firstOfferId]?.valid_to
-  const groupDateFromYMD = groupValidFrom ? groupValidFrom.split('T')[0] : ''
-  const groupDateToYMD = groupValidTo ? groupValidTo.split('T')[0] : ''
+  const groupDateFromYMD = parisDay(groupValidFrom)
+  const groupDateToYMD = parisDay(groupValidTo)
   const currentDateFrom = editedGroupDateFrom ?? groupDateFromYMD
   const currentDateTo = editedGroupDateTo ?? groupDateToYMD
   const isDateFromModified = editedGroupDateFrom !== undefined && editedGroupDateFrom !== groupDateFromYMD

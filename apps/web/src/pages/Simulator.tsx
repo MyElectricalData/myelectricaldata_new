@@ -15,6 +15,7 @@ import type { EnedisMeasure, MeasureReading, PDL } from '@/types/api'
 import jsPDF from 'jspdf'
 import { logger } from '@/utils/logger'
 import { isOfferExpired } from '@/utils/offers'
+import { formatParisDay } from '@/utils/offerDates'
 import { billedMonthsFromDays, describeSubscriptionPeriod, formatMonthlyPrice, type SubscriptionPeriodDescription } from '@/utils/simulatorSubscription'
 import { computeSimulatorCoverage, coveredDaysFromReadings, describeSimulatorCoverage, formatCoverageDay, localToday, type SimulatorCoverage } from '@/utils/simulatorCoverage'
 import { availableSimulationYears, cacheDayRange, resolveInitialPeriod, simulationMinDate, yearPeriod } from '@/utils/simulatorPeriod'
@@ -1778,7 +1779,7 @@ export default function Simulator() {
       detailY += 5
 
       if (result.offer?.valid_from) {
-        pdf.text(`Tarif valable depuis: ${new Date(result.offer.valid_from).toLocaleDateString('fr-FR')}`, margin + 3, detailY)
+        pdf.text(`Tarif valable depuis: ${formatParisDay(result.offer.valid_from)}`, margin + 3, detailY)
         detailY += 5
       }
 
@@ -2468,7 +2469,7 @@ export default function Simulator() {
       if (result.offer.valid_from) {
         y += 3
         pdf.setTextColor(107, 114, 128)
-        pdf.text(`Tarif valable depuis: ${new Date(result.offer.valid_from).toLocaleDateString('fr-FR')}`, margin + 3, y)
+        pdf.text(`Tarif valable depuis: ${formatParisDay(result.offer.valid_from)}`, margin + 3, y)
       }
     }
 
@@ -3008,7 +3009,7 @@ export default function Simulator() {
                             </div>
                             {result.validFrom && (
                               <div className="text-xs text-gray-400 dark:text-gray-500 mt-0.5">
-                                Tarif du {new Date(result.validFrom).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' })}
+                                Tarif du {formatParisDay(result.validFrom, { day: 'numeric', month: 'short', year: 'numeric' })}
                               </div>
                             )}
                           </td>

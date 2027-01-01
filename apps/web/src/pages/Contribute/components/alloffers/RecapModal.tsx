@@ -4,6 +4,7 @@
 
 import { Send, X, Plus, Trash2, Pencil, AlertCircle, Package, Zap, Link } from 'lucide-react'
 import type { EnergyOffer } from '@/api/energy'
+import { formatParisDay } from '@/utils/offerDates'
 import { getFieldKeysForOfferType, getLabelColor, getCleanOfferName, isGroupPowerInDb } from '../../utils/offerPricing'
 import { FIELD_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
@@ -359,8 +360,8 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
 
             {closed && (
               <p className="px-4 py-2 text-xs text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-900/20 border-b border-amber-200 dark:border-amber-800">
-                {groupName} : grille{closed.valid_from ? ` du ${frDate(closed.valid_from)}` : ''} clôturée au {frDate(editedOffers[closed.id].valid_to)}
-                {replacement?.valid_from ? `, remplacée par la grille du ${frDate(replacement.valid_from)}` : ''}
+                {groupName} : grille{closed.valid_from ? ` du ${formatParisDay(closed.valid_from)}` : ''} clôturée au {formatParisDay(editedOffers[closed.id].valid_to)}
+                {replacement?.valid_from ? `, remplacée par la grille du ${formatParisDay(replacement.valid_from)}` : ''}
               </p>
             )}
 
@@ -427,7 +428,6 @@ function ModifiedOffersSection({ state }: { state: AllOffersState }) {
   )
 }
 
-const frDate = (date: string) => new Date(date).toLocaleDateString('fr-FR')
 
 // --- Ligne d'offre dans le récap ---
 
@@ -504,8 +504,8 @@ function NewPowersSection({ state }: { state: AllOffersState }) {
     const offerKey = `${np.offer_name || 'Sans nom'} (${np.offer_type || filterOfferType})`
     const periodKey = np.valid_from
       ? (np.valid_to
-        ? `${new Date(np.valid_from).toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' })} → ${new Date(np.valid_to).toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' })}`
-        : `Valide depuis ${new Date(np.valid_from).toLocaleDateString('fr-FR', { year: 'numeric', month: 'short' })}`)
+        ? `${formatParisDay(np.valid_from, { year: 'numeric', month: 'short' })} → ${formatParisDay(np.valid_to, { year: 'numeric', month: 'short' })}`
+        : `Valide depuis ${formatParisDay(np.valid_from, { year: 'numeric', month: 'short' })}`)
       : 'Offre active'
     const groupKey = `${offerKey}##${periodKey}`
     if (!grouped[groupKey]) grouped[groupKey] = []
@@ -629,8 +629,8 @@ function NewGroupsSection({ state }: { state: AllOffersState }) {
               {(group.validFrom || group.validTo) && (
                 <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
                   {group.validFrom && group.validTo
-                    ? `${new Date(group.validFrom).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })} → ${new Date(group.validTo).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}`
-                    : group.validFrom ? `Depuis ${new Date(group.validFrom).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
+                    ? `${formatParisDay(group.validFrom, { day: '2-digit', month: 'short', year: 'numeric' })} → ${formatParisDay(group.validTo, { day: '2-digit', month: 'short', year: 'numeric' })}`
+                    : group.validFrom ? `Depuis ${formatParisDay(group.validFrom, { day: '2-digit', month: 'short', year: 'numeric' })}` : ''}
                 </span>
               )}
               {isAlreadyInDb && (

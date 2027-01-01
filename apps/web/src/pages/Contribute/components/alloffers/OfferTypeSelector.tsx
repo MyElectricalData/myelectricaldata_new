@@ -4,6 +4,7 @@
 import { Plus, Copy, Info, Trash2, X } from 'lucide-react'
 import { energyApi } from '@/api/energy'
 import { toast } from '@/stores/notificationStore'
+import { parisToday } from '@/utils/offerDates'
 import { TYPE_LABELS } from '../../types'
 import type { AllOffersState } from '../../hooks/useAllOffersState'
 
@@ -107,7 +108,7 @@ export default function OfferTypeSelector({ state }: OfferTypeSelectorProps) {
                     setFilterOfferType(type)
                     if (isEditMode && isEmpty) {
                       if (newGroups.length === 0) {
-                        setNewGroups([{ name: '', validFrom: new Date().toISOString().split('T')[0], validTo: '', powers: [{ power: 0, fields: {} }] }])
+                        setNewGroups([{ name: '', validFrom: parisToday(), validTo: '', powers: [{ power: 0, fields: {} }] }])
                       }
                     }
                   })

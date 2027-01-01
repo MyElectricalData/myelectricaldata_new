@@ -382,6 +382,7 @@ Permet d'ajouter un nouveau fournisseur d'energie directement depuis l'onglet "T
 
 - Un 403 sur la creation directe (le front peut diverger du droit `offers.edit` du backend, cf. MED-36) affiche un message explicite et bascule le formulaire en mode proposition
 - Avant l'issue #162, le contributeur appelait `POST /energy/providers`, reserve a `offers.edit` : message generique « Erreur lors de la creation du fournisseur »
+- Ouvrir ou annuler le formulaire garde le fournisseur, le type et la saisie en cours (MED-335). Apres une creation directe, le nouveau fournisseur n'est selectionne que s'il ne reste aucune modification a soumettre
 
 **Contribution « fournisseur seul » :**
 
@@ -466,6 +467,8 @@ Chaque groupe d'offres (meme nom commercial) possede une date de validite qui pe
 
 ### Regles metier
 
+> **Jours de Paris (MED-335).** L'API rend les bornes en instants UTC. Le site les lit, les compare et les ecrit en jours de Paris par `apps/web/src/utils/offerDates.ts` (`parisDay`, `formatParisDay`, `parisToday`), jamais en coupant la chaine ni dans le fuseau du navigateur. Une date remise a la valeur affichee n'est pas une modification.
+
 | Regle            | Description                                                                  |
 | ---------------- | ---------------------------------------------------------------------------- |
 | Identite d'offre | `provider_id` + `offer_type` + nom + puissance (une grille = un nom commercial, toutes ses puissances) |
@@ -481,7 +484,7 @@ Chaque groupe d'offres (meme nom commercial) possede une date de validite qui pe
    - **Date seule** (`YYYY-MM-DD`) d'une contribution (creation, lot, edition) : `valid_from` = minuit Paris, `valid_to` = 23:59:59 Paris. Un instant ISO complet est garde tel quel.
    - `[RENOMMAGE]` ne change que le nom (ni prix ni dates). `offer_url` n'est reportee sur l'offre que si c'est une URL http(s).
    - **Source des prix** (MED-300, API seulement : le formulaire et l'import JSON du site ne les envoient pas) : trois champs facultatifs par contribution, `source_read_on` (jour de lecture de la fiche, `AAAA-MM-JJ`), `source_sha256` (empreinte du fichier lu, avec sa date) et `offer_url` (page de l'offre, si elle n'est pas la fiche). Un champ invalide, une date future ou une date sans fiche http(s) refuse la contribution. Modifier une contribution sans les renvoyer les efface. La date et l'empreinte sont montrées au relecteur comme déclarées par le contributeur. Effet sur l'offre : [Source de chaque prix](../../../server-mode/offers/README.md#source-de-chaque-prix).
-3. **Import IA d'une nouvelle grille** (MED-53, issue #145) : quand le JSON importe une `valid_from` posterieure a la grille ouverte du meme nom, la grille importee remplace l'ancienne **en entier** : toutes les puissances de l'ancienne grille, meme absentes de l'import, sont cloturees a la veille (`UPDATE_OFFER` avec `pricing_data.valid_to`), y compris une grille ouverte sans `valid_from` dans la meme contribution que les `NEW_OFFER`. Le recapitulatif affiche « grille du X cloturee au Y, remplacee par la grille du Z » et ne signale plus de doublon. A date egale, l'import met a jour la grille existante, et clot quand meme les grilles ouvertes plus anciennes du meme nom. Une grille ouverte du meme nom qui debute **apres** la grille importee ne se clot pas : l'import reste bloque en doublon, avec un message qui cite sa date (la corriger d'abord si elle est en vigueur depuis la date importee, ou importer la grille plus ancienne comme historique avec `valid_until`). Les dates se comparent en jour calendaire. Un nouveau groupe se compare a la base avec son nom (meme offre, meme type, meme puissance, periode qui chevauche) : deux offres differentes du meme type ne sont pas des doublons.
+3. **Import IA d'une nouvelle grille** (MED-53, issue #145) : quand le JSON importe une `valid_from` posterieure a la grille ouverte du meme nom, la grille importee remplace l'ancienne **en entier** : toutes les puissances de l'ancienne grille, meme absentes de l'import, sont cloturees a la veille (`UPDATE_OFFER` avec `pricing_data.valid_to`), y compris une grille ouverte sans `valid_from` dans la meme contribution que les `NEW_OFFER`. Le recapitulatif affiche « grille du X cloturee au Y, remplacee par la grille du Z » et ne signale plus de doublon. A date egale, l'import met a jour la grille existante, et clot quand meme les grilles ouvertes plus anciennes du meme nom. Une grille ouverte du meme nom qui debute **apres** la grille importee ne se clot pas : l'import reste bloque en doublon, avec un message qui cite sa date (la corriger d'abord si elle est en vigueur depuis la date importee, ou importer la grille plus ancienne comme historique avec `valid_until`). Les dates se comparent en jours de Paris (MED-335) : la base rend « 2026-07-31T22:00:00Z » pour une grille du 1er aout. Un nouveau groupe se compare a la base avec son nom (meme offre, meme type, meme puissance, periode qui chevauche) : deux offres differentes du meme type ne sont pas des doublons.
 4. **Affichage** : Badge avec la date de validite dans l'en-tete du groupe d'offres (a cote du compteur de puissances)
 5. **Toggle historique** : Checkbox pour afficher les tarifs expires dans la liste
 
@@ -642,6 +645,8 @@ Le champ `deprecated: true` permet a l'IA de signaler des offres qui n'existent 
 
 **Logique d'import (`importAIJson`) :**
 
+- `valid_from` et `valid_until` : dates `AAAA-MM-JJ`. Un instant ISO (export du site anterieur a MED-335) est converti au jour de Paris ; une date illisible refuse l'import
+- L'export JSON du site (bouton « Copier les offres en JSON ») ecrit ces memes dates `AAAA-MM-JJ` : le reimporter tel quel ne modifie, ne clot et n'ajoute rien
 - Nettoyage automatique des blocs markdown (` ```json ... ``` `)
 - Validation du type d'offre (doit etre un type connu)
 - Pour chaque variante de puissance :

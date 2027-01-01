@@ -837,9 +837,8 @@ export default function Offers() {
 
                 // Find the most recent tariff date
                 const mostRecentDate = allProviderOffers
-                  .filter(o => o.valid_from)
-                  .map(o => new Date(o.valid_from!))
-                  .sort((a, b) => b.getTime() - a.getTime())[0]
+                  .flatMap(o => o.valid_from ?? [])
+                  .sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0]
 
                 return (
                   <div
@@ -871,7 +870,7 @@ export default function Offers() {
                         )}
                         {mostRecentDate && (
                           <p className="text-xs text-green-600 dark:text-green-400 font-medium mt-1">
-                            Tarif du {mostRecentDate.toLocaleDateString('fr-FR', { month: 'short', year: 'numeric' })}
+                            Tarif du {formatParisDay(mostRecentDate, { month: 'short', year: 'numeric' })}
                           </p>
                         )}
                         {provider.updated_at && !isNotInDatabase && (
@@ -1347,8 +1346,8 @@ export default function Offers() {
                             </td>
                             <td className="px-2 py-1.5 text-xs text-center">
                               {offer.valid_from && (
-                                <div className="text-green-600 dark:text-green-400 font-medium" title={`Tarif valide depuis le ${new Date(offer.valid_from).toLocaleDateString('fr-FR')}`}>
-                                  {new Date(offer.valid_from).toLocaleDateString('fr-FR', {
+                                <div className="text-green-600 dark:text-green-400 font-medium" title={`Tarif valide depuis le ${formatParisDay(offer.valid_from)}`}>
+                                  {formatParisDay(offer.valid_from, {
                                     month: 'short',
                                     year: 'numeric'
                                   })}
