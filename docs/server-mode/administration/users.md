@@ -65,7 +65,7 @@ Utilisateur → Actions → Modifier le rôle
 
 Rôles disponibles :
 - **Utilisateur** : Accès standard aux fonctionnalités
-- **Administrateur** : Accès complet + administration
+- **Administrateur** : Accès aux pages d'administration, sauf les actions réservées à `ADMIN_EMAILS` (voir « Créer un utilisateur »)
 
 ### Désactiver / Activer
 
@@ -109,9 +109,9 @@ L'administrateur ne choisit ni ne voit de mot de passe. Le compte est créé act
 - **Lien expiré** : le propriétaire utilise « Mot de passe oublié », ou l'administrateur renvoie un lien avec **Réinitialiser le mot de passe**.
 - **Mail non parti** (Mailgun non configuré ou en erreur) : le compte est créé quand même, et la page le signale. Corriger la configuration `MAILGUN_*`, puis renvoyer le lien.
 
-Pour créer un administrateur, choisir le rôle Administrateur à la création, ou modifier ensuite le rôle du compte.
+Pour créer un administrateur, choisir le rôle Administrateur à la création, ou modifier ensuite le rôle du compte. Ce rôle ne suffit pas pour tout : créer un utilisateur, l'activer ou le désactiver, lui envoyer un lien de mot de passe et le supprimer restent réservés aux adresses de la variable d'environnement `ADMIN_EMAILS`.
 
-Ou via la variable d'environnement `ADMIN_EMAILS` :
+Pour un administrateur complet, ajouter son adresse à `ADMIN_EMAILS` :
 ```bash
 ADMIN_EMAILS=admin@example.com,admin2@example.com
 ```
