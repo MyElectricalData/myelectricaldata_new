@@ -1,5 +1,38 @@
 # Changelog
 
+## [2.76.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.75.0...2.76.0) (2027-01-01)
+
+### Features
+
+* **api:** MED-322 / calendrier EJP lu chez EDF, une requête par saison, route /ejp/days ([d099b67](https://github.com/MyElectricalData/myelectricaldata_new/commit/d099b67ff0473bd7e260d0dc6e587360b883b43e))
+* **api:** MED-322 / synchro du calendrier EJP dans le client, planifiée et à la lecture d'une page ([a6a0f1b](https://github.com/MyElectricalData/myelectricaldata_new/commit/a6a0f1b217150a16932c85423a6031b2b121045d))
+* **codex:** MED-322 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Projet MyElectricalData (FastAPI dans apps/api, React/Vite/vitest dans a ([035bcb5](https://github.com/MyElectricalData/myelectricaldata_new/commit/035bcb5d5dd4002c957d1ba97276cf07998acf95))
+* **codex:** MED-336 / job [#1](https://github.com/MyElectricalData/myelectricaldata_new/issues/1) : Tu écris UNIQUEMENT DES TESTS (phase rouge d'un TDD) pour la tâche MED-3 ([ac35027](https://github.com/MyElectricalData/myelectricaldata_new/commit/ac35027ddc5b0262cb04c574953ff87e200be373))
+* MED-322 / règle EJP commune aux exports et au web, jour sans calendrier inconnu ([1ca11b8](https://github.com/MyElectricalData/myelectricaldata_new/commit/1ca11b8098db72c6924da434a5ea2cc520f467c2))
+
+### Bug Fixes
+
+* **api:** MED-322 / calendrier ejp synchronisé pour un pdl inactif exporté vers mqtt ou victoriametrics ([fdb6ad5](https://github.com/MyElectricalData/myelectricaldata_new/commit/fdb6ad5df4c2ace3081a9a09aac76d15d6c1c77d))
+* **api:** MED-322 / exports d'un PDL en EJP en heures normales et de pointe, d'après le calendrier d'EDF ([45ec991](https://github.com/MyElectricalData/myelectricaldata_new/commit/45ec991693cf97e36b98bccb6c37e8cfd437a9d5))
+* **api:** MED-322 / exports ejp avec un calendrier incomplet, sans perte ni doublon ([6ef03a8](https://github.com/MyElectricalData/myelectricaldata_new/commit/6ef03a874801497d26ace62de5d01c1e26e4ad1b))
+* **api:** MED-336 / création de compte par un administrateur et envoi réel du lien de mot de passe ([464f271](https://github.com/MyElectricalData/myelectricaldata_new/commit/464f2714c5d52f0a516b6c0ced6747b0fe378921))
+* **api:** MED-336 / un seul lien valable après deux envois simultanés, rôle supprimé nommé ([8e7f015](https://github.com/MyElectricalData/myelectricaldata_new/commit/8e7f01565d3579df07275c6459fd143c5beac8ac))
+* **client:** MED-318 / heures creuses sans plage habituelle, même partage que les pages dans tous les exports ([097b2f2](https://github.com/MyElectricalData/myelectricaldata_new/commit/097b2f2ee4856b831b905aee7dbe946a39357bcb))
+* **web:** MED-322 / garde visible la ligne de puissance souscrite loin des pics ([2a4b616](https://github.com/MyElectricalData/myelectricaldata_new/commit/2a4b6167c356da4612bf2c972541e9b64c697a5c))
+* **web:** MED-322 / page euro au prix de pointe les vrais jours ejp ([58e5653](https://github.com/MyElectricalData/myelectricaldata_new/commit/58e5653fdbdefa8f7fe25f4fa19f08fd80b031fd))
+* **web:** MED-322 / page kwh d'un pdl en ejp en heures normales et de pointe ([e6d3d1b](https://github.com/MyElectricalData/myelectricaldata_new/commit/e6d3d1b52fefa3a0a1971756bf2259792e4a9add))
+* **web:** MED-322 / pas de mention tempo pour une offre ejp, page kwh testée de bout en bout ([541ca73](https://github.com/MyElectricalData/myelectricaldata_new/commit/541ca73ff3d35eb82cd5825338f4c22394f16f52))
+* **web:** MED-322 / simulateur ejp sur le calendrier d'edf ([24c0673](https://github.com/MyElectricalData/myelectricaldata_new/commit/24c0673d2282f6f4a19a25655e565bbb27fd8b64))
+* **web:** MED-335 / « Proposer un nouveau fournisseur » garde la saisie en cours ([d71878a](https://github.com/MyElectricalData/myelectricaldata_new/commit/d71878ae5d9d18dde058ce664ad21586280c571e))
+* **web:** MED-335 / corrections de revue sur l'import et l'envoi des grilles ([6d8dd72](https://github.com/MyElectricalData/myelectricaldata_new/commit/6d8dd72ef0e78a59170752844ffd6fa6f8357095))
+* **web:** MED-335 / dates de grille affichées et envoyées en jours de Paris ([968cd25](https://github.com/MyElectricalData/myelectricaldata_new/commit/968cd25717406535e6edc3414c3cc997db702ee4))
+* **web:** MED-335 / import et export des offres en jours de Paris ([5453d28](https://github.com/MyElectricalData/myelectricaldata_new/commit/5453d28634f75cae8b256e6ce5c1fb82db3d70c5)), closes [#301](https://github.com/MyElectricalData/myelectricaldata_new/issues/301)
+* **web:** MED-336 / annonce le vrai résultat de la création de compte et de l’envoi du lien ([204b102](https://github.com/MyElectricalData/myelectricaldata_new/commit/204b1025340027d55ff8f6e4b4ba7654342a650b))
+* **web:** MED-337 / clôture liée à la grille la plus ancienne du fichier, sélection globale complète ([886a51c](https://github.com/MyElectricalData/myelectricaldata_new/commit/886a51c1c1c332f792bfefa94bf51f946e91a013))
+* **web:** MED-337 / grille historique gardée à l'import, groupe d'un type vide créé, suppressions annoncées à raison ([5d1a88e](https://github.com/MyElectricalData/myelectricaldata_new/commit/5d1a88eb627763dfc2265b00acaf0b986a98fbbc))
+* **web:** MED-337 / la clôture d'une grille suit la nouvelle grille importée ([0b9fcfd](https://github.com/MyElectricalData/myelectricaldata_new/commit/0b9fcfdd9c2d1f8bbb1cc60e29ddf9c831387fdf))
+* **web:** MED-337 / un groupe laissé vide ne bloque plus la soumission ([0963a91](https://github.com/MyElectricalData/myelectricaldata_new/commit/0963a911fff938f3d3795122df506a31b89a9cfa))
+
 ## [2.75.0](https://github.com/MyElectricalData/myelectricaldata_new/compare/2.74.0...2.75.0) (2027-01-01)
 
 ### Features
