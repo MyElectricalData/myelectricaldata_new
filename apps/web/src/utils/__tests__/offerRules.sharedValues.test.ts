@@ -30,6 +30,19 @@ const METERS: Record<string, unknown> = {
     ranges: ['22:00-06:00'],
     seasons: { since: '2025-11-01', winter: ['00:00-06:00', '22:00-24:00'], summer: ['02:00-06:00', '11:00-15:00'] },
   },
+  // Une seule saison saisie, sans plage habituelle (MED-318) : avant la date de début et pour l'autre saison, 22h-6h,
+  // ou heures pleines dès qu'un jour est coché
+  'été seul, sans plage': { ranges: [], seasons: { since: '2026-04-05', summer: ['02:00-06:00', '11:00-15:00'] } },
+  'été seul, mercredi coché creux, sans plage': {
+    ranges: [],
+    full_offpeak_weekdays: [2],
+    seasons: { since: '2026-04-05', summer: ['02:00-06:00', '11:00-15:00'] },
+  },
+  'hiver seul, mercredi coché creux, sans plage': {
+    ranges: [],
+    full_offpeak_weekdays: [2],
+    seasons: { since: '2026-01-15', winter: ['01:00-07:00', '12:00-14:00'] },
+  },
 }
 
 const WEEKEND_BASE = { base_price: 0.21, base_price_weekend: 0.15 }
