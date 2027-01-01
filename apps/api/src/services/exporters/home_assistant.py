@@ -471,6 +471,25 @@ def has_missing_days(config: dict[str, Any] | None) -> bool:
     return bool(imported and (config.get("day_report") or {}).get("warnings"))
 
 
+def _without_pdls(report: dict[str, Any], pdls: Collection[str]) -> dict[str, Any]:
+    """Constat sans les messages qui citent un de ces PDL ; les messages généraux restent"""
+    kept = {
+        key: [message for message in report.get(key) or [] if not any(pdl in message for pdl in pdls)]
+        for key in ("warnings", "notices")
+    }
+    return {**report, **kept}
+
+
+def _set_day_report(config: Any, report: dict[str, Any]) -> None:
+    """Pose le constat, ou le retire s'il est vide ; le statut du dernier export suit, sauf s'il porte une erreur"""
+    updated = {key: value for key, value in (config.config or {}).items() if key != "day_report"}
+    if report["warnings"] or report["notices"]:
+        updated["day_report"] = report
+    config.config = updated
+    if config.last_export_status in ("success", "partial") and not config.last_export_error:
+        config.last_export_status = "partial" if has_missing_days(updated) else "success"
+
+
 async def store_day_report(db: AsyncSession, config: Any, result: dict[str, Any] | None) -> None:
     """Garde le constat des jours d'un import Énergie réussi dans config.config, à la place du précédent (MED-328)
 
@@ -481,15 +500,51 @@ async def store_day_report(db: AsyncSession, config: Any, result: dict[str, Any]
     """
     if not result or not result.get("success") or "day_report" not in result:
         return
-    report = result["day_report"]
+    report = {"at": datetime.now(UTC).isoformat(), **result["day_report"]}
     async with _series_changes_lock:
         await db.refresh(config)
-        updated = {key: value for key, value in (config.config or {}).items() if key != "day_report"}
-        if report["warnings"] or report["notices"]:
-            updated["day_report"] = {"at": datetime.now(UTC).isoformat(), **report}
-        config.config = updated
-        if config.last_export_status in ("success", "partial") and not config.last_export_error:
-            config.last_export_status = "partial" if has_missing_days(updated) else "success"
+        # Partage retiré après le calcul du constat : ses messages ne reviennent pas derrière la purge (MED-330)
+        if shared := set(result.get("shared_pdls") or ()):
+            from ...models.pdl import PDL
+
+            present = await db.execute(select(PDL.usage_point_id).where(PDL.usage_point_id.in_(shared)))
+            report = _without_pdls(report, shared - set(present.scalars()))
+        _set_day_report(config, report)
+        await db.commit()
+
+
+async def forget_pdls(db: AsyncSession, pdls: Collection[str]) -> None:
+    """Retire des configurations Home Assistant ce qui cite des PDL partagés purgés (MED-330)
+
+    Constat des jours (MED-328) et changements de séries (MED-293). À appeler APRÈS le commit de la purge : attendre ce
+    verrou avec une écriture en cours bloquerait SQLite contre l'écrivain qui le tient (MED-194). Committe.
+    """
+    if not pdls:
+        return
+    from ...models.client_mode import ExportConfig, ExportType
+
+    async with _series_changes_lock:
+        query = select(ExportConfig).where(ExportConfig.export_type == ExportType.HOME_ASSISTANT)
+        for config in (await db.execute(query.execution_options(populate_existing=True))).scalars().all():
+            current = config.config or {}
+            changes = current.get("series_changes") or {}
+            if any(pdl in changes for pdl in pdls):
+                kept = {pdl: text for pdl, text in changes.items() if pdl not in pdls}
+                config.config = {**current, "series_changes": kept}
+            report = current.get("day_report")
+            if report and (cleaned := _without_pdls(report, pdls)) != report:
+                _set_day_report(config, cleaned)
+        await db.commit()
+
+
+async def store_next_energy_export(db: AsyncSession, config: Any, at: datetime) -> None:
+    """Pose l'échéance Énergie sur la configuration RELUE (cf. store_series_changes)
+
+    La réécrire depuis la copie d'avant l'export rétablirait le constat d'un PDL purgé entre-temps (MED-330).
+    """
+    async with _series_changes_lock:
+        await db.refresh(config)
+        config.config = {**(config.config or {}), "next_energy_export_at": at.isoformat()}
         await db.commit()
 
 
@@ -5201,6 +5256,8 @@ class HomeAssistantExporter(BaseExporter):
 
         Dernier geste d'un import déjà écrit : un contrôle en échec est signalé, il ne fait pas échouer l'import.
         """
+        # Liste (le résultat part en JSON) des partagés du début : store_day_report en a besoin (MED-330)
+        results["shared_pdls"] = sorted(shared)
         try:
             await self._fill_day_report(db, results, exported, checks, shared)
         except Exception as e:

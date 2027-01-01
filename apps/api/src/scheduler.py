@@ -328,6 +328,7 @@ class SyncScheduler:
 
             from .models.client_mode import ExportConfig, ExportType
             from .models.database import async_session_maker
+            from .services.exporters.home_assistant import store_next_energy_export
 
             now = datetime.now(UTC)
 
@@ -384,16 +385,10 @@ class SyncScheduler:
                                 try:
                                     await self._run_export(db, config, run_mqtt=False, run_energy=True)
                                     # Stocker next_energy_export_at dans le JSON config
-                                    updated_config = dict(config.config)
-                                    updated_config["next_energy_export_at"] = (now + timedelta(minutes=energy_interval)).isoformat()
-                                    config.config = updated_config
-                                    await db.commit()
+                                    await store_next_energy_export(db, config, now + timedelta(minutes=energy_interval))
                                 except Exception as e:
                                     logger.error(f"[SCHEDULER] Energy Dashboard export failed for {config.name}: {e}")
-                                    updated_config = dict(config.config)
-                                    updated_config["next_energy_export_at"] = (now + timedelta(minutes=energy_interval)).isoformat()
-                                    config.config = updated_config
-                                    await db.commit()
+                                    await store_next_energy_export(db, config, now + timedelta(minutes=energy_interval))
 
         except Exception as e:
             logger.error(f"[SCHEDULER] Scheduled exports check failed: {e}")

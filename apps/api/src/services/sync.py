@@ -34,6 +34,7 @@ from .edf_zen_flex import OFFER_START, paris_today
 from .consumption_france_cache import invalidate_consumption_france_cache
 from .ecowatt_forecast_cache import invalidate_forecast_cache
 from .custom_offers import CUSTOM_PROVIDER_ID, is_custom_provider
+from .exporters import home_assistant
 from .exporters.tariff import effective_option
 from .upsert import (
     ENERGY_KEY,
@@ -938,6 +939,15 @@ class SyncService:
             )
             await self.db.delete(pdl)
 
+    async def _forget_purged(self, usage_point_ids: list[str]) -> None:
+        """Efface des configurations d'export ce qui cite les PDL purgés, après le commit de la purge (MED-330)"""
+        try:
+            await home_assistant.forget_pdls(self.db, usage_point_ids)
+        except Exception as e:
+            # Le retrait reste acquis ; le prochain import Énergie remplacera le constat
+            await self.db.rollback()
+            logger.warning(f"[SYNC] Configuration d'export non nettoyée après le retrait de {usage_point_ids} : {e}")
+
     async def sync_shared_pdls(self, own_usage_points: set[str] | None = None) -> dict[str, Any]:
         """Met à jour les PDL partagés choisis, purge ceux dont le partage a été retiré.
 
@@ -979,6 +989,7 @@ class SyncService:
         await self._sync_production_links([remote[u] for u in synced])
         await self.db.commit()
         await self.refresh_shared_owners()
+        await self._forget_purged(purged)
         return {"synced": synced, "purged": purged}
 
     async def list_shared_choices(self) -> list[dict[str, Any]]:
@@ -1047,6 +1058,7 @@ class SyncService:
         await self.purge_pdl(usage_point_id)
         await self.db.commit()
         await self.refresh_shared_owners()
+        await self._forget_purged([usage_point_id])
         return True
 
     def _next_planned_sync_at(self) -> datetime:
